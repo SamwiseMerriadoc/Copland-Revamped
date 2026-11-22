@@ -1,0 +1,112 @@
+diff --git a/cpu/ppc/ppcexec.cpp b/cpu/ppc/ppcexec.cpp
+index e089312..9c70aa5 100644
+--- a/cpu/ppc/ppcexec.cpp
++++ b/cpu/ppc/ppcexec.cpp
+@@ -462,9 +462,10 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
+         ppc_main_opcode(opcode_grabber, opcode);
+         if (g_icycles++ >= max_cycles || exec_timer) [[unlikely]]
+             max_cycles = process_events();
++        if ((g_icycles & 0x3fffff) == 0) fprintf(stderr, "[PC] 0x%08x ic=%llu\n", ppc_state.pc, (unsigned long long)g_icycles);
+ 
+         if (exec_flags) {
+-            if ((exec_flags & EXEF_SLEEP) && !(exec_flags & EXEF_EXCEPTION)) [[unlikely]] {
++            if ((exec_flags & EXEF_SLEEP) && !(exec_flags & EXEF_EXCEPTION)) [[unlikely]] { static int sc=0; if (sc++<5) fprintf(stderr, "[SLEEP] pc=0x%08x\n", ppc_state.pc);
+                 while (power_on && (exec_flags & EXEF_SLEEP)) {
+                     max_cycles = process_events();
+                     if (!(exec_flags & EXEF_SLEEP)) {
+diff --git a/devices/common/scsi/sc53c94.cpp b/devices/common/scsi/sc53c94.cpp
+index 1f9cefa..d75f64f 100644
+--- a/devices/common/scsi/sc53c94.cpp
++++ b/devices/common/scsi/sc53c94.cpp
+@@ -281,6 +281,7 @@ void Sc53C94::update_command_reg(uint8_t cmd)
+ void Sc53C94::exec_command()
+ {
+     uint8_t cmd = this->cur_cmd = this->cmd_fifo[0] & CMD_OPCODE;
++    extern uint64_t g_icycles; { static int ofw_sc=0; if (g_icycles > 3300000000ULL && ofw_sc++ < 40) fprintf(stderr, "[OFW_53C94_CMD] 0x%02x dma=%d ic=%llu\n", cmd, (int)(this->cmd_fifo[0] & CMD_ISDMA), (unsigned long long)g_icycles); }
+ 
+     this->is_dma_cmd = !!(this->cmd_fifo[0] & CMD_ISDMA);
+ 
+diff --git a/devices/common/scsi/scsihd.cpp b/devices/common/scsi/scsihd.cpp
+index fde42cb..009c032 100644
+--- a/devices/common/scsi/scsihd.cpp
++++ b/devices/common/scsi/scsihd.cpp
+@@ -80,6 +80,7 @@ void ScsiHardDisk::process_command() {
+     this->msg_buf[0] = ScsiMessage::COMMAND_COMPLETE;
+ 
+     uint8_t* cmd = this->cmd_buf;
++    { static int ccnt = 0; if (ccnt++ < 40) fprintf(stderr, "[SCSI_CDB] %02x %02x %02x %02x %02x %02x\n", cmd[0], cmd[1], cmd[2], cmd[3], cmd[4], cmd[5]); }
+ 
+     switch (cmd[0]) {
+     case ScsiCommand::FORMAT_UNIT:
+diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
+index 0f7c2c5..8be5882 100644
+--- a/devices/ioctrl/amic.cpp
++++ b/devices/ioctrl/amic.cpp
+@@ -785,6 +785,7 @@ void AmicScsiDma::xfer_from_device() {
+     MapDmaResult res = mmu_map_dma_mem(this->addr_ptr, len, false);
+ 
+     int got_bytes = this->dev_obj->xfer_from(this, res.host_va, len);
++    if (len >= 16384) fprintf(stderr, "[AMIC_DMA] addr=0x%08x len=%u got=%d head=%02x%02x%02x%02x\n", this->addr_ptr, len, got_bytes, res.host_va[0], res.host_va[1], res.host_va[2], res.host_va[3]);
+     if (got_bytes > 0) {
+         this->addr_ptr += got_bytes;
+     }
+diff --git a/devices/serial/escc.cpp b/devices/serial/escc.cpp
+index 2154c48..aac6703 100644
+--- a/devices/serial/escc.cpp
++++ b/devices/serial/escc.cpp
+@@ -390,6 +390,11 @@ uint8_t EsccChannel::read_reg(int reg_num)
+ 
+ void EsccChannel::send_byte(uint8_t value)
+ {
++    static FILE *fa = fopen("/tmp/serial_a.log", "wb");
++    static FILE *fb = fopen("/tmp/serial_b.log", "wb");
++    if (this->name == "ESCC_A" && fa) { fputc(value, fa); fflush(fa); }
++    if (this->name == "ESCC_B" && fb) { fputc(value, fb); fflush(fb); }
++
+     // TODO: put one byte into the Data FIFO
+ 
+     this->write_regs[WR8] = value;
+diff --git a/devices/sound/soundserver_cubeb.cpp b/devices/sound/soundserver_cubeb.cpp
+index d8af3a9..86f74cf 100644
+--- a/devices/sound/soundserver_cubeb.cpp
++++ b/devices/sound/soundserver_cubeb.cpp
+@@ -186,7 +186,7 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+            return;
+         }
+         // Drain the DMA buffer, but don't do anything else.
+-        while(1) {
++        for (int i = 0; i < 2; i++) {
+             uint8_t *chunk;
+             uint32_t chunk_size;
+             if (DmaPullResult::MoreData == dma_ch->pull_data(1024, &chunk_size, &chunk)) {
+diff --git a/devices/storage/blockstoragedevice.cpp b/devices/storage/blockstoragedevice.cpp
+index 599113e..47b826b 100644
+--- a/devices/storage/blockstoragedevice.cpp
++++ b/devices/storage/blockstoragedevice.cpp
+@@ -106,6 +106,7 @@ void BlockStorageDevice::fill_cache(const int nblocks) {
+     uint32_t read_size = nblocks * this->raw_blk_size;
+ 
+     this->img_file.read(this->data_cache.get(), this->cur_fpos, read_size);
++    { static int rcnt = 0; if (rcnt < 20) { rcnt++; fprintf(stderr, "[BLK_READ] fpos=0x%llx size=%u\n", (unsigned long long)this->cur_fpos, (unsigned)read_size); } }
+     this->cur_fpos += read_size;
+ 
+     // extract block data from raw images while discarding anything else
+diff --git a/devices/video/display_sdl.cpp b/devices/video/display_sdl.cpp
+index e983a86..a7be824 100644
+--- a/devices/video/display_sdl.cpp
++++ b/devices/video/display_sdl.cpp
+@@ -482,6 +482,14 @@ void Display::update(std::function<void(uint8_t *dst_buf, int dst_pitch)> conver
+     if (cursor_ovl_cb != nullptr)
+         cursor_ovl_cb(dst_buf, dst_pitch);
+ 
++    {
++        static int fcnt = 0;
++        if ((fcnt++ % 60) == 0 && impl->display_w > 0 && impl->display_h > 0) {
++            SDL_Surface *surf = SDL_CreateRGBSurfaceFrom(dst_buf, impl->display_w, impl->display_h, 32, dst_pitch, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
++            if (surf) { SDL_SaveBMP(surf, "/tmp/frame.bmp"); SDL_FreeSurface(surf); }
++        }
++    }
++
+     SDL_UnlockTexture(impl->disp_texture);
+     SDL_RenderClear(impl->renderer);
+     SDL_RenderCopy(impl->renderer, impl->disp_texture, NULL, &impl->dest_rect);

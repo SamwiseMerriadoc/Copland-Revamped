@@ -1,0 +1,11 @@
+{
+  "elf": "build/pef/b2s_drivers.ppc.o",
+  "out_pef": "build/pef/B2S_Drivers.pef",
+  "exports": [
+    "B2S_EthernetMACE_Init",
+    "B2S_USB_InitHost",
+    "B2S_FlashBlock_Init",
+    "B2S_GetDriverCapsMask"
+  ],
+  "imports": {}
+}

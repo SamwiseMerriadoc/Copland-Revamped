@@ -1,0 +1,13 @@
+{
+  "elf": "build/pef/copland_local_diag.ppc.o",
+  "out_pef": "build/pef/LocalDiagnostics.pef",
+  "init": "LocalDiag_Init",
+  "imports": {},
+  "exports": [
+    "LocalDiag_Init",
+    "LocalDiag_Log",
+    "LocalDiag_RecordException",
+    "LocalDiag_FlushToBuffer",
+    "LocalDiag_GetStats"
+  ]
+}

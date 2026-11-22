@@ -1,0 +1,11 @@
+{
+  "elf": "build/pef/process_server.ppc.o",
+  "out_pef": "build/pef/ProcessServer.pef",
+  "main": "ProcessServer_Main",
+  "imports": {
+    "RegisterAdminPort": "Kernel",
+    "ReceiveAdminMessage": "Kernel",
+    "SendAdminReply": "Kernel"
+  },
+  "exports": []
+}

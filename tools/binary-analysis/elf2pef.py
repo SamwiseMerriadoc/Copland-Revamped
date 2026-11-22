@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""
+elf2pef.py — Copland D11E4 Alpha Milestone A1 (v2.1) PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
+Converts a big-endian PowerPC 32-bit ELF relocatable object (.o) + import map into a
+spec-compliant Apple PEF container with:
+  - sec 0 (Code): PowerPC .text + CFM cross-TOC import glue stubs
+  - sec 1 (Data): .rodata + .data + TOC (4-byte import pointer slots + 8-byte TVects)
+  - sec 2 (Loader): PEFLoaderInfoHeader, imported libs/syms, PEF relocations
+                    (RelocImportRun, RelocBySectC/RelocBySectD for TVects, and
+                     RelocBySectD for R_PPC_ADDR32 data-section TVect/data pointers),
+                    string table, and exact Apple PEFComputeHashWord export hash table.
+"""
+import struct, sys, json, time
+from pathlib import Path
+
+# Exact Apple Inside Macintosh / CFM PEF export hash function
+def pef_compute_hash_word(name: bytes) -> int:
+    # Exact Apple Inside Macintosh PEFComputeHashWord (signed int32_t right shift!)
+    hash_val = 0
+    for b in name:
+        s_hv = hash_val - 0x100000000 if (hash_val & 0x80000000) else hash_val
+        hash_val = ((hash_val << 1) - (s_hv >> 16)) & 0xFFFFFFFF
+        hash_val = (hash_val ^ b) & 0xFFFFFFFF
+    s_hv = hash_val - 0x100000000 if (hash_val & 0x80000000) else hash_val
+    return (len(name) << 16) | ((hash_val ^ (s_hv >> 16)) & 0xFFFF)
+
+def pef_hash_index(hash_word: int, table_power: int) -> int:
+    mask = (1 << table_power) - 1
+    return ((hash_word ^ (hash_word >> table_power)) & mask)
+
+def parse_elf32_be(data: bytes):
+    assert data[:4] == b"\x7fELF" and data[4] == 1 and data[5] == 2, "Expected 32-bit big-endian ELF"
+    e_shoff = struct.unpack(">I", data[32:36])[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack(">HHH", data[46:52])
+
+    shdrs = []
+    for i in range(e_shnum):
+        o = e_shoff + i * e_shentsize
+        sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, sh_info, sh_addralign, sh_entsize = \
+            struct.unpack(">IIIIIIIIII", data[o:o+40])
+        shdrs.append({
+            "idx": i, "name_off": sh_name, "type": sh_type, "flags": sh_flags,
+            "offset": sh_offset, "size": sh_size, "link": sh_link, "info": sh_info,
+            "align": sh_addralign, "entsize": sh_entsize,
+            "bytes": data[sh_offset:sh_offset+sh_size] if sh_type != 8 else b"\x00" * sh_size
+        })
+    shstr = shdrs[e_shstrndx]["bytes"]
+    for s in shdrs:
+        end = shstr.index(b"\x00", s["name_off"])
+        s["name"] = shstr[s["name_off"]:end].decode("ascii", errors="replace")
+
+    by_name = {s["name"]: s for s in shdrs}
+    symtab_sec = by_name[".symtab"]
+    strtab = shdrs[symtab_sec["link"]]["bytes"]
+    syms = []
+    for i in range(0, symtab_sec["size"], 16):
+        st_name, st_value, st_size, st_info, st_other, st_shndx = struct.unpack(">IIIBBH", symtab_sec["bytes"][i:i+16])
+        end = strtab.index(b"\x00", st_name)
+        sname = strtab[st_name:end].decode("ascii", errors="replace")
+        syms.append({
+            "idx": i // 16, "name": sname, "value": st_value, "size": st_size,
+            "bind": st_info >> 4, "type": st_info & 0xF, "shndx": st_shndx
+        })
+
+    relas = {}
+    for s in shdrs:
+        if s["type"] == 4: # SHT_RELA
+            target = shdrs[s["info"]]["name"]
+            lst = []
+            for i in range(0, s["size"], 12):
+                r_offset, r_info, r_addend = struct.unpack(">IIi", s["bytes"][i:i+12])
+                lst.append({"offset": r_offset, "sym": r_info >> 8, "type": r_info & 0xFF, "addend": r_addend})
+            relas[target] = lst
+
+    return shdrs, by_name, syms, relas
+
+def align16(buf: bytearray):
+    rem = len(buf) % 16
+    if rem:
+        buf.extend(b"\x00" * (16 - rem))
+
+def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: list, entry_syms: dict | None = None):
+    raw = elf_path.read_bytes()
+    shdrs, by_name, syms, relas = parse_elf32_be(raw)
+
+    # 1. Assemble sec 0 (code = .text) and sec 1 (data = .rodata + .data + TOC)
+    code = bytearray(by_name.get(".text", {"bytes": b""})["bytes"])
+    align16(code)
+
+    # Beta B1 ("Tidewater") Apple CFM Saved-LR Slot Rewriter (Mac OS Runtime Architectures Ch. 4):
+    # SysV ELF saves LR at caller_SP + 4 (frame_size + 4), which clobbers Apple CFM's Saved CR slot
+    # and collides with 20(r1) on 16-byte frames. Rewrite every function's stw/lwz r0, (N+4)(r1)
+    # to Apple CFM's exact Saved LR slot (N+8)(r1)!
+    cfm_lr_rewrites = 0
+    func_ranges = sorted(
+        [(s["value"], s["size"]) for s in syms if s["shndx"] == by_name[".text"]["idx"] and s["size"] >= 8],
+        key=lambda x: x[0]
+    )
+    for fstart, fsize in func_ranges:
+        frame_sz = None
+        for off in range(fstart, fstart + fsize, 4):
+            w = struct.unpack(">I", code[off:off+4])[0]
+            # stwu r1, -N(r1): opcode 37 (0x9421xxxx)
+            if (w & 0xFFFF0000) == 0x94210000:
+                imm = w & 0xFFFF
+                if imm >= 0x8000:
+                    frame_sz = 0x10000 - imm
+                    break
+        if frame_sz is not None:
+            sysv_lr_off = frame_sz + 4
+            cfm_lr_off = frame_sz + 8
+            for off in range(fstart, fstart + fsize, 4):
+                w = struct.unpack(">I", code[off:off+4])[0]
+                # stw r0, (N+4)(r1) -> 0x9001xxxx ; lwz r0, (N+4)(r1) -> 0x8001xxxx
+                if w == (0x90010000 | (sysv_lr_off & 0xFFFF)):
+                    code[off:off+4] = struct.pack(">I", 0x90010000 | (cfm_lr_off & 0xFFFF))
+                    cfm_lr_rewrites += 1
+                elif w == (0x80010000 | (sysv_lr_off & 0xFFFF)):
+                    code[off:off+4] = struct.pack(">I", 0x80010000 | (cfm_lr_off & 0xFFFF))
+                    cfm_lr_rewrites += 1
+
+    sec1 = bytearray()
+    sec1_map = {}
+    sec1_names = (".rodata", ".rodata.str1.4", ".rodata.str1.1", ".data", ".bss")
+    for sname in sec1_names:
+        if sname in by_name and by_name[sname]["size"] > 0:
+            align16(sec1)
+            sec1_map[by_name[sname]["idx"]] = len(sec1)
+            sec1.extend(by_name[sname]["bytes"])
+    align16(sec1)
+
+    # Identify all undefined external symbols referenced by relocations
+    used_undef = []
+    seen_u = set()
+    for rlist in relas.values():
+        for r in rlist:
+            sym = syms[r["sym"]]
+            if sym["shndx"] == 0 and sym["name"] and sym["name"] not in seen_u:
+                seen_u.add(sym["name"])
+                used_undef.append(sym["name"])
+
+    # Group undefined symbols by imported CFM library
+    imp_by_lib = {}
+    for uname in used_undef:
+        lib = lib_import_map.get(uname, "Kernel")
+        imp_by_lib.setdefault(lib, []).append(uname)
+
+    # Flat ordered imported symbol list
+    imp_libs_ordered = []
+    imp_syms_ordered = []
+    imp_sym_index = {}
+    for lib, slist in sorted(imp_by_lib.items()):
+        first_idx = len(imp_syms_ordered)
+        for sn in slist:
+            imp_sym_index[sn] = len(imp_syms_ordered)
+            imp_syms_ordered.append((lib, sn))
+        imp_libs_ordered.append((lib, first_idx, len(slist)))
+
+    # Reserve TOC in sec 1:
+    #   - Import TVect pointer slots (4 B each) at toc_base
+    #   - Exported Transition Vectors (8 B each: [code_off, toc_base]) right after
+    toc_base = len(sec1)
+    imp_toc_slot = {}
+    for _, sn in imp_syms_ordered:
+        imp_toc_slot[sn] = len(sec1)
+        sec1.extend(b"\x00\x00\x00\x00")
+
+    # Generate CFM cross-TOC import glue stubs in sec 0 for every imported function
+    imp_glue_off = {}
+    for _, sn in imp_syms_ordered:
+        disp = imp_toc_slot[sn] - toc_base
+        imp_glue_off[sn] = len(code)
+        # Beta B1 ("Tidewater") Self-Restoring CFM Trampoline Stub (56 bytes):
+        # Allocates a 32-byte CFM-safe frame, saves caller LR at private 24(r1),
+        # saves caller TOC r2 at CFM slot 20(r1), calls callee via bctrl,
+        # restores caller r2 from 20(r1), restores LR & SP, and returns via blr!
+        code.extend(struct.pack(">IIIIIIIIIIIIII",
+            0x7C0802A6,                      # mflr  r0
+            0x9421FFE0,                      # stwu  r1, -32(r1)
+            0x90010018,                      # stw   r0, 24(r1)
+            0x81820000 | (disp & 0xFFFF),    # lwz   r12, disp(r2)
+            0x90410014,                      # stw   r2, 20(r1)
+            0x800C0000,                      # lwz   r0, 0(r12)
+            0x804C0004,                      # lwz   r2, 4(r12)
+            0x7C0903A6,                      # mtctr r0
+            0x4E800421,                      # bctrl
+            0x80410014,                      # lwz   r2, 20(r1)
+            0x80010018,                      # lwz   r0, 24(r1)
+            0x38210020,                      # addi  r1, r1, 32
+            0x7C0803A6,                      # mtlr  r0
+            0x4E800020                       # blr
+        ))
+    align16(code)
+
+    # Patch .text relocations:
+    #   - R_PPC_REL24 (10): external calls -> CFM cross-TOC glue stubs
+    #   - R_PPC_ADDR16_HA (6): lis rD, sym@ha -> ori rD, r2, 0 (loads runtime toc_base from r2)
+    #   - R_PPC_ADDR16_LO (4): addi/lwz/stw rT, sym@l(rD) -> patch imm16 with (target_sec1_off - toc_base)
+    text_idx = by_name[".text"]["idx"]
+    toc_ha_rewrites = 0
+    toc_lo_rewrites = 0
+    for r in relas.get(".text", []):
+        sym = syms[r["sym"]]
+        rtype = r["type"]
+        if rtype == 10 and sym["shndx"] == 0 and sym["name"] in imp_glue_off: # R_PPC_REL24
+            pc = r["offset"]
+            tgt = imp_glue_off[sym["name"]]
+            delta = (tgt - pc) & 0x03FFFFFC
+            orig_w = struct.unpack(">I", code[pc:pc+4])[0]
+            new_w = (orig_w & 0xFC000003) | delta
+            code[pc:pc+4] = struct.pack(">I", new_w)
+        elif rtype in (4, 6) and sym["shndx"] in sec1_map:
+            # ELF R_PPC_ADDR16_HA/LO r_offset points to the 2-byte immediate field (insn_pc + 2)
+            insn_pc = r["offset"] - 2
+            orig_w = struct.unpack(">I", code[insn_pc:insn_pc+4])[0]
+            target_sec1_off = sec1_map[sym["shndx"]] + sym["value"] + r["addend"]
+            delta = target_sec1_off - toc_base
+            assert -32768 <= delta <= 32767, f"TOC delta {delta} out of signed 16-bit range for {sym['name']}"
+            if rtype == 6: # R_PPC_ADDR16_HA: rewrite 'lis rD, ha' (op 15) -> 'ori rD, r2, 0' (op 24, rS=2, rA=rD)
+                rD = (orig_w >> 21) & 0x1F
+                new_w = 0x60400000 | (rD << 16)
+                code[insn_pc:insn_pc+4] = struct.pack(">I", new_w)
+                toc_ha_rewrites += 1
+            else: # R_PPC_ADDR16_LO: patch low signed 16-bit displacement with delta
+                new_w = (orig_w & 0xFFFF0000) | (delta & 0xFFFF)
+                code[insn_pc:insn_pc+4] = struct.pack(">I", new_w)
+                toc_lo_rewrites += 1
+
+    # Build Exported Symbols (TVects in sec 1 for functions, data offset for data exports)
+    sym_by_name = {s["name"]: s for s in syms if s["bind"] == 1 and s["shndx"] != 0}
+    export_entries = []      # (name, sym_class, sec_idx, sec_off)
+    tvect_offsets = []       # offsets in sec 1 needing (RelocBySectC, RelocBySectD)
+    exported_tvect = {}      # func_name -> sec 1 TVect offset
+
+    for ename in export_list:
+        if ename not in sym_by_name:
+            continue
+        s = sym_by_name[ename]
+        if s["shndx"] == text_idx:
+            tv_off = len(sec1)
+            sec1.extend(struct.pack(">II", s["value"], toc_base))
+            tvect_offsets.append(tv_off)
+            exported_tvect[ename] = tv_off
+            export_entries.append((ename, 2, 1, tv_off)) # kPEFTVectSymbol = 2
+        else:
+            d_off = sec1_map.get(s["shndx"], 0) + s["value"]
+            export_entries.append((ename, 1, 1, d_off)) # kPEFDataSymbol = 1
+
+    # Emit TVects for optional main/init/term entry points if not already emitted as exports
+    entry_syms = entry_syms or {}
+    entry_loc = {"main": (-1, 0), "init": (-1, 0), "term": (-1, 0)}
+    for kind in ("main", "init", "term"):
+        fn = entry_syms.get(kind)
+        if fn and fn in sym_by_name and sym_by_name[fn]["shndx"] == text_idx:
+            if fn in exported_tvect:
+                entry_loc[kind] = (1, exported_tvect[fn])
+            else:
+                tv_off = len(sec1)
+                sec1.extend(struct.pack(">II", sym_by_name[fn]["value"], toc_base))
+                tvect_offsets.append(tv_off)
+                exported_tvect[fn] = tv_off
+                entry_loc[kind] = (1, tv_off)
+    align16(sec1)
+
+    # Patch R_PPC_ADDR32 (type == 1) relocations inside .rodata / .data (e.g. PageAllocatorExports)
+    # In CFM PowerPC ABI, function pointers in data tables point to the target's sec 1 TVect
+    # and require a RelocBySectD (0x4200) loader relocation to add section 1's runtime base.
+    data_ptr_relocs = []
+    for sname in sec1_names:
+        if sname not in by_name or sname not in relas:
+            continue
+        base_off = sec1_map[by_name[sname]["idx"]]
+        for r in relas[sname]:
+            if r["type"] != 1: # R_PPC_ADDR32
+                continue
+            sym = syms[r["sym"]]
+            patch_off = base_off + r["offset"]
+            if sym["name"] in exported_tvect:
+                target_val = exported_tvect[sym["name"]] + r["addend"]
+            elif sym["shndx"] in sec1_map:
+                target_val = sec1_map[sym["shndx"]] + sym["value"] + r["addend"]
+            else:
+                raise RuntimeError(f"Unsupported R_PPC_ADDR32 target {sym['name']!r} in {sname}")
+            sec1[patch_off:patch_off+4] = struct.pack(">I", target_val & 0xFFFFFFFF)
+            data_ptr_relocs.append(patch_off)
+
+    # 2. Build Loader Section (sec 2, kind=4)
+    str_tbl = bytearray()
+    str_cache = {}
+    def add_str(s: str) -> int:
+        if s in str_cache: return str_cache[s]
+        off = len(str_tbl)
+        str_tbl.extend(s.encode("ascii") + b"\x00")
+        str_cache[s] = off
+        return off
+
+    # Imported Library Table (24 B each)
+    imp_lib_tbl = bytearray()
+    for lib, first_idx, cnt in imp_libs_ordered:
+        noff = add_str(lib)
+        imp_lib_tbl.extend(struct.pack(">IIIIIBBH", noff, 0, 0, cnt, first_idx, 0, 0, 0))
+
+    # Imported Symbol Table (4 B each: class<<24 | name_off)
+    imp_sym_tbl = bytearray()
+    for _, sn in imp_syms_ordered:
+        noff = add_str(sn)
+        imp_sym_tbl.extend(struct.pack(">I", (2 << 24) | noff)) # TVect import
+
+    # PEF Relocation Instructions for sec 1:
+    #   1) RelocSetPosition + RelocBySectD (0x4200) for each R_PPC_ADDR32 pointer in .rodata/.data
+    #   2) RelocSetPosition(toc_base) + RelocImportRun (0x4A00 | (n-1)) for import slots
+    #   3) RelocBySectC (0x4000) + RelocBySectD (0x4200) for each exported TVect
+    reloc_ops = bytearray()
+    for poff in sorted(data_ptr_relocs):
+        reloc_ops.extend(struct.pack(">HHH",
+            0xA000 | ((poff >> 16) & 0x3FF), poff & 0xFFFF, 0x4200
+        ))
+    if imp_syms_ordered or tvect_offsets:
+        reloc_ops.extend(struct.pack(">HH", 0xA000 | ((toc_base >> 16) & 0x3FF), toc_base & 0xFFFF))
+        if imp_syms_ordered:
+            # RelocImportRun: 0100101 + 9-bit (count-1)
+            reloc_ops.extend(struct.pack(">H", 0x4A00 | ((len(imp_syms_ordered) - 1) & 0x1FF)))
+        for _ in tvect_offsets:
+            # Each TVect is [code_ptr, data_ptr] -> RelocBySectC (0x4000) + RelocBySectD (0x4200)
+            reloc_ops.extend(struct.pack(">HH", 0x4000, 0x4200))
+
+    reloc_hdr_tbl = bytearray()
+    if reloc_ops:
+        # 12-byte PEFLoaderRelocationHeader: sectionIndex(H), reservedA(H), relocCount(I), firstRelocOffset(I)
+        reloc_hdr_tbl.extend(struct.pack(">HHII", 1, 0, len(reloc_ops) // 2, 0))
+
+    # Exact Apple Export Hash Table
+    exp_cnt = len(export_entries)
+    hash_pow = 0
+    while (1 << hash_pow) < max(1, exp_cnt):
+        hash_pow += 1
+    num_slots = 1 << hash_pow
+
+    # Bucket exports by hash slot
+    buckets = [[] for _ in range(num_slots)]
+    for ename, sclass, sidx, soff in export_entries:
+        hw = pef_compute_hash_word(ename.encode("ascii"))
+        slot = pef_hash_index(hw, hash_pow)
+        buckets[slot].append((hw, ename, sclass, sidx, soff))
+
+    hash_slot_tbl = bytearray()
+    exp_key_tbl = bytearray()
+    exp_sym_tbl = bytearray()
+    cur_idx = 0
+    for slot in range(num_slots):
+        b = buckets[slot]
+        hash_slot_tbl.extend(struct.pack(">I", (len(b) << 18) | (cur_idx & 0x3FFFF)))
+        for hw, ename, sclass, sidx, soff in b:
+            noff = add_str(ename)
+            exp_key_tbl.extend(struct.pack(">I", hw))
+            exp_sym_tbl.extend(struct.pack(">IIh", (sclass << 24) | noff, soff, sidx))
+            cur_idx += 1
+
+    # Assemble Loader Section layout
+    hdr_sz = 56
+    reloc_hdr_off = hdr_sz + len(imp_lib_tbl) + len(imp_sym_tbl)
+    reloc_inst_off = reloc_hdr_off + len(reloc_hdr_tbl)
+    str_tbl_off = reloc_inst_off + len(reloc_ops)
+    # Pad string table to 4-byte boundary before hash table
+    while (str_tbl_off + len(str_tbl)) % 4:
+        str_tbl.append(0)
+    exp_hash_off = str_tbl_off + len(str_tbl)
+
+    loader_hdr = struct.pack(">iIiIiIIIIIIIII",
+        entry_loc["main"][0], entry_loc["main"][1],
+        entry_loc["init"][0], entry_loc["init"][1],
+        entry_loc["term"][0], entry_loc["term"][1],
+        len(imp_libs_ordered),
+        len(imp_syms_ordered),
+        1 if reloc_ops else 0,
+        reloc_inst_off,
+        str_tbl_off,
+        exp_hash_off,
+        hash_pow,
+        exp_cnt
+    )
+    loader = bytearray(loader_hdr) + imp_lib_tbl + imp_sym_tbl + reloc_hdr_tbl + reloc_ops + str_tbl + hash_slot_tbl + exp_key_tbl + exp_sym_tbl
+    align16(loader)
+
+    # 3. Assemble final PEF Container (40 B header + 3 * 28 B section headers = 124 B -> pad to 128 B)
+    sec0_off = 128
+    sec1_off = sec0_off + len(code)
+    sec2_off = sec1_off + len(sec1)
+
+    mac_epoch = int(time.time()) + 2082844800
+    pef_hdr = struct.pack(">8s4sIIIIIHHI",
+        b"Joy!peff", b"pwpc", 1, mac_epoch, 0, 0, 0, 3, 2, 0
+    )
+    sh0 = struct.pack(">iIIIIIBBBB", -1, 0, len(code), len(code), len(code), sec0_off, 0, 4, 4, 0)
+    sh1 = struct.pack(">iIIIIIBBBB", -1, 0, len(sec1), len(sec1), len(sec1), sec1_off, 1, 1, 4, 0)
+    sh2 = struct.pack(">iIIIIIBBBB", -1, 0, len(loader), len(loader), len(loader), sec2_off, 4, 4, 4, 0)
+
+    pef = bytearray(pef_hdr) + sh0 + sh1 + sh2
+    pef.extend(b"\x00" * (sec0_off - len(pef)))
+    pef.extend(code)
+    pef.extend(sec1)
+    pef.extend(loader)
+
+    out_pef.write_bytes(bytes(pef))
+    return verify_pef(out_pef, export_list, len(data_ptr_relocs), toc_ha_rewrites, toc_lo_rewrites)
+
+def verify_pef(pef_path: Path, expected_exports: list, data_ptr_reloc_cnt: int = 0, toc_ha: int = 0, toc_lo: int = 0):
+    data = pef_path.read_bytes()
+    assert data[:8] == b"Joy!peff" and data[8:12] == b"pwpc", "Bad PEF magic/arch"
+    sec_cnt = struct.unpack(">H", data[32:34])[0]
+    secs = [struct.unpack(">iIIIIIBBBB", data[40+i*28:68+i*28]) for i in range(sec_cnt)]
+    sec1_off = secs[1][5]
+    lo = secs[2][5]
+    (_, _, _, _, _, _, imp_lc, imp_sc, rel_sc, rel_io, str_o, eh_o, eh_p, exp_c) = struct.unpack(">iIiIiIIIIIIIII", data[lo:lo+56])
+    str_base = lo + str_o
+    num_slots = 1 << eh_p
+    slot_base = lo + eh_o
+    key_base  = slot_base + num_slots * 4
+    sym_base  = key_base + exp_c * 4
+
+    # Verify every expected export via exact Apple hash lookup
+    resolved = []
+    res_map = {}
+    for name in expected_exports:
+        hw = pef_compute_hash_word(name.encode("ascii"))
+        slot = pef_hash_index(hw, eh_p)
+        sval = struct.unpack(">I", data[slot_base+slot*4 : slot_base+slot*4+4])[0]
+        cnt = sval >> 18
+        first = sval & 0x3FFFF
+        found = False
+        for k in range(first, first + cnt):
+            khw = struct.unpack(">I", data[key_base+k*4 : key_base+k*4+4])[0]
+            if khw == hw:
+                ca, vo, si = struct.unpack(">IIh", data[sym_base+k*10 : sym_base+k*10+10])
+                noff = ca & 0xFFFFFF
+                slen = hw >> 16
+                sname = data[str_base+noff : str_base+noff+slen].decode("ascii")
+                if sname == name:
+                    found = True
+                    resolved.append((name, ca >> 24, si, vo))
+                    res_map[name] = (ca >> 24, si, vo)
+                    break
+        assert found, f"Hash lookup failed for export {name}!"
+
+    # ABI Parity Self-Check for PageAllocatorExports (exact 64-byte / 16-word Apple D11E4 layout)
+    abi_checked = False
+    if "PageAllocatorExports" in res_map:
+        _, _, exp_off = res_map["PageAllocatorExports"]
+        words = struct.unpack(">16I", data[sec1_off + exp_off : sec1_off + exp_off + 64])
+        assert words[0] == 0x6D656D61, f"PageAllocatorExports+0x00 != 'mema' (got {words[0]:#x})"
+        assert words[1] == 0 and words[4] == 0 and words[15] == 0, "Reserved/initLate slots must be NULL"
+        assert all(w == 0 for w in words[9:14]), "Variable-allocator slots +0x24..+0x34 must be NULL"
+        expected_slots = {
+            2: "PageAllocator_Create",
+            3: "PageAllocator_Clone",
+            5: "PageAllocator_Destroy",
+            6: "PageAllocator_NewFixed",
+            7: "PageAllocator_NewFixedAligned",
+            8: "PageAllocator_DisposeFixed",
+            14: "PageAllocator_Dump",
+        }
+        for widx, fname in expected_slots.items():
+            want = res_map[fname][2]
+            assert words[widx] == want, f"Slot +0x{widx*4:02x} ({fname}) mismatch: got 0x{words[widx]:08x}, want 0x{want:08x}"
+        abi_checked = True
+
+    return {
+        "pef_size": len(data), "code_size": secs[0][4], "data_size": secs[1][4], "loader_size": secs[2][4],
+        "imp_libs": imp_lc, "imp_syms": imp_sc, "data_ptr_relocs": data_ptr_reloc_cnt, "toc_ha": toc_ha, "toc_lo": toc_lo,
+        "exports_verified": len(resolved), "abi_checked": abi_checked, "resolved": resolved
+    }
+
+if __name__ == "__main__":
+    cfg_path = Path(sys.argv[1]).resolve()
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    elf_p = Path(cfg["elf"])
+    out_p = Path(cfg["out_pef"])
+    if not elf_p.is_absolute() and not elf_p.exists():
+        elf_p = cfg_path.parent.parent / elf_p
+    if not out_p.is_absolute() and not out_p.parent.exists():
+        out_p = cfg_path.parent.parent / out_p
+    res = build_pef(elf_p, cfg["imports"], out_p, cfg["exports"], {k: cfg.get(k) for k in ("main", "init", "term")})
+    abi_tag = " | 64B mema ABI PASS" if res["abi_checked"] else ""
+    print(f"[PEF PASS] {out_p.name}: {res['pef_size']:,} B (code={res['code_size']} B, data={res['data_size']} B, loader={res['loader_size']} B) | {res['imp_libs']} imp libs ({res['imp_syms']} syms) | {res['data_ptr_relocs']} data-ptr, {res['toc_ha']}HA/{res['toc_lo']}LO TOC relocs | {res['exports_verified']}/{len(cfg['exports'])} hash-verified exports{abi_tag}")

@@ -1,0 +1,11 @@
+{
+  "elf": "build/pef/server_mgr.ppc.o",
+  "out_pef": "build/pef/ServerMgr.pef",
+  "main": "ServerMgr_Main",
+  "imports": {
+    "RegisterAdminPort": "Kernel",
+    "ReceiveAdminMessage": "Kernel",
+    "SendAdminReply": "Kernel"
+  },
+  "exports": []
+}

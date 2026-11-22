@@ -1,0 +1,16 @@
+{
+  "elf": "build/pef/framebuffer_server.ppc.o",
+  "out_pef": "build/pef/FrameBufferServer.pef",
+  "main": "MAIN_FrameBufferServer",
+  "init": "FrameBufferServer_Init",
+  "term": "FrameBufferServer_Term",
+  "imports": {
+    "RegisterAdminPort": "AdminMessagePort",
+    "ReceiveAdminMessage": "AdminMessagePort",
+    "SendAdminReply": "AdminMessagePort"
+  },
+  "exports": [
+    "TheFamilyDescription",
+    "MAIN_FrameBufferServer"
+  ]
+}
