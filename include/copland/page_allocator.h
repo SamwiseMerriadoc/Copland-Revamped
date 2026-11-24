@@ -20,6 +20,7 @@
 
 #define kFlag_SparseAreaAttached        0x00000001U
 #define kMemAllocatorAttribute_UsedAtSIH 0x00000001U
+#define kPageAllocatorMaxGrowAreas      16U
 
 typedef struct FreePageNode {
     struct FreePageNode *next;
@@ -40,6 +41,8 @@ typedef struct PageAllocatorHeader {
     FreePageNode *volatile freeListHead;
     volatile int32_t      allocatedCount;
     volatile int32_t      freeCount;
+    uint32_t              grownAreaCount;
+    AreaID                grownAreaIDs[kPageAllocatorMaxGrowAreas];
 } PageAllocatorHeader;
 
 typedef struct PageAllocatorRef {

@@ -36,8 +36,10 @@ static OSStatus CreateAreaLocal(PageAllocatorHeader *hdr, ByteCount size, bool s
 }
 
 static void PushRangeToFreeList(PageAllocatorHeader *hdr, LogicalAddress start, ByteCount size) {
-    COPLAND_ASSERT(((uintptr_t)start & kPageMask) == 0, kSourceFile, 120);
-    COPLAND_ASSERT((size & kPageMask) == 0, kSourceFile, 121);
+    if (((uintptr_t)start & kPageMask) != 0 || (size & kPageMask) != 0) {
+        COPLAND_ASSERT(false, kSourceFile, 120);
+        return;
+    }
     uint8_t *cur = (uint8_t *)start;
     ByteCount rem = size;
     while (rem >= kPageSize) {
@@ -51,9 +53,13 @@ static void PushRangeToFreeList(PageAllocatorHeader *hdr, LogicalAddress start, 
 }
 
 static OSStatus Grow(PageAllocatorHeader *hdr, ByteCount growSize) {
-    COPLAND_ASSERT(hdr->magic == kPageAllocatorHeaderMagic, kSourceFile, 160);
-    COPLAND_ASSERT((growSize & kPageMask) == 0, kSourceFile, 161);
-    COPLAND_ASSERT(growSize > 0, kSourceFile, 162);
+    if (!hdr || hdr->magic != kPageAllocatorHeaderMagic ||
+        (growSize & kPageMask) != 0 || growSize == 0) {
+        return kParamErr;
+    }
+    if (hdr->backingAreaID != 0 && hdr->grownAreaCount >= kPageAllocatorMaxGrowAreas) {
+        return kMemFullErr;
+    }
 
     LogicalAddress base = NULL;
     AreaID areaID = 0;
@@ -65,6 +71,8 @@ static OSStatus Grow(PageAllocatorHeader *hdr, ByteCount growSize) {
     if (hdr->backingAreaID == 0) {
         hdr->backingAreaID = areaID;
         hdr->areaBase = base;
+    } else {
+        hdr->grownAreaIDs[hdr->grownAreaCount++] = areaID;
     }
     hdr->areaSize += growSize;
     PushRangeToFreeList(hdr, base, growSize);
@@ -72,10 +80,10 @@ static OSStatus Grow(PageAllocatorHeader *hdr, ByteCount growSize) {
 }
 
 OSStatus PageAllocator_Create(const PageAllocatorCreateArgs *args, PageAllocatorRef **outRef) {
-    if (!args || !outRef) return kParamErr;
-    COPLAND_ASSERT(args->staticStorage != NULL, kSourceFile, 210);
-    COPLAND_ASSERT((args->minSize & kPageMask) == 0, kSourceFile, 211);
-    COPLAND_ASSERT((args->maxSize & kPageMask) == 0, kSourceFile, 212);
+    if (!args || !outRef || args->staticStorage == NULL ||
+        (args->minSize & kPageMask) != 0 || (args->maxSize & kPageMask) != 0) {
+        return kParamErr;
+    }
 
     uintptr_t raw = (uintptr_t)args->staticStorage;
     uintptr_t pageAlignedStart = (raw + kPageMask) & ~(uintptr_t)kPageMask;
@@ -84,8 +92,6 @@ OSStatus PageAllocator_Create(const PageAllocatorCreateArgs *args, PageAllocator
         return kMemFullErr;
     }
     ByteCount pageAlignedSize = (args->staticStorageSize - delta) & ~kPageMask;
-    COPLAND_ASSERT((pageAlignedStart & kPageMask) == 0, kSourceFile, 220);
-    COPLAND_ASSERT((pageAlignedSize & kPageMask) == 0, kSourceFile, 221);
 
     PageAllocatorHeader *hdr = (PageAllocatorHeader *)pageAlignedStart;
     memset(hdr, 0, sizeof(*hdr));
@@ -109,21 +115,33 @@ OSStatus PageAllocator_Create(const PageAllocatorCreateArgs *args, PageAllocator
 }
 
 OSStatus PageAllocator_Clone(PageAllocatorRef *srcRef, PageAllocatorRef **outRef) {
-    if (!srcRef || !outRef) return kParamErr;
-    COPLAND_ASSERT(srcRef->magic == kPageAllocatorRefMagic, kSourceFile, 260);
-    COPLAND_ASSERT(srcRef->header->magic == kPageAllocatorHeaderMagic, kSourceFile, 261);
+    if (!srcRef || !outRef || srcRef->magic != kPageAllocatorRefMagic ||
+        !srcRef->header || srcRef->header->magic != kPageAllocatorHeaderMagic) {
+        return kParamErr;
+    }
     *outRef = srcRef;
     return noErr;
 }
 
 OSStatus PageAllocator_Destroy(PageAllocatorRef *ref) {
-    if (!ref) return kParamErr;
-    COPLAND_ASSERT(ref->magic == kPageAllocatorRefMagic, kSourceFile, 280);
+    if (!ref || ref->magic != kPageAllocatorRefMagic ||
+        !ref->header || ref->header->magic != kPageAllocatorHeaderMagic) {
+        return kParamErr;
+    }
     PageAllocatorHeader *hdr = ref->header;
-    COPLAND_ASSERT(hdr->magic == kPageAllocatorHeaderMagic, kSourceFile, 281);
     OSStatus err = noErr;
+    for (uint32_t i = 0; i < hdr->grownAreaCount && i < kPageAllocatorMaxGrowAreas; ++i) {
+        if (hdr->grownAreaIDs[i] != 0) {
+            OSStatus delErr = DeleteArea(hdr->grownAreaIDs[i]);
+            if (err == noErr && delErr != noErr) err = delErr;
+            hdr->grownAreaIDs[i] = 0;
+        }
+    }
+    hdr->grownAreaCount = 0;
     if (hdr->backingAreaID != 0) {
-        err = DeleteArea(hdr->backingAreaID);
+        OSStatus delErr = DeleteArea(hdr->backingAreaID);
+        if (err == noErr && delErr != noErr) err = delErr;
+        hdr->backingAreaID = 0;
     }
     hdr->magic = 0;
     ref->magic = 0;
@@ -131,11 +149,12 @@ OSStatus PageAllocator_Destroy(PageAllocatorRef *ref) {
 }
 
 OSStatus PageAllocator_NewFixed(PageAllocatorRef *ref, ByteCount inSize, LogicalAddress *outAddr) {
-    if (!ref || !outAddr) return kParamErr;
-    COPLAND_ASSERT(ref->magic == kPageAllocatorRefMagic, kSourceFile, 310);
+    if (!ref || !outAddr || ref->magic != kPageAllocatorRefMagic ||
+        !ref->header || ref->header->magic != kPageAllocatorHeaderMagic ||
+        inSize != kPageSize) {
+        return kParamErr;
+    }
     PageAllocatorHeader *hdr = ref->header;
-    COPLAND_ASSERT(hdr->magic == kPageAllocatorHeaderMagic, kSourceFile, 311);
-    COPLAND_ASSERT(inSize == kPageSize, kSourceFile, 312);
     COPLAND_ASSERT((hdr->attributes & kMemAllocatorAttribute_UsedAtSIH) ||
                    (CurrentExecutionLevel() < kSIHAcceptFunctionLevel), kSourceFile, 313);
 
@@ -146,8 +165,10 @@ OSStatus PageAllocator_NewFixed(PageAllocatorRef *ref, ByteCount inSize, Logical
         page = (FreePageNode *)PopListElementAtomic((void *volatile *)&hdr->freeListHead);
         if (!page) return kMemFullErr;
     }
-    COPLAND_ASSERT(page->magic == kFreePageMagic, kSourceFile, 325);
-    COPLAND_ASSERT(((uintptr_t)page & kPageMask) == 0, kSourceFile, 326);
+    if (page->magic != kFreePageMagic || ((uintptr_t)page & kPageMask) != 0) {
+        COPLAND_ASSERT(false, kSourceFile, 325);
+        return kMemFullErr;
+    }
     page->magic = 0;
     DecrementAtomicAligned(&hdr->freeCount);
     IncrementAtomicAligned(&hdr->allocatedCount);
@@ -157,16 +178,19 @@ OSStatus PageAllocator_NewFixed(PageAllocatorRef *ref, ByteCount inSize, Logical
 
 OSStatus PageAllocator_NewFixedAligned(PageAllocatorRef *ref, ByteCount inSize,
                                        uint32_t inAlignment, LogicalAddress *outAddr) {
-    COPLAND_ASSERT(inAlignment == kPageSizeShift, kSourceFile, 350);
+    if (inAlignment != kPageSizeShift) {
+        return kParamErr;
+    }
     return PageAllocator_NewFixed(ref, inSize, outAddr);
 }
 
 OSStatus PageAllocator_DisposeFixed(PageAllocatorRef *ref, LogicalAddress pageAddr) {
-    if (!ref || !pageAddr) return kParamErr;
-    COPLAND_ASSERT(ref->magic == kPageAllocatorRefMagic, kSourceFile, 370);
+    if (!ref || !pageAddr || ref->magic != kPageAllocatorRefMagic ||
+        !ref->header || ref->header->magic != kPageAllocatorHeaderMagic ||
+        ((uintptr_t)pageAddr & kPageMask) != 0) {
+        return kParamErr;
+    }
     PageAllocatorHeader *hdr = ref->header;
-    COPLAND_ASSERT(hdr->magic == kPageAllocatorHeaderMagic, kSourceFile, 371);
-    COPLAND_ASSERT(((uintptr_t)pageAddr & kPageMask) == 0, kSourceFile, 372);
 
     FreePageNode *node = (FreePageNode *)pageAddr;
     node->magic = kFreePageMagic;
@@ -178,11 +202,12 @@ OSStatus PageAllocator_DisposeFixed(PageAllocatorRef *ref, LogicalAddress pageAd
 
 OSStatus PageAllocator_AttachSparseArea(PageAllocatorRef *ref, AreaID areaID,
                                         LogicalAddress start, ByteCount size) {
-    if (!ref) return kParamErr;
+    if (!ref || !ref->header || ref->header->magic != kPageAllocatorHeaderMagic ||
+        (ref->header->flags & kFlag_SparseAreaAttached) != 0 ||
+        ((uintptr_t)start & kPageMask) != 0 || (size & kPageMask) != 0 || size == 0) {
+        return kParamErr;
+    }
     PageAllocatorHeader *hdr = ref->header;
-    COPLAND_ASSERT((hdr->flags & kFlag_SparseAreaAttached) == 0, kSourceFile, 400);
-    COPLAND_ASSERT(((uintptr_t)start & kPageMask) == 0, kSourceFile, 401);
-    COPLAND_ASSERT((size & kPageMask) == 0 && size > 0, kSourceFile, 402);
 
     hdr->flags |= kFlag_SparseAreaAttached;
     hdr->backingAreaID = areaID;

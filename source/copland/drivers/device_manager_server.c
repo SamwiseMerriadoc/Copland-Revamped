@@ -1,6 +1,7 @@
 /*
  * device_manager_server.c — Reconstructed Copland D11E4 DeviceManagerServer (42,400 B pristine PEF)
  * Coordinates I/O device-driver family registration & NameRegistry matching; init/term + TheFamilyDescription.
+ * Reconciled to ADR-0006 ground-truth CFM imports (Kernel, DeviceNotification).
  */
 #include "device_manager_server.h"
 
@@ -21,7 +22,7 @@ OSStatus DeviceManager_RegisterFamily(FourCharCode familyID, PortID port) {
             gFamilies[i].familyID = familyID;
             gFamilies[i].port     = port;
             gFamilies[i].active   = true;
-            return NotifyDeviceEvent(TheFamilyDescription.familyID, 1U, familyID);
+            return DevNRegisterInterestIn(familyID, port);
         }
     }
     return kMemFullErr;
@@ -31,7 +32,7 @@ OSStatus DeviceManager_Init(void) {
     for (ItemCount i = 0; i < kMaxDeviceFamilies; i++) {
         gFamilies[i].active = false;
     }
-    return RegisterAdminPort(TheFamilyDescription.familyID, &gDevMgrPort);
+    return CreatePort(TheFamilyDescription.familyID, &gDevMgrPort);
 }
 
 void DeviceManager_Term(void) {

@@ -1,6 +1,7 @@
 /*
  * server_mgr.c — Reconstructed Copland D11E4 ServerMgr (21,008 B pristine PEF, main entry, 0 exports)
  * Supervises system & hardware server lifecycle, startup registration, and admin-port health.
+ * Reconciled to ADR-0006 ground-truth CFM imports (Kernel).
  */
 #include "server_mgr.h"
 
@@ -41,7 +42,7 @@ OSStatus ServerMgr_SetState(FourCharCode tag, ServerState state) {
 
 OSStatus ServerMgr_Main(void) {
     PortID mgrPort = 0;
-    OSStatus err = RegisterAdminPort(0x73766D67U /* 'svmg' */, &mgrPort);
+    OSStatus err = CreatePort(0x73766D67U /* 'svmg' */, &mgrPort);
     if (err != noErr) {
         return err;
     }
@@ -50,12 +51,12 @@ OSStatus ServerMgr_Main(void) {
 
     uint32_t msgBuf[16];
     ByteCount msgLen = 0;
-    while (ReceiveAdminMessage(mgrPort, msgBuf, sizeof(msgBuf), &msgLen) == noErr) {
+    while (ReceiveMessageSync(mgrPort, msgBuf, sizeof(msgBuf), &msgLen) == noErr) {
         OSStatus reply = noErr;
         if (msgLen >= 8U) {
             reply = ServerMgr_SetState(msgBuf[0], (ServerState)msgBuf[1]);
         }
-        (void)SendAdminReply(mgrPort, reply, NULL, 0U);
+        (void)AcceptMessage(mgrPort, reply, NULL, 0U);
     }
     return noErr;
 }

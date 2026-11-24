@@ -2,6 +2,18 @@
 #define COPLAND_BLOCK_STORAGE_SERVER_H
 #include "a3_common.h"
 
+#define kBSBlockBackingMagic 0x4253494FU /* 'BSIO' */
+
+typedef OSStatus (*BSBlockIOFn)(void *ctx, uint64_t offset, void *buf, ByteCount len, bool isWrite);
+
+typedef struct BSBlockBackingOps {
+    uint32_t    magic;
+    uint32_t    sectorSize;
+    uint64_t    totalBytes;
+    void       *ctx;
+    BSBlockIOFn ioFn;
+} BSBlockBackingOps;
+
 typedef struct BSStoreRecord {
     uint32_t storeID;
     uint32_t accessState;

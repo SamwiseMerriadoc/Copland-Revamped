@@ -271,6 +271,64 @@ b97162144f141203052e3fa5b5cca312956c023fefa1c98fe3f8fc2760f5ceb4  runs/a4_live_t
 8b22c032ceb781c36680ab8e7df471167cdd4158e20598571009f6723f1795e0  runs/a4_live_toc_pagealloc_summary.json  (2,366 B)
 ```
 
+
+## 10. Line-by-Line Production Patches: HFSFileSystem & Open Firmware (PDF pp. 18–19)
+- Documents the exact instruction-level production patches **P1** (`HFSFileSystem` `CatalogReplaceRecordInternal` `bne` branch fix) and **P2** (Open Firmware NVRAM `assigned-addresses` framebuffer BAR reorder to `0x90000000`), including disk offsets, original/patched 32-bit PowerPC opcodes, and verification criteria.
+
+## 11. Exploratory Video Patches & In-Place Patcher (PDF pp. 20–21)
+- Records exploratory `/chaos/control` framebuffer aperture and `FrameBufferServer` video experiments (`0x90000000` / `64 MB` aperture mapping) alongside the in-place binary patcher methodology.
+
+## 12. Standalone Boot to Platinum Desktop & Next Failure Point (PDF pp. 22–23)
+- Captures the first unattended standalone boot of Copland D11E4 to the live Platinum Finder desktop on `pm7500` (`601`) and documents the subsequent Finder `Disk.cp:3472` NULL-dereference failure point.
+
+## 13. Finder `Disk.cp:3472` Disassembly & `TUnionMemberFolder` NULL Chain (PDF pp. 24–25)
+- Full PowerPC disassembly of `Finder` `Disk.cp:3472`, tracing the `TUnionMemberFolder` NULL pointer chain that triggered during volume mount/enumeration.
+
+## 14. Central Patch Registry, Complete `TLLNub` Spec & MSR Decode (PDF pp. 26–28)
+- Consolidated patch registry (`P1–P4`), wire-level `TLLNub` framing/command protocol specification (`0x03e8` connect, `0x044d` `TaskException`, `0x0451` `PrintfMsg`), and PowerPC `MSR` / `SRR0` / `SRR1` bitfield decode tables.
+
+## 15. Live Option 1 Verification (`TVolume.cp:757`), References & Roadmap (PDF p. 29)
+- Verifies Option 1 (`P1 + P2`) live boot progression through `TVolume.cp:757` and establishes the Option 2/3 roadmap.
+
+## 16. Option 2: Finder `Disk.cp:3472` Early-Return Patch (`P3`) & Live Verification (PDF pp. 30–32)
+- Applies and verifies surgical patch **P3** (early-return guard for `Disk.cp:3472`), resolving the Finder NULL-chain crash on desktop arrival.
+
+## 17. Option 3: HFS MDB Fix (`P4`) & Zero-Alert Boot (PDF p. 33)
+- Documents **P4** (HFS Master Directory Block consistency fix) producing `copland_standalone_v3.img` with zero startup alert dialogs.
+
+## 18. Pre-Alpha Milestone M2: Complete 68-Slot `TLLNub` Vtable & ReadMemory Fix (PDF pp. 34–38)
+- Enumerates all 68/68 `TLLNub` vtable slots (`0x095c8..0x096d7`), 50/50 debugger command handlers, and the `ReadMemory` protocol fix.
+
+## 19. Pre-Alpha Milestone M3: Priority Kernel Support Libraries (PDF pp. 39–41)
+- Documents the 5/5 priority freestanding C99 PowerPC 601 kernel libraries (`PageAllocator`, `PoolAllocator`, `CodeFragmentServer`, `HFSFileSystem`, `NameRegistryServer`) compiled under `-Werror`.
+
+## 20. Pre-Alpha Milestone M4: Machine-Readable Component Manifest & User-Space Servers (PDF pp. 42–44)
+- Catalogs the 694-entry HFS component manifest (`copland_d11e4_component_manifest.json`/`.yaml`) mapping all system libraries, servers, and extensions.
+
+## 21. Alpha Milestone A1: Reproducible PowerPC PEF Cross-Build Pipeline (PDF pp. 45–46)
+- Establishes `powerpc-linux-gnu-gcc` + `elf2pef.py` + `cfrg`-preserving `hfs_inject_pef.py` for `PageAllocator.pef` and `PoolAllocator.pef`.
+
+## 22. Alpha Revision v2.1: `PageAllocatorExports` Binary ABI & A1 Code Audit (PDF pp. 47–67)
+- Byte-for-byte verification of the 64-byte `PageAllocatorExports` (`mema`) plug-in structure (`sec1 + 0x0098..0x00d7`) and full A1 code audit.
+
+## 23. Alpha Revision v2.2: Tier 1 Pre-A2 Hygiene & External Review (PDF pp. 68–70)
+- Records Tier 1 reproducibility hygiene fixes ahead of the A2 factorial matrix.
+
+## 24. Alpha Milestone A2: Persistent OFW Fixture, Controlled A/B Matrix & ADB Finder I/O (PDF pp. 71–73)
+- Persistent `nvram.bin`/`pram.bin` fixture, 6-run factorial matrix isolating `P2` and `E1+E2` DSI `0x0300`, 60 s unattended idle boot, and live 62 s ADB `Cmd+O`/`Cmd+N` HFS catalog write proof.
+
+## 25. Alpha Revision v3.1: Factorial Proof & Round-2 Pre-A3 Hygiene (PDF pp. 74–75)
+- Consolidates cryptographic RW-mount MDB snapshots and Round-2 hygiene (`copland_repro_hygiene_v3.1.zip`).
+
+## 26. Alpha Milestone A3: 5 Core Servers & Live A1 PEF Boot (PDF pp. 76–88)
+- Reconstructs ABI skeletons for `ServerMgr`, `ProcessServer`, `BlockStorageServer`, `FrameBufferServer`, and `DeviceManagerServer`, and runs the live A1 `PageAllocator.pef` boot test.
+
+## 27. Alpha Revision v4.1: A3 Code Audit & 115 s Stress Test (PDF pp. 89–93)
+- Full A3 code audit and 115 s live stress verification.
+
+## 28. Alpha Milestone A4 (Alpha Final): TOC Relocations, `LocalDiagnostics.pef` & Regression Harness (PDF pp. 94–100)
+- Adds `R_PPC_ADDR16_HA`/`LO` TOC relocations in `elf2pef.py`, portable `LocalDiagnostics.pef` ring buffer, and the automated regression harness (`copland_a4_final_alpha_v5.0.zip`).
+
 ## 29. Alpha v5.1: Side-by-Side A4 Debugger-Connected Stress Test, Live Crash Forensics & Beta B1 "Tidewater" Handoff
 
 - **Archive:** `copland_a4_side_by_side_stress_v5.1.zip` (`129,223 B`, `12` files including `SHA256SUMS.txt`, SHA-256 `8c01f6126659580602f75a86c7aca07a3bf53bb33459e049cbc69e89dfe1b76f`)

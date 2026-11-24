@@ -2,6 +2,7 @@
  * framebuffer_server.c — Reconstructed Copland D11E4 FrameBufferServer (26,160 B pristine PEF)
  * Exports TheFamilyDescription + MAIN_FrameBufferServer; selects largest PCI BAR aperture cleanly
  * (eliminating the OFW 1.0.5 /chaos/control BAR-order sensitivity).
+ * Reconciled to ADR-0006 ground-truth CFM imports (Kernel, AdminMessagePort).
  */
 #include "framebuffer_server.h"
 
@@ -17,7 +18,6 @@ static bool gFBufInitialized = false;
 
 OSStatus FrameBufferServer_SelectAperture(const AssignedAddressCell *cells, ItemCount count, FrameBufferAperture *outAp) {
     if (!cells || count == 0U || !outAp) return kParamErr;
-    /* Select the largest memory-space BAR (>= 1 MB) regardless of assigned-addresses index order */
     ItemCount best = 0U;
     uint32_t bestSize = 0U;
     for (ItemCount i = 0; i < count; i++) {
@@ -56,12 +56,13 @@ OSStatus MAIN_FrameBufferServer(void) {
         (void)FrameBufferServer_Init();
     }
     PortID fbPort = 0;
-    OSStatus err = RegisterAdminPort(TheFamilyDescription.familyID, &fbPort);
+    OSStatus err = CreatePort(TheFamilyDescription.familyID, &fbPort);
     if (err != noErr) return err;
     uint32_t req[8];
     ByteCount rlen = 0;
-    while (ReceiveAdminMessage(fbPort, req, sizeof(req), &rlen) == noErr) {
-        (void)SendAdminReply(fbPort, noErr, &gPrimaryAperture, sizeof(gPrimaryAperture));
+    while (ReceiveMessageSync(fbPort, req, sizeof(req), &rlen) == noErr) {
+        (void)AMPGetMessageType(req, rlen);
+        (void)AcceptMessage(fbPort, noErr, &gPrimaryAperture, sizeof(gPrimaryAperture));
     }
     return noErr;
 }

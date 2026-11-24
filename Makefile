@@ -39,7 +39,7 @@ help:
 	@echo "  make pef               Cross-compile all 9 Copland PowerPC 601 CFM PEF binaries"
 	@echo "  make test              Run available automated tests (unit)"
 	@echo "  make test-unit         Run host C99 unit tests via CTest"
-	@echo "  make test-integration  Verify integration harness scripts & DingusPPC availability"
+	@echo "  make test-integration  Syntax-check integration harness scripts (py_compile)"
 	@echo "  make test-regression   Verify Alpha/Beta regression suite prerequisites"
 	@echo "  make format            Check formatting tool availability (clang-format)"
 	@echo "  make lint              Run Python syntax & C static checks"
@@ -128,6 +128,7 @@ test: test-unit
 
 test-unit: build
 	$(CTEST) --test-dir $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --output-on-failure
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_binary_tools_fixture.py
 
 test-integration:
 	@echo "Checking integration harness syntax..."
@@ -147,7 +148,7 @@ format:
 	fi
 
 lint:
-	cd $(CURDIR) && $(PYTHON) -m py_compile tools/*/*.py tests/integration/*.py tests/regression/*.py
+	cd $(CURDIR) && $(PYTHON) -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py
 	@echo "Python syntax lint PASS."
 
 check: build test-unit lint docs

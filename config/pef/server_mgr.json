@@ -3,9 +3,9 @@
   "out_pef": "build/pef/ServerMgr.pef",
   "main": "ServerMgr_Main",
   "imports": {
-    "RegisterAdminPort": "Kernel",
-    "ReceiveAdminMessage": "Kernel",
-    "SendAdminReply": "Kernel"
+    "CreatePort": "Kernel",
+    "ReceiveMessageSync": "Kernel",
+    "AcceptMessage": "Kernel"
   },
   "exports": []
 }

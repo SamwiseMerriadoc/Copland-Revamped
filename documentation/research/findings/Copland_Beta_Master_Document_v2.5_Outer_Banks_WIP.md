@@ -36,7 +36,7 @@
 
 * Recompiled all **8/8** PowerPC 601 PEFs (`5/5` regression gates PASS; `82 HA / 94 LO` TOC relocs; `50/50` signed exports).
 
-* Live PowerPC 601 boot of `PageAllocator.pef` (`5,600 B`, SHA-256 `ae0f02793727...`) proved the 32-byte CFM trampoline executed natively (`SP` shifted by exact `-0x20` from `0xc41980f8` to `0xc41980d8` entering NuKernel `PC=0xc009057c` with `TOC=0xc4046414`).
+* Live PowerPC 601 boot of `PageAllocator.pef` (`5,600 B`, SHA-256 `ae0f02793727...`) proved the 56-byte CFM trampoline entered natively (stack frame delta `-0x20`; clean cross-fragment return pending live CFM import-table verification) (`SP` shifted by exact `-0x20` from `0xc41980f8` to `0xc41980d8` entering NuKernel `PC=0xc009057c` with `TOC=0xc4046414`).
 
 ## 5. Beta B2 ("Outer Banks" — IN PROGRESS, Awaiting User Stress Tests & Approval)
 

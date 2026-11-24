@@ -3,10 +3,11 @@
   "out_pef": "build/pef/BlockStorageServer.pef",
   "main": "BlockStorageServer_Main",
   "imports": {
-    "RegisterAdminPort": "AdminMessagePort",
-    "ReceiveAdminMessage": "AdminMessagePort",
-    "SendAdminReply": "AdminMessagePort",
-    "NotifyDeviceEvent": "DeviceNotification"
+    "CreatePort": "Kernel",
+    "ReceiveMessageSync": "Kernel",
+    "AcceptMessage": "Kernel",
+    "AMPGetMessageType": "AdminMessagePort",
+    "DevNNotifyEvents": "DeviceNotification"
   },
   "exports": [
     "TheFamilyDescription",

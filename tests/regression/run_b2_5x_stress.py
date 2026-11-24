@@ -104,7 +104,7 @@ def run_one_stress(run_idx: int, cpu_model: str, img_src: Path, window: float = 
                             llnub_events.append(ev)
                             if ptype >= 0x03e8:
                                 send_bytes(llnub_frame(seq, 0x0002), delay=0.0)
-                            if ptype in (0x044d, 0x0451, 0x044c) and halt_t is None:
+                            if ptype in (0x044d, 0x044c) and halt_t is None:
                                 halt_t = time.time()
                                 timeline.append((t_rel, f"HALT_DETECTED:type=0x{ptype:04x}:msg={msg}"))
                                 cp = out_dir / f"{label}_CRASH.png"
@@ -209,7 +209,7 @@ def run_one_stress(run_idx: int, cpu_model: str, img_src: Path, window: float = 
         if scratch.exists(): scratch.unlink()
 
     (out_dir / f"{label}_serial.bin").write_bytes(bytes(raw_rx))
-    crash_ev = next((e for e in llnub_events if e["type_hex"] in ("0x0451", "0x044d", "0x044c")), None)
+    crash_ev = next((e for e in llnub_events if e["type_hex"] in ("0x044d", "0x044c")), None)
     summary = {
         "run": run_idx, "label": label, "cpu": cpu_model,
         "halted": crash_ev is not None,

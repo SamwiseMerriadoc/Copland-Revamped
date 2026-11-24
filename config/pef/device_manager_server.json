@@ -4,8 +4,8 @@
   "init": "DeviceManager_Init",
   "term": "DeviceManager_Term",
   "imports": {
-    "RegisterAdminPort": "AdminMessagePort",
-    "NotifyDeviceEvent": "DeviceNotification"
+    "CreatePort": "Kernel",
+    "DevNRegisterInterestIn": "DeviceNotification"
   },
   "exports": [
     "TheFamilyDescription"

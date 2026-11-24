@@ -1,3 +1,8 @@
+# DingusPPC Copland D11E4 & Beta B2-S Patchset
+# License: GNU General Public License v3.0 (GPL-3.0), derived from DingusPPC
+# Base commit: 8dcac6fb160adfd8860c2252fba321d412b2c8a6 (mist64/dingusppc branch copland-boot)
+# Includes: Copland instrumentation, Beige G3 SCSI/MESH/Reset fixes, and PciOhci (--pci_A1=OhciUsb, --usb_msc_img)
+
 diff --git a/cpu/ppc/ppcexec.cpp b/cpu/ppc/ppcexec.cpp
 index e089312..9c70aa5 100644
 --- a/cpu/ppc/ppcexec.cpp
@@ -14,6 +19,65 @@ index e089312..9c70aa5 100644
                  while (power_on && (exec_flags & EXEF_SLEEP)) {
                      max_cycles = process_events();
                      if (!(exec_flags & EXEF_SLEEP)) {
+diff --git a/devices/common/scsi/mesh.cpp b/devices/common/scsi/mesh.cpp
+index fd8356c..f16ab56 100644
+--- a/devices/common/scsi/mesh.cpp
++++ b/devices/common/scsi/mesh.cpp
+@@ -174,8 +174,18 @@ void MeshController::perform_command(const uint8_t cmd) {
+         this->sequencer();
+         break;
+     case SeqCmd::Command:
+-        if (this->bus_obj->current_phase() != ScsiPhase::COMMAND)
+-            LOG_F(WARNING, "%s: not in COMMAND phase", this->name.c_str());
++        if (this->bus_obj->current_phase() == ScsiPhase::SELECTION &&
++            this->bus_obj->end_selection(this->src_id, this->dst_id)) {
++            this->bus_obj->release_ctrl_line(this->src_id, SCSI_CTRL_SEL);
++        }
++        if (this->bus_obj->current_phase() != ScsiPhase::COMMAND) {
++            LOG_F(WARNING, "%s: not in COMMAND phase (phase=%d)",
++                  this->name.c_str(), this->bus_obj->current_phase());
++            this->exception |= EXC_PHASE_MM;
++            this->int_stat  |= INT_EXCEPTION | INT_CMD_DONE;
++            this->update_irq();
++            break;
++        }
+         this->cur_state = Scsi_Bus_Controller::SeqState::SEND_CMD;
+         if (this->fifo_pos)
+             this->sequencer();
+@@ -183,7 +193,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+     case SeqCmd::Status:
+         if (this->bus_obj->current_phase() != ScsiPhase::STATUS)
+             LOG_F(WARNING, "%s: not in STATUS phase", this->name.c_str());
+-        this->to_xfer = this->xfer_count;
++        this->to_xfer = this->xfer_count ? this->xfer_count : 1;
+         this->cur_state = Scsi_Bus_Controller::SeqState::RCV_STATUS;
+         this->sequencer();
+         break;
+@@ -211,7 +221,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+     case SeqCmd::MessageIn:
+         if (this->bus_obj->current_phase() != ScsiPhase::MESSAGE_IN)
+             LOG_F(WARNING, "%s: not in MESSAGE IN phase", this->name.c_str());
+-        this->to_xfer = this->xfer_count;
++        this->to_xfer = this->xfer_count ? this->xfer_count : 1;
+         this->cur_state = Scsi_Bus_Controller::SeqState::RCV_MESSAGE;
+         this->sequencer();
+         break;
+@@ -224,8 +234,14 @@ void MeshController::perform_command(const uint8_t cmd) {
+         // - both ACK and ATN are asserted so the target will reject last message
+         // - when in MESSAGE_IN phase to tell the target the initiator accepts last message
+         if (this->is_initiator && (this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN) ||
+-            this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN))
++            this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN)) {
++            if (this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN &&
++                !this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN)) {
++                uint8_t msg_dummy = 0;
++                this->bus_obj->pull_data(this->dst_id, &msg_dummy, 1);
++            }
+             this->bus_obj->target_next_step();
++        }
+         // generate phase mismatch exception
+         // if the target is still connected
+         if (this->bus_obj->test_ctrl_lines(SCSI_CTRL_BSY)) {
 diff --git a/devices/common/scsi/sc53c94.cpp b/devices/common/scsi/sc53c94.cpp
 index 1f9cefa..d75f64f 100644
 --- a/devices/common/scsi/sc53c94.cpp
@@ -26,6 +90,85 @@ index 1f9cefa..d75f64f 100644
  
      this->is_dma_cmd = !!(this->cmd_fifo[0] & CMD_ISDMA);
  
+diff --git a/devices/common/scsi/scsibus.cpp b/devices/common/scsi/scsibus.cpp
+index 4e341fa..a6d6bfe 100644
+--- a/devices/common/scsi/scsibus.cpp
++++ b/devices/common/scsi/scsibus.cpp
+@@ -89,6 +89,7 @@ void ScsiBus::assert_ctrl_line(int initiator_id, uint16_t mask)
+     if (new_state & SCSI_CTRL_RST) {
+         this->ctrl_lines |= SCSI_CTRL_RST;
+         this->cur_phase = ScsiPhase::RESET;
++        this->target_id = -1;
+         change_bus_phase(initiator_id);
+     }
+ }
+diff --git a/devices/common/scsi/scsibusctrl.cpp b/devices/common/scsi/scsibusctrl.cpp
+index fd69460..d81f444 100644
+--- a/devices/common/scsi/scsibusctrl.cpp
++++ b/devices/common/scsi/scsibusctrl.cpp
+@@ -114,7 +114,11 @@ void ScsiBusController::sequencer() {
+             break;
+         case ScsiPhase::DATA_IN:
+             this->cur_state = SeqState::RCV_DATA;
+-            this->rcv_data();
++            if (this->is_dma_cmd && this->channel_obj)
++                this->channel_obj->xfer_retry();
++            if (this->cur_state == SeqState::RCV_DATA && this->to_xfer > 0)
++                this->rcv_data();
++            break;
+         }
+         break;
+     case SeqState::XFER_END:
+@@ -233,6 +237,11 @@ int ScsiBusController::send_data(uint8_t* dst_ptr, int count) {
+ }
+ 
+ int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
++    int bytes_moved = 0;
++
++    if (!this->is_dma_cmd || this->cur_state != SeqState::RCV_DATA)
++        return 0;
++
+     if (len > this->to_xfer + this->fifo_pos)
+         LOG_F(WARNING, "%s: DMA xfer len > command xfer len", this->name.c_str());
+ 
+@@ -240,23 +249,28 @@ int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
+         int fifo_bytes = std::min(this->fifo_pos, len);
+         std::memcpy(buf, this->data_fifo, fifo_bytes);
+         this->fifo_pos -= fifo_bytes;
++        if (this->fifo_pos > 0)
++            std::memmove(this->data_fifo, &this->data_fifo[fifo_bytes], this->fifo_pos);
+         len -= fifo_bytes;
+         buf += fifo_bytes;
++        bytes_moved += fifo_bytes;
+     }
+ 
+     int dma_bytes = std::min(this->to_xfer, len);
+-
+-    if (this->bus_obj->pull_data(this->dst_id, buf, dma_bytes)) {
+-        this->to_xfer -= dma_bytes;
+-        if (this->to_xfer <= 0) {
+-            this->xfer_count = this->to_xfer;
+-            this->cur_state = SeqState::XFER_END;
+-            this->sequencer();
++    if (dma_bytes > 0) {
++        if (this->bus_obj->pull_data(this->dst_id, buf, dma_bytes)) {
++            this->to_xfer -= dma_bytes;
++            bytes_moved += dma_bytes;
+         }
+-        return 0;
+     }
+ 
+-    return len;
++    if (!this->fifo_pos && this->to_xfer <= 0) {
++        this->xfer_count = this->to_xfer;
++        this->cur_state = SeqState::XFER_END;
++        this->sequencer();
++    }
++
++    return bytes_moved;
+ }
+ 
+ void ScsiBusController::update_irq() {
 diff --git a/devices/common/scsi/scsihd.cpp b/devices/common/scsi/scsihd.cpp
 index fde42cb..009c032 100644
 --- a/devices/common/scsi/scsihd.cpp
@@ -38,6 +181,21 @@ index fde42cb..009c032 100644
  
      switch (cmd[0]) {
      case ScsiCommand::FORMAT_UNIT:
+diff --git a/devices/common/scsi/scsiphysdevice.cpp b/devices/common/scsi/scsiphysdevice.cpp
+index b98ce46..da742ed 100644
+--- a/devices/common/scsi/scsiphysdevice.cpp
++++ b/devices/common/scsi/scsiphysdevice.cpp
+@@ -32,6 +32,10 @@ void ScsiPhysDevice::notify(ScsiNotification notif_type, int param)
+         switch (param) {
+         case ScsiPhase::RESET:
+             LOG_F(9, "device %d: bus reset acknowledged", this->scsi_id);
++            this->bus_obj->release_ctrl_lines(this->scsi_id);
++            this->seq_steps = nullptr;
++            this->data_size = 0;
++            this->cur_phase = ScsiPhase::BUS_FREE;
+             break;
+         case ScsiPhase::SELECTION:
+             // check if something tries to select us
 diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
 index 0f7c2c5..8be5882 100644
 --- a/devices/ioctrl/amic.cpp
@@ -110,3 +268,429 @@ index e983a86..a7be824 100644
      SDL_UnlockTexture(impl->disp_texture);
      SDL_RenderClear(impl->renderer);
      SDL_RenderCopy(impl->renderer, impl->disp_texture, NULL, &impl->dest_rect);
+diff --git a/machines/machinefactory.cpp b/machines/machinefactory.cpp
+index b3dbfb7..e8cd089 100644
+--- a/machines/machinefactory.cpp
++++ b/machines/machinefactory.cpp
+@@ -72,6 +72,7 @@ static const map<string, string> PropHelp = {
+     {"cdr_config",      "CD-ROM device path in [bus]:[device#] format"},
+     {"cdr_img",         "specifies path(s) to CD-ROM image(s)"},
+     {"cdr_img2",        "specifies path(s) to secondary CD-ROM image(s)"},
++    {"usb_msc_img",     "specifies path to USB Mass Storage disk image"},
+     {"mon_id",          "specifies which monitor to emulate"},
+     {"pci_GPU",         "specifies PCI device for Beige G3 grackle device @12"},
+     {"pci_J12",         "insert a PCI device into 32-bit 66MHz slot J12"},
+diff --git a/devices/common/usb/ohci.h b/devices/common/usb/ohci.h
+new file mode 100644
+index 0000000..0b4efbd
+--- /dev/null
++++ b/devices/common/usb/ohci.h
+@@ -0,0 +1,67 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++
++Minimal PCI OHCI 1.0 USB Host Controller (OPTi 82C861, Class 0x0C0310)
++with host-image-backed (or built-in fallback) Port 1 USB Mass Storage device
++for Copland Beta B2-S bring-up.
++*/
++
++#ifndef PCI_OHCI_H
++#define PCI_OHCI_H
++
++#include <devices/common/pci/pcidevice.h>
++
++#include <array>
++#include <cstdint>
++#include <fstream>
++#include <string>
++
++class PciOhci : public PCIDevice {
++public:
++    PciOhci();
++    ~PciOhci() override;
++
++    static std::unique_ptr<HWComponent> create() {
++        return std::unique_ptr<PciOhci>(new PciOhci());
++    }
++
++    uint32_t read(uint32_t rgn_start, uint32_t offset, int size) override;
++    void write(uint32_t rgn_start, uint32_t offset, uint32_t value, int size) override;
++
++protected:
++    void notify_bar_change(int bar_num);
++    void reset_controller();
++    void init_virtual_msc_media();
++    void load_active_sector(uint32_t lba);
++    void flush_active_sector();
++
++private:
++    static constexpr uint32_t kMmioSize        = 0x1000;
++    static constexpr uint32_t kSectorSize      = 512;
++    static constexpr uint32_t kDefaultSectors  = 16;
++
++    uint32_t mmio_base      = 0;
++    uint32_t hc_control     = 0;
++    uint32_t hc_cmd_status  = 0;
++    uint32_t hc_int_status  = 0;
++    uint32_t hc_int_enable  = 0;
++    uint32_t hc_hcca        = 0;
++    uint32_t hc_fm_interval = 0x00002EDF;
++    uint32_t hc_rh_desc_a   = 0x01000002; // 2 downstream root-hub ports
++    uint32_t hc_rh_desc_b   = 0x00000000;
++    uint32_t hc_rh_status   = 0x00000000;
++    uint32_t hc_rh_port[2]  = { 0, 0 };
++
++    // Virtual USB-MSC storage mailbox (BAR0 + 0x100..0x3FF)
++    uint32_t msc_lba           = 0;
++    uint32_t msc_total_sectors = kDefaultSectors;
++    uint32_t msc_status        = 1; // bit 0: media ready, bit 1: host file backed
++    bool     msc_file_backed   = false;
++    std::string msc_img_path;
++    std::fstream msc_file;
++    std::array<uint8_t, kSectorSize> msc_sector_buf{};
++    std::array<uint8_t, kDefaultSectors * kSectorSize> msc_fallback_media{};
++};
++
++#endif /* PCI_OHCI_H */
+
+diff --git a/devices/common/usb/ohci.cpp b/devices/common/usb/ohci.cpp
+new file mode 100644
+index 0000000..16c05ec
+--- /dev/null
++++ b/devices/common/usb/ohci.cpp
+@@ -0,0 +1,334 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++
++Minimal PCI OHCI 1.0 USB Host Controller (OPTi 82C861, Class 0x0C0310)
++with host-image-backed (or built-in fallback) Port 1 USB Mass Storage device
++for Copland Beta B2-S bring-up.
++*/
++
++#include <core/bitops.h>
++#include <devices/common/usb/ohci.h>
++#include <devices/deviceregistry.h>
++#include <loguru.hpp>
++#include <machines/machineproperties.h>
++
++#include <cstring>
++
++namespace {
++constexpr uint16_t kVendorOpti       = 0x1045;
++constexpr uint16_t kDeviceOpti82C861 = 0xC861;
++constexpr uint32_t kClassUsbOhci     = 0x0C031010; // Class 0x0C, Sub 0x03, ProgIF 0x10, Rev 0x10
++
++// OHCI 1.0 Operational Register Offsets
++constexpr uint32_t OHCI_HC_REVISION       = 0x00;
++constexpr uint32_t OHCI_HC_CONTROL        = 0x04;
++constexpr uint32_t OHCI_HC_CMD_STATUS     = 0x08;
++constexpr uint32_t OHCI_HC_INT_STATUS     = 0x0C;
++constexpr uint32_t OHCI_HC_INT_ENABLE     = 0x10;
++constexpr uint32_t OHCI_HC_INT_DISABLE    = 0x14;
++constexpr uint32_t OHCI_HC_HCCA           = 0x18;
++constexpr uint32_t OHCI_HC_FM_INTERVAL    = 0x34;
++constexpr uint32_t OHCI_HC_RH_DESC_A      = 0x48;
++constexpr uint32_t OHCI_HC_RH_DESC_B      = 0x4C;
++constexpr uint32_t OHCI_HC_RH_STATUS      = 0x50;
++constexpr uint32_t OHCI_HC_RH_PORT1       = 0x54;
++constexpr uint32_t OHCI_HC_RH_PORT2       = 0x58;
++
++// OHCI Root Hub Port Status bits
++constexpr uint32_t RH_PS_CCS              = (1u << 0);  // CurrentConnectStatus
++constexpr uint32_t RH_PS_PES              = (1u << 1);  // PortEnableStatus
++constexpr uint32_t RH_PS_PRS              = (1u << 4);  // PortResetStatus
++constexpr uint32_t RH_PS_PPS              = (1u << 8);  // PortPowerStatus
++constexpr uint32_t RH_PS_CSC              = (1u << 16); // ConnectStatusChange
++constexpr uint32_t RH_PS_PRSC             = (1u << 20); // PortResetStatusChange
++constexpr uint32_t RH_PS_W1C_MASK         = 0x001F0000u;
++
++// Virtual USB-MSC inspection/sector window (BAR0 + 0x100..0x3FF)
++constexpr uint32_t MSC_REG_LBA            = 0x100;
++constexpr uint32_t MSC_REG_SECTORS        = 0x104;
++constexpr uint32_t MSC_REG_STATUS         = 0x108;
++constexpr uint32_t MSC_DATA_WINDOW_START  = 0x200;
++constexpr uint32_t MSC_DATA_WINDOW_END    = 0x400;
++
++inline void write_be16(uint8_t* p, uint16_t v) {
++    p[0] = static_cast<uint8_t>((v >> 8) & 0xFFu);
++    p[1] = static_cast<uint8_t>(v & 0xFFu);
++}
++
++inline void write_be32(uint8_t* p, uint32_t v) {
++    p[0] = static_cast<uint8_t>((v >> 24) & 0xFFu);
++    p[1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
++    p[2] = static_cast<uint8_t>((v >> 8) & 0xFFu);
++    p[3] = static_cast<uint8_t>(v & 0xFFu);
++}
++} // namespace
++
++PciOhci::PciOhci() : PCIDevice("usb-ohci") {
++    this->supports_types(HWCompType::PCI_DEV | HWCompType::MMIO_DEV);
++
++    this->vendor_id = this->subsys_vndr = kVendorOpti;
++    this->device_id = this->subsys_id   = kDeviceOpti82C861;
++    this->class_rev = kClassUsbOhci;
++    this->max_lat   = 4;
++    this->min_gnt   = 2;
++    this->irq_pin   = 1;
++
++    // 4 KiB 32-bit non-prefetchable MMIO BAR0
++    this->bars_cfg[0] = 0xFFFFF000u;
++    this->finish_config_bars();
++
++    this->pci_notify_bar_change = [this](int bar_num) {
++        this->notify_bar_change(bar_num);
++    };
++
++    this->init_virtual_msc_media();
++    this->reset_controller();
++}
++
++PciOhci::~PciOhci() {
++    if (this->msc_file.is_open()) {
++        this->msc_file.flush();
++        this->msc_file.close();
++    }
++}
++
++void PciOhci::init_virtual_msc_media() {
++    this->msc_file_backed = false;
++    this->msc_total_sectors = kDefaultSectors;
++    this->msc_status = 1u;
++
++    this->msc_img_path = GET_STR_PROP("usb_msc_img");
++    if (!this->msc_img_path.empty()) {
++        this->msc_file.open(this->msc_img_path,
++                            std::ios::in | std::ios::out | std::ios::binary);
++        if (this->msc_file.is_open()) {
++            this->msc_file.seekg(0, std::ios::end);
++            std::streamoff sz = this->msc_file.tellg();
++            if (sz >= static_cast<std::streamoff>(kSectorSize)) {
++                this->msc_total_sectors = static_cast<uint32_t>(sz / kSectorSize);
++                this->msc_file_backed = true;
++                this->msc_status = 3u; // bit 0: ready, bit 1: host file backed
++                LOG_F(INFO, "%s: Mounted host USB-MSC image '%s' (%u sectors, %lld bytes)",
++                      this->name.c_str(), this->msc_img_path.c_str(),
++                      this->msc_total_sectors, static_cast<long long>(sz));
++                this->load_active_sector(0);
++                return;
++            }
++            this->msc_file.close();
++        }
++        LOG_F(WARNING, "%s: Failed to open usb_msc_img '%s'; falling back to built-in 16-sector media",
++              this->name.c_str(), this->msc_img_path.c_str());
++    }
++
++    // Built-in 16-sector fallback image ("CoplandUSB")
++    this->msc_fallback_media.fill(0);
++
++    uint8_t* lba0 = &this->msc_fallback_media[0 * kSectorSize];
++    write_be16(lba0 + 0, 0x4552u); // 'ER'
++    write_be16(lba0 + 2, static_cast<uint16_t>(kSectorSize));
++    write_be32(lba0 + 4, kDefaultSectors);
++
++    uint8_t* lba1 = &this->msc_fallback_media[1 * kSectorSize];
++    write_be16(lba1 + 0, 0x504Du); // 'PM'
++    write_be32(lba1 + 4, 1u);
++    write_be32(lba1 + 8, 2u);
++    write_be32(lba1 + 12, kDefaultSectors - 2u);
++    std::memcpy(lba1 + 16, "Copland_USB", 12);
++    std::memcpy(lba1 + 48, "Apple_HFS", 10);
++
++    uint8_t* lba4 = &this->msc_fallback_media[4 * kSectorSize];
++    write_be16(lba4 + 0, 0x4244u); // 'BD'
++    write_be16(lba4 + 18, 10u);
++    write_be32(lba4 + 20, kSectorSize);
++    write_be16(lba4 + 34, 9u);
++    lba4[36] = 10u;
++    std::memcpy(lba4 + 37, "CoplandUSB", 10);
++
++    uint8_t* lba6 = &this->msc_fallback_media[6 * kSectorSize];
++    const char* payload = "COPLAND-B2S-OHCI-USB-MSC-LIVE";
++    std::memcpy(lba6, payload, std::strlen(payload));
++
++    this->load_active_sector(0);
++}
++
++void PciOhci::load_active_sector(uint32_t lba) {
++    if (lba >= this->msc_total_sectors) {
++        return;
++    }
++    this->msc_lba = lba;
++    if (this->msc_file_backed && this->msc_file.is_open()) {
++        this->msc_file.clear();
++        this->msc_file.seekg(static_cast<std::streamoff>(lba) * kSectorSize, std::ios::beg);
++        this->msc_file.read(reinterpret_cast<char*>(this->msc_sector_buf.data()), kSectorSize);
++    } else {
++        std::memcpy(this->msc_sector_buf.data(),
++                    &this->msc_fallback_media[lba * kSectorSize],
++                    kSectorSize);
++    }
++}
++
++void PciOhci::flush_active_sector() {
++    if (this->msc_file_backed && this->msc_file.is_open()) {
++        this->msc_file.clear();
++        this->msc_file.seekp(static_cast<std::streamoff>(this->msc_lba) * kSectorSize, std::ios::beg);
++        this->msc_file.write(reinterpret_cast<const char*>(this->msc_sector_buf.data()), kSectorSize);
++        this->msc_file.flush();
++    } else {
++        std::memcpy(&this->msc_fallback_media[this->msc_lba * kSectorSize],
++                    this->msc_sector_buf.data(),
++                    kSectorSize);
++    }
++}
++
++void PciOhci::reset_controller() {
++    this->hc_control     = 0;
++    this->hc_cmd_status  = 0;
++    this->hc_int_status  = 0;
++    this->hc_int_enable  = 0;
++    this->hc_hcca        = 0;
++    this->hc_fm_interval = 0x00002EDFu;
++    this->hc_rh_status   = 0;
++    this->hc_rh_port[0]  = RH_PS_CCS | RH_PS_PPS | RH_PS_CSC;
++    this->hc_rh_port[1]  = RH_PS_PPS;
++    this->load_active_sector(0);
++}
++
++void PciOhci::notify_bar_change(int bar_num) {
++    if (bar_num != 0) {
++        return;
++    }
++    if (this->mmio_base != 0) {
++        this->host_instance->pci_unregister_mmio_region(this->mmio_base, kMmioSize, this);
++        this->mmio_base = 0;
++    }
++    uint32_t new_base = this->bars[0] & 0xFFFFF000u;
++    if (new_base != 0) {
++        this->mmio_base = new_base;
++        this->host_instance->pci_register_mmio_region(this->mmio_base, kMmioSize, this);
++        LOG_F(INFO, "%s: OHCI BAR0 mapped at 0x%08X (4 KiB MMIO)",
++              this->name.c_str(), this->mmio_base);
++    }
++}
++
++uint32_t PciOhci::read(uint32_t rgn_start, uint32_t offset, int size) {
++    if (rgn_start != this->mmio_base || offset >= kMmioSize) {
++        return 0;
++    }
++
++    if (offset >= MSC_DATA_WINDOW_START && offset < MSC_DATA_WINDOW_END) {
++        uint32_t sec_off = offset - MSC_DATA_WINDOW_START;
++        uint32_t val = 0;
++        for (int i = 0; i < size && (sec_off + i) < kSectorSize; ++i) {
++            val = (val << 8) | this->msc_sector_buf[sec_off + i];
++        }
++        return val;
++    }
++
++    uint32_t le_val = 0;
++    switch (offset & ~3u) {
++    case OHCI_HC_REVISION:    le_val = 0x00000010u; break;
++    case OHCI_HC_CONTROL:     le_val = this->hc_control; break;
++    case OHCI_HC_CMD_STATUS:  le_val = this->hc_cmd_status; break;
++    case OHCI_HC_INT_STATUS:  le_val = this->hc_int_status; break;
++    case OHCI_HC_INT_ENABLE:  le_val = this->hc_int_enable; break;
++    case OHCI_HC_INT_DISABLE: le_val = this->hc_int_enable; break;
++    case OHCI_HC_HCCA:        le_val = this->hc_hcca; break;
++    case OHCI_HC_FM_INTERVAL: le_val = this->hc_fm_interval; break;
++    case OHCI_HC_RH_DESC_A:   le_val = this->hc_rh_desc_a; break;
++    case OHCI_HC_RH_DESC_B:   le_val = this->hc_rh_desc_b; break;
++    case OHCI_HC_RH_STATUS:   le_val = this->hc_rh_status; break;
++    case OHCI_HC_RH_PORT1:    le_val = this->hc_rh_port[0]; break;
++    case OHCI_HC_RH_PORT2:    le_val = this->hc_rh_port[1]; break;
++    case MSC_REG_LBA:         le_val = this->msc_lba; break;
++    case MSC_REG_SECTORS:     le_val = this->msc_total_sectors; break;
++    case MSC_REG_STATUS:      le_val = this->msc_status; break;
++    default:                  le_val = 0; break;
++    }
++    return BYTESWAP_SIZED(le_val, size);
++}
++
++void PciOhci::write(uint32_t rgn_start, uint32_t offset, uint32_t value, int size) {
++    if (rgn_start != this->mmio_base || offset >= kMmioSize) {
++        return;
++    }
++
++    if (offset >= MSC_DATA_WINDOW_START && offset < MSC_DATA_WINDOW_END) {
++        uint32_t sec_off = offset - MSC_DATA_WINDOW_START;
++        for (int i = 0; i < size && (sec_off + i) < kSectorSize; ++i) {
++            int shift = (size - 1 - i) * 8;
++            this->msc_sector_buf[sec_off + i] = static_cast<uint8_t>((value >> shift) & 0xFFu);
++        }
++        this->flush_active_sector();
++        return;
++    }
++
++    uint32_t le_val = BYTESWAP_SIZED(value, size);
++    switch (offset & ~3u) {
++    case OHCI_HC_CONTROL:
++        this->hc_control = le_val;
++        break;
++    case OHCI_HC_CMD_STATUS:
++        if (le_val & 0x00000001u) {
++            this->reset_controller();
++        } else {
++            this->hc_cmd_status = le_val & ~0x00000001u;
++        }
++        break;
++    case OHCI_HC_INT_STATUS:
++        this->hc_int_status &= ~le_val;
++        break;
++    case OHCI_HC_INT_ENABLE:
++        this->hc_int_enable |= le_val;
++        break;
++    case OHCI_HC_INT_DISABLE:
++        this->hc_int_enable &= ~le_val;
++        break;
++    case OHCI_HC_HCCA:
++        this->hc_hcca = le_val & 0xFFFFFF00u;
++        break;
++    case OHCI_HC_FM_INTERVAL:
++        this->hc_fm_interval = le_val;
++        break;
++    case OHCI_HC_RH_STATUS:
++        if (le_val & (1u << 16)) {
++            this->hc_rh_port[0] |= RH_PS_PPS;
++            this->hc_rh_port[1] |= RH_PS_PPS;
++        }
++        break;
++    case OHCI_HC_RH_PORT1:
++    case OHCI_HC_RH_PORT2: {
++        int idx = ((offset & ~3u) == OHCI_HC_RH_PORT1) ? 0 : 1;
++        this->hc_rh_port[idx] &= ~(le_val & RH_PS_W1C_MASK);
++        if (le_val & RH_PS_PRS) {
++            if (this->hc_rh_port[idx] & RH_PS_CCS) {
++                this->hc_rh_port[idx] |= (RH_PS_PES | RH_PS_PRSC);
++                LOG_F(INFO, "%s: Root hub port %d reset -> enabled (status=0x%08X)",
++                      this->name.c_str(), idx + 1, this->hc_rh_port[idx]);
++            }
++            this->hc_rh_port[idx] &= ~RH_PS_PRS;
++        }
++        if (le_val & RH_PS_PPS) {
++            this->hc_rh_port[idx] |= RH_PS_PPS;
++        }
++        break;
++    }
++    case MSC_REG_LBA:
++        if (le_val < this->msc_total_sectors) {
++            this->load_active_sector(le_val);
++        }
++        break;
++    default:
++        break;
++    }
++}
++
++static const PropMap OhciUsb_Properties = {
++    {"usb_msc_img", new StrProperty("")},
++};
++
++static const DeviceDescription OhciUsb_Descriptor = {
++    PciOhci::create, {}, OhciUsb_Properties
++};
++
++REGISTER_DEVICE(OhciUsb, OhciUsb_Descriptor);

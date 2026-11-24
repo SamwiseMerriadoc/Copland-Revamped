@@ -5,9 +5,10 @@
   "init": "FrameBufferServer_Init",
   "term": "FrameBufferServer_Term",
   "imports": {
-    "RegisterAdminPort": "AdminMessagePort",
-    "ReceiveAdminMessage": "AdminMessagePort",
-    "SendAdminReply": "AdminMessagePort"
+    "CreatePort": "Kernel",
+    "ReceiveMessageSync": "Kernel",
+    "AcceptMessage": "Kernel",
+    "AMPGetMessageType": "AdminMessagePort"
   },
   "exports": [
     "TheFamilyDescription",
