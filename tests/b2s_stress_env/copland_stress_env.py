@@ -41,7 +41,7 @@ from run_a4_side_by_side_stress import decode_044d_exception  # noqa: E402
 
 
 DEFAULT_ENV_ROOT = WORKSPACE_ROOT / "artifacts/copland_emu/b2s_stress_env"
-DEFAULT_GOLDEN_IMG = DEFAULT_ENV_ROOT / "golden/copland_b2s_256mb_ram256_tm_qd_copyfix.img"
+DEFAULT_GOLDEN_IMG = DEFAULT_ENV_ROOT / "golden/copland_b2s_256mb_ram256_tm_qd_copy_wmfix.img"
 DEFAULT_OFPT_SCRIPT = WORKSPACE_ROOT / "artifacts/copland_emu/a2_harness/ofpt/ofpt_4177.txt"
 DEFAULT_DINGUS_BIN = WORKSPACE_ROOT / "artifacts/copland_emu/dingusppc/build/bin/dingusppc"
 DEFAULT_ROM_PATH = (
