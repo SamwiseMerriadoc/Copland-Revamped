@@ -1,0 +1,29 @@
+{
+  "elf": "build/pef/pool_allocator.ppc.o",
+  "out_pef": "build/pef/PoolAllocator.pef",
+  "imports": {
+    "DebugStr": "Debugger",
+    "CreateArea": "Kernel",
+    "CurrentAddressSpaceID": "Kernel",
+    "BlockZero": "Kernel",
+    "CreateReadWriteLock": "Synchronization",
+    "DeleteReadWriteLock": "Synchronization",
+    "BeginWriteLockedSection": "Synchronization",
+    "EndWriteLockedSection": "Synchronization",
+    "DisableInterrupts": "Synchronization",
+    "RestoreInterrupts": "Synchronization"
+  },
+  "exports": [
+    "PoolAllocator_InitializeEarly",
+    "PoolAllocator_InitializeLate",
+    "PoolAllocator_CreateFromStorage",
+    "PoolAllocator_GetPool",
+    "PoolAllocator_CreatePool",
+    "PoolAllocator_DeletePool",
+    "PoolAllocator_PoolAllocate",
+    "PoolAllocator_PoolDeallocate",
+    "PoolAllocator_PoolDeallocateKernel",
+    "PoolAllocator_GetPoolInformation",
+    "PoolAllocator_PoolCheck"
+  ]
+}

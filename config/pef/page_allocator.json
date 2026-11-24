@@ -1,0 +1,32 @@
+{
+  "elf": "build/pef/page_allocator.ppc.o",
+  "out_pef": "build/pef/PageAllocator.pef",
+  "imports": {
+    "memset": "BootUtilities",
+    "vsprintf": "BootUtilities",
+    "SerialPutStr": "BootUtilities",
+    "DebugAssert": "Debugger",
+    "CreateArea": "Kernel",
+    "DeleteArea": "Kernel",
+    "CurrentAddressSpaceID": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "CurrentExecutionLevel": "Kernel",
+    "ControlPagingForRange": "Kernel",
+    "PopListElementAtomic": "Synchronization",
+    "PushListElementAtomic": "Synchronization",
+    "IncrementAtomicAligned": "Synchronization",
+    "DecrementAtomicAligned": "Synchronization",
+    "CompareAndSwapAligned": "Synchronization"
+  },
+  "exports": [
+    "PageAllocatorExports",
+    "PageAllocator_Create",
+    "PageAllocator_Clone",
+    "PageAllocator_Destroy",
+    "PageAllocator_NewFixed",
+    "PageAllocator_NewFixedAligned",
+    "PageAllocator_DisposeFixed",
+    "PageAllocator_AttachSparseArea",
+    "PageAllocator_Dump"
+  ]
+}

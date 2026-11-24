@@ -1,0 +1,28 @@
+{
+  "elf": "build/pef/b2s_drivers.ppc.o",
+  "out_pef": "build/pef/B2S_Drivers.pef",
+  "exports": [
+    "B2S_EthernetMACE_Init",
+    "B2S_EthernetMACE_SetMode",
+    "B2S_EthernetMACE_TxPacket",
+    "B2S_EthernetMACE_RxPoll",
+    "B2S_EthernetMACE_GetStats",
+    "B2S_USB_InitHost",
+    "B2S_USB_BindMmioOps",
+    "B2S_USB_ProbeOhciHardware",
+    "B2S_USB_MmioReadSector",
+    "B2S_USB_MmioWriteSector",
+    "B2S_USB_AttachDevice",
+    "B2S_USB_ResetPort",
+    "B2S_USB_GetPortStatus",
+    "B2S_USB_SubmitControlTransfer",
+    "B2S_FlashBlock_Init",
+    "B2S_FlashBlock_ReadSectors",
+    "B2S_FlashBlock_WriteSectors",
+    "B2S_FlashBlock_EraseBlock",
+    "B2S_FlashBlock_MarkBadBlock",
+    "B2S_FlashBlock_GetWearStats",
+    "B2S_GetDriverCapsMask"
+  ],
+  "imports": {}
+}

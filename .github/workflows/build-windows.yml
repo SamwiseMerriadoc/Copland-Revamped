@@ -1,0 +1,19 @@
+name: Build & Test (Windows 11 MSVC)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake (MSVC x64)
+        run: cmake --preset windows-msvc-x64
+      - name: Build Release
+        run: cmake --build --preset windows-msvc-x64
+      - name: Run Host Unit Tests
+        run: ctest --test-dir build/windows-x64 -C Release --output-on-failure
