@@ -2,7 +2,7 @@
 
 **Project Repository:** `https://github.com/jrpflight/Copland-Restore` (`main` / `develop` GitFlow)  
 **Target Operating System:** Apple Mac OS Copland D11E4 (PowerPC 601 / 604e / 750 G3, `pm7500` & Beige G3 `pmg3dt`)  
-**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Commit `bc50eb8` (2026-11-24)  
+**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Commit `298bc6f` + Persistent History Policy (2026-11-24)  
 **Active Verified Golden Image:** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)
 
 ---
@@ -24,6 +24,7 @@ This document records every engineering milestone, architectural restructuring, 
 | **Phase 9** | **Commits `b31859b` & `3425a1a`** | Dissected & promoted **F-01** (`QuickDraw` `_eDisposePixPat`) and **F-02** (`Finder` `TCopy::CheckBeingCopied` DSI); Phase 2 (`STRESS-07`..`10`) isolated **F-04** | `copland_b2s_256mb_ram256_tm_qd_copyfix.img`, `run_b2s_phase2_stress.py` |
 | **Phase 10** | **Commit `528225a`** (2026-11-24) | Dissected & promoted paired **F-04** (`Window Manager` 2-hop fix); Phase 3 (`STRESS-11`..`13`) isolated **F-05** (`Nav` `TVolume.cp:757`) | `copland_b2s_256mb_ram256_tm_qd_copy_wmfix.img`, `run_b2s_phase3_stress.py` |
 | **Phase 11** | **Commit `bc50eb8`** (2026-11-24) | Dissected & promoted **F-05** + **F-06** (`Dialog Manager` `GetDialogItemPtr`), unlocking Platinum Navigation Services Save-PDD; fixed BMP flush race | `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`, `copland_stress_env.py` |
+| **Phase 12** | **Commit `298bc6f`** (2026-11-24) | End-to-end QuickDraw GX PDD disk write (`STRESS-11B`, `testpdd` verified on HFS); Beige G3 `pmg3dt` OF 2.0f1 bring-up (`STRESS-G3-01`/`02`) isolated **F-08** (`AnimateLogo` loop) | `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
 
 ---
 
@@ -453,8 +454,57 @@ Testing **F-05 + F-06** live on `STRESS-11` cleanly rendered Copland D11E4's ful
 
 ---
 
-## Summary of Current Project State (Commit `bc50eb8`)
+## Stage 12 — Commit `298bc6f` (2026-11-24 22:32 UTC): End-to-End QuickDraw GX PDD Disk Write (`STRESS-11B`) & Beige G3 (`pmg3dt`) Stress Bring-Up (`F-08`)
 
-* **Clean-Room Repository:** `118+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
+### 12.1 End-to-End QuickDraw GX PDD File Write (`STRESS-11B`, `pm7500`)
+
+Building on the F-05 + F-06 Navigation Services and Dialog Manager fixes promoted in commit `bc50eb8`, `STRESS-11B` executed a complete end-to-end QuickDraw GX print-to-disk workflow on the active golden image (`copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`):
+
+1. Launched `GXSlidemaster` → `File -> Print...` (`Print to: PDDMaker GX 1.2`).
+2. Typed `1` in `Copies:` (`03_copies_set_to_1.png`) and clicked `[Save]`.
+3. Entered `testpdd` in Navigation Services (`06_nav_typed_testpdd.png`) and pressed `Return` to spool and write the Portable Digital Document to `Copland HD` (`07_after_pdd_spool_complete.png`).
+4. **Verdict:** **`SURVIVED` (`0` faults)** — bringing `pm7500` stress coverage to **13/13** passing suites. Raw HFS image inspection verified `4` physical hits for `b'testpdd'`: `3` in the HFS catalog B-tree (`0x211e95`, `0x22e96b`, `0x22ea17`) and `1` in allocated data blocks (`0x7dbda29`).
+
+### 12.2 Beige G3 (`pmg3dt`, Gossamer, OF 2.0f1) Stress Bring-Up (`STRESS-G3-01` / `STRESS-G3-02`) & Failure F-08 Dissection
+
+Shifting Beta B2-S stress testing to the Beige G3 (`pmg3dt`, ROM `79D68D63`, Open Firmware 2.0f1) at `64 MB` (`STRESS-G3-01`) and `128 MB` (`STRESS-G3-02`) via `copland-os/tools/boot/gossamer_of20f1_boot_shim.fs` proved that `MacOSPrep` → `Mac OS Loader` → `Hello from the Tertiary Loader!` and **all `70+` NuKernel fragments** (`0xC0000000..0xC0314000`, `2 MB` Permanent Pool at `0xC4000000`, `4 MB` `MemAllocatorGlobals` at `0xC4200000`, and `1 MB` vector/page space at `0xCFF00000`) load cleanly across `40` SCSI CDBs.
+
+Live `dingusdbg>` disassembly then isolated **Failure F-08** inside `Mac OS Loader` (disk base `0x1c9f600`, `AnimateLogo` at disk `0x1ca9f10`): right before `showLogo()` (`VA 0x0000B0E0`) and `GetOFTree()` (`VA 0x0000EC40`) / NuKernel entry, `TertiaryLoaderMain()` loops calling `AnimateLogo()`, which returns early without decrementing `gLogoFramesRemaining` whenever Open Firmware's `screen` handle (`gScreenIH`) is `0` or `-1`.
+
+**Original PowerPC Code (`Mac OS Loader`, `TertiaryLoaderMain` `VA 0x00005754..0x0000577C` [disk `0x1ca4d54..0x1ca4d7c`] & `AnimateLogo` `VA 0x0000A944..0x0000A964`):**
+```asm
+; TertiaryLoaderMain  [VA 0x00005754..0x0000577C]
+00005754: lwz   r5, -0x384(r2)     ; &gLogoFramesRemaining
+00005758: lwz   r6, 0(r5)
+0000575C: cmpwi cr1, r6, 2         ; while (gLogoFramesRemaining > 2)
+00005760: ble   cr1, 0x00005780    ; 40 85 00 20 -> break to showLogo() / GetOFTree() / NuKernel
+00005764: bl    0x0000A91C         ; AnimateLogo()
+...
+0000577C: b     0x00005764         ; infinite loop when gLogoFramesRemaining never decrements
+
+; AnimateLogo  [VA 0x0000A944..0x0000A964]
+0000A944: addi  r4, r2, 0x4230     ; &gScreenIH (Open Firmware screen ihandle)
+0000A948: lwz   r5, 0(r4)
+0000A94C: cmpwi r5, 0
+0000A950: beq   0x0000A964         ; if (gScreenIH == 0 || gScreenIH == -1)
+0000A958: lwz   r7, 0(r6)
+0000A95C: cmpwi cr1, r7, -1
+0000A960: bne   cr1, 0x0000A968
+0000A964: b     0x0000ABDC         ; early return WITHOUT decrementing gLogoFramesRemaining
+```
+
+**Candidate Remediation (Dissected — Pending Live `pmg3dt` Verification):**
+```asm
+; Option A: Open /pci/ATY,mach64_3DU cleanly into OF 2.0f1 screen ihandle in gossamer_of20f1_boot_shim.fs
+; Option B: Bypass blocking logo countdown in TertiaryLoaderMain (disk 0x1ca4d60, 4 bytes):
+00005760: b     0x00005780         ; 48 00 00 20 -> proceed directly to GetOFTree() / NuKernel
+```
+
+---
+
+## Summary of Current Project State (Post-Commit `298bc6f`)
+
+* **Clean-Room Repository:** `119+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
+* **Persistent History Commitment:** `documentation/research/Copland_Project_Chronological_History.md` is tracked in Git, updated on every milestone/change, and included in every delivered Git bundle going forward.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`HFS 256 MB`, `MacOSLoader 2 MB`, `MemAllocatorGlobals 4×1 MB`, `TimeManager.c:323`, **F-01** `QuickDraw`, **F-02** `Finder` UAF guard, paired **F-04** `Window Manager`, **F-05** `Navigation Services`, and **F-06** `Dialog Manager`).
-* **Standardized Stress Coverage:** `STRESS-01` through `STRESS-13` operational inside the isolated Beta B2-S test environment with automated LLNub (`0x0451`/`0x044d`/`0x044c`) and framebuffer (`0xFB01`/`0xFB02`) verification.
+* **Standardized Stress Coverage:** `pm7500` **13/13** suites passing (`STRESS-01` through `STRESS-13`, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write); Beige G3 `pmg3dt` (`STRESS-G3-01`/`02`) loading all `70+` NuKernel fragments with **F-08** (`AnimateLogo` loop) dissected and ready for live fix testing.
