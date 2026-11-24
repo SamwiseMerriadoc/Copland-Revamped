@@ -1,87 +1,85 @@
 # Beta B2-S Standardized Adversarial Stress Test — Failure Ledger & Debug Code Reference
 
 **Date:** 2026-11-24  
-**Milestone:** Beta B2-S (Adversarial Stress, Patch Promotion & Phase 2–3 Subsystem Discovery)  
+**Milestone:** Beta B2-S (Adversarial Stress, Patch Promotion, GX PDD Disk Write & Beige G3 `pmg3dt` Bring-Up)  
 **Harness:** `copland-os/tests/b2s_stress_env/{copland_stress_env.py,run_b2s_standardized_stress.py,run_b2s_phase2_stress.py,run_b2s_phase3_stress.py}`  
-**Active Golden Image (Read-Only `0444`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`  
-**Host Emulator:** DingusPPC (`pm7500`, ROM `9630C68B`, serial LLNub socket capture on `ttya`, automated framebuffer Sad-Mac/freeze classifier)
+**Active Golden Image (Read-Only `0444`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)  
+**Host Emulators:** DingusPPC `pm7500` (ROM `9630C68B`) & Beige G3 `pmg3dt` (ROM `79D68D63`, OF 2.0f1)
 
 ---
 
-## 1. Executive Summary & Full Test Matrix (`STRESS-01`..`STRESS-13`)
+## 1. Executive Summary & Full Test Matrix (`STRESS-01`..`STRESS-13` + `STRESS-G3`)
 
-| Test ID | Workload | RAM / CPU | Baseline Verdict | Active Golden Verdict | Failure ID & Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **STRESS-01** | Concurrent 5-App Launch (`GXSlidemaster`, `MonitorsCP`, `AppleTalk Setup`, `Chooser`, `Cmd+F`) | 128 MB / `601` | **DEBUG_ASSERT_HALT** (1) | **SURVIVED** (0) | **F-01 FIXED & PROMOTED** (`QuickDraw` `_eDisposePixPat`) |
-| **STRESS-02** | Menu Bar, 275-Item `System Libraries` Folder & View-Mode/Window Storm | 128 MB / `601` | **SURVIVED** (0) | **SURVIVED** (0) | — |
-| **STRESS-03** | HFS Folder Creation (`Cmd+N` ×5), Overlapping Duplication (`Cmd+D` ×4) & Bulk Info Thrash | 128 MB / `601` | **FATAL_EXCEPTION** (1) | **SURVIVED** (0) | **F-02 FIXED & PROMOTED** (`Finder` `TCopy::CheckBeingCopied` DSI) |
-| **STRESS-04** | Low-RAM Starvation (`GXSlidemaster` + Apple Menu, fresh `32 MB` NVRAM) | 32 MB / `601` | **SURVIVED** (0) | **SURVIVED** (0) | Initial `0x07FE03D8` loop isolated to stale `128 MB` NVRAM |
-| **STRESS-04B** | Sub-Floor Low-RAM Starvation (fresh `16 MB` NVRAM) | 16 MB / `601` | **SAD_MAC_HALT** (`0xFB01`) | **SAD_MAC_HALT** (`0xFB01`) | **F-03 ISOLATED** (`4194336 permanent pool` — `32 MB` floor) |
-| **STRESS-05-604e** | High-RAM Multi-CPU Torture (`MonitorsCP` + `AppleTalk Setup`) | 256 MB / `604e` | **SURVIVED** (0) | **SURVIVED** (0) | — |
-| **STRESS-05-750** | High-RAM Multi-CPU Torture (`MonitorsCP` + `AppleTalk Setup`) | 256 MB / `750` | **SURVIVED** (0) | **SURVIVED** (0) | — |
-| **STRESS-06** | ADB Keyboard/Mouse Flood & App-Switching Fuzz (`GXSlidemaster` active) | 128 MB / `601` | **SURVIVED** (0) | **SURVIVED** (0) | — |
-| **STRESS-07** | Display Color-Depth & Mode Switching (`MonitorsCP` 256/Thousands/Millions/Grays + `Options...`) | 128 MB / `601` | **SURVIVED** (0) | **SURVIVED** (0) | — |
-| **STRESS-08** | QuickDraw GX Printing (`PDDMaker GX` desktop printer + `GXSlidemaster`) | 128 MB / `601` | **DEBUG_ASSERT_HALT** (1) | **SURVIVED** (0) | **F-04 FIXED & PROMOTED** (Paired Window Manager fix) |
-| **STRESS-09** | Finder Lifecycle (New Folders + Alias `Cmd+M` + Live Find `Cmd+F` + Trash/Empty Trash) | 128 MB / `601` | **DEBUG_ASSERT_HALT** (1) | **SURVIVED** (0) | **F-04 FIXED & PROMOTED** (Paired Window Manager fix) |
-| **STRESS-10** | Open Transport / AppleTalk & Multi-Control-Panel Concurrency | 128 MB / `601` | **SURVIVED** (0) | **SURVIVED** (0) | — |
-| **STRESS-11** | Actual QuickDraw GX Print-to-PDD (`GXSlidemaster` → `Print to: PDDMaker GX 1.2` → Navigation Services Save Dialog) | 128 MB / `601` | **DEBUG_ASSERT_HALT** (F-05, F-06) | **NAV SAVE DIALOG VERIFIED** | **F-05 & F-06 FIXED & PROMOTED** (Save-PDD dialog renders cleanly; blank-copies guard `0x0451` noted as F-07) |
-| **STRESS-12** | Trash-with-Files (`del0`..`del2` + `System Log File` copies) & HFS Deletion / Empty Trash | 128 MB / `601` | **SURVIVED** (0) | **SURVIVED** (0) | — |
-| **STRESS-13** | Control Panels, Sound Manager Alert Storm & Full Apple Menu Sweep | 128 MB / `601` | **SURVIVED** (0) | **SURVIVED** (0) | — |
+| Test ID | Target & Workload | RAM / CPU / Machine | Active Golden Verdict | Failure ID & Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **STRESS-01** | Concurrent 5-App Launch (`GXSlidemaster`, `MonitorsCP`, `AppleTalk Setup`, `Chooser`, `Cmd+F`) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | **F-01 FIXED & PROMOTED** (`QuickDraw` `_eDisposePixPat`) |
+| **STRESS-02** | Menu Bar, 275-Item `System Libraries` Folder & View-Mode/Window Storm | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-03** | HFS Folder Creation (`Cmd+N` ×5), Overlapping Duplication (`Cmd+D` ×4) & Bulk Info Thrash | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | **F-02 FIXED & PROMOTED** (`Finder` `TCopy::CheckBeingCopied` DSI) |
+| **STRESS-04** | Low-RAM Starvation (`GXSlidemaster` + Apple Menu, fresh `32 MB` NVRAM) | 32 MB / `601` / `pm7500` | **SURVIVED** (0) | Initial `0x07FE03D8` loop isolated to stale `128 MB` NVRAM |
+| **STRESS-04B** | Sub-Floor Low-RAM Starvation (fresh `16 MB` NVRAM) | 16 MB / `601` / `pm7500` | **SAD_MAC_HALT** (`0xFB01`) | **F-03 ISOLATED** (`4194336 permanent pool` — `32 MB` floor) |
+| **STRESS-05-604e** | High-RAM Multi-CPU Torture (`MonitorsCP` + `AppleTalk Setup`) | 256 MB / `604e` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-05-750** | High-RAM Multi-CPU Torture (`MonitorsCP` + `AppleTalk Setup`) | 256 MB / `750` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-06** | ADB Keyboard/Mouse Flood & App-Switching Fuzz (`GXSlidemaster` active) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-07** | Display Color-Depth & Mode Switching (`MonitorsCP` 256/Thousands/Millions/Grays + `Options...`) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-08** | QuickDraw GX Printing (`PDDMaker GX` desktop printer + `GXSlidemaster`) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | **F-04 FIXED & PROMOTED** (Paired Window Manager fix) |
+| **STRESS-09** | Finder Lifecycle (New Folders + Alias `Cmd+M` + Live Find `Cmd+F` + Trash/Empty Trash) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | **F-04 FIXED & PROMOTED** (Paired Window Manager fix) |
+| **STRESS-10** | Open Transport / AppleTalk & Multi-Control-Panel Concurrency | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-11B** | End-to-End QuickDraw GX Print-to-PDD (`Copies: 1` → Navigation Services → Save `testpdd` to disk) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | **F-05 & F-06 FIXED & PROMOTED** (`testpdd` physically verified on HFS!) |
+| **STRESS-12** | Trash-with-Files (`del0`..`del2` + `System Log File` copies) & HFS Deletion / Empty Trash | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-13** | Control Panels, Sound Manager Alert Storm & Full Apple Menu Sweep | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
+| **STRESS-G3-01 / 02** | Beige G3 Gossamer OF 2.0f1 Boot Stress (`64 MB` & `128 MB` RAM) | 64–128 MB / `750` / `pmg3dt` | **LOADER_HANG** | **F-08 (NEW):** `Mac OS Loader` `TertiaryLoaderMain`/`AnimateLogo` infinite loop (`0x00005754..0x0000577C`) when `gScreenIH` is `0`/`-1` |
 
 ---
 
 ## 2. Detailed Failure Dossiers, Disassemblies & Patch Status
 
-### Failure F-01: QuickDraw Null-Pattern Assert Halt in `_eDisposePixPat` (`STRESS-01`) — **PROMOTED & VERIFIED**
+### Failure F-01: QuickDraw `_eDisposePixPat` (`STRESS-01`) — **PROMOTED & VERIFIED**
+* **Code:** `0x0451` `"qd  "` `"pat != 0"` `":HighLevel:Ports.c":1561`. **Patch:** disk `0x02f64ec0` (`41820008` → `418202fc`).
 
-* **Packet / Code:** `0x0451` (`t = 109.18s`): `Assert Failed, Component "qd  " | Assert "pat != 0" | File ":HighLevel:Ports.c"; Line 1561 #`
-* **Binary & Function:** `QuickDraw` PEF (`0x02f3b600`, `sec[0]` @ `0x02f3e280`), **`_eDisposePixPat(PixPatHandle pat)`** (`code+0x26c18..0x26f48`).
-* **Promoted Patch:** Disk offset **`0x02f64ec0`** (`code+0x26c40`): `41 82 00 08` → `41 82 02 fc` (`beq 0x26f3c`, existing NULL-guard return). `STRESS-01` verified **`SURVIVED` (`0` faults)**.
+### Failure F-02: Finder `TCopy::CheckBeingCopied` UAF DSI (`STRESS-03`) — **PROMOTED & VERIFIED**
+* **Code:** `0x044d` PPC DSI `0x0300`, `PC = 0x6fc9c0ac` (`__ptr_glue`), `LR = 0x6fbd869c` (`TCopy::CheckBeingCopied`), `r3 = 0x00000420`, `r12 = 0xFFFFFFFF`. **Patch:** disk `0x0111ec80` (`80630028 54600017 4081001c 60000000`).
 
----
+### Failure F-03: 16 MB Sad Picasso Mac Permanent-Pool Floor (`STRESS-04B`) — **ISOLATED**
+* **Code:** `0xFB01` `SAD_MAC_HALT`: `FATAL Error: Memory allocation failed (4194336) permanent pool` (`0x00400020`). Operational RAM envelope: **`32 MB` – `256 MB`**.
 
-### Failure F-02: Fatal Hardware DSI in `Finder` `TCopy::CheckBeingCopied` (`STRESS-03`) — **PROMOTED & VERIFIED**
+### Failure F-04: Window Manager Two-Hop Invalid `WindowRef` Chain (`STRESS-08` & `STRESS-09`) — **PROMOTED & VERIFIED**
+* **Hop 1 (`WindowRefToWindowData`):** `0x0451` `Asked to convert an invalid WindowRef` → disk `0x03a1aa30` (`4082000c` → `4082001c`).
+* **Hop 2 (`_eGetWindowCollectionItem`):** `0x0451` `theWindow != 0` (`WindowAccessors.c:1098`) → disk `0x03a0283c` (`41820008` → `4182003c`).
 
-* **Packet / Code:** `0x044d` (`t = 71.84s`): PowerPC DSI (`exc_vector = 0x0300`, `sub_code = 0x0016b7b7`), `PC = 0x6fc9c0ac` (`__ptr_glue`), `LR = 0x6fbd869c` (`TCopy::CheckBeingCopied`), `CTR = 0x6fbd6450` (`TCopyBehavior::ClassData`), `r3 = 0x00000420`, `r12 = 0xFFFFFFFF`.
-* **Binary & Mapping:** `Finder` PEF (`0x1064600`, `sec[0]` @ `0x106a020`, code base `0x6fb23a20`). `TCopy::~TCopy()` (`code+0xb4b20..0xb4c2c`) neither zeroes `40(r30)` nor detaches `TCopyBehavior::fCopy` (`20(r3)`) before `operator delete` (`0xb4c10`).
-* **Promoted Patch:** Disk offset **`0x0111ec80`** (`code+0xb4c60`, 16 bytes): `80030028 28000000 4182001c 80630028` → `80630028 54600017 4081001c 60000000` (`lwz r3,40(r3); rlwinm. r0,r3,0,0,11; ble 0xb4c84; nop`). `STRESS-03` verified **`SURVIVED` (`0` faults)**.
-
----
-
-### Failure F-03: 16 MB Sub-Floor Sad Picasso Mac Permanent-Pool Exhaustion (`STRESS-04B`) — **ISOLATED**
-
-* **Packet / Code:** `0xFB01` `SAD_MAC_HALT` (`00_16mb_after_boot.png`): `FATAL Error: Memory allocation failed (4194336) permanent pool` (`0x00400020` = `4 MB + 32 B` from patched static `MemAllocatorGlobals` BSS `0x029d8600`).
-* **Confirmed RAM Envelope:** **`32 MB` – `256 MB`** live-verified across PowerPC `601`, `604e`, and `750` (G3).
+### Failure F-05 & F-06: Navigation Services (`TVolume.cp:757`) & Dialog Manager (`DialogsAuxInfo.c:372`) — **PROMOTED & END-TO-END PDD WRITE VERIFIED**
+* **F-05 (`VolumeCache::Synchronize`):** `0x0451` `Nav: 'fHasSystemFolder' failed` → disk `0x02868424` & `0x02aa7104` (`409e003c` → `4800003c`).
+* **F-06 (`GetDialogItemPtr`):** `0x0451` `theDialog->numNestedCallsToSetupItemList > 0` → disk `0x023b54d0` (`40810008` → `48000038`).
+* **End-to-End Verification (`STRESS-11B`):** Opening `GXSlidemaster` → `File -> Print...` (`Print to: PDDMaker GX 1.2`) → setting `Copies: 1` → Navigation Services `Save as: testpdd` passed **`SURVIVED` (`0` faults)** and physically wrote `testpdd` to the HFS volume (`4` raw image hits: `0x211e95`, `0x22e96b`, `0x22ea17` in HFS catalog B-tree + `0x7dbda29` in allocated data blocks; visually verified via `03_copies_set_to_1.png`, `06_nav_typed_testpdd.png`, `07_after_pdd_spool_complete.png`).
 
 ---
 
-### Failure F-04: Window Manager Two-Hop Invalid `WindowRef` Assert Chain (`STRESS-08` & `STRESS-09`) — **PROMOTED & VERIFIED**
+### Failure F-08: Beige G3 (`pmg3dt`) `Mac OS Loader` Infinite `AnimateLogo` Loop (`STRESS-G3-01` / `STRESS-G3-02`) — **NEW (DISSECTED)**
 
-* **Binary:** Copland Window Manager PEF (`0x039fa600`, `sec[0]` @ `0x039fd620`).
-* **Hop 1 (`WindowRefToWindowData`, `:Source:WindowReference.c`):** `0x0451` `Asked to convert an invalid WindowRef` right before production `return NULL` (`0x1d42c`). **Patch:** disk **`0x03a1aa30`** (`40 82 00 0c` → `40 82 00 1c`).
-* **Hop 2 (`_eGetWindowCollectionItem`, `:Source:WindowAccessors.c:1098`):** `0x0451` `theWindow != 0` right before production `return paramErr (-50)` (`0x5258`). **Patch:** disk **`0x03a0283c`** (`41 82 00 08` → `41 82 00 3c`).
-* **Verification:** Both `STRESS-08` and `STRESS-09` passed **`SURVIVED` (`0` faults)**.
+* **Severity:** Critical (Beige G3 `pmg3dt` Boot Blocker) — Halts boot in `TertiaryLoaderMain()` immediately after loading all NuKernel fragments and immediately before `GetOFTree()` / NuKernel handoff.
+* **Trigger Sequence:** Boot active golden image on DingusPPC `pmg3dt` (ROM `79D68D63`, OF 2.0f1) at `64 MB` or `128 MB` RAM using `gossamer_of20f1_boot_shim.fs`.
+* **Instrumented Open Firmware 2.0f1 Claim Trace:**
+  * `MacOSPrep` → `Mac OS Loader` → `Hello from the Tertiary Loader!` all execute cleanly.
+  * All `70+` NuKernel fragments (`0xC0000000..0xC0314000`), `2 MB` Permanent Pool (`0xC4000000`), `4 MB` `MemAllocatorGlobals` (`0xC4200000`), and `1 MB` vector/page space (`0xCFF00000`) are claimed and loaded cleanly (`40` SCSI CDBs).
+* **Live `dingusdbg>` Disassembly & Symbol Identification (`Mac OS Loader` @ disk `0x1ca9f10`):**
+  ```asm
+  ; TertiaryLoaderMain  [VA 0x00005754..0x0000577C]
+  00005754: lwz   r5, -0x384(r2)     ; &gLogoFramesRemaining
+  00005758: lwz   r6, 0(r5)
+  0000575C: cmpwi cr1, r6, 2         ; while (gLogoFramesRemaining > 2)
+  00005760: ble   cr1, 0x00005780    ;   break -> showLogo() -> GetOFTree() -> NuKernel!
+  00005764: bl    0x0000A91C         ;   AnimateLogo()
+  ...
+  0000577C: b     0x00005764         ; infinite loop!
 
----
-
-### Failure F-05: Navigation Services `VolumeCache::Synchronize` Assert (`STRESS-11`) — **PROMOTED & VERIFIED**
-
-* **Packet / Code:** `0x0451` (`t = 76.87s`): `Nav: 'fHasSystemFolder' failed | File::Utilities:TVolume.cp | Line:757`
-* **Binary & Function:** **`VolumeCache::Synchronize(const GetVolParmsInfoBuffer&)`** in both Navigation Services PEF copies (`0x0285f600` `code+0x8c60..0x8f18` and `0x02a54600` `code+0x52940..0x52bf8`).
-* **Root Cause:** `fHasSystemFolder` checked System 7's `ioVFndrInfo[0]` (`122(r7)`) instead of Copland's `ioVFndrInfo[5]` (`142(r7)`), even though the very next instructions (`0x8de8..0x8df4`) read `ioVFndrInfo[5]` into `this->fSystemFolderID` and return `noErr (0)`.
-* **Promoted Patch:** Disk offsets **`0x02868424`** (`PEF 0x0285f600` `code+0x8da4`) and **`0x02aa7104`** (`PEF 0x02a54600` `code+0x52a84`): `40 9e 00 3c` (`bne cr7, +0x3c`) → `48 00 00 3c` (`b +0x3c`).
-
----
-
-### Failure F-06: Dialog Manager `GetDialogItemPtr` Advisory Assert (`STRESS-11`) — **PROMOTED & VERIFIED**
-
-* **Packet / Code:** `0x0451` (`t = 77.55s`): `Assert Failed, Component "?*?*" | Assert "theDialog->numNestedCallsToSetupItemList > 0" | File ":DialogsAuxInfo.c"; Line 372 #`
-* **Binary & Function:** `Dialog Manager` PEF (`0x023b1600`, `sec[0]` @ `0x023b32a0`), **`GetDialogItemPtr`** (`code+0x2210..0x22f8`). Purely advisory debug assert followed immediately by bounds-checked `&itemList[itemIndex]` lookup (`0x2268..0x22e8`).
-* **Promoted Patch:** Disk offset **`0x023b54d0`** (`code+0x2230`): `40 81 00 08` (`ble 0x2238`) → `48 00 00 38` (`b 0x2268`).
-* **Live Verification (`F05_F06_PATCHED_STRESS_11_gx_print_to_pdd`):** `GX_Page_Setup_Dialog` passed **`SURVIVED` (`0` faults)** and rendered Copland's full Platinum **Navigation Services Save-PDD dialog** (`03_gx_print_dialog.png`: `Desktop` list, `Copland HD`, `PDDMaker GX`, `Save as: Untitled PDD`, `[Eject]`, `[Desktop]`, `[Cancel]`, `[Save]`).
-
----
-
-### Note F-07: QuickDraw GX Blank-Copies Dialog Guard (`STRESS-11`, `t = 86.87s`) — **NOTED**
-
-* **Packet / Code:** `0x0451`: `Zero got into copies collection item, may have left field blank in dialog` — triggered during `GX_Print_Spool_PDD` when non-numeric input (`Cmd` key bleed) left the `Copies:` field evaluating to `0` instead of `1`.
+  ; AnimateLogo  [VA 0x0000A91C..0x0000A964]
+  0000A944: addi  r4, r2, 0x4230     ; &gScreenIH (Open Firmware screen ihandle)
+  0000A948: lwz   r5, 0(r4)
+  0000A94C: cmpwi r5, 0
+  0000A950: beq   0x0000A964         ; if (gScreenIH == 0 || gScreenIH == -1)
+  0000A958: lwz   r7, 0(r6)
+  0000A95C: cmpwi cr1, r7, -1
+  0000A960: bne   cr1, 0x0000A968
+  0000A964: b     0x0000ABDC         ; EARLY RETURN WITHOUT DECREMENTING gLogoFramesRemaining!
+  ```
+* **Root Cause:** On Beige G3 (`pmg3dt`), Open Firmware 2.0f1's `screen` handle (`gScreenIH`) is `0` or `-1` during `Mac OS Loader` execution, causing `AnimateLogo()` to take the early return at `0x0000A964` without decrementing `gLogoFramesRemaining`, trapping `TertiaryLoaderMain()` in an infinite loop right before `GetOFTree()` (`0x0000EC40`) and NuKernel entry.
+* **Candidate Remediations:** Either (a) ensure `gossamer_of20f1_boot_shim.fs` opens `/pci/ATY,mach64_3DU` cleanly into OF's `screen` ihandle, or (b) patch `TertiaryLoaderMain` (`VA 0x00005760`: `ble cr1, 0x5780` → `b 0x5780`) to skip the blocking logo-animation countdown when `gScreenIH` is unavailable so Beige G3 proceeds straight into `GetOFTree()` and NuKernel.

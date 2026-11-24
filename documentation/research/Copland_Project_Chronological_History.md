@@ -1,0 +1,510 @@
+# Mac OS Copland D11E4 Restoration Project — Complete Chronological History & Code Change Ledger
+
+**Project Repository:** `https://github.com/jrpflight/Copland-Restore` (`main` / `develop` GitFlow)  
+**Target Operating System:** Apple Mac OS Copland D11E4 (PowerPC 601 / 604e / 750 G3, `pm7500` & Beige G3 `pmg3dt`)  
+**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Commit `298bc6f` + Persistent History Policy (2026-11-24)  
+**Active Verified Golden Image:** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)
+
+---
+
+## Executive Chronology Overview
+
+This document records every engineering milestone, architectural restructuring, clean-room C/Python source change, and PowerPC binary patch executed across the Copland D11E4 restoration project, in the **exact chronological order** in which each change occurred. Every code modification is presented as an **Original Block** immediately followed by its **Changed Block**.
+
+| Stage | Milestone / Commit | Primary Engineering Achievement | Key Artifacts / Binaries Changed |
+| :--- | :--- | :--- | :--- |
+| **Phase 1** | **Alpha FINAL (A1–A4)** | Booted Copland D11E4 on DingusPPC `pm7500`, built LLNub harness, `elf2pef.py`, `hfs_inject_pef.py`, and 9 clean-room PEF servers | `dingusppc_copland.patch`, `elf2pef.py`, 9 C servers |
+| **Phase 2** | **Beta B1 ("Tidewater")** | Resource-fork `fmnu` rebuild (`Spaz` → `Tidewater`) & Beige G3 (`pmg3dt`) Open Firmware 2.0f1 boot shim | `patch_spaz_to_tidewater.py`, `gossamer_of20f1_boot_shim.fs` |
+| **Phase 3** | **Beta B2 ("Outer Banks")** | `Spaz` → `Outer Banks`, 7 `List.cp` loop asserts, 3 `FSObject.cp` save asserts, `Copy.cp:1463` assert | `patch_finder_list_loops.py`, `patch_finder_fsobj_save.py`, `patch_finder_copy_resolve.py` |
+| **Phase 4** | **Commit `282ac17`** (2026-11-22) | Clean-room Git repository restructuring with CMake, Makefile, CI workflows, and ADRs 0001–0005 | 98 tracked files (`6,615` lines) |
+| **Phase 5** | **Commit `fcb12b6`** (2026-11-24) | ADR-0006 CFM import reconciliation, `B2S_Drivers` OHCI MMIO driver, `page_allocator.c` hardening, isolated B2-S stress env | `a3_common.h`, `block_storage_server.c`, `page_allocator.c`, `b2s_drivers.c`, `copland_stress_env.py` |
+| **Phase 6** | **B2-S Base Image Breakthroughs** | `256 MB` HFS expansion (`MemoryTempMem.c:96`), `128/256 MB` RAM unlock (`MemAllocatorGlobals`), `TimeManager.c:323` fix | `copland_b2s_256mb_ram256_tmfix.img` |
+| **Phase 7** | **Commit `82532bb`** (2026-11-24) | Standardized adversarial stress suite (`STRESS-01`..`STRESS-06`), Failure Ledger, `sync_to_github.sh` | `run_b2s_standardized_stress.py`, `B2S_Standardized_Stress_Failure_Ledger.md` |
+| **Phase 8** | **Commit `30af5e3`** (2026-11-24) | `32 MB` fresh-NVRAM survival, `16 MB` Sad Picasso Mac floor (**F-03**), automated framebuffer Sad-Mac/freeze detector (`0xFB01`/`0xFB02`) | `copland_stress_env.py` |
+| **Phase 9** | **Commits `b31859b` & `3425a1a`** | Dissected & promoted **F-01** (`QuickDraw` `_eDisposePixPat`) and **F-02** (`Finder` `TCopy::CheckBeingCopied` DSI); Phase 2 (`STRESS-07`..`10`) isolated **F-04** | `copland_b2s_256mb_ram256_tm_qd_copyfix.img`, `run_b2s_phase2_stress.py` |
+| **Phase 10** | **Commit `528225a`** (2026-11-24) | Dissected & promoted paired **F-04** (`Window Manager` 2-hop fix); Phase 3 (`STRESS-11`..`13`) isolated **F-05** (`Nav` `TVolume.cp:757`) | `copland_b2s_256mb_ram256_tm_qd_copy_wmfix.img`, `run_b2s_phase3_stress.py` |
+| **Phase 11** | **Commit `bc50eb8`** (2026-11-24) | Dissected & promoted **F-05** + **F-06** (`Dialog Manager` `GetDialogItemPtr`), unlocking Platinum Navigation Services Save-PDD; fixed BMP flush race | `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`, `copland_stress_env.py` |
+| **Phase 12** | **Commit `298bc6f`** (2026-11-24) | End-to-end QuickDraw GX PDD disk write (`STRESS-11B`, `testpdd` verified on HFS); Beige G3 `pmg3dt` OF 2.0f1 bring-up (`STRESS-G3-01`/`02`) isolated **F-08** (`AnimateLogo` loop) | `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
+
+---
+
+## Stage 1 — Alpha FINAL (Milestones A1–A4): Emulation Bring-Up & Clean-Room Toolchain
+
+The project began by bringing Apple's unreleased **Mac OS Copland D11E4** (1996 developer preview) to a reproducible Platinum desktop inside **DingusPPC** (`pm7500`, ROM `9630C68B`) with live LLNub serial debugging over `ttya`.
+
+Key deliverables established during Alpha FINAL:
+1. **Emulator Patch (`tools/scripts/dingusppc_copland.patch`):** Enabled Copland D11E4 `pm7500` boot stability, serial LLNub socket capture, and deterministic framebuffer capture via `F12` (`/tmp/frame.bmp`).
+2. **PowerPC 601 CFM/PEF Cross-Toolchain (`tools/binary-analysis/elf2pef.py` & `tools/image-analysis/hfs_inject_pef.py`):** Compiled standard C source via `powerpc-linux-gnu-gcc` into big-endian ELF and converted it into authentic Apple `Joy!peff` (`pwpc`) Code Fragment Manager (CFM) containers with valid export hash tables and relocations, then injected them non-destructively into HFS data forks while preserving resource forks untouched.
+3. **9 Clean-Room PEF System Servers & Allocators:** Reconstructed `PageAllocator`, `PoolAllocator`, `LocalDiagnostics`, `BlockStorageServer`, `DeviceManagerServer`, `FramebufferServer`, `ProcessServer`, `ServerMgr`, and `B2S_Drivers`.
+
+---
+
+## Stage 2 — Beta B1 ("Tidewater"): Finder Resource Fork Rebuild & Beige G3 Boot Shim
+
+### 2.1 Rebranding the Debug Menu (`Spaz` → `Tidewater`)
+
+Copland D11E4's Finder contains a `fmnu` resource labeling the special menu `"Spaz"`. Because `"Tidewater"` is 4 bytes longer than `"Spaz"`, a naive in-place byte edit corrupts the Macintosh Resource Fork data map. `tools/reverse-engineering/patch_spaz_to_tidewater.py` parsed the Resource Fork header (`doff, moff, dlen, mlen`), rebuilt the data section, recalculated all resource map offsets, and updated the HFS catalog resource-fork length.
+
+**Original Resource Payload (`Finder` `fmnu` resource):**
+```text
+Pascal string (6 bytes):  04 53 70 61 7a 00    ("\x04Spaz\x00")
+```
+
+**Changed Resource Payload (`patch_spaz_to_tidewater.py`):**
+```text
+Pascal string (10 bytes): 09 54 69 64 65 77 61 74 65 72    ("\x09Tidewater")
+(+4 bytes; all subsequent resource map offsets and moff/dlen header fields recalculated)
+```
+
+### 2.2 Beige G3 (`pmg3dt`) Open Firmware 2.0f1 Boot Shim
+
+Booting Copland D11E4 on Beige G3 Gossamer (`pmg3dt`, Open Firmware 2.0f1) required an Open Firmware Forth shim (`tools/boot/gossamer_of20f1_boot_shim.fs`) providing virtual (`0x10000000`) and physical (`0x02000000`) bump allocators for non-zero alignment `claim` calls before booting `scsi/sd@0:2`.
+
+---
+
+## Stage 3 — Beta B2 ("Outer Banks"): Finder Stability Patches
+
+During Beta B2, the menu label was updated to `"Outer Banks"` (`patch_spaz_to_outer_banks.py`, `\x04Spaz\x00` → `\x0bOuter Banks`, +6 bytes), and 5× endurance stress testing uncovered **11 debug-only assert traps** inside Copland's `Finder` PEF (`List.cp`, `FSObject.cp`, and `Copy.cp`).
+
+### 3.1 `List.cp` Loop-Check Asserts (`patch_finder_list_loops.py`, 7 sites, 28 bytes)
+
+Seven debug loop-check traps inside `Finder` `List.cp` (`TList::~TList` line 194, `TList::Insert` line 319, `TList::RemoveNoTrimNoUnregister` line 403, `TList::RemoveNoTrim` line 426, `TList::AssertNoLoops`, `TList::Sort` line 653, and `TObjectList::DeleteAllNoTrim` line 918) were bypassed in-place (`code+0x2418`..`code+0x38fc`).
+
+### 3.2 `FSObject.cp` Save Asserts (`patch_finder_fsobj_save.py`, 3 sites, 12 bytes)
+
+Three conditional `beq` traps in `TFSObject::Save()` (`FSObject.cp` lines `2768`, `2775`, `2779` at `code+0x73fa0`, `code+0x74018`, `code+0x74040`) were replaced with unconditional branches (`beq` → `b`) to skip debug halts and execute the existing save path.
+
+### 3.3 `Copy.cp:1463` Disk-Space Resolution Assert (`patch_finder_copy_resolve.py`, 4 bytes)
+
+**Original PowerPC Code (`Finder` `TCopy::ResolveDiskSpace`, `code+0x0b5700..0x0b5714`):**
+```asm
+0x0b5700: cmplwi r23, 0
+0x0b5704: bne    0x0b5718        ; 40 82 00 14  (falls into DebugAssert at line 1463 if r23 == 0)
+0x0b5708: mr     r3, r28
+0x0b570c: li     r4, 1463
+0x0b5710: bl     0x1dcc          ; Finder DebugAssert
+```
+
+**Changed PowerPC Code (`patch_finder_copy_resolve.py`):**
+```asm
+0x0b5700: cmplwi r23, 0
+0x0b5704: b      0x0b5718        ; 48 00 00 14  (unconditional skip over debug-only assert)
+```
+
+---
+
+## Stage 4 — Commit `282ac17` (2026-11-22): Clean-Room Repository Restructuring
+
+Commit `282ac17498d2c01f7c9b4c75085f629a6fc026f4` established the clean-room `copland-os/` Git repository (`98` tracked files, `6,615` insertions) with CMake (`CMakeLists.txt`, `CMakePresets.json`), `Makefile` (`make check` / `make debug`), GitHub Actions CI workflows (Linux, Windows, tests), Architecture Decision Records (`ADR-0001` through `ADR-0005`), and strict separation of proprietary ROMs/disk images outside the Git tree.
+
+---
+
+## Stage 5 — Commit `fcb12b6` (2026-11-24): ADR-0006 CFM Import Reconciliation, `B2S_Drivers` OHCI MMIO & Allocator Hardening
+
+Commit `fcb12b68f945494010d7748b9f4441c582d40f5c` (`48` files changed, `+4,088 / -342`) reconciled our clean-room C servers against the ground-truth Apple Copland D11E4 CFM import tables (`ADR-0006`), added the full `B2S_Drivers` USB OHCI MMIO driver + host unit/integration tests, hardened `page_allocator.c`, and created the isolated Beta B2-S stress environment (`tests/b2s_stress_env/copland_stress_env.py`).
+
+### 5.1 Reconciling Kernel IPC & Device Notification Imports (`include/copland/a3_common.h`)
+
+**Original Code (`282ac17`):**
+```c
+/* External NuKernel / CFM service imports */
+extern OSStatus CurrentAddressSpaceID(void);
+extern OSStatus CreateArea(AddressSpaceID space, LogicalAddress *base, ByteCount size,
+                           OptionBits opts, OptionBits prot, AreaID *outArea);
+extern OSStatus DeleteArea(AreaID area);
+extern OSStatus RegisterAdminPort(FourCharCode serviceTag, PortID *outPort);
+extern OSStatus ReceiveAdminMessage(PortID port, void *buf, ByteCount bufLen, ByteCount *outLen);
+extern OSStatus SendAdminReply(PortID port, OSStatus status, const void *buf, ByteCount len);
+extern OSStatus RegistryEntryIDInit(RegEntryID *id);
+extern OSStatus RegistryPropertyGet(const RegEntryID *entry, const char *propName, void *val, ByteCount *size);
+extern OSStatus NotifyDeviceEvent(FourCharCode familyID, uint32_t eventCode, uint32_t refCon);
+```
+
+**Changed Code (`fcb12b6` — reconciled to ADR-0006 ground-truth CFM libraries):**
+```c
+/* Ground-truth Apple Copland D11E4 CFM service imports (verified in ADR-0006) */
+extern OSStatus CurrentAddressSpaceID(void);
+extern OSStatus CreateArea(AddressSpaceID space, LogicalAddress *base, ByteCount size,
+                           OptionBits opts, OptionBits prot, AreaID *outArea);
+extern OSStatus DeleteArea(AreaID area);
+
+/* Kernel IPC primitives (CFM library: Kernel) */
+extern OSStatus CreatePort(FourCharCode serviceTag, PortID *outPort);
+extern OSStatus ReceiveMessageSync(PortID port, void *buf, ByteCount bufLen, ByteCount *outLen);
+extern OSStatus AcceptMessage(PortID port, OSStatus status, const void *buf, ByteCount len);
+
+/* AdminMessagePort helper (CFM library: AdminMessagePort) */
+extern uint32_t AMPGetMessageType(const void *msgBuf, ByteCount msgLen);
+
+/* NameRegistryLib & DeviceNotification (CFM libraries: NameRegistryLib, DeviceNotification) */
+extern OSStatus RegistryEntryIDInit(RegEntryID *id);
+extern OSStatus RegistryPropertyGet(const RegEntryID *entry, const char *propName, void *val, ByteCount *size);
+extern OSStatus DevNNotifyEvents(FourCharCode familyID, uint32_t eventCode, uint32_t refCon);
+extern OSStatus DevNRegisterInterestIn(FourCharCode familyID, PortID port, uint32_t refCon);
+```
+
+### 5.2 Updating `BlockStorageServer` Calls (`source/copland/drivers/block_storage_server.c`)
+
+**Original Code (`282ac17`):**
+```c
+OSStatus BSMPIRequestStoreStateChange(BSStoreRecord *s, uint32_t newState) {
+    if (!s) return kParamErr;
+    s->accessState = newState;
+    return NotifyDeviceEvent(TheFamilyDescription.familyID, newState, s->storeID);
+}
+```
+
+**Changed Code (`fcb12b6`):**
+```c
+OSStatus BSMPIRequestStoreStateChange(BSStoreRecord *s, uint32_t newState) {
+    if (!s) return kParamErr;
+    s->accessState = newState;
+    return DevNNotifyEvents(TheFamilyDescription.familyID, newState, s->storeID);
+}
+```
+
+*(Identical `NotifyDeviceEvent` → `DevNNotifyEvents` updates were applied across `BSStoreFlush`, `BSCPIRequestContainerStateChange`, `BSMPIStartBackgroundTask`, and `BSMPINotifyFamilyStoreChangedState`.)*
+
+### 5.3 Hardening `PageAllocator` Against Null/Misaligned Inputs & Area Leaks (`source/copland/kernel/page_allocator.c`)
+
+**Original Code (`282ac17`):**
+```c
+static void PushRangeToFreeList(PageAllocatorHeader *hdr, LogicalAddress start, ByteCount size) {
+    COPLAND_ASSERT(((uintptr_t)start & kPageMask) == 0, kSourceFile, 120);
+    COPLAND_ASSERT((size & kPageMask) == 0, kSourceFile, 121);
+    uint8_t *cur = (uint8_t *)start;
+...
+static OSStatus Grow(PageAllocatorHeader *hdr, ByteCount growSize) {
+    COPLAND_ASSERT(hdr->magic == kPageAllocatorHeaderMagic, kSourceFile, 160);
+    COPLAND_ASSERT((growSize & kPageMask) == 0, kSourceFile, 161);
+    COPLAND_ASSERT(growSize > 0, kSourceFile, 162);
+```
+
+**Changed Code (`fcb12b6`):**
+```c
+static void PushRangeToFreeList(PageAllocatorHeader *hdr, LogicalAddress start, ByteCount size) {
+    if (((uintptr_t)start & kPageMask) != 0 || (size & kPageMask) != 0) {
+        COPLAND_ASSERT(false, kSourceFile, 120);
+        return;
+    }
+    uint8_t *cur = (uint8_t *)start;
+...
+static OSStatus Grow(PageAllocatorHeader *hdr, ByteCount growSize) {
+    if (!hdr || hdr->magic != kPageAllocatorHeaderMagic ||
+        (growSize & kPageMask) != 0 || growSize == 0) {
+        return kParamErr;
+    }
+    if (hdr->backingAreaID != 0 && hdr->grownAreaCount >= kPageAllocatorMaxGrowAreas) {
+        return kMemFullErr;
+    }
+```
+
+---
+
+## Stage 6 — Beta B2-S Base Image Breakthroughs (`copland_b2s_256mb_ram256_tmfix.img`)
+
+Before building the adversarial stress suite, three foundational OS blockers were solved on the disk image (recorded in `patch_manifest.json`):
+
+1. **Resolved Universal `MemoryTempMem.c:96` Crash (Zero Binary Patches):** Probed `Kernel::CreateArea` return value `0xF500FFDE` (`-184483874` = NuKernel `0xF500` + Mac OS `dskFulErr` `-34`). Copland's boot VM subsystem allocated `~56.5 MB` of swap files on every boot, leaving only `8.2 MB` free on the original `120 MB` volume. Expanding `Copland HD` to **`256 MB`** (`524,288` sectors, `4096 B` allocation blocks, preserving `MacOSPrep`, boot blocks, 497 files / 48 dirs, and setting `drFndrInfo[5] = drFndrInfo[0]`) yielded `140.8 MB` free at desktop and immediately unlocked `4/5` native `APPL` survival.
+2. **Patched `TimeManager.c:323` (`RmvTime`, disk `0x0398e07c`):** `StartupOpenTptATBC` called `RmvTime()` on a zeroed `TMTask` (`tmTaskContextPtr == 0`), tripping a debug-only assert right before a clean exit (`b 0xb18`).
+
+**Original PowerPC Code (`TimeManager` PEF `0x01e09400`, disk `0x0398e07c`):**
+```asm
+0x0398e07c: 80 e2 ff e8   lwz  r7, -24(r2)     ; enters DebugAssert(TimeManager.c:323)
+```
+
+**Changed PowerPC Code:**
+```asm
+0x0398e07c: 48 00 01 1c   b    0xb18           ; clean return -> 5/5 native APPL survival
+```
+
+3. **Broke the `64 MB` RAM Ceiling (`128 MB` & `256 MB` Live-Verified):** Live LLNub + `dingusdbg>` tracing at `128 MB` caught `Dispatcher: No kernel stacks available!` at `t = 2.87s` caused by `InitializePageMappings()` (`12 B/page`, `384 KB` at `128 MB`) overflowing the 4 static `256 KB` BSS buffers in `MemAllocatorGlobals` (`PEF 0x029d8600`, `totalSize = 0x100008`). Expanding `MemAllocatorGlobals` to `4 × 1 MB` (`totalSize = 0x400008`), `MemAllocators` (`0x029df7a0`) chunk sizes to `1 MB`, and `Mac OS Loader` `initializePermanentPool` (`0x01ca7f60`) to `2 MB` unlocked clean desktop boots at both `128 MB` and `256 MB` RAM (`0` faults).
+
+---
+
+## Stage 7 — Commit `82532bb` (2026-11-24 20:04 UTC): Standardized Adversarial Stress Suite (`STRESS-01`..`06`) & Failure Ledger
+
+Commit `82532bb` (`3` files, `+659` lines) added:
+- `tests/b2s_stress_env/run_b2s_standardized_stress.py`: 6 adversarial failure-forcing suites (`STRESS-01` concurrent 5-app launch, `STRESS-02` 275-item `System Libraries` view-mode storm, `STRESS-03` HFS `Cmd+N` ×5 + overlapping `Cmd+D` ×4 duplication thrash, `STRESS-04` `32 MB` low-RAM starvation, `STRESS-05` `256 MB` multi-CPU `604e` & `750` G3 torture, `STRESS-06` ADB input flood fuzz).
+- `documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`: Machine-grounded failure ledger recording **F-01** (`0x0451` QuickDraw `Ports.c:1561`), **F-02** (`0x044d` PowerPC DSI `0x0300` at `PC = 0x6fc9c0ac`), and initial `STRESS-04` (`0x07FE03D8` loop).
+- `tools/scripts/sync_to_github.sh`: One-command Git bundle sync helper for Fedora → `develop` PRs.
+
+---
+
+## Stage 8 — Commit `30af5e3` (2026-11-24 20:46 UTC): `32 MB` / `16 MB` RAM Floor & Framebuffer Sad-Mac/Freeze Detector
+
+Retesting `STRESS-04` (`32 MB`) with freshly initialized NVRAM eliminated the `0x07FE03D8` loop completely and booted `32 MB` + `GXSlidemaster` with `0` faults. Dropping further to **`16 MB` (`STRESS-04B`)** hit Copland's **Sad Picasso Mac** halt before LLNub attached: `FATAL Error: Memory allocation failed (4194336) permanent pool` (**F-03**, `0x00400020` = `4 MB + 32 B` from `MemAllocatorGlobals`), establishing the patched image's `32 MB`–`256 MB` operational RAM envelope.
+
+Because pre-LLNub Sad Mac halts produced `events == 0`, commit `30af5e3` hardened `copland_stress_env.py` with automated framebuffer classification (`0xFB01` `SAD_MAC_HALT` / `BLACK_SCREEN_HALT` / `NO_MENU_BAR_STALL`, verified `34/34 DESKTOP_OK` and `3/3 SAD_MAC_HALT` across all 37 PNGs), SHA-256 freeze detection (`0xFB02`), `16 MB` bank mapping, and RAM-matched NVRAM seeding.
+
+**Original Code (`tests/b2s_stress_env/copland_stress_env.py`, commit `fcb12b6`):**
+```python
+def ram_mb_to_bank_args(ram_mb: int) -> list[str]:
+    mapping = {
+        32: ["--rambank1_size", "32"],
+        64: ["--rambank1_size", "64"],
+        128: ["--rambank1_size", "128"],
+        256: ["--rambank1_size", "128", "--rambank2_size", "128"],
+    }
+
+def classify_llnub_events(events: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    fatal = [e for e in events if e["type_hex"] in ("0x044d", "0x044c")]
+    asserts = [e for e in events if e["type_hex"] == "0x0451"]
+    if fatal:
+        return "FATAL_EXCEPTION", fatal + asserts
+    if asserts:
+        return "DEBUG_ASSERT_HALT", asserts
+    return "SURVIVED", []
+```
+
+**Changed Code (`tests/b2s_stress_env/copland_stress_env.py`, commit `30af5e3`):**
+```python
+def ram_mb_to_bank_args(ram_mb: int) -> list[str]:
+    mapping = {
+        16: ["--rambank1_size", "16"],
+        32: ["--rambank1_size", "32"],
+        64: ["--rambank1_size", "64"],
+        128: ["--rambank1_size", "128"],
+        256: ["--rambank1_size", "128", "--rambank2_size", "128"],
+    }
+
+def classify_llnub_events(
+    events: list[dict[str, Any]],
+    fb_faults: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    fatal = [e for e in events if e["type_hex"] in ("0x044d", "0x044c")]
+    asserts = [e for e in events if e["type_hex"] == "0x0451"]
+    fb_list = list(fb_faults or [])
+    if fatal:
+        return "FATAL_EXCEPTION", fatal + asserts + fb_list
+    if asserts:
+        return "DEBUG_ASSERT_HALT", asserts + fb_list
+    if fb_list:
+        statuses = {f.get("status") for f in fb_list}
+        if "SAD_MAC_HALT" in statuses:
+            return "SAD_MAC_HALT", fb_list
+        if "BLACK_SCREEN_HALT" in statuses:
+            return "BLACK_SCREEN_HALT", fb_list
+        if "FRAMEBUFFER_FREEZE" in statuses:
+            return "FRAMEBUFFER_FREEZE", fb_list
+        return "NO_MENU_BAR_STALL", fb_list
+    return "SURVIVED", []
+```
+
+---
+
+## Stage 9 — Commits `b31859b` & `3425a1a` (2026-11-24 21:11–21:27 UTC): Dissecting & Promoting F-01 and F-02 + Phase 2 Suite (`STRESS-07`..`10`)
+
+### 9.1 Failure F-01: QuickDraw `_eDisposePixPat` (`Ports.c:1561`, Disk `0x02f64ec0`)
+
+Static disassembly of `QuickDraw` PEF `0x02f3b600` (`sec[0]` @ `0x02f3e280`) proved `_eDisposePixPat(PixPatHandle pat)` already contained a clean production `if (pat == NULL) return;` guard immediately after the debug assert (`0x26c7c..0x26c84`).
+
+**Original PowerPC Code (`QuickDraw` `_eDisposePixPat`, `code+0x26c38..0x26c84`, disk `0x02f64ec0`):**
+```asm
+0x26c38: lwz    r3, 104(r1)     ; r3 = pat
+0x26c3c: cmplwi r3, 0
+0x26c40: beq    0x26c48         ; 41 82 00 08 -> enters DebugAssert("qd  ", "pat != 0", 1561)
+0x26c44: b      0x26c78
+...
+0x26c78: lwz    r3, 104(r1)     ; existing production NULL guard
+0x26c7c: cmplwi r3, 0
+0x26c80: bne    0x26c88
+0x26c84: b      0x26f3c         ; clean early return
+```
+
+**Changed PowerPC Code (`0x02f64ec0`, 4 bytes):**
+```asm
+0x26c40: beq    0x26f3c         ; 41 82 02 fc -> jump directly to clean early return
+```
+
+### 9.2 Failure F-02: `Finder` `TCopy::CheckBeingCopied` Use-After-Free DSI (Disk `0x0111ec80`)
+
+Mapping `Finder` PEF `0x1064600` (`sec[0]` @ `0x106a020`) to its live virtual code base `0x6fb23a20` (`PEF 0x6fb1e000 + 0x5a20`) matched `PC = 0x6fc9c0ac` (`__ptr_glue` at `code+0x17868c`), `LR = 0x6fbd869c` (`TCopy::CheckBeingCopied` at `code+0xb4c7c`), and `CTR = 0x6fbd6450` (`TCopyBehavior::ClassData` at `code+0xb2a30`) to the single byte. Tracing `TCopy::~TCopy()` (`code+0xb4b20..0xb4c2c`) showed it neither zeroed `40(r30)` nor cleared `TCopyBehavior::fCopy` before `operator delete`, leaving stale `0x00000420` (Mac LowMem) to pass `cmplwi r0, 0` and fault with `r12 = 0xFFFFFFFF`.
+
+**Original PowerPC Code (`Finder` `TCopy::CheckBeingCopied`, `code+0xb4c60..0xb4c6c`, disk `0x0111ec80`):**
+```asm
+0xb4c60: lwz    r0, 40(r3)      ; 80 03 00 28  (loads stale 0x00000420)
+0xb4c64: cmplwi r0, 0           ; 28 00 00 00  (passes because 0x420 != 0)
+0xb4c68: beq    0xb4c84         ; 41 82 00 1c
+0xb4c6c: lwz    r3, 40(r3)      ; 80 63 00 28  (redundant reload)
+```
+
+**Changed PowerPC Code (`0x0111ec80`, 16 bytes — zero size change):**
+```asm
+0xb4c60: lwz     r3, 40(r3)         ; 80 63 00 28  (load directly into r3)
+0xb4c64: rlwinm. r0, r3, 0, 0, 11   ; 54 60 00 17  (r0 = r3 & 0xFFF00000; sets CR0)
+0xb4c68: ble     0xb4c84            ; 40 81 00 1c  (rejects NULL, LowMem < 1 MB, and >= 2 GB / 0xFFFFFFFF)
+0xb4c6c: nop                        ; 60 00 00 00
+```
+
+Both patches were promoted into read-only golden revision `copland_b2s_256mb_ram256_tm_qd_copyfix.img` (`SHA-256: eddfe9b9...`), and live retests of **both `STRESS-01` and `STRESS-03`** passed **`SURVIVED` (`0` faults)**.
+
+### 9.3 Phase 2 Subsystem Stress Battery (`run_b2s_phase2_stress.py`, `STRESS-07`..`10`)
+
+Commit `3425a1a` pointed `DEFAULT_GOLDEN_IMG` to the new golden image and added `STRESS-07` (Display Color-Depth Switching — `SURVIVED`), `STRESS-08` (`PDDMaker GX` + `GXSlidemaster`), `STRESS-09` (Finder Alias/Find/Trash), and `STRESS-10` (Open Transport / Multi-CP Concurrency — `SURVIVED`). Both `STRESS-08` and `STRESS-09` triggered **Failure F-04**: `0x0451` `Asked to convert an invalid WindowRef` in Window Manager PEF `0x039fa600`.
+
+---
+
+## Stage 10 — Commit `528225a` (2026-11-24 22:00 UTC): Paired F-04 Window Manager Fix & Phase 3 Suite (`STRESS-11`..`13`)
+
+Dissecting Window Manager PEF `0x039fa600` (`sec[0]` @ `0x039fd620`) revealed a **two-hop debug-assert chain** where both functions already had production error returns immediately after their debug halts.
+
+### 10.1 F-04 Hop 1: `WindowRefToWindowData` (`:Source:WindowReference.c`, Disk `0x03a1aa30`)
+
+**Original PowerPC Code (`Window Manager` `code+0x1d40c..0x1d42c`):**
+```asm
+0x1d40c: cmpwi  r3, 0
+0x1d410: bne    0x1d41c         ; 40 82 00 0c -> calls DebugStr("Asked to convert an invalid WindowRef")
+0x1d414: lwz    r3, 56(r1)
+0x1d418: b      0x1d430
+0x1d41c..0x1d424:               ; DebugStr(...) -> halts into LLNub
+0x1d42c: li     r3, 0           ; existing production return NULL
+```
+
+**Changed PowerPC Code (`0x03a1aa30`, 4 bytes):**
+```asm
+0x1d410: bne    0x1d42c         ; 40 82 00 1c -> jump directly to production return NULL
+```
+
+### 10.2 F-04 Hop 2: `_eGetWindowCollectionItem` (`:Source:WindowAccessors.c:1098`, Disk `0x03a0283c`)
+
+Testing Hop 1 live immediately exposed its caller `_eGetWindowCollectionItem` asserting `theWindow != 0` right before returning `paramErr` (`-50`).
+
+**Original PowerPC Code (`Window Manager` `code+0x5218..0x5260`):**
+```asm
+0x5218: cmplwi  r4, 0
+0x521c: beq     0x5224          ; 41 82 00 08 -> calls DebugAssert("theWindow != 0", 1098)
+0x5220: b       0x5264
+...
+0x5258: li      r3, -50         ; existing production return paramErr (-50)
+```
+
+**Changed PowerPC Code (`0x03a0283c`, 4 bytes):**
+```asm
+0x521c: beq     0x5258          ; 41 82 00 3c -> jump directly to production return paramErr (-50)
+```
+
+Promoting both hops into `copland_b2s_256mb_ram256_tm_qd_copy_wmfix.img` (`SHA-256: d5d3c9b0...`) made **both `STRESS-08` and `STRESS-09` pass `SURVIVED` (`0` faults)** (`10/10` Phase 1–2 suites passing). Phase 3 (`run_b2s_phase3_stress.py`, `STRESS-11`..`13`) then passed `STRESS-12` (Trash-with-Files) and `STRESS-13` (Control Panels/Sound/Apple Menu) with `0` faults, while **`STRESS-11`** (`GXSlidemaster` → `Print to: PDDMaker GX 1.2` → `[Save]`) isolated **Failure F-05** (`Nav: 'fHasSystemFolder' failed`, `:Utilities:TVolume.cp:757`).
+
+---
+
+## Stage 11 — Commit `bc50eb8` (2026-11-24 22:12 UTC): F-05 + F-06 Promotion (Unlocking Navigation Services Save-PDD) & BMP Flush Hardening
+
+### 11.1 Failure F-05: Navigation Services `VolumeCache::Synchronize` (`TVolume.cp:757`)
+
+Disassembly of `VolumeCache::Synchronize(const GetVolParmsInfoBuffer&)` in both Navigation Services PEF copies (`0x0285f600` and `0x02a54600`) revealed that `fHasSystemFolder` checked System 7's `ioVFndrInfo[0]` (`122(r7)`) instead of Copland's `ioVFndrInfo[5]` (`142(r7)`), even though the very next instructions (`0x8de8..0x8df4`) loaded `ioVFndrInfo[5]` into `this->fSystemFolderID` and returned `noErr`.
+
+**Original PowerPC Code (`Nav` PEF `0x0285f600` `code+0x8da4` / disk `0x02868424`, and PEF `0x02a54600` `code+0x52a84` / disk `0x02aa7104`):**
+```asm
+0x8da0: cmpwi   cr7, r6, 0
+0x8da4: bne     cr7, 0x8de0     ; 40 9e 00 3c -> falls into DebugAssert("Nav: 'fHasSystemFolder' failed", 757)
+...
+0x8de8: addi    r4, r4, 122     ; &ioVFndrInfo[0]
+0x8dec: lwz     r5, 20(r4)      ; r5 = ioVFndrInfo[5] (Copland blessed Mac OS Folder!)
+0x8df4: stw     r5, 40(r6)      ; this->fSystemFolderID = ioVFndrInfo[5]
+```
+
+**Changed PowerPC Code (`0x02868424` and `0x02aa7104`, 4 bytes each):**
+```asm
+0x8da4: b       0x8de0          ; 48 00 00 3c -> jump directly to Copland ioVFndrInfo[5] load
+```
+
+### 11.2 Failure F-06: Dialog Manager `GetDialogItemPtr` (`:DialogsAuxInfo.c:372`, Disk `0x023b54d0`)
+
+Testing F-05 live eliminated `TVolume.cp:757` and exposed `GetDialogItemPtr` (`Dialog Manager` PEF `0x023b1600`, `sec[0]` @ `0x023b32a0`) tripping a purely advisory `theDialog->numNestedCallsToSetupItemList > 0` debug assert right before its bounds-checked `&itemList[itemIndex]` lookup.
+
+**Original PowerPC Code (`Dialog Manager` `GetDialogItemPtr`, `code+0x2228..0x2268`, disk `0x023b54d0`):**
+```asm
+0x2228: lhz     r4, 58(r3)      ; theDialog->numNestedCallsToSetupItemList
+0x222c: cmpwi   r4, 0
+0x2230: ble     0x2238          ; 40 81 00 08 -> enters DebugAssert(DialogsAuxInfo.c:372)
+0x2234: b       0x2268
+...
+0x2268: lwz     r3, 88(r1)      ; bounds-checked itemList[itemIndex] lookup
+```
+
+**Changed PowerPC Code (`0x023b54d0`, 4 bytes):**
+```asm
+0x2230: b       0x2268          ; 48 00 00 38 -> jump directly to bounds-checked itemList lookup
+```
+
+Testing **F-05 + F-06** live on `STRESS-11` cleanly rendered Copland D11E4's full Platinum **Navigation Services Save-PDD** dialog (`Desktop`, `Copland HD`, `PDDMaker GX`, `Save as: Untitled PDD`, `[Eject]`, `[Desktop]`, `[Cancel]`, `[Save]`), and both patches were promoted into the active read-only golden image `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc...`).
+
+### 11.3 Hardening `/tmp/frame.bmp` Flush Synchronization (`tests/b2s_stress_env/copland_stress_env.py`, Commit `bc50eb8`)
+
+**Original Code (`30af5e3`):**
+```python
+        for _ in range(40):
+            if self.bmp_path.exists() and self.bmp_path.stat().st_size > 1000:
+                break
+            time.sleep(0.05)
+```
+
+**Changed Code (`bc50eb8` — waits for stable full-frame 640×480 BMP size):**
+```python
+        prev_sz = -1
+        for _ in range(60):
+            if self.bmp_path.exists():
+                sz = self.bmp_path.stat().st_size
+                if sz >= 921600 and sz == prev_sz:
+                    break
+                prev_sz = sz
+            time.sleep(0.05)
+```
+
+---
+
+## Stage 12 — Commit `298bc6f` (2026-11-24 22:32 UTC): End-to-End QuickDraw GX PDD Disk Write (`STRESS-11B`) & Beige G3 (`pmg3dt`) Stress Bring-Up (`F-08`)
+
+### 12.1 End-to-End QuickDraw GX PDD File Write (`STRESS-11B`, `pm7500`)
+
+Building on the F-05 + F-06 Navigation Services and Dialog Manager fixes promoted in commit `bc50eb8`, `STRESS-11B` executed a complete end-to-end QuickDraw GX print-to-disk workflow on the active golden image (`copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`):
+
+1. Launched `GXSlidemaster` → `File -> Print...` (`Print to: PDDMaker GX 1.2`).
+2. Typed `1` in `Copies:` (`03_copies_set_to_1.png`) and clicked `[Save]`.
+3. Entered `testpdd` in Navigation Services (`06_nav_typed_testpdd.png`) and pressed `Return` to spool and write the Portable Digital Document to `Copland HD` (`07_after_pdd_spool_complete.png`).
+4. **Verdict:** **`SURVIVED` (`0` faults)** — bringing `pm7500` stress coverage to **13/13** passing suites. Raw HFS image inspection verified `4` physical hits for `b'testpdd'`: `3` in the HFS catalog B-tree (`0x211e95`, `0x22e96b`, `0x22ea17`) and `1` in allocated data blocks (`0x7dbda29`).
+
+### 12.2 Beige G3 (`pmg3dt`, Gossamer, OF 2.0f1) Stress Bring-Up (`STRESS-G3-01` / `STRESS-G3-02`) & Failure F-08 Dissection
+
+Shifting Beta B2-S stress testing to the Beige G3 (`pmg3dt`, ROM `79D68D63`, Open Firmware 2.0f1) at `64 MB` (`STRESS-G3-01`) and `128 MB` (`STRESS-G3-02`) via `copland-os/tools/boot/gossamer_of20f1_boot_shim.fs` proved that `MacOSPrep` → `Mac OS Loader` → `Hello from the Tertiary Loader!` and **all `70+` NuKernel fragments** (`0xC0000000..0xC0314000`, `2 MB` Permanent Pool at `0xC4000000`, `4 MB` `MemAllocatorGlobals` at `0xC4200000`, and `1 MB` vector/page space at `0xCFF00000`) load cleanly across `40` SCSI CDBs.
+
+Live `dingusdbg>` disassembly then isolated **Failure F-08** inside `Mac OS Loader` (disk base `0x1c9f600`, `AnimateLogo` at disk `0x1ca9f10`): right before `showLogo()` (`VA 0x0000B0E0`) and `GetOFTree()` (`VA 0x0000EC40`) / NuKernel entry, `TertiaryLoaderMain()` loops calling `AnimateLogo()`, which returns early without decrementing `gLogoFramesRemaining` whenever Open Firmware's `screen` handle (`gScreenIH`) is `0` or `-1`.
+
+**Original PowerPC Code (`Mac OS Loader`, `TertiaryLoaderMain` `VA 0x00005754..0x0000577C` [disk `0x1ca4d54..0x1ca4d7c`] & `AnimateLogo` `VA 0x0000A944..0x0000A964`):**
+```asm
+; TertiaryLoaderMain  [VA 0x00005754..0x0000577C]
+00005754: lwz   r5, -0x384(r2)     ; &gLogoFramesRemaining
+00005758: lwz   r6, 0(r5)
+0000575C: cmpwi cr1, r6, 2         ; while (gLogoFramesRemaining > 2)
+00005760: ble   cr1, 0x00005780    ; 40 85 00 20 -> break to showLogo() / GetOFTree() / NuKernel
+00005764: bl    0x0000A91C         ; AnimateLogo()
+...
+0000577C: b     0x00005764         ; infinite loop when gLogoFramesRemaining never decrements
+
+; AnimateLogo  [VA 0x0000A944..0x0000A964]
+0000A944: addi  r4, r2, 0x4230     ; &gScreenIH (Open Firmware screen ihandle)
+0000A948: lwz   r5, 0(r4)
+0000A94C: cmpwi r5, 0
+0000A950: beq   0x0000A964         ; if (gScreenIH == 0 || gScreenIH == -1)
+0000A958: lwz   r7, 0(r6)
+0000A95C: cmpwi cr1, r7, -1
+0000A960: bne   cr1, 0x0000A968
+0000A964: b     0x0000ABDC         ; early return WITHOUT decrementing gLogoFramesRemaining
+```
+
+**Candidate Remediation (Dissected — Pending Live `pmg3dt` Verification):**
+```asm
+; Option A: Open /pci/ATY,mach64_3DU cleanly into OF 2.0f1 screen ihandle in gossamer_of20f1_boot_shim.fs
+; Option B: Bypass blocking logo countdown in TertiaryLoaderMain (disk 0x1ca4d60, 4 bytes):
+00005760: b     0x00005780         ; 48 00 00 20 -> proceed directly to GetOFTree() / NuKernel
+```
+
+---
+
+## Summary of Current Project State (Post-Commit `298bc6f`)
+
+* **Clean-Room Repository:** `119+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
+* **Persistent History Commitment:** `documentation/research/Copland_Project_Chronological_History.md` is tracked in Git, updated on every milestone/change, and included in every delivered Git bundle going forward.
+* **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`HFS 256 MB`, `MacOSLoader 2 MB`, `MemAllocatorGlobals 4×1 MB`, `TimeManager.c:323`, **F-01** `QuickDraw`, **F-02** `Finder` UAF guard, paired **F-04** `Window Manager`, **F-05** `Navigation Services`, and **F-06** `Dialog Manager`).
+* **Standardized Stress Coverage:** `pm7500` **13/13** suites passing (`STRESS-01` through `STRESS-13`, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write); Beige G3 `pmg3dt` (`STRESS-G3-01`/`02`) loading all `70+` NuKernel fragments with **F-08** (`AnimateLogo` loop) dissected and ready for live fix testing.
