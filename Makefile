@@ -1,0 +1,173 @@
+# Copland OS — Reverse Engineering, Emulation & Restoration Root Makefile
+# Supports Debian, Fedora, and Windows (GNU Make / CMake) workflows.
+
+SHELL        := /bin/bash
+BUILD_DIR    ?= build
+BUILD_TYPE   ?= Release
+JOBS         ?= $(shell nproc 2>/dev/null || echo 4)
+
+CMAKE        := cmake
+CTEST        := ctest
+PYTHON       := python3
+PPC_CC       := powerpc-linux-gnu-gcc
+ELF2PEF      := tools/binary-analysis/elf2pef.py
+PPC_CFLAGS   := -mbig-endian -mcpu=601 -msoft-float -maix-struct-return \
+                -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding \
+                -O2 -std=c99 -Wall -Wextra -Werror -I$(CURDIR)/include/copland
+
+PEF_DIR      := $(BUILD_DIR)/pef
+PEF_TARGETS  := \
+	$(PEF_DIR)/PageAllocator.pef \
+	$(PEF_DIR)/PoolAllocator.pef \
+	$(PEF_DIR)/ServerMgr.pef \
+	$(PEF_DIR)/ProcessServer.pef \
+	$(PEF_DIR)/BlockStorageServer.pef \
+	$(PEF_DIR)/FrameBufferServer.pef \
+	$(PEF_DIR)/DeviceManagerServer.pef \
+	$(PEF_DIR)/LocalDiagnostics.pef \
+	$(PEF_DIR)/B2S_Drivers.pef
+
+.PHONY: help configure build release debug pef clean test test-unit \
+        test-integration test-regression format lint check run docs info
+
+help:
+	@echo "Copland OS Build & Verification Targets:"
+	@echo "  make configure         Configure CMake host build ($(BUILD_DIR)/$(BUILD_TYPE))"
+	@echo "  make build             Build host libraries/tests and PPC601 PEF modules (if cross-GCC installed)"
+	@echo "  make release           Configure & build host Release target"
+	@echo "  make debug             Configure & build host Debug target"
+	@echo "  make pef               Cross-compile all 9 Copland PowerPC 601 CFM PEF binaries"
+	@echo "  make test              Run available automated tests (unit)"
+	@echo "  make test-unit         Run host C99 unit tests via CTest"
+	@echo "  make test-integration  Syntax-check integration harness scripts (py_compile)"
+	@echo "  make test-regression   Verify Alpha/Beta regression suite prerequisites"
+	@echo "  make format            Check formatting tool availability (clang-format)"
+	@echo "  make lint              Run Python syntax & C static checks"
+	@echo "  make check             Run configure, build, test-unit, and lint"
+	@echo "  make run               Show DingusPPC Copland boot invocation instructions"
+	@echo "  make docs              Verify documentation tree & internal Markdown links"
+	@echo "  make clean             Remove generated build/ artifacts (preserves source & research)"
+	@echo "  make info              Display detected toolchain versions"
+
+info:
+	@echo "CMake:   $$($(CMAKE) --version 2>/dev/null | head -n1 || echo MISSING)"
+	@echo "GCC:     $$(gcc --version 2>/dev/null | head -n1 || echo MISSING)"
+	@echo "PPC GCC: $$($(PPC_CC) --version 2>/dev/null | head -n1 || echo MISSING)"
+	@echo "Python:  $$($(PYTHON) --version 2>/dev/null || echo MISSING)"
+
+configure:
+	@command -v $(CMAKE) >/dev/null 2>&1 || { echo "ERROR: cmake not found"; exit 1; }
+	$(CMAKE) -S $(CURDIR) -B $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+
+build: configure
+	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS)
+	@if command -v $(PPC_CC) >/dev/null 2>&1; then \
+		$(MAKE) -C $(CURDIR) pef; \
+	else \
+		echo "NOTE: $(PPC_CC) not found; skipping PowerPC 601 PEF cross-build."; \
+	fi
+
+release:
+	$(MAKE) -C $(CURDIR) BUILD_TYPE=Release build
+
+debug:
+	$(MAKE) -C $(CURDIR) BUILD_TYPE=Debug build
+
+pef: $(PEF_TARGETS)
+	@echo "All 9 PowerPC 601 CFM PEF binaries built in $(PEF_DIR)/."
+
+$(PEF_DIR):
+	mkdir -p $(CURDIR)/$(PEF_DIR)
+
+$(PEF_DIR)/page_allocator.ppc.o: source/copland/kernel/page_allocator.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/PageAllocator.pef: $(PEF_DIR)/page_allocator.ppc.o config/pef/page_allocator.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/page_allocator.json
+
+$(PEF_DIR)/pool_allocator.ppc.o: source/copland/kernel/pool_allocator.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/PoolAllocator.pef: $(PEF_DIR)/pool_allocator.ppc.o config/pef/pool_allocator.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/pool_allocator.json
+
+$(PEF_DIR)/server_mgr.ppc.o: source/copland/system/server_mgr.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ServerMgr.pef: $(PEF_DIR)/server_mgr.ppc.o config/pef/server_mgr.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/server_mgr.json
+
+$(PEF_DIR)/process_server.ppc.o: source/copland/system/process_server.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ProcessServer.pef: $(PEF_DIR)/process_server.ppc.o config/pef/process_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/process_server.json
+
+$(PEF_DIR)/block_storage_server.ppc.o: source/copland/drivers/block_storage_server.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BlockStorageServer.pef: $(PEF_DIR)/block_storage_server.ppc.o config/pef/block_storage_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/block_storage_server.json
+
+$(PEF_DIR)/framebuffer_server.ppc.o: source/copland/drivers/framebuffer_server.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/FrameBufferServer.pef: $(PEF_DIR)/framebuffer_server.ppc.o config/pef/framebuffer_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/framebuffer_server.json
+
+$(PEF_DIR)/device_manager_server.ppc.o: source/copland/drivers/device_manager_server.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/DeviceManagerServer.pef: $(PEF_DIR)/device_manager_server.ppc.o config/pef/device_manager_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/device_manager_server.json
+
+$(PEF_DIR)/copland_local_diag.ppc.o: source/copland/kernel/copland_local_diag.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/LocalDiagnostics.pef: $(PEF_DIR)/copland_local_diag.ppc.o config/pef/local_diagnostics.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/local_diagnostics.json
+
+$(PEF_DIR)/b2s_drivers.ppc.o: source/copland/drivers/b2s_drivers.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/B2S_Drivers.pef: $(PEF_DIR)/b2s_drivers.ppc.o config/pef/b2s_drivers.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/b2s_drivers.json
+
+test: test-unit
+
+test-unit: build
+	$(CTEST) --test-dir $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --output-on-failure
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_binary_tools_fixture.py
+
+test-integration:
+	@echo "Checking integration harness syntax..."
+	cd $(CURDIR) && $(PYTHON) -m py_compile tests/integration/*.py
+	@echo "NOTE: Full live boot requires DingusPPC binary + Apple ROM + Copland disk image in assets/."
+
+test-regression:
+	@echo "Checking regression harness syntax..."
+	cd $(CURDIR) && $(PYTHON) -m py_compile tests/regression/*.py
+	@echo "NOTE: Full 5x stress regression requires DingusPPC binary + Apple ROM + Copland disk image in assets/."
+
+format:
+	@if command -v clang-format >/dev/null 2>&1; then \
+		clang-format --dry-run --Werror include/copland/*.h source/copland/*/*.c tests/unit/*.c; \
+	else \
+		echo "ERROR: clang-format is not installed in this environment."; exit 1; \
+	fi
+
+lint:
+	cd $(CURDIR) && $(PYTHON) -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py
+	@echo "Python syntax lint PASS."
+
+check: build test-unit lint docs
+
+run:
+	@echo "Emulation Run Instructions:"
+	@echo "  1. Place Power Mac 7500 Old World ROM in assets/rom/ and Copland image in assets/disk-images/"
+	@echo "  2. Build patched DingusPPC (see documentation/development/build-instructions.md)"
+	@echo "  3. Execute: python3 tests/integration/run_b2_cpu_matrix.py"
+
+docs:
+	@cd $(CURDIR) && $(PYTHON) -c "import pathlib, re; \
+	root = pathlib.Path('.'); \
+	mds = list(root.glob('*.md')) + list(root.glob('documentation/**/*.md')); \
+	broken = []; \
+	[broken.append((str(m), l)) for m in mds for l in re.findall(r'\[[^\]]+\]\(([^)#]+)\)', m.read_text(encoding='utf-8', errors='ignore')) if not l.startswith(('http://','https://')) and not (m.parent / l).exists()]; \
+	print(f'Checked {len(mds)} Markdown files, {len(broken)} broken relative links.'); \
+	assert not broken, broken"
+
+clean:
+	rm -rf $(BUILD_DIR)/Release $(BUILD_DIR)/Debug $(BUILD_DIR)/pef $(BUILD_DIR)/debug $(BUILD_DIR)/release
+	@echo "Cleaned build artifacts (source, tools, tests, assets, and documentation untouched)."

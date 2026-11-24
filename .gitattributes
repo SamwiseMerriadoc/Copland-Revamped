@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.pef binary
+*.rom binary
+*.ROM binary
+*.img binary

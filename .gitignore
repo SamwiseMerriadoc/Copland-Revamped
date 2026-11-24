@@ -1,0 +1,37 @@
+# Build artifacts
+build/*
+!build/.gitkeep
+dist/*
+!dist/.gitkeep
+*.o
+*.ppc.o
+*.a
+*.so
+*.dll
+*.exe
+*.pef
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# IDE & OS metadata
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Copyrighted / proprietary OS images, ROMs, and large binary captures
+assets/rom/*.rom
+assets/rom/*.ROM
+assets/firmware/*.bin
+assets/firmware/*.dmg
+assets/disk-images/*.img
+assets/disk-images/*.dsk
+assets/disk-images/*.sit
+assets/reference/*.pdf
+*.log
+nvram.bin
+pram.bin

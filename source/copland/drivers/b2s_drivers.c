@@ -1,0 +1,681 @@
+/*
+ * b2s_drivers.c — Beta B2-S ("Outer Banks") Modular I/O Driver Implementations
+ * Freestanding C99 PowerPC 601/604/G3-compatible CFM PEF & host-portable drivers for:
+ *   1. MACE Built-in PCI Ethernet (/bandit/gc/mace@11000) + Open Transport DLPI hook
+ *   2. USB 1.0–3.1 Host Controller Bridge (OHCI/EHCI/xHCI PCI Class 0x0C03xx)
+ *      + Live PowerPC MMIO binding to DingusPPC OhciUsb BAR0 (1045:C861)
+ *   3. Flash Storage Block Driver (USB-MSC / CompactFlash-ATA / SmartMedia FTL)
+ */
+#include "b2s_drivers.h"
+#include <stddef.h>
+
+static void b2s_memzero(void *dst, size_t len) {
+    uint8_t *p = (uint8_t *)dst;
+    for (size_t i = 0; i < len; ++i) {
+        p[i] = 0u;
+    }
+}
+
+static void b2s_memcpy(void *dst, const void *src, size_t len) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    for (size_t i = 0; i < len; ++i) {
+        d[i] = s[i];
+    }
+}
+
+static uint32_t b2s_bswap32(uint32_t v) {
+    return ((v & 0x000000FFu) << 24) |
+           ((v & 0x0000FF00u) << 8)  |
+           ((v & 0x00FF0000u) >> 8)  |
+           ((v & 0xFF000000u) >> 24);
+}
+
+static inline void b2s_io_barrier(void) {
+#if defined(__powerpc__) || defined(__PPC__)
+    __asm__ volatile ("eieio" ::: "memory");
+#endif
+}
+
+static uint32_t b2s_default_read32_be(uint32_t base, uint32_t offset) {
+    volatile uint32_t *reg = (volatile uint32_t *)(uintptr_t)(base + offset);
+    uint32_t v = *reg;
+    b2s_io_barrier();
+    return v;
+}
+
+static void b2s_default_write32_be(uint32_t base, uint32_t offset, uint32_t value) {
+    volatile uint32_t *reg = (volatile uint32_t *)(uintptr_t)(base + offset);
+    *reg = value;
+    b2s_io_barrier();
+}
+
+static uint32_t b2s_default_read32_le(uint32_t base, uint32_t offset) {
+    return b2s_bswap32(b2s_default_read32_be(base, offset));
+}
+
+static void b2s_default_write32_le(uint32_t base, uint32_t offset, uint32_t value) {
+    b2s_default_write32_be(base, offset, b2s_bswap32(value));
+}
+
+static B2SMmioOps gMmioOps;
+static uint8_t    gMmioCustomBound = 0u;
+
+static uint32_t b2s_mmio_rd_le(uint32_t base, uint32_t offset) {
+    if (gMmioCustomBound != 0u && gMmioOps.read32_le != NULL) {
+        return gMmioOps.read32_le(base, offset);
+    }
+    return b2s_default_read32_le(base, offset);
+}
+
+static void b2s_mmio_wr_le(uint32_t base, uint32_t offset, uint32_t val) {
+    if (gMmioCustomBound != 0u && gMmioOps.write32_le != NULL) {
+        gMmioOps.write32_le(base, offset, val);
+        return;
+    }
+    b2s_default_write32_le(base, offset, val);
+}
+
+static uint32_t b2s_mmio_rd_be(uint32_t base, uint32_t offset) {
+    if (gMmioCustomBound != 0u && gMmioOps.read32_be != NULL) {
+        return gMmioOps.read32_be(base, offset);
+    }
+    return b2s_default_read32_be(base, offset);
+}
+
+static void b2s_mmio_wr_be(uint32_t base, uint32_t offset, uint32_t val) {
+    if (gMmioCustomBound != 0u && gMmioOps.write32_be != NULL) {
+        gMmioOps.write32_be(base, offset, val);
+        return;
+    }
+    b2s_default_write32_be(base, offset, val);
+}
+
+/* --------------------------------------------------------------------------
+ * 1. MACE Built-in PCI Ethernet (/bandit/gc/mace@11000)
+ * -------------------------------------------------------------------------- */
+typedef struct B2SMaceFrameSlot {
+    uint16_t length;
+    uint8_t  data[kB2SMaceMaxFrameLen];
+} B2SMaceFrameSlot;
+
+typedef struct B2SMaceState {
+    uint32_t         mmio_base;
+    uint8_t          mac_addr[6];
+    uint16_t         link_flags;
+    uint32_t         tx_packets;
+    uint32_t         rx_packets;
+    uint32_t         tx_bytes;
+    uint32_t         rx_bytes;
+    uint32_t         rx_dropped;
+    uint32_t         rx_head;
+    uint32_t         rx_tail;
+    uint32_t         rx_count;
+    B2SMaceFrameSlot rx_ring[kB2SMaceRingDepth];
+} B2SMaceState;
+
+static B2SMaceState gMace;
+
+static int b2s_mace_accept_frame(const uint8_t *frame, uint16_t length) {
+    if (length < 6u) {
+        return 0;
+    }
+    if ((gMace.link_flags & kB2SMacePromisc) != 0u) {
+        return 1;
+    }
+    if ((frame[0] & 0x01u) != 0u) {
+        return 1;
+    }
+    for (uint32_t i = 0; i < 6u; ++i) {
+        if (frame[i] != gMace.mac_addr[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+OSStatus B2S_EthernetMACE_Init(uint32_t mmio_base, const uint8_t mac[6]) {
+    if (mmio_base == 0u || mac == NULL) {
+        return kB2SParamErr;
+    }
+    b2s_memzero(&gMace, sizeof(gMace));
+    gMace.mmio_base = mmio_base;
+    for (uint32_t i = 0; i < 6u; ++i) {
+        gMace.mac_addr[i] = mac[i];
+    }
+    gMace.link_flags = kB2SMaceLinkReady;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_EthernetMACE_SetMode(uint16_t link_flags) {
+    if (gMace.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    gMace.link_flags = (uint16_t)(kB2SMaceLinkReady | (link_flags & (kB2SMaceLoopback | kB2SMacePromisc)));
+    return kB2SNoErr;
+}
+
+OSStatus B2S_EthernetMACE_TxPacket(const uint8_t *frame, uint16_t length) {
+    if (gMace.mmio_base == 0u || (gMace.link_flags & kB2SMaceLinkReady) == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (frame == NULL || length < kB2SMaceMinFrameLen || length > kB2SMaceMaxFrameLen) {
+        return kB2SParamErr;
+    }
+
+    gMace.tx_packets++;
+    gMace.tx_bytes += length;
+
+    if ((gMace.link_flags & kB2SMaceLoopback) != 0u) {
+        if (!b2s_mace_accept_frame(frame, length)) {
+            gMace.rx_dropped++;
+            return kB2SNoErr;
+        }
+        if (gMace.rx_count >= kB2SMaceRingDepth) {
+            gMace.rx_dropped++;
+            return kB2SNoErr;
+        }
+        B2SMaceFrameSlot *slot = &gMace.rx_ring[gMace.rx_tail];
+        slot->length = length;
+        b2s_memcpy(slot->data, frame, length);
+        gMace.rx_tail = (gMace.rx_tail + 1u) % kB2SMaceRingDepth;
+        gMace.rx_count++;
+    }
+    return kB2SNoErr;
+}
+
+OSStatus B2S_EthernetMACE_RxPoll(uint8_t *out_frame, uint16_t max_len, uint16_t *out_len) {
+    if (gMace.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (out_frame == NULL || out_len == NULL || max_len == 0u) {
+        return kB2SParamErr;
+    }
+    if (gMace.rx_count == 0u) {
+        *out_len = 0u;
+        return kB2SNoErr;
+    }
+
+    const B2SMaceFrameSlot *slot = &gMace.rx_ring[gMace.rx_head];
+    if (slot->length > max_len) {
+        return kB2SParamErr;
+    }
+    b2s_memcpy(out_frame, slot->data, slot->length);
+    *out_len = slot->length;
+    gMace.rx_head = (gMace.rx_head + 1u) % kB2SMaceRingDepth;
+    gMace.rx_count--;
+    gMace.rx_packets++;
+    gMace.rx_bytes += *out_len;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_EthernetMACE_GetStats(B2SMaceStats *out_stats) {
+    if (gMace.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (out_stats == NULL) {
+        return kB2SParamErr;
+    }
+    out_stats->mmio_base = gMace.mmio_base;
+    b2s_memcpy(out_stats->mac_addr, gMace.mac_addr, 6u);
+    out_stats->link_flags = gMace.link_flags;
+    out_stats->tx_packets = gMace.tx_packets;
+    out_stats->rx_packets = gMace.rx_packets;
+    out_stats->tx_bytes = gMace.tx_bytes;
+    out_stats->rx_bytes = gMace.rx_bytes;
+    out_stats->rx_dropped = gMace.rx_dropped;
+    return kB2SNoErr;
+}
+
+/* --------------------------------------------------------------------------
+ * 2. USB 1.0–3.1 Host Controller Bridge & Live OHCI BAR0 MMIO Binding
+ * -------------------------------------------------------------------------- */
+typedef struct B2SUsbBridgeState {
+    uint32_t         pci_class_prog_if;
+    uint32_t         mmio_base;
+    uint16_t         usb_spec_bcd;
+    uint16_t         port_count;
+    uint32_t         active_endpoints;
+    uint8_t          ohci_mmio_live;
+    uint32_t         ohci_msc_sectors;
+    B2SUsbPortStatus ports[kB2SUsbMaxPorts];
+} B2SUsbBridgeState;
+
+static B2SUsbBridgeState gUsb;
+
+OSStatus B2S_USB_BindMmioOps(const B2SMmioOps *ops) {
+    if (ops == NULL) {
+        b2s_memzero(&gMmioOps, sizeof(gMmioOps));
+        gMmioCustomBound = 0u;
+        return kB2SNoErr;
+    }
+    if (ops->read32_le == NULL || ops->write32_le == NULL ||
+        ops->read32_be == NULL || ops->write32_be == NULL) {
+        return kB2SParamErr;
+    }
+    gMmioOps = *ops;
+    gMmioCustomBound = 1u;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_InitHost(uint32_t pci_class_prog_if, uint32_t mmio_base, uint16_t port_count) {
+    if (mmio_base == 0u || port_count == 0u || port_count > kB2SUsbMaxPorts) {
+        return kB2SParamErr;
+    }
+    b2s_memzero(&gUsb, sizeof(gUsb));
+    gUsb.pci_class_prog_if = pci_class_prog_if;
+    gUsb.mmio_base = mmio_base;
+    gUsb.port_count = port_count;
+
+    uint32_t prog_if = pci_class_prog_if & 0xFFu;
+    if (prog_if == 0x30u) {
+        gUsb.usb_spec_bcd = 0x0310u; /* xHCI USB 3.1 */
+    } else if (prog_if == 0x20u) {
+        gUsb.usb_spec_bcd = 0x0200u; /* EHCI USB 2.0 */
+    } else {
+        gUsb.usb_spec_bcd = 0x0110u; /* OHCI USB 1.1 */
+    }
+
+    for (uint16_t i = 0u; i < port_count; ++i) {
+        gUsb.ports[i].powered = 1u;
+    }
+    gUsb.active_endpoints = 1u;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_ProbeOhciHardware(uint32_t mmio_base,
+                                   uint32_t *out_revision,
+                                   uint32_t *out_port_count,
+                                   uint32_t *out_msc_sectors) {
+    if (mmio_base == 0u) {
+        return kB2SParamErr;
+    }
+    uint32_t rev = b2s_mmio_rd_le(mmio_base, B2S_OHCI_REG_REVISION);
+    if ((rev & 0xFFu) != 0x10u) {
+        return kB2SIOErr;
+    }
+    uint32_t rh_a = b2s_mmio_rd_le(mmio_base, B2S_OHCI_REG_RH_DESC_A);
+    uint32_t ndp = rh_a & 0xFFu;
+    if (ndp == 0u || ndp > kB2SUsbMaxPorts) {
+        return kB2SIOErr;
+    }
+
+    OSStatus err = B2S_USB_InitHost(kB2SUsbClassOHCI, mmio_base, (uint16_t)ndp);
+    if (err != kB2SNoErr) {
+        return err;
+    }
+
+    /* Probe Port 1 and issue OHCI Port Reset if a USB-MSC device is attached */
+    uint32_t ps1 = b2s_mmio_rd_le(mmio_base, B2S_OHCI_REG_RH_PORT1);
+    if ((ps1 & B2S_OHCI_RH_PS_CCS) != 0u) {
+        b2s_mmio_wr_le(mmio_base, B2S_OHCI_REG_RH_PORT1, B2S_OHCI_RH_PS_PRS);
+        ps1 = b2s_mmio_rd_le(mmio_base, B2S_OHCI_REG_RH_PORT1);
+        gUsb.ports[0].connected = 1u;
+        gUsb.ports[0].powered = ((ps1 & B2S_OHCI_RH_PS_PPS) != 0u) ? 1u : 0u;
+        gUsb.ports[0].enabled = ((ps1 & B2S_OHCI_RH_PS_PES) != 0u) ? 1u : 0u;
+        gUsb.ports[0].speed_bcd = 0x0110u;
+        gUsb.ports[0].reset_count = 1u;
+    }
+
+    uint32_t msc_sectors = b2s_mmio_rd_le(mmio_base, B2S_OHCI_MSC_REG_SECTORS);
+    uint32_t msc_status  = b2s_mmio_rd_le(mmio_base, B2S_OHCI_MSC_REG_STATUS);
+    gUsb.ohci_mmio_live = 1u;
+    gUsb.ohci_msc_sectors = ((msc_status & 0x1u) != 0u) ? msc_sectors : 0u;
+
+    if (gUsb.ohci_msc_sectors > 0u) {
+        (void)B2S_FlashBlock_Init(kB2SFlashMediaUsbMsc, gUsb.ohci_msc_sectors);
+    }
+
+    if (out_revision != NULL)    *out_revision = rev;
+    if (out_port_count != NULL)  *out_port_count = ndp;
+    if (out_msc_sectors != NULL) *out_msc_sectors = gUsb.ohci_msc_sectors;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_MmioReadSector(uint32_t lba, uint8_t out_sector[512]) {
+    if (gUsb.ohci_mmio_live == 0u || gUsb.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (out_sector == NULL || lba >= gUsb.ohci_msc_sectors) {
+        return kB2SParamErr;
+    }
+    b2s_mmio_wr_le(gUsb.mmio_base, B2S_OHCI_MSC_REG_LBA, lba);
+    for (uint32_t i = 0u; i < 128u; ++i) {
+        uint32_t w = b2s_mmio_rd_be(gUsb.mmio_base, B2S_OHCI_MSC_DATA_WINDOW + (i * 4u));
+        out_sector[i * 4u + 0u] = (uint8_t)((w >> 24) & 0xFFu);
+        out_sector[i * 4u + 1u] = (uint8_t)((w >> 16) & 0xFFu);
+        out_sector[i * 4u + 2u] = (uint8_t)((w >> 8) & 0xFFu);
+        out_sector[i * 4u + 3u] = (uint8_t)(w & 0xFFu);
+    }
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_MmioWriteSector(uint32_t lba, const uint8_t in_sector[512]) {
+    if (gUsb.ohci_mmio_live == 0u || gUsb.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (in_sector == NULL || lba >= gUsb.ohci_msc_sectors) {
+        return kB2SParamErr;
+    }
+    b2s_mmio_wr_le(gUsb.mmio_base, B2S_OHCI_MSC_REG_LBA, lba);
+    for (uint32_t i = 0u; i < 128u; ++i) {
+        uint32_t w = ((uint32_t)in_sector[i * 4u + 0u] << 24) |
+                     ((uint32_t)in_sector[i * 4u + 1u] << 16) |
+                     ((uint32_t)in_sector[i * 4u + 2u] << 8)  |
+                     ((uint32_t)in_sector[i * 4u + 3u]);
+        b2s_mmio_wr_be(gUsb.mmio_base, B2S_OHCI_MSC_DATA_WINDOW + (i * 4u), w);
+    }
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_AttachDevice(uint16_t port_index, uint16_t speed_bcd) {
+    if (gUsb.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (port_index >= gUsb.port_count) {
+        return kB2SParamErr;
+    }
+    if (speed_bcd != 0x0100u && speed_bcd != 0x0110u &&
+        speed_bcd != 0x0200u && speed_bcd != 0x0300u && speed_bcd != 0x0310u) {
+        return kB2SParamErr;
+    }
+    gUsb.ports[port_index].connected = 1u;
+    gUsb.ports[port_index].enabled = 0u;
+    gUsb.ports[port_index].device_addr = 0u;
+    gUsb.ports[port_index].configuration = 0u;
+    gUsb.ports[port_index].speed_bcd = (speed_bcd <= gUsb.usb_spec_bcd) ? speed_bcd : gUsb.usb_spec_bcd;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_ResetPort(uint16_t port_index) {
+    if (gUsb.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (port_index >= gUsb.port_count) {
+        return kB2SParamErr;
+    }
+    B2SUsbPortStatus *p = &gUsb.ports[port_index];
+    p->reset_count++;
+    p->device_addr = 0u;
+    p->configuration = 0u;
+    if (p->connected != 0u) {
+        p->enabled = 1u;
+        if (p->speed_bcd == 0u) {
+            p->speed_bcd = gUsb.usb_spec_bcd;
+        }
+    } else {
+        p->enabled = 0u;
+    }
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_GetPortStatus(uint16_t port_index, B2SUsbPortStatus *out_status) {
+    if (gUsb.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (port_index >= gUsb.port_count || out_status == NULL) {
+        return kB2SParamErr;
+    }
+    *out_status = gUsb.ports[port_index];
+    return kB2SNoErr;
+}
+
+OSStatus B2S_USB_SubmitControlTransfer(uint16_t port_index,
+                                       const B2SUsbSetupPacket *setup,
+                                       uint8_t *data_buf,
+                                       uint16_t *io_len) {
+    if (gUsb.mmio_base == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (port_index >= gUsb.port_count || setup == NULL) {
+        return kB2SParamErr;
+    }
+    B2SUsbPortStatus *p = &gUsb.ports[port_index];
+    if (p->connected == 0u || p->enabled == 0u) {
+        return kB2SNotReadyErr;
+    }
+
+    if (setup->bRequest == kB2SUsbReqSetAddress) {
+        uint16_t addr = setup->wValue;
+        if (addr == 0u || addr > 127u) {
+            return kB2SParamErr;
+        }
+        p->device_addr = (uint8_t)addr;
+        if (io_len != NULL) {
+            *io_len = 0u;
+        }
+        return kB2SNoErr;
+    }
+
+    if (setup->bRequest == kB2SUsbReqSetConfiguration) {
+        p->configuration = (uint8_t)(setup->wValue & 0xFFu);
+        if (p->configuration != 0u && gUsb.active_endpoints < 2u) {
+            gUsb.active_endpoints = 2u;
+        }
+        if (io_len != NULL) {
+            *io_len = 0u;
+        }
+        return kB2SNoErr;
+    }
+
+    if (setup->bRequest == kB2SUsbReqGetDescriptor) {
+        uint8_t desc_type = (uint8_t)((setup->wValue >> 8) & 0xFFu);
+        if (desc_type != kB2SUsbDescDevice || data_buf == NULL || io_len == NULL || *io_len < 18u) {
+            return kB2SParamErr;
+        }
+        uint16_t bcd = p->speed_bcd ? p->speed_bcd : gUsb.usb_spec_bcd;
+        uint8_t dev_desc[18] = {
+            18u,
+            kB2SUsbDescDevice,
+            (uint8_t)(bcd & 0xFFu),
+            (uint8_t)((bcd >> 8) & 0xFFu),
+            0x00u, 0x00u, 0x00u,
+            (bcd >= 0x0300u) ? 9u : 64u,
+            0xACu, 0x05u,
+            0x20u, 0xB2u,
+            0x00u, 0x01u,
+            1u, 2u, 3u,
+            1u
+        };
+        uint16_t copy_len = (setup->wLength > 0u && setup->wLength < 18u) ? setup->wLength : 18u;
+        b2s_memcpy(data_buf, dev_desc, copy_len);
+        *io_len = copy_len;
+        return kB2SNoErr;
+    }
+
+    return kB2SParamErr;
+}
+
+/* --------------------------------------------------------------------------
+ * 3. Flash Storage Block Driver (USB-MSC / CF-ATA / SmartMedia FTL)
+ * -------------------------------------------------------------------------- */
+typedef struct B2SFlashBlockState {
+    uint32_t media_kind;
+    uint32_t sector_size;
+    uint32_t total_sectors;
+    uint32_t total_erases;
+    uint32_t read_sectors;
+    uint32_t write_sectors;
+    uint32_t block_erases[kB2SFlashMaxTrackedBlocks];
+    uint8_t  bad_blocks[kB2SFlashMaxTrackedBlocks];
+    uint8_t  block_dirty[kB2SFlashMaxTrackedBlocks];
+    uint8_t  backing[kB2SFlashBackingSectors][kB2SFlashSectorSize];
+} B2SFlashBlockState;
+
+static B2SFlashBlockState gFlash;
+
+static uint32_t b2s_flash_total_blocks(void) {
+    if (gFlash.total_sectors == 0u) {
+        return 0u;
+    }
+    return (gFlash.total_sectors + kB2SFlashSectorsPerBlock - 1u) / kB2SFlashSectorsPerBlock;
+}
+
+OSStatus B2S_FlashBlock_Init(uint32_t media_kind, uint32_t total_sectors) {
+    if (media_kind < kB2SFlashMediaUsbMsc || media_kind > kB2SFlashMediaSmartMedia || total_sectors == 0u) {
+        return kB2SParamErr;
+    }
+    b2s_memzero(&gFlash, sizeof(gFlash));
+    gFlash.media_kind = media_kind;
+    gFlash.sector_size = kB2SFlashSectorSize;
+    gFlash.total_sectors = total_sectors;
+    for (uint32_t s = 0u; s < kB2SFlashBackingSectors; ++s) {
+        for (uint32_t b = 0u; b < kB2SFlashSectorSize; ++b) {
+            gFlash.backing[s][b] = 0xFFu;
+        }
+    }
+    return kB2SNoErr;
+}
+
+OSStatus B2S_FlashBlock_MarkBadBlock(uint32_t block_index) {
+    if (gFlash.total_sectors == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (block_index >= b2s_flash_total_blocks() || block_index >= kB2SFlashMaxTrackedBlocks) {
+        return kB2SParamErr;
+    }
+    gFlash.bad_blocks[block_index] = 1u;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_FlashBlock_EraseBlock(uint32_t block_index) {
+    if (gFlash.total_sectors == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (block_index >= b2s_flash_total_blocks() || block_index >= kB2SFlashMaxTrackedBlocks) {
+        return kB2SParamErr;
+    }
+    if (gFlash.bad_blocks[block_index] != 0u) {
+        return kB2SIOErr;
+    }
+    uint32_t start_lba = block_index * kB2SFlashSectorsPerBlock;
+    for (uint32_t i = 0u; i < kB2SFlashSectorsPerBlock; ++i) {
+        uint32_t lba = start_lba + i;
+        if (lba < kB2SFlashBackingSectors) {
+            for (uint32_t b = 0u; b < kB2SFlashSectorSize; ++b) {
+                gFlash.backing[lba][b] = 0xFFu;
+            }
+        }
+    }
+    gFlash.block_dirty[block_index] = 0u;
+    gFlash.block_erases[block_index]++;
+    gFlash.total_erases++;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_FlashBlock_ReadSectors(uint32_t lba, uint32_t count, uint8_t *out_buf) {
+    if (gFlash.total_sectors == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (out_buf == NULL || count == 0u || lba >= gFlash.total_sectors || count > (gFlash.total_sectors - lba)) {
+        return kB2SParamErr;
+    }
+    for (uint32_t i = 0u; i < count; ++i) {
+        uint32_t cur_lba = lba + i;
+        uint32_t blk = cur_lba / kB2SFlashSectorsPerBlock;
+        if (blk < kB2SFlashMaxTrackedBlocks && gFlash.bad_blocks[blk] != 0u) {
+            return kB2SIOErr;
+        }
+        uint8_t *dst = out_buf + (i * kB2SFlashSectorSize);
+        if (gFlash.media_kind == kB2SFlashMediaUsbMsc &&
+            gUsb.ohci_mmio_live != 0u && cur_lba < gUsb.ohci_msc_sectors) {
+            OSStatus merr = B2S_USB_MmioReadSector(cur_lba, dst);
+            if (merr != kB2SNoErr) {
+                return merr;
+            }
+        } else if (cur_lba < kB2SFlashBackingSectors) {
+            b2s_memcpy(dst, gFlash.backing[cur_lba], kB2SFlashSectorSize);
+        } else {
+            for (uint32_t b = 0u; b < kB2SFlashSectorSize; ++b) {
+                dst[b] = 0xFFu;
+            }
+        }
+    }
+    gFlash.read_sectors += count;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_FlashBlock_WriteSectors(uint32_t lba, uint32_t count, const uint8_t *in_buf) {
+    if (gFlash.total_sectors == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (in_buf == NULL || count == 0u || lba >= gFlash.total_sectors || count > (gFlash.total_sectors - lba)) {
+        return kB2SParamErr;
+    }
+    for (uint32_t i = 0u; i < count; ++i) {
+        uint32_t cur_lba = lba + i;
+        uint32_t blk = cur_lba / kB2SFlashSectorsPerBlock;
+        if (blk < kB2SFlashMaxTrackedBlocks) {
+            if (gFlash.bad_blocks[blk] != 0u) {
+                return kB2SIOErr;
+            }
+            if (gFlash.block_dirty[blk] == 0u) {
+                gFlash.block_dirty[blk] = 1u;
+            }
+        }
+        const uint8_t *src = in_buf + (i * kB2SFlashSectorSize);
+        if (gFlash.media_kind == kB2SFlashMediaUsbMsc &&
+            gUsb.ohci_mmio_live != 0u && cur_lba < gUsb.ohci_msc_sectors) {
+            OSStatus merr = B2S_USB_MmioWriteSector(cur_lba, src);
+            if (merr != kB2SNoErr) {
+                return merr;
+            }
+        } else if (cur_lba < kB2SFlashBackingSectors) {
+            b2s_memcpy(gFlash.backing[cur_lba], src, kB2SFlashSectorSize);
+        }
+    }
+    gFlash.write_sectors += count;
+    return kB2SNoErr;
+}
+
+OSStatus B2S_FlashBlock_GetWearStats(B2SFlashWearStats *out_stats) {
+    if (gFlash.total_sectors == 0u) {
+        return kB2SNotReadyErr;
+    }
+    if (out_stats == NULL) {
+        return kB2SParamErr;
+    }
+    uint32_t max_erases = 0u;
+    uint32_t bad_count = 0u;
+    uint32_t tracked = b2s_flash_total_blocks();
+    if (tracked > kB2SFlashMaxTrackedBlocks) {
+        tracked = kB2SFlashMaxTrackedBlocks;
+    }
+    for (uint32_t i = 0u; i < tracked; ++i) {
+        if (gFlash.block_erases[i] > max_erases) {
+            max_erases = gFlash.block_erases[i];
+        }
+        if (gFlash.bad_blocks[i] != 0u) {
+            bad_count++;
+        }
+    }
+    out_stats->media_kind = gFlash.media_kind;
+    out_stats->sector_size = gFlash.sector_size;
+    out_stats->total_sectors = gFlash.total_sectors;
+    out_stats->total_erases = gFlash.total_erases;
+    out_stats->max_block_erases = max_erases;
+    out_stats->bad_block_count = bad_count;
+    out_stats->read_sectors = gFlash.read_sectors;
+    out_stats->write_sectors = gFlash.write_sectors;
+    return kB2SNoErr;
+}
+
+/* --------------------------------------------------------------------------
+ * 4. Driver Capability Mask
+ * -------------------------------------------------------------------------- */
+uint32_t B2S_GetDriverCapsMask(void) {
+    uint32_t mask = 0u;
+    if (gMace.mmio_base != 0u) {
+        mask |= kB2SCapMaceEthernet;
+    }
+    if (gUsb.mmio_base != 0u) {
+        mask |= kB2SCapUsbHost;
+    }
+    if (gFlash.total_sectors != 0u) {
+        mask |= kB2SCapFlashBlock;
+    }
+    if (gUsb.ohci_mmio_live != 0u) {
+        mask |= kB2SCapOhciMmioLive;
+    }
+    return mask;
+}

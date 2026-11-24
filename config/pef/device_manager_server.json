@@ -1,0 +1,13 @@
+{
+  "elf": "build/pef/device_manager_server.ppc.o",
+  "out_pef": "build/pef/DeviceManagerServer.pef",
+  "init": "DeviceManager_Init",
+  "term": "DeviceManager_Term",
+  "imports": {
+    "CreatePort": "Kernel",
+    "DevNRegisterInterestIn": "DeviceNotification"
+  },
+  "exports": [
+    "TheFamilyDescription"
+  ]
+}

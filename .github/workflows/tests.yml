@@ -1,0 +1,15 @@
+name: Python Lint & Documentation Verification
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint-and-docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Python syntax lint & Markdown link check
+        run: make lint docs

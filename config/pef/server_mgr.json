@@ -1,0 +1,11 @@
+{
+  "elf": "build/pef/server_mgr.ppc.o",
+  "out_pef": "build/pef/ServerMgr.pef",
+  "main": "ServerMgr_Main",
+  "imports": {
+    "CreatePort": "Kernel",
+    "ReceiveMessageSync": "Kernel",
+    "AcceptMessage": "Kernel"
+  },
+  "exports": []
+}

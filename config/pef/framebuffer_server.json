@@ -1,0 +1,17 @@
+{
+  "elf": "build/pef/framebuffer_server.ppc.o",
+  "out_pef": "build/pef/FrameBufferServer.pef",
+  "main": "MAIN_FrameBufferServer",
+  "init": "FrameBufferServer_Init",
+  "term": "FrameBufferServer_Term",
+  "imports": {
+    "CreatePort": "Kernel",
+    "ReceiveMessageSync": "Kernel",
+    "AcceptMessage": "Kernel",
+    "AMPGetMessageType": "AdminMessagePort"
+  },
+  "exports": [
+    "TheFamilyDescription",
+    "MAIN_FrameBufferServer"
+  ]
+}
