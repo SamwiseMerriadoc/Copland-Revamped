@@ -3,11 +3,13 @@
 copland_stress_env.py — Clean, Separated Beta B2-S Stress Test Environment for Copland D11E4.
 
 Provides fully isolated per-run workspaces (dedicated scratch disk copy, isolated NVRAM/PRAM,
-per-run Unix serial socket, dedicated Xvfb display :45, structured LLNub telemetry, and
-executable pass/fail assertions) without touching Beta B2 FINAL or legacy harness fixtures.
+per-run Unix serial socket, dedicated Xvfb display :45, structured LLNub telemetry, framebuffer
+Sad-Mac/freeze detection, and executable pass/fail assertions) without touching Beta B2 FINAL
+or legacy harness fixtures.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import select
@@ -51,6 +53,7 @@ DEFAULT_ROM_PATH = (
 def ram_mb_to_bank_args(ram_mb: int) -> list[str]:
     """Map requested total RAM (MB) to valid pm7500 Hammerhead DIMM bank CLI arguments."""
     mapping = {
+        16: ["--rambank1_size", "16"],
         32: ["--rambank1_size", "32"],
         64: ["--rambank1_size", "64"],
         128: ["--rambank1_size", "128"],
@@ -74,14 +77,87 @@ def decode_0451_message(pay: bytes) -> str:
     return " ".join(cleaned.split())
 
 
-def classify_llnub_events(events: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """Separate fatal hardware exceptions (0x044d/0x044c) from DebugAssert halts (0x0451)."""
+def analyze_framebuffer(png_path: Path) -> dict[str, Any]:
+    """Classify a captured Copland framebuffer PNG for pre-LLNub halts (Sad Picasso Mac,
+    black screen, missing Platinum menu bar) and compute a deterministic frame hash for
+    freeze detection.
+    """
+    from PIL import Image
+
+    im = Image.open(png_path).convert("RGB")
+    w, h = im.size
+    frame_sha16 = hashlib.sha256(im.tobytes()).hexdigest()[:16]
+
+    top_strip = [im.getpixel((x, y)) for y in range(2, min(16, h), 2) for x in range(10, max(11, w - 10), 8)]
+    bright_top = sum(1 for r, g, b in top_strip if r > 200 and g > 200 and b > 200) / max(1, len(top_strip))
+    midgray_top = sum(
+        1 for r, g, b in top_strip if 125 <= r <= 170 and abs(r - g) < 8 and abs(g - b) < 8
+    ) / max(1, len(top_strip))
+
+    cx0, cx1 = int(w * 0.367), int(w * 0.633)
+    cy0, cy1 = int(h * 0.354), int(h * 0.646)
+    center = [im.getpixel((x, y)) for y in range(cy0, cy1, 4) for x in range(cx0, cx1, 4)]
+    picasso_blue = sum(1 for r, g, b in center if b > 180 and (b - r) > 40) / max(1, len(center))
+
+    border = [im.getpixel((x, y)) for y in range(50, max(51, h - 50), 8) for x in range(4, min(30, w), 6)]
+    midgray_border = sum(
+        1 for r, g, b in border if 125 <= r <= 170 and abs(r - g) < 8 and abs(g - b) < 8
+    ) / max(1, len(border))
+
+    all_px = [im.getpixel((x, y)) for y in range(0, h, 16) for x in range(0, w, 16)]
+    black_ratio = sum(1 for r, g, b in all_px if r < 15 and g < 15 and b < 15) / max(1, len(all_px))
+
+    if midgray_top >= 0.85 and midgray_border >= 0.85 and picasso_blue >= 0.35 and bright_top <= 0.05:
+        status = "SAD_MAC_HALT"
+    elif black_ratio >= 0.95:
+        status = "BLACK_SCREEN_HALT"
+    elif bright_top < 0.50:
+        status = "NO_MENU_BAR_STALL"
+    else:
+        status = "DESKTOP_OK"
+
+    return {
+        "path": str(png_path),
+        "status": status,
+        "frame_sha16": frame_sha16,
+        "metrics": {
+            "top_bright": round(bright_top, 3),
+            "top_midgray": round(midgray_top, 3),
+            "border_midgray": round(midgray_border, 3),
+            "picasso_blue": round(picasso_blue, 3),
+            "black_ratio": round(black_ratio, 3),
+        },
+    }
+
+
+def detect_framebuffer_freeze(prev_fb: dict[str, Any], cur_fb: dict[str, Any]) -> bool:
+    """Return True if two consecutive post-action framebuffers are byte-for-byte identical."""
+    return bool(prev_fb.get("frame_sha16")) and prev_fb.get("frame_sha16") == cur_fb.get("frame_sha16")
+
+
+def classify_llnub_events(
+    events: list[dict[str, Any]],
+    fb_faults: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Separate fatal hardware exceptions (0x044d/0x044c), DebugAssert halts (0x0451),
+    and pre-LLNub framebuffer halts (SAD_MAC_HALT / BLACK_SCREEN_HALT / NO_MENU_BAR_STALL).
+    """
     fatal = [e for e in events if e["type_hex"] in ("0x044d", "0x044c")]
     asserts = [e for e in events if e["type_hex"] == "0x0451"]
+    fb_list = list(fb_faults or [])
     if fatal:
-        return "FATAL_EXCEPTION", fatal + asserts
+        return "FATAL_EXCEPTION", fatal + asserts + fb_list
     if asserts:
-        return "DEBUG_ASSERT_HALT", asserts
+        return "DEBUG_ASSERT_HALT", asserts + fb_list
+    if fb_list:
+        statuses = {f.get("status") for f in fb_list}
+        if "SAD_MAC_HALT" in statuses:
+            return "SAD_MAC_HALT", fb_list
+        if "BLACK_SCREEN_HALT" in statuses:
+            return "BLACK_SCREEN_HALT", fb_list
+        if "FRAMEBUFFER_FREEZE" in statuses:
+            return "FRAMEBUFFER_FREEZE", fb_list
+        return "NO_MENU_BAR_STALL", fb_list
     return "SURVIVED", []
 
 
@@ -98,6 +174,7 @@ class StressEnvConfig:
     dingus_bin: Path = field(default_factory=lambda: DEFAULT_DINGUS_BIN)
     rom_path: Path = field(default_factory=lambda: DEFAULT_ROM_PATH)
     keep_scratch: bool = False
+    wipe_nvram: bool = False
 
 
 class CoplandStressSession:
@@ -119,6 +196,8 @@ class CoplandStressSession:
         self.cur_y: int = 15
         self.llnub_buf = bytearray()
         self.events: list[dict[str, Any]] = []
+        self.snapshots: list[dict[str, Any]] = []
+        self.fb_faults: list[dict[str, Any]] = []
         self.boot_t0: float = 0.0
 
     def _find_dingus_wid(self) -> str:
@@ -133,15 +212,23 @@ class CoplandStressSession:
         wids = [w.strip() for w in r.stdout.splitlines() if w.strip()]
         return wids[-1] if wids else ""
 
+    def _seed_nvram_files(self) -> None:
+        if self.cfg.wipe_nvram:
+            return
+        golden_dir = self.cfg.env_root / "golden"
+        for base in ("nvram", "pram"):
+            ram_specific = golden_dir / f"{base}_{self.cfg.ram_mb}mb.bin"
+            default_seed = golden_dir / f"{base}.bin"
+            src = ram_specific if ram_specific.exists() else default_seed
+            if src.exists():
+                shutil.copyfile(src, self.run_dir / f"{base}.bin")
+
     def start_and_boot_desktop(self) -> bool:
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         if not self.cfg.golden_img.exists():
             raise FileNotFoundError(f"Golden image missing: {self.cfg.golden_img}")
         shutil.copyfile(self.cfg.golden_img, self.scratch_img)
-        for seed_name in ("nvram.bin", "pram.bin"):
-            seed_src = self.cfg.env_root / "golden" / seed_name
-            if seed_src.exists():
-                shutil.copyfile(seed_src, self.run_dir / seed_name)
+        self._seed_nvram_files()
         if self.sock_path.exists():
             self.sock_path.unlink()
         if self.bmp_path.exists():
@@ -314,7 +401,7 @@ class CoplandStressSession:
         time.sleep(0.08)
         xdo(self.cfg.display, "keyup", "Alt_L")
 
-    def snapshot(self, name: str) -> Path:
+    def snapshot(self, name: str, expect_change: bool = False) -> Path:
         if self.bmp_path.exists():
             self.bmp_path.unlink()
         xdo(self.cfg.display, "key", "F12")
@@ -322,15 +409,42 @@ class CoplandStressSession:
             if self.bmp_path.exists() and self.bmp_path.stat().st_size > 1000:
                 break
             time.sleep(0.05)
-        out_png = self.shots_dir / f"{name}.png"
+        stem = name[:-4] if name.endswith(".png") else name
+        out_png = self.shots_dir / f"{stem}.png"
         if not self.bmp_path.exists():
             raise RuntimeError(f"DingusPPC did not write {self.bmp_path} for snapshot {name}")
         from PIL import Image
+
         Image.open(self.bmp_path).convert("RGB").save(out_png)
+        fb = analyze_framebuffer(out_png)
+        fb["t"] = round(time.time() - self.boot_t0, 2) if self.boot_t0 else 0.0
+        fb["name"] = stem
+        if expect_change and self.snapshots and detect_framebuffer_freeze(self.snapshots[-1], fb):
+            fb["freeze_detected"] = True
+            self.fb_faults.append(
+                {
+                    "t": fb["t"],
+                    "type_hex": "0xFB02",
+                    "status": "FRAMEBUFFER_FREEZE",
+                    "snapshot": stem,
+                    "frame_sha16": fb["frame_sha16"],
+                }
+            )
+        self.snapshots.append(fb)
+        if fb["status"] != "DESKTOP_OK":
+            self.fb_faults.append(
+                {
+                    "t": fb["t"],
+                    "type_hex": "0xFB01",
+                    "status": fb["status"],
+                    "snapshot": stem,
+                    "metrics": fb["metrics"],
+                }
+            )
         return out_png
 
-    def verdict(self, since_idx: int = 0) -> tuple[str, list[dict[str, Any]]]:
-        return classify_llnub_events(self.events[since_idx:])
+    def verdict(self, since_idx: int = 0, fb_since_idx: int = 0) -> tuple[str, list[dict[str, Any]]]:
+        return classify_llnub_events(self.events[since_idx:], self.fb_faults[fb_since_idx:])
 
     def save_report(self, extra: dict[str, Any] | None = None) -> Path:
         verdict, faults = self.verdict()
@@ -343,6 +457,8 @@ class CoplandStressSession:
             "fault_count": len(faults),
             "faults": faults,
             "events": self.events,
+            "snapshots": self.snapshots,
+            "fb_faults": self.fb_faults,
         }
         if extra:
             payload.update(extra)
