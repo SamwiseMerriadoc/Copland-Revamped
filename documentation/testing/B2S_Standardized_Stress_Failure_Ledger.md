@@ -27,7 +27,7 @@
 | **STRESS-11B** | End-to-End QuickDraw GX Print-to-PDD (`Copies: 1` → Navigation Services → Save `testpdd` to disk) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | **F-05 & F-06 FIXED & PROMOTED** (`testpdd` physically verified on HFS!) |
 | **STRESS-12** | Trash-with-Files (`del0`..`del2` + `System Log File` copies) & HFS Deletion / Empty Trash | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
 | **STRESS-13** | Control Panels, Sound Manager Alert Storm & Full Apple Menu Sweep | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
-| **STRESS-G3-01 / 02** | Beige G3 Gossamer OF 2.0f1 Boot Stress (`64 MB` & `128 MB` RAM) | 64–128 MB / `750` / `pmg3dt` | **LOADER_HANG** | **F-08 (NEW):** `Mac OS Loader` `TertiaryLoaderMain`/`AnimateLogo` infinite loop (`0x00005754..0x0000577C`) when `gScreenIH` is `0`/`-1` |
+| **STRESS-G3-01 / 02** | Beige G3 Gossamer OF 2.0f1 Boot Stress (`64 MB` & `128 MB` RAM) | 64–128 MB / `750` / `pmg3dt` | **NUKERNEL_HANDOFF_SPIN** | **F-08 FIXED** (OF shim `/AAPL,boot-display` proxy); **F-09 (NEW):** Real-mode spin at `PC=0x0040A6E8` (`MSR=0x1000`, post-`startTurnOnMMU`) |
 
 ---
 
@@ -53,7 +53,7 @@
 
 ---
 
-### Failure F-08: Beige G3 (`pmg3dt`) `Mac OS Loader` Infinite `AnimateLogo` Loop (`STRESS-G3-01` / `STRESS-G3-02`) — **NEW (DISSECTED)**
+### Failure F-08: Beige G3 (`pmg3dt`) `Mac OS Loader` Infinite `AnimateLogo` Loop (`STRESS-G3-01` / `STRESS-G3-02`) — **FIXED & LIVE-VERIFIED (ZERO BINARY PATCHES)**
 
 * **Severity:** Critical (Beige G3 `pmg3dt` Boot Blocker) — Halts boot in `TertiaryLoaderMain()` immediately after loading all NuKernel fragments and immediately before `GetOFTree()` / NuKernel handoff.
 * **Trigger Sequence:** Boot active golden image on DingusPPC `pmg3dt` (ROM `79D68D63`, OF 2.0f1) at `64 MB` or `128 MB` RAM using `gossamer_of20f1_boot_shim.fs`.
@@ -83,3 +83,10 @@
   ```
 * **Root Cause:** On Beige G3 (`pmg3dt`), Open Firmware 2.0f1's `screen` handle (`gScreenIH`) is `0` or `-1` during `Mac OS Loader` execution, causing `AnimateLogo()` to take the early return at `0x0000A964` without decrementing `gLogoFramesRemaining`, trapping `TertiaryLoaderMain()` in an infinite loop right before `GetOFTree()` (`0x0000EC40`) and NuKernel entry.
 * **Candidate Remediations:** Either (a) ensure `gossamer_of20f1_boot_shim.fs` opens `/pci/ATY,mach64_3DU` cleanly into OF's `screen` ihandle, or (b) patch `TertiaryLoaderMain` (`VA 0x00005760`: `ble cr1, 0x5780` → `b 0x5780`) to skip the blocking logo-animation countdown when `gScreenIH` is unavailable so Beige G3 proceeds straight into `GetOFTree()` and NuKernel.
+
+* **Root Cause Refinement & Live-Verified Fix:** Disassembly of `FindBestDisplay()` (`VA 0x0000BCA4..0x0000BEBC`) revealed a 1996 Apple device-tree traversal bug at `VA 0x0000BE1C..0x0000BE90`: on `pmg3dt` (OF 2.0f1), `/cpus@0/PowerPC,750@0/l2-cache@0,0` is 3 levels deep (vs. 2 levels on `pm7500`), causing the inner `parent`/`peer` climb loop to overwrite `curr` with `0` and exit before ever visiting `/pci@80000000/ATY,mach64_3DU@12`. Updating `copland-os/tools/boot/gossamer_of20f1_boot_shim.fs` to open `/pci/ATY,mach64_3DU` into `screenIH` (initializing `frame-buffer-adr = 0x82000000`) and create a `/AAPL,boot-display` proxy node lets `FindBestDisplay()` resolve `gScreenIH` immediately via `CIfinddevice("/AAPL,boot-display")` on line 1. Live `pmg3dt` boot now clears `AnimateLogo`, `GetOFTree()`, `InitializeKernelTranslation()`, and `startTurnOnMMU` (`0x02E4B000`) with zero binary patches to `Mac OS Loader`.
+
+### Failure F-09: Beige G3 (`pmg3dt`) Post-`startTurnOnMMU` Real-Mode Spin (`PC = 0x0040A6E8`) — **NEW (ISOLATED)**
+* **Severity:** Critical (Beige G3 `pmg3dt` NuKernel Entry Blocker) — Reached immediately after F-08 fix clears `Mac OS Loader` and executes `startTurnOnMMU` (`0x02E4B000`).
+* **Live `dingusdbg>` Register State:** `PC = 0x0040A6E8`, `LR = 0x0040969C`, `CTR = 0x0040A6B0`, `SRR0 = 0x00409A94`, `SRR1 = 0x00001010`, `MSR = 0x00001000` (real mode, MMU off), `r7 = 0xC01D6000` (`theKernelStartTOC`), `r8 = 0xC40000C8` (`theBootParmPtr`), `r9 = 0xC40A2D88` (`theKernelStackBase`), `r10 = 0x02E4B000` (`startTurnOnMMU`), `r20 = 0x02DC0000` (`hashTable phys`), `r21 = 0x0007FFC0` (`512 KB` hash mask), `r25 = 0x00408000`, `r13..r17 = 0xDEADBEEF`.
+* **Next Investigation Step:** Disassemble `0x004094C8..0x0040A710` (`TurnOnMMU` / PPC 750 BAT/SDR1/HID0 setup) to isolate why `pmg3dt` loops in real mode at `0x0040A6E8` instead of switching on `IR/DR` into `0xC0xxxxxx`.

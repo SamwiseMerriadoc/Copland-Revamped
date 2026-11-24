@@ -2,7 +2,7 @@
 
 **Project Repository:** `https://github.com/jrpflight/Copland-Restore` (`main` / `develop` GitFlow)  
 **Target Operating System:** Apple Mac OS Copland D11E4 (PowerPC 601 / 604e / 750 G3, `pm7500` & Beige G3 `pmg3dt`)  
-**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Commit `298bc6f` + Persistent History Policy (2026-11-24)  
+**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Beige G3 F-08 OF Shim Fix & F-09 Isolation (2026-11-24)  
 **Active Verified Golden Image:** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)
 
 ---
@@ -25,6 +25,7 @@ This document records every engineering milestone, architectural restructuring, 
 | **Phase 10** | **Commit `528225a`** (2026-11-24) | Dissected & promoted paired **F-04** (`Window Manager` 2-hop fix); Phase 3 (`STRESS-11`..`13`) isolated **F-05** (`Nav` `TVolume.cp:757`) | `copland_b2s_256mb_ram256_tm_qd_copy_wmfix.img`, `run_b2s_phase3_stress.py` |
 | **Phase 11** | **Commit `bc50eb8`** (2026-11-24) | Dissected & promoted **F-05** + **F-06** (`Dialog Manager` `GetDialogItemPtr`), unlocking Platinum Navigation Services Save-PDD; fixed BMP flush race | `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`, `copland_stress_env.py` |
 | **Phase 12** | **Commit `298bc6f`** (2026-11-24) | End-to-end QuickDraw GX PDD disk write (`STRESS-11B`, `testpdd` verified on HFS); Beige G3 `pmg3dt` OF 2.0f1 bring-up (`STRESS-G3-01`/`02`) isolated **F-08** (`AnimateLogo` loop) | `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
+| **Phase 13** | **Beige G3 F-08 Fix** (2026-11-24) | Fixed **F-08** live on `pmg3dt` via `/AAPL,boot-display` proxy in `gossamer_of20f1_boot_shim.fs` (zero binary patches); cleared `Mac OS Loader` into `startTurnOnMMU` & isolated **F-09** (`0x0040A6E8`); added Permanent Rule 21 | `gossamer_of20f1_boot_shim.fs`, `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
 
 ---
 
@@ -502,9 +503,57 @@ Live `dingusdbg>` disassembly then isolated **Failure F-08** inside `Mac OS Load
 
 ---
 
-## Summary of Current Project State (Post-Commit `298bc6f`)
+## Stage 13 — Beige G3 (`pmg3dt`) F-08 Live Fix via Open Firmware Shim & Failure F-09 Isolation (2026-11-24)
+
+### 13.1 Root Cause of F-08: Apple's 1996 3-Level OF Tree-Walk Bug in `FindBestDisplay()` (`VA 0x0000BE1C`)
+
+Disassembling `FindBestDisplay()` (`VA 0x0000BCA4..0x0000BEBC`) and tracing `/pci/ATY,mach64_3DU`'s `open` method live on `pmg3dt` proved `Mac OS Loader` never even invoked `ATY,mach64_3DU`'s `open` method: on Beige G3 (OF 2.0f1), `/cpus@0/PowerPC,750@0/l2-cache@0,0` is 3 levels deep (vs. 2 levels on `pm7500`), causing the `parent`/`peer` climb loop at `VA 0x0000BE1C..0x0000BE90` to overwrite `curr` with `0` and terminate the walk before ever reaching `/pci@80000000/ATY,mach64_3DU@12`.
+
+Because `FindBestDisplay()` checks `CIfinddevice("/AAPL,boot-display")` **first** (`VA 0x0000BCB8`), adding an Open Firmware `/AAPL,boot-display` proxy node in `copland-os/tools/boot/gossamer_of20f1_boot_shim.fs` fixes **F-08** cleanly with **zero binary patches** to `Mac OS Loader`.
+
+**Original Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+\ 3. Ensure screen alias points to Gossamer ATI Rage GT (/pci/ATY,mach64_3DU)
+" devalias screen /pci/ATY,mach64_3DU" eval
+```
+
+**Changed Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+\ 3. Open Gossamer ATI Rage GT (/pci/ATY,mach64_3DU) to initialize frame-buffer-adr (0x82000000)
+\    and expose /AAPL,boot-display proxy node so Mac OS Loader's FindBestDisplay() resolves
+\    gScreenIH directly via CIfinddevice("/AAPL,boot-display") without hitting Apple's 1996
+\    3-level OF tree-walk bug on /cpus@0/PowerPC,750@0/l2-cache@0,0 (resolves Failure F-08).
+" /pci/ATY,mach64_3DU" open-dev constant screenIH
+" devalias screen /pci/ATY,mach64_3DU" eval
+dev /
+new-device
+  " AAPL,boot-display" device-name
+  " display" device-type
+  280 encode-int " width" property
+  1E0 encode-int " height" property
+  280 encode-int " linebytes" property
+  8 encode-int " depth" property
+  frame-buffer-adr encode-int " address" property
+  : open true ;
+  : close ;
+  : set-colors " set-colors" screenIH $call-method ;
+finish-device
+device-end
+```
+
+### 13.2 Live `pmg3dt` Verification & Failure F-09 Isolation
+
+Booting `pmg3dt` (`64 MB`) with the updated shim cleared `AnimateLogo` (`0x0000AB88`), `GetOFTree()`, `InitializeKernelTranslation()` (`0x00026DDC`), and `startTurnOnMMU` (`0x02E4B000`), advancing Beige G3 into the real-mode NuKernel/trampoline handoff with full kernel boot registers populated (`r7 = 0xC01D6000` TOC, `r8 = 0xC40000C8` BootParms, `r9 = 0xC40A2D88` KernelStack, `r10 = 0x02E4B000` `startTurnOnMMU`, `r20 = 0x02DC0000` hash table, `r13..r17 = 0xDEADBEEF`), where it isolated **Failure F-09** (`PC = 0x0040A6E8`, `LR = 0x0040969C`, `MSR = 0x00001000` real-mode spin).
+
+### 13.3 Permanent Process Rules Added (Rules 20 & 21)
+
+* **Rule 20 (Persistent Chronological History):** Update `copland-os/documentation/research/Copland_Project_Chronological_History.md` on every milestone/change and commit it into every future Git bundle.
+* **Rule 21 (Milestone-Close Adversarial Stress Test Reevaluation):** At the close of every Milestone, reevaluate and update all stress tests to force failures of the OS by any means necessary, find weak points in code, document failures and debug codes, and design/execute new tests whenever deemed necessary.
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 NuKernel Handoff Reached)
 
 * **Clean-Room Repository:** `119+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
-* **Persistent History Commitment:** `documentation/research/Copland_Project_Chronological_History.md` is tracked in Git, updated on every milestone/change, and included in every delivered Git bundle going forward.
-* **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`HFS 256 MB`, `MacOSLoader 2 MB`, `MemAllocatorGlobals 4×1 MB`, `TimeManager.c:323`, **F-01** `QuickDraw`, **F-02** `Finder` UAF guard, paired **F-04** `Window Manager`, **F-05** `Navigation Services`, and **F-06** `Dialog Manager`).
-* **Standardized Stress Coverage:** `pm7500` **13/13** suites passing (`STRESS-01` through `STRESS-13`, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write); Beige G3 `pmg3dt` (`STRESS-G3-01`/`02`) loading all `70+` NuKernel fragments with **F-08** (`AnimateLogo` loop) dissected and ready for live fix testing.
+* **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 FIXED** via `gossamer_of20f1_boot_shim.fs` (`/AAPL,boot-display` proxy); boot now clears `Mac OS Loader` into `startTurnOnMMU` (`0x02E4B000`), isolating **F-09** (`PC = 0x0040A6E8`, real-mode spin) as the next dissection target.
