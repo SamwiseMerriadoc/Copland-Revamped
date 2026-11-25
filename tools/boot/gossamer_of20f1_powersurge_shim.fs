@@ -41,13 +41,14 @@ new-device
   " reg" property
   0E encode-int 2 +i 3 +i " AAPL,interrupts" property
 finish-device
-new-device
-  " awacs" device-name
-  " sound" device-type
-  14000 encode-int 1000 +i 8800 +i 100 +i 8900 +i 100 +i
-  " reg" property
-  11 encode-int 8 +i 9 +i " AAPL,interrupts" property
-finish-device
+\ Neutralize native /pci/gc/davbus/sound (compatible="awacs", lacks reg/AAPL,address, F-14)
+\ and rename /pci/gc/davbus (which already carries reg 14000/8800/8900 + AAPL,interrupts) to awacs.
+dev /pci/gc/davbus/sound
+" compatible" delete-property
+" device_type" delete-property
+dev /pci/gc/davbus
+" awacs" device-name
+" sound" device-type
 
 \ 3. Rename /pci (Grackle) to "bandit" and save RAM pointer to its reg property so it can
 \    be shrunk from 0x80000000/0x7F000000 (2 GB) to 0xF2000000/0x02000000 (32 MB, covering
