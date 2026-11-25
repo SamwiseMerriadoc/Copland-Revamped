@@ -34,7 +34,7 @@ dev /cpus/PowerPC,750
 10000000 value mmu-bump
 : claim
   dup if
-    drop
+    1- dup mmu-bump + swap invert and to mmu-bump
     dup mmu-bump swap 0 [ ' claim ] literal execute
     swap mmu-bump + to mmu-bump
   else
@@ -47,7 +47,7 @@ dev /memory
 2000000 value mem-bump
 : claim
   dup if
-    drop
+    1- dup mem-bump + swap invert and to mem-bump
     dup mem-bump swap 0 [ ' claim ] literal execute
     swap mem-bump + to mem-bump
   else

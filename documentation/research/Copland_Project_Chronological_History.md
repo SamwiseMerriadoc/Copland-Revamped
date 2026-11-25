@@ -2,7 +2,7 @@
 
 **Project Repository:** `https://github.com/jrpflight/Copland-Restore` (`main` / `develop` GitFlow)  
 **Target Operating System:** Apple Mac OS Copland D11E4 (PowerPC 601 / 604e / 750 G3, `pm7500` & Beige G3 `pmg3dt`)  
-**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Beige G3 F-08 OF Shim Fix & F-09 Isolation (2026-11-24)  
+**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Beige G3 NuKernel Live Boot (F-09 Fix & F-10 Isolation, 2026-11-24)  
 **Active Verified Golden Image:** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)
 
 ---
@@ -26,6 +26,7 @@ This document records every engineering milestone, architectural restructuring, 
 | **Phase 11** | **Commit `bc50eb8`** (2026-11-24) | Dissected & promoted **F-05** + **F-06** (`Dialog Manager` `GetDialogItemPtr`), unlocking Platinum Navigation Services Save-PDD; fixed BMP flush race | `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`, `copland_stress_env.py` |
 | **Phase 12** | **Commit `298bc6f`** (2026-11-24) | End-to-end QuickDraw GX PDD disk write (`STRESS-11B`, `testpdd` verified on HFS); Beige G3 `pmg3dt` OF 2.0f1 bring-up (`STRESS-G3-01`/`02`) isolated **F-08** (`AnimateLogo` loop) | `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
 | **Phase 13** | **Beige G3 F-08 Fix** (2026-11-24) | Fixed **F-08** live on `pmg3dt` via `/AAPL,boot-display` proxy in `gossamer_of20f1_boot_shim.fs` (zero binary patches); cleared `Mac OS Loader` into `startTurnOnMMU` & isolated **F-09** (`0x0040A6E8`); added Permanent Rule 21 | `gossamer_of20f1_boot_shim.fs`, `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
+| **Phase 14** | **Beige G3 NuKernel Boot (F-09 Fix)** (2026-11-24) | Dissected & fixed **F-09** (`BAT1`/`SDR1` misalignment in OF `claim` bump allocators); **Copland NuKernel booted live on Beige G3 `pmg3dt`** (`MSR=0x3030`, `LLNub` handshake); isolated **F-10** (`0xC0055BD0` idle wait) | `gossamer_of20f1_boot_shim.fs`, `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
 
 ---
 
@@ -552,8 +553,78 @@ Booting `pmg3dt` (`64 MB`) with the updated shim cleared `AnimateLogo` (`0x0000A
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 NuKernel Handoff Reached)
+## Stage 14 — Beige G3 (`pmg3dt`) F-09 Dissection & Live Copland NuKernel Boot (2026-11-24)
+
+### 14.1 Dissecting & Fixing Failure F-09: `IBAT1/DBAT1` & `SDR1` Alignment in `gossamer_of20f1_boot_shim.fs`
+
+Live `dingusdbg>` inspection (`mregs` + disassembly of `0x0040A6C0..0x0040A70C` and `0x00409A70..0x00409A9C`) showed that `pmg3dt` was spinning in a real-mode (`MSR = 0x00001000`) DSI/LLNub loop because both NuKernel's `256 KB` `IBAT1/DBAT1` (`0x02260011`, hardware-truncated to `0x02240000`) and `512 KB` `SDR1` page table (`0x02DCB007`, misaligned by `0x4B000`) were unaligned. The root cause was our Open Firmware `claim` shim dropping the `align` argument instead of rounding `mmu-bump` and `mem-bump` up to `align`.
+
+**Original Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+dev /cpus/PowerPC,750
+10000000 value mmu-bump
+: claim
+  dup if
+    drop
+    dup mmu-bump swap 0 [ ' claim ] literal execute
+    swap mmu-bump + to mmu-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+
+dev /memory
+2000000 value mem-bump
+: claim
+  dup if
+    drop
+    dup mem-bump swap 0 [ ' claim ] literal execute
+    swap mem-bump + to mem-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+```
+
+**Changed Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+dev /cpus/PowerPC,750
+10000000 value mmu-bump
+: claim
+  dup if
+    1- dup mmu-bump + swap invert and to mmu-bump
+    dup mmu-bump swap 0 [ ' claim ] literal execute
+    swap mmu-bump + to mmu-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+
+dev /memory
+2000000 value mem-bump
+: claim
+  dup if
+    1- dup mem-bump + swap invert and to mem-bump
+    dup mem-bump swap 0 [ ' claim ] literal execute
+    swap mem-bump + to mem-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+```
+
+### 14.2 Live Verification: First Copland D11E4 NuKernel Boot on Beige G3 (`pmg3dt`) & Failure F-10
+
+Booting `pmg3dt` (`64 MB`, OF 2.0f1) with the aligned `claim` shim produced exact hardware alignments (`ibat1l = 0x02280011`, `sdr1 = 0x02E00007`), enabled the PowerPC 750 MMU (`MSR = 0x00003030`, `sr7..sr15 = 0x2000001B..0x20000021`), executed Copland's **NuKernel** (`0xC01E645C` → `0xC0006AF0` → `0xC022767C` → `0xC026655C`), and emitted a live `58`-byte **`LLNub` boot handshake packet** (`bdbd83ba83880032000303e8...`) over `ttya`. NuKernel then entered its idle/scheduler loop (`0xC0055BD0..0xC0055C0C` ↔ `0xC0008AE8`) with zero subsequent SCSI CDBs (**Failure F-10** — Heathrow/Grackle `mac-io` driver match).
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 NuKernel Live Boot Achieved)
 
 * **Clean-Room Repository:** `119+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 FIXED** via `gossamer_of20f1_boot_shim.fs` (`/AAPL,boot-display` proxy); boot now clears `Mac OS Loader` into `startTurnOnMMU` (`0x02E4B000`), isolating **F-09** (`PC = 0x0040A6E8`, real-mode spin) as the next dissection target.
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 & F-09 FIXED** purely in `gossamer_of20f1_boot_shim.fs` — Copland D11E4 NuKernel now boots live with MMU ON (`MSR = 0x00003030`) and emits its `LLNub` handshake packet; **F-10** (`0xC0055BD0` idle wait for Heathrow/Grackle PIC & storage drivers) is isolated as the next bring-up target.
