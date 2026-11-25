@@ -987,9 +987,66 @@ With F-15A + F-15B applied, Heathrow MESH IRQ `0x0C` (`mac-io_heathrow: write @2
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-15B Cleared Live, MESH IRQ `0x0C` Active, F-16 Isolated)
+## Stage 21: Beige G3 (`pmg3dt`) Failure F-16 Dissected & Cleared Live (End-to-End Heathrow MESH SCSI-2 & `DBDMA0` `INQUIRY`) & Failure F-17 Isolated
+
+### 21.1 Failure F-16 Dissection (`MeshDriver +0x24f4` & DingusPPC `mesh.cpp`)
+
+Disassembling `MeshDriver` (`PEF 0x1c0c600`, `HWMeshWaitForREQ +0x1de8` and hardware status snapshot `+0x24f4..+0x2520`) and cross-referencing DingusPPC `devices/common/scsi/mesh.cpp` identified two emulation bugs causing the `SeqCmd::BusFree (0x29)` phase loop:
+
+1. `mesh.cpp:236` (`case SeqCmd::BusFree`) called `target_next_step()` whenever `SCSI_CTRL_ATN` was set even when `SCSI_CTRL_ACK` was `0`, desynchronizing `device 0` out of `MESSAGE_OUT`.
+2. `MeshDriver +0x24f8` (`rlwinm. r12,r12,0,26,26`) tests `BusStatus0 & 0x20` (`SCSI_CTRL_REQ`) before decoding the SCSI phase (`BusStatus0 & 0x07`); DingusPPC never asserted `SCSI_CTRL_REQ` on `MESSAGE_OUT`/`COMMAND`, keeping `MeshDriver` stuck in `HWMeshWaitForREQ`.
+
+**Original Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/mesh.cpp`):**
+
+```cpp
+    case MeshReg::BusStatus0:
+        return this->bus_obj->test_ctrl_lines(0xFFU);
+```
+
+```cpp
+    case SeqCmd::BusFree:
+        if (!this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN))
+            this->bus_obj->release_ctrl_line(this->src_id, SCSI_CTRL_ACK);
+        if (this->is_initiator && (this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN) ||
+            this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN)) {
+```
+
+**Changed Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/mesh.cpp`):**
+
+```cpp
+    case MeshReg::BusStatus0: {
+        uint8_t bs0 = this->bus_obj->test_ctrl_lines(0xFFU);
+        int phase = this->bus_obj->current_phase();
+        if (this->int_mask && phase >= ScsiPhase::COMMAND && phase <= ScsiPhase::MESSAGE_OUT &&
+            !(bs0 & SCSI_CTRL_ACK)) {
+            bs0 |= SCSI_CTRL_REQ;
+        }
+        return bs0;
+    }
+```
+
+```cpp
+    case SeqCmd::BusFree: {
+        bool ack_was_set = this->bus_obj->test_ctrl_lines(SCSI_CTRL_ACK);
+        if (!this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN))
+            this->bus_obj->release_ctrl_line(this->src_id, SCSI_CTRL_ACK);
+        if (this->is_initiator && ((ack_was_set && this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN)) ||
+            this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN)) {
+```
+
+### 21.2 Live Verification & Failure F-17 Isolation
+
+Booting `pmg3dt` with the rebuilt `dingusppc` achieved full interrupt-driven SCSI-2 transactions on Heathrow MESH (`0` LLNub errors, `0` unmapped accesses):
+
+* `SELECT (0x22)` → `MESSAGE_OUT (0x80 IDENTIFY)` → `TEST UNIT READY (00 00 00 00 00 00)` → `STATUS` → `MESSAGE_IN` → `BUS_FREE` completed cleanly on Target `0`.
+* Full SCSI bus scan probed Targets `1..6`, followed by `INQUIRY (12 00 00 00 60 00)` via live Heathrow **`DBDMA0` (`00800080`)**, a second `TEST UNIT READY`, and **`READ CAPACITY (25 00 00 00 00 00 00 00 00 00)`**.
+* **Failure F-17 Isolated:** `READ CAPACITY (0x25)` issued non-DMA PIO `SeqCmd::DataIn (0x06)` (`8 bytes`) and stalled without completing, whereas DMA `DataIn (0x86)` on `INQUIRY` completed cleanly.
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-16 Cleared Live, Live MESH SCSI-2 + DBDMA0 `INQUIRY`, F-17 Isolated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11, F-12, F-13A, F-13B, F-14, F-15A & F-15B CLEARED LIVE** (`0` LLNub errors, `0` unmapped accesses; Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`/`DMA_AUDIO_IN`, and Heathrow MESH IRQ `0x0C` all active); **Failure F-16 ISOLATED** (`MeshDriver` vs. DingusPPC `mesh.cpp` SCSI phase state machine issuing `BusFree 0x29` x2 and `DataIn 0x26` after `SELECT 0x22`).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 through F-16 CLEARED LIVE** (`0` LLNub errors, `0` unmapped accesses; Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`, and full Heathrow MESH SCSI-2 bus scan + `DBDMA0` `INQUIRY` working live); **Failure F-17 ISOLATED** (`MeshDriver` non-DMA PIO `SeqCmd::DataIn` `0x06` stall on `READ CAPACITY` `0x25`).
 * **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.
