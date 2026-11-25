@@ -30,7 +30,7 @@ dev /pci/mac-io
 " AAPL,address" delete-property
 new-device
   " 53c94" device-name
-  " scsi" device-type
+  " disabled" device-type
   10000 encode-int 100 +i 8000 +i 200 +i " reg" property
   0C encode-int 0 +i " AAPL,interrupts" property
 finish-device
