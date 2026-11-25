@@ -129,12 +129,23 @@
 * **Live-Verified Fix (`copland-os/tools/boot/gossamer_f11_f12_llnub_probe.py --patch-f12`):**
   * Patching `0x1c0eef8` (`48 00 00 08` → `48 00 00 78`, `b 0x22a0` → `b 0x2310`) — or stepping past with `LLNub cmd=105` — accepts Heathrow's MESH ID `0x04` cleanly and eliminates the `MESH ID = 0x04` halt, advancing into **Failure F-13**.
 
-### Failure F-13: Beige G3 (`pmg3dt`) Post-`MeshDriver` `DefaultAllocator` Heap Corruption (`block->magic == 'dblk'`) & Unmapped Bandit PCI Config Scan (`0xF2800000`) — **NEW (ISOLATED)**
-* **Severity:** High (Beige G3 `pmg3dt` Bandit vs. Grackle PCI Host Bridge Boundary) — Reached immediately after clearing F-11 and F-12 on `pmg3dt`.
+### Failure F-13: Beige G3 (`pmg3dt`) Dual Root Cause — `SCSI Family` `DFMRemovePlugIns` `DefaultAllocator.c:423` Bug (`F-13A`) & `BanditDriver` vs. Grackle PCI Config Space (`F-13B`) — **DISSECTED**
+* **Severity:** High (Beige G3 `pmg3dt` Post-`MeshDriver` PCI & SCSI Family Boundary) — Reached immediately after clearing F-11 and F-12 on `pmg3dt`.
 * **Live `LLNub` & Hardware Trace (Rule 14 `0x0451` vs `0x044d` Separated):**
-  * `0x0451` (`LLNub #6`, `seq = 9`): `Assert Failed, Component "?*?*", Assert "block->magic == 'dblk'", File ":Allocators:Default:DefaultAllocator..."`
+  * `0x0451` (`LLNub #6`, `seq = 9`): `Assert Failed, Component "?*?*", Assert "block->magic == 'dblk'", File ":Allocators:Default:DefaultAllocator.c"; Line 423 #`
   * `0x0451` (`LLNub #8`, `seq = 11`): `Assert "header->type == kBlockType_Free || header->type == kBlockType_Used"`
   * `0x0451` (`LLNub #10`, `seq = 13`): `Assert "inHeader->type == kBlockType_Free || inHeader->type == kBlockType_Used"`
-  * `0x044d` (`LLNub #12`, `seq = 15`): Hardware Exception — DSI (`exc_vector = 0x0300`), `PC = 0xC008044C`, `LR = 0xC00804B8`.
-  * `dingusppc.log`: Continuous `ppcmmu.cpp:879 WARN| Access to unmapped physical memory, phys_addr=0xF2800000` (Bandit PCI config-address port `0xF2000000 + 0x00800000`, whereas Beige G3's Grackle PCI config-address/data ports live at `0xFEC00000` / `0xFEE00000`).
-* **Next Investigation Step:** Dissect the `DefaultAllocator` assertion (`0xC008044C`) and `Bandit`/PCI config-space probe (`0xF2800000` vs. Grackle `0xFEC00000`) to determine whether `BanditDriver` or `PSMotherboard` is corrupting an allocator block after reading `0xFFFFFFFF` from unmapped `0xF2800000`.
+  * `0x044d` (`LLNub #12`, `seq = 15`): Hardware Exception — DSI (`exc_vector = 0x0300`), `PC = 0xC008044C`, `LR = 0xC00804B8`, faulting task `SP = 0x67BEF12C`.
+  * `dingusppc.log`: `MESH: 2`, `SWIM3: 1`, `mac-io_heathrow: 278` (up from `38`), followed by `8,987,547` warnings of `ppcmmu.cpp:879 WARN| Access to unmapped physical memory, phys_addr=0xF2800000`.
+* **Dissection — Sub-Issue F-13A (`SCSI Family` `PEF 0x1c32600` → `DFMRemovePlugIns` → `DefaultAllocator.c:423`):**
+  * Live `dingusdbg>` stack walk of `0x67BEF120..0x67BEF5FF` matched exact LR deltas (`0x10C` and `0x10DC`) to **SCSI Family (`PEF 0x1c32600`)**:
+    `SCSIAdmin` (`0xC02DFD3C`, `code+0x43ec`) → `NotificationHandler` (`0xC02DFE48`, `code+0x44f8`) → `FindAndInitializeDriver` (`0xC02E0F24`, `code+0x55d4`) → `DFMRemovePlugIns` (`code+0x55d0`, `bl 0x8a20`) → `PoolDeallocate(0xC4526340)` (`0xC024A9D8`) → `DefaultAllocator.c:423` (`0xC010FF88`).
+  * Crucially, `FindAndInitializeDriver` **succeeded** in initializing `MeshDriver` and called **`DFMReportInitStatus('scsi', 0)` at `code+0x55a8`**. Immediately afterward (`code+0x55b0..0x55d0`), because `count = 84(r1) = 2` (`> 1` matched SCSI plugins on the device node), it invoked `DFMRemovePlugIns(entry, 'scsi', 2, 0xC4526340)`, tripping an Apple Copland D11E4 allocator mismatch bug (`block->magic == 'dblk'` on `0xC4526330`).
+* **Dissection — Sub-Issue F-13B (`BanditDriver` `PEF 0x1bd3600` Hardcoded `0xF2800000`/`0xF2C00000` vs. Grackle `0xFEC00000`/`0xFEE00000`):**
+  * Disassembly of **`BanditDriver` (`PEF 0x1bd3600`) `PCIPluginInitDeviceEntry` (`code+0x1648..0x1700`)** shows it takes the mapped `/bandit` base (`0xF2000000`) and hardcodes PowerSurge Bandit offsets via `oris`:
+    * `code+0x1668` (`65 29 00 80`, `oris r9, r9, 0x80`): PCI Config Address = `base | 0x00800000` = **`0xF2800000`**
+    * `code+0x1684` (`65 8c 00 c0`, `oris r12, r12, 0xC0`): PCI Config Data = `base | 0x00C00000` = **`0xF2C00000`**
+    * `code+0x16a0`/`0x16bc` (`0xE0`): Special Cycle / IntAck = `base | 0x00E00000`
+    * `code+0x16d8`/`0x16f4` (`0x1FA`/`0x1FC`): PCI I/O / Control = `base | 0x01FA0000` / `0x01FC0000`
+  * On Beige G3 (`pmg3dt`), the PCI host bridge is **Grackle (MPC106)**, whose PCI Config Address and Config Data registers live at **`0xFEC00000`** and **`0xFEE00000`**, leaving `0xF2800000` unmapped and causing `BanditDriver` to spin continuously on unmapped physical memory (`8.98M` warnings in `18s`).
+* **Next Investigation Step:** (1) Patch or guard `SCSI Family` `FindAndInitializeDriver` (`PEF 0x1c32600` `code+0x55b8`: `ble 0x55dc` → `b 0x55dc`) to bypass the buggy `DFMRemovePlugIns` `count > 1` free path, and (2) add a Grackle PCI Config Address/Data (`0xFEC00000`/`0xFEE00000`) translation path (either in `BanditDriver` `PCIPluginInitDeviceEntry` or a dedicated clean-room `GracklePCIPlugin` for Beige G3).

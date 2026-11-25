@@ -752,8 +752,68 @@ Clearing F-11 + F-12 live on `pmg3dt` eliminated both halts and isolated **Failu
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-11 & F-12 Cleared Live, F-13 Isolated)
+## Stage 17: Beige G3 (`pmg3dt`) Failure F-13 Dissection (`SCSI Family` `DFMRemovePlugIns` + `BanditDriver` vs. Grackle) & Beta B4 Goal Expansion
+
+### 17.1 Failure F-13A Dissection: Live Stack Walk & `SCSI Family` (`PEF 0x1c32600`) `DFMRemovePlugIns` Bug
+
+Capturing a live `dingusdbg>` dump of the faulting task's stack (`0x67BEF120..0x67BEF5FF`) at `DefaultAllocator.c:423` (`block->magic == 'dblk'`) and matching LR deltas (`0x10C`, `0x10DC`) identified the exact call chain inside **SCSI Family (`PEF 0x1c32600`)**:
+
+* `SCSIAdmin` (`0xC02DFD3C`, `code+0x43ec`) → `NotificationHandler` (`0xC02DFE48`, `code+0x44f8`) → `FindAndInitializeDriver` (`0xC02E0F24`, `code+0x55d4`) → `DFMRemovePlugIns` (`code+0x55d0`, `bl 0x8a20`) → `PoolDeallocate(0xC4526340)` (`0xC024A9D8`) → `DefaultAllocator.c:423` (`0xC010FF88`).
+
+**Original Code Block (`SCSI Family` PEF @ `0x1c32600`, `FindAndInitializeDriver +0x559c..0x55d8`):**
+
+```asm
+0000559c: li      r3,29545          ; 'si'
+000055a0: addis   r3,r3,29539       ; r3 = 'scsi'
+000055a4: li      r4,0              ; noErr — MeshDriver initialized cleanly!
+000055a8: bl      0x8a08            ; DFMReportInitStatus('scsi', 0)
+000055b0: lwz     r4,84(r1)         ; matched plugin count (= 2 on pmg3dt)
+000055b4: cmplwi  r4,1
+000055b8: ble     0x55dc            ; skipped when count <= 1
+000055bc: lwz     r3,408(r1)
+000055c0: lwz     r5,84(r1)         ; count = 2
+000055c4: lwz     r6,104(r1)        ; pluginList = 0xC4526340
+000055c8: li      r4,29545
+000055cc: addis   r4,r4,29539       ; 'scsi'
+000055d0: bl      0x8a20            ; DFMRemovePlugIns -> PoolDeallocate -> DefaultAllocator.c:423!
+```
+
+### 17.2 Failure F-13B Dissection: `BanditDriver` (`PEF 0x1bd3600`) Hardcoded `0xF2800000`/`0xF2C00000` vs. Grackle `0xFEC00000`/`0xFEE00000`
+
+Disassembly of **`BanditDriver` (`PEF 0x1bd3600`) `PCIPluginInitDeviceEntry` (`code+0x1648..0x1700`)** confirmed the exact instructions producing `8,987,547` unmapped physical memory warnings at `phys_addr = 0xF2800000` on Beige G3 (`pmg3dt`):
+
+**Original Code Block (`BanditDriver` PEF @ `0x1bd3600`, `PCIPluginInitDeviceEntry +0x165c..0x1690`):**
+
+```asm
+00001664: lwz     r9,76(r8)         ; mapped /bandit base (0xF2000000)
+00001668: oris    r9,r9,128         ; base | 0x00800000 = 0xF2800000 (Bandit Config Addr; Grackle = 0xFEC00000)
+00001674: stw     r9,4(r10)
+00001680: lwz     r12,76(r11)
+00001684: oris    r12,r12,192       ; base | 0x00C00000 = 0xF2C00000 (Bandit Config Data; Grackle = 0xFEE00000)
+00001690: stw     r12,8(r3)
+```
+
+### 17.3 Beta B4 Milestone Goal Expansion
+
+Updated `documentation/mvp/roadmap.md`, `documentation/research/findings/Copland_Alpha_Master_Document_FINAL.md`, `documentation/research/findings/Copland_Beta_Master_Document_v2.5_Outer_Banks_WIP.md`, and `documentation/research/Copland_Project_Overview_Layman_Guide.md` to expand Beta B4's formal goals.
+
+**Original Code Block (`documentation/mvp/roadmap.md`):**
+
+```markdown
+| **M5 / Beta B4** | **OpenDoc & QuickDraw GX** | **PLANNED** | Native QuickDraw GX printing/typography & OpenDoc live document containers. |
+```
+
+**Changed Code Block (`documentation/mvp/roadmap.md`):**
+
+```markdown
+| **M5 / Beta B4** | **Hardware Parity, Isolation & Soak Verification** | **PLANNED** | Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; native QuickDraw GX & OpenDoc live document containers. |
+```
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-13 Dissected, Beta B4 Goals Updated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11 & F-12 CLEARED LIVE** (`F-08`–`F-10` purely via Open Firmware 2.0f1 shims; `F-11` via `OFBooter` `0x1ca99b8` or live `LLNub Continue` `cmd=105` `L{LLD}W`; `F-12` via `MeshDriver` `0x1c0eef8` or `LLNub cmd=105`), executing `PSMotherboard`, `SWIM3`, and `MeshDriver` live on Heathrow and isolating **Failure F-13** (`DefaultAllocator` `block->magic == 'dblk'` → `0x044d` DSI `0x0300` at `PC=0xC008044C`, alongside Bandit PCI config scan at unmapped `0xF2800000` vs. Grackle `0xFEC00000`).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11 & F-12 CLEARED LIVE**; **Failure F-13 DISSECTED** into two exact root causes: **F-13A** (`SCSI Family` `PEF 0x1c32600` `FindAndInitializeDriver` `+0x55d0` calling `DFMRemovePlugIns` when `count = 2` → `DefaultAllocator.c:423` after `DFMReportInitStatus('scsi', 0)` already succeeded) and **F-13B** (`BanditDriver` `PEF 0x1bd3600` `PCIPluginInitDeviceEntry` `+0x1668`/`+0x1684` hardcoding Bandit PCI Config `0xF2800000`/`0xF2C00000` instead of Beige G3 Grackle `0xFEC00000`/`0xFEE00000`).
+* **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.
