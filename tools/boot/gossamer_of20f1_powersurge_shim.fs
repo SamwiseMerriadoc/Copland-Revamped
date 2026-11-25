@@ -80,11 +80,12 @@ new-device
 finish-device
 device-end
 
-\ 5. Load Copland Apple_MacOSPrep Partition 2 with vanilla OF claim, then shrink /bandit
-\    reg in-place to 0xF2000000 0x02000000 so PSMotherboard::updatePCINode maps 32 MB.
+\ 5. Load Copland Apple_MacOSPrep Partition 2 with vanilla OF claim, then set /bandit
+\    reg in-place to 0xF2000000 0x0D000000 (208 MB: 0xF2000000..0xFEFFFFFF) so NuKernel
+\    maps both Heathrow (0xF3000000) and Grackle PCI Config (0xFEC00000/0xFEE00000, F-13B).
 load /bandit/gc/mesh/sd@0:2
 F2000000 pci-reg !
-02000000 pci-reg 4 + !
+0D000000 pci-reg 4 + !
 
 \ 6. Install aligned /cpus/PowerPC,750 (mmu) and /memory claim shadows (F-09 fix) and go.
 dev /cpus/PowerPC,750
