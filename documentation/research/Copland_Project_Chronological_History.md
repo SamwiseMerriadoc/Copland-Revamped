@@ -1183,9 +1183,92 @@ Rebuilding `dingusppc` and running a 45-second live `pmg3dt` (`256 MB` RAM) soak
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-17 Cleared Live, 59 MESH SCSI-2 Commands & "Welcome to Mac OS 8" Splash, F-18 Isolated)
+## Stage 23: Beige G3 (`pmg3dt`) Failure F-18 Dissected & Cleared Live (357 MESH SCSI-2 Commands, Live HFS Mount & Boot Progress Bar) & Failure F-19 Isolated
+
+### 23.1 Failure F-18 Dissection (`WRITE(6)` `0x0A` DMA `DataOut` Stall & Missing `ScsiBusController::xfer_to()`)
+
+Uncapped `[SCSI_CDB]` logging revealed 60 post-NuKernel SCSI-2 commands (`#658..#717`): 55 consecutive `READ(6)` (`0x08`) reads across the Apple Partition Map, HFS MDB, Volume Bitmap, and Catalog B-Tree completed cleanly, followed by `#717: WRITE(6) (0a 00 00 82 01 00)` (1 sector = 512 bytes to HFS MDB LBA `0x82`), which stalled.
+
+Inspecting `scsibusctrl.h` and `scsibusctrl.cpp` showed that `ScsiBusController` overrode `xfer_from()` for DMA `DATA_IN` but never overrode `xfer_to()` for DMA `DATA_OUT`, causing `DBDMA0` `OUTPUT_LAST` to hit the base stub `DmaDevice::xfer_to() { return len; }` in `dmacore.h:114` without pushing data to the disk or signaling `SeqState::XFER_END` / `step_completed()`.
+
+**Original Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.h`):**
+
+```cpp
+    // DmaDevice methods
+    int xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) override;
+```
+
+**Changed Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.h`):**
+
+```cpp
+    // DmaDevice methods
+    int xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) override;
+    int xfer_to(DmaChannel *ch_obj, uint8_t *buf, int len) override;
+```
+
+**Original Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.cpp`):**
+
+```cpp
+        case ScsiPhase::DATA_OUT:
+            this->cur_state = SeqState::SEND_DATA;
+            break;
+```
+
+*(No `ScsiBusController::xfer_to()` implementation existed.)*
+
+**Changed Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.cpp`):**
+
+```cpp
+        case ScsiPhase::DATA_OUT:
+            this->cur_state = SeqState::SEND_DATA;
+            if (this->is_dma_cmd && this->channel_obj)
+                this->channel_obj->xfer_retry();
+            break;
+```
+
+```cpp
+int ScsiBusController::xfer_to(DmaChannel *ch_obj, uint8_t *buf, int len) {
+    int bytes_moved = 0;
+
+    if (!this->is_dma_cmd || this->cur_state != SeqState::SEND_DATA)
+        return 0;
+
+    if (len > this->to_xfer)
+        LOG_F(WARNING, "%s: DMA xfer_to len > command xfer len", this->name.c_str());
+
+    int dma_bytes = std::min(this->to_xfer, len);
+    if (dma_bytes > 0) {
+        if (this->bus_obj->push_data(this->dst_id, buf, dma_bytes)) {
+            this->to_xfer -= dma_bytes;
+            bytes_moved += dma_bytes;
+        } else {
+            LOG_F(WARNING, "%s: xfer_to failed to push data", this->name.c_str());
+        }
+    }
+
+    if (this->to_xfer <= 0) {
+        this->xfer_count = this->to_xfer;
+        this->cur_state = SeqState::XFER_END;
+        this->sequencer();
+    }
+
+    return bytes_moved;
+}
+```
+
+### 23.2 Live Verification & Failure F-19 Isolation
+
+Rebuilding `dingusppc` and booting `pmg3dt` (`256 MB` RAM) verified:
+
+* **357 consecutive post-NuKernel Heathrow MESH SCSI-2 commands completed** (`#658..#1014`, up from 59), including live `WRITE(6)` HFS MDB volume mount and loading of system modules.
+* **Live Boot Progress Bar Rendered:** The ATI Rage framebuffer (`0x82000000`, 640×480 8bpp) updated from `frame_md5=a93a31675ef7` to `f23d76468e27` (diff bbox `(170, 361, 467, 377)` — Copland's "Starting up..." progress bar).
+* **Failure F-19 Isolated:** Immediately after SCSI command #357 (`t = 47.829s`), 7 unmapped physical accesses hit PowerSurge `Control`/`Platinum` video space (`0xF1000100`, `0xF1000140`, `0xF1000180`, `0xF10003A0`, `0xF8000000`, `0xF8000004`), followed by an `LLNub 0x03E8` handshake (`PC = 0xC0055BDC..0xC0055C0C`).
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-18 Cleared Live, 357 MESH SCSI-2 Commands, Live HFS Mount & Boot Progress Bar, F-19 Isolated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 through F-17 CLEARED LIVE** (`0` LLNub errors, `0` unmapped accesses; Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`, and 59 consecutive Heathrow MESH SCSI-2 commands + "Welcome to Mac OS 8" splash rendered live); **Failure F-18 ISOLATED** (idle pause at `0xC0018F5C..0xC0018F6C` after SCSI command #59).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 through F-18 CLEARED LIVE** (Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`, and 357 consecutive Heathrow MESH SCSI-2 read/write commands + live HFS volume mount + "Welcome to Mac OS 8" boot progress bar on ATI Rage); **Failure F-19 ISOLATED** (7 unmapped accesses to PowerSurge `Control`/`Platinum` video `0xF1000100..0xF10003A0` / `0xF8000000` → `LLNub 0x03E8`).
 * **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.
