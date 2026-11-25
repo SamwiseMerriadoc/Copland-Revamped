@@ -2,7 +2,7 @@
 
 **Project Repository:** `https://github.com/jrpflight/Copland-Restore` (`main` / `develop` GitFlow)  
 **Target Operating System:** Apple Mac OS Copland D11E4 (PowerPC 601 / 604e / 750 G3, `pm7500` & Beige G3 `pmg3dt`)  
-**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Commit `298bc6f` + Persistent History Policy (2026-11-24)  
+**Coverage:** Project Inception (Alpha FINAL) through Beta B2-S Beige G3 NuKernel Live Boot (F-09 Fix & F-10 Isolation, 2026-11-24)  
 **Active Verified Golden Image:** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)
 
 ---
@@ -25,6 +25,8 @@ This document records every engineering milestone, architectural restructuring, 
 | **Phase 10** | **Commit `528225a`** (2026-11-24) | Dissected & promoted paired **F-04** (`Window Manager` 2-hop fix); Phase 3 (`STRESS-11`..`13`) isolated **F-05** (`Nav` `TVolume.cp:757`) | `copland_b2s_256mb_ram256_tm_qd_copy_wmfix.img`, `run_b2s_phase3_stress.py` |
 | **Phase 11** | **Commit `bc50eb8`** (2026-11-24) | Dissected & promoted **F-05** + **F-06** (`Dialog Manager` `GetDialogItemPtr`), unlocking Platinum Navigation Services Save-PDD; fixed BMP flush race | `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`, `copland_stress_env.py` |
 | **Phase 12** | **Commit `298bc6f`** (2026-11-24) | End-to-end QuickDraw GX PDD disk write (`STRESS-11B`, `testpdd` verified on HFS); Beige G3 `pmg3dt` OF 2.0f1 bring-up (`STRESS-G3-01`/`02`) isolated **F-08** (`AnimateLogo` loop) | `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
+| **Phase 13** | **Beige G3 F-08 Fix** (2026-11-24) | Fixed **F-08** live on `pmg3dt` via `/AAPL,boot-display` proxy in `gossamer_of20f1_boot_shim.fs` (zero binary patches); cleared `Mac OS Loader` into `startTurnOnMMU` & isolated **F-09** (`0x0040A6E8`); added Permanent Rule 21 | `gossamer_of20f1_boot_shim.fs`, `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
+| **Phase 14** | **Beige G3 NuKernel Boot (F-09 Fix)** (2026-11-24) | Dissected & fixed **F-09** (`BAT1`/`SDR1` misalignment in OF `claim` bump allocators); **Copland NuKernel booted live on Beige G3 `pmg3dt`** (`MSR=0x3030`, `LLNub` handshake); isolated **F-10** (`0xC0055BD0` idle wait) | `gossamer_of20f1_boot_shim.fs`, `B2S_Standardized_Stress_Failure_Ledger.md`, `Copland_Project_Chronological_History.md` |
 
 ---
 
@@ -502,9 +504,186 @@ Live `dingusdbg>` disassembly then isolated **Failure F-08** inside `Mac OS Load
 
 ---
 
-## Summary of Current Project State (Post-Commit `298bc6f`)
+## Stage 13 — Beige G3 (`pmg3dt`) F-08 Live Fix via Open Firmware Shim & Failure F-09 Isolation (2026-11-24)
 
-* **Clean-Room Repository:** `119+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
-* **Persistent History Commitment:** `documentation/research/Copland_Project_Chronological_History.md` is tracked in Git, updated on every milestone/change, and included in every delivered Git bundle going forward.
-* **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`HFS 256 MB`, `MacOSLoader 2 MB`, `MemAllocatorGlobals 4×1 MB`, `TimeManager.c:323`, **F-01** `QuickDraw`, **F-02** `Finder` UAF guard, paired **F-04** `Window Manager`, **F-05** `Navigation Services`, and **F-06** `Dialog Manager`).
-* **Standardized Stress Coverage:** `pm7500` **13/13** suites passing (`STRESS-01` through `STRESS-13`, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write); Beige G3 `pmg3dt` (`STRESS-G3-01`/`02`) loading all `70+` NuKernel fragments with **F-08** (`AnimateLogo` loop) dissected and ready for live fix testing.
+### 13.1 Root Cause of F-08: Apple's 1996 3-Level OF Tree-Walk Bug in `FindBestDisplay()` (`VA 0x0000BE1C`)
+
+Disassembling `FindBestDisplay()` (`VA 0x0000BCA4..0x0000BEBC`) and tracing `/pci/ATY,mach64_3DU`'s `open` method live on `pmg3dt` proved `Mac OS Loader` never even invoked `ATY,mach64_3DU`'s `open` method: on Beige G3 (OF 2.0f1), `/cpus@0/PowerPC,750@0/l2-cache@0,0` is 3 levels deep (vs. 2 levels on `pm7500`), causing the `parent`/`peer` climb loop at `VA 0x0000BE1C..0x0000BE90` to overwrite `curr` with `0` and terminate the walk before ever reaching `/pci@80000000/ATY,mach64_3DU@12`.
+
+Because `FindBestDisplay()` checks `CIfinddevice("/AAPL,boot-display")` **first** (`VA 0x0000BCB8`), adding an Open Firmware `/AAPL,boot-display` proxy node in `copland-os/tools/boot/gossamer_of20f1_boot_shim.fs` fixes **F-08** cleanly with **zero binary patches** to `Mac OS Loader`.
+
+**Original Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+\ 3. Ensure screen alias points to Gossamer ATI Rage GT (/pci/ATY,mach64_3DU)
+" devalias screen /pci/ATY,mach64_3DU" eval
+```
+
+**Changed Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+\ 3. Open Gossamer ATI Rage GT (/pci/ATY,mach64_3DU) to initialize frame-buffer-adr (0x82000000)
+\    and expose /AAPL,boot-display proxy node so Mac OS Loader's FindBestDisplay() resolves
+\    gScreenIH directly via CIfinddevice("/AAPL,boot-display") without hitting Apple's 1996
+\    3-level OF tree-walk bug on /cpus@0/PowerPC,750@0/l2-cache@0,0 (resolves Failure F-08).
+" /pci/ATY,mach64_3DU" open-dev constant screenIH
+" devalias screen /pci/ATY,mach64_3DU" eval
+dev /
+new-device
+  " AAPL,boot-display" device-name
+  " display" device-type
+  280 encode-int " width" property
+  1E0 encode-int " height" property
+  280 encode-int " linebytes" property
+  8 encode-int " depth" property
+  frame-buffer-adr encode-int " address" property
+  : open true ;
+  : close ;
+  : set-colors " set-colors" screenIH $call-method ;
+finish-device
+device-end
+```
+
+### 13.2 Live `pmg3dt` Verification & Failure F-09 Isolation
+
+Booting `pmg3dt` (`64 MB`) with the updated shim cleared `AnimateLogo` (`0x0000AB88`), `GetOFTree()`, `InitializeKernelTranslation()` (`0x00026DDC`), and `startTurnOnMMU` (`0x02E4B000`), advancing Beige G3 into the real-mode NuKernel/trampoline handoff with full kernel boot registers populated (`r7 = 0xC01D6000` TOC, `r8 = 0xC40000C8` BootParms, `r9 = 0xC40A2D88` KernelStack, `r10 = 0x02E4B000` `startTurnOnMMU`, `r20 = 0x02DC0000` hash table, `r13..r17 = 0xDEADBEEF`), where it isolated **Failure F-09** (`PC = 0x0040A6E8`, `LR = 0x0040969C`, `MSR = 0x00001000` real-mode spin).
+
+### 13.3 Permanent Process Rules Added (Rules 20 & 21)
+
+* **Rule 20 (Persistent Chronological History):** Update `copland-os/documentation/research/Copland_Project_Chronological_History.md` on every milestone/change and commit it into every future Git bundle.
+* **Rule 21 (Milestone-Close Adversarial Stress Test Reevaluation):** At the close of every Milestone, reevaluate and update all stress tests to force failures of the OS by any means necessary, find weak points in code, document failures and debug codes, and design/execute new tests whenever deemed necessary.
+
+---
+
+## Stage 14 — Beige G3 (`pmg3dt`) F-09 Dissection & Live Copland NuKernel Boot (2026-11-24)
+
+### 14.1 Dissecting & Fixing Failure F-09: `IBAT1/DBAT1` & `SDR1` Alignment in `gossamer_of20f1_boot_shim.fs`
+
+Live `dingusdbg>` inspection (`mregs` + disassembly of `0x0040A6C0..0x0040A70C` and `0x00409A70..0x00409A9C`) showed that `pmg3dt` was spinning in a real-mode (`MSR = 0x00001000`) DSI/LLNub loop because both NuKernel's `256 KB` `IBAT1/DBAT1` (`0x02260011`, hardware-truncated to `0x02240000`) and `512 KB` `SDR1` page table (`0x02DCB007`, misaligned by `0x4B000`) were unaligned. The root cause was our Open Firmware `claim` shim dropping the `align` argument instead of rounding `mmu-bump` and `mem-bump` up to `align`.
+
+**Original Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+dev /cpus/PowerPC,750
+10000000 value mmu-bump
+: claim
+  dup if
+    drop
+    dup mmu-bump swap 0 [ ' claim ] literal execute
+    swap mmu-bump + to mmu-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+
+dev /memory
+2000000 value mem-bump
+: claim
+  dup if
+    drop
+    dup mem-bump swap 0 [ ' claim ] literal execute
+    swap mem-bump + to mem-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+```
+
+**Changed Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`):**
+```forth
+dev /cpus/PowerPC,750
+10000000 value mmu-bump
+: claim
+  dup if
+    1- dup mmu-bump + swap invert and to mmu-bump
+    dup mmu-bump swap 0 [ ' claim ] literal execute
+    swap mmu-bump + to mmu-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+
+dev /memory
+2000000 value mem-bump
+: claim
+  dup if
+    1- dup mem-bump + swap invert and to mem-bump
+    dup mem-bump swap 0 [ ' claim ] literal execute
+    swap mem-bump + to mem-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+```
+
+### 14.2 Live Verification: First Copland D11E4 NuKernel Boot on Beige G3 (`pmg3dt`) & Failure F-10
+
+Booting `pmg3dt` (`64 MB`, OF 2.0f1) with the aligned `claim` shim produced exact hardware alignments (`ibat1l = 0x02280011`, `sdr1 = 0x02E00007`), enabled the PowerPC 750 MMU (`MSR = 0x00003030`, `sr7..sr15 = 0x2000001B..0x20000021`), executed Copland's **NuKernel** (`0xC01E645C` → `0xC0006AF0` → `0xC022767C` → `0xC026655C`), and emitted a live `58`-byte **`LLNub` boot handshake packet** (`bdbd83ba83880032000303e8...`) over `ttya`. NuKernel then entered its idle/scheduler loop (`0xC0055BD0..0xC0055C0C` ↔ `0xC0008AE8`) with zero subsequent SCSI CDBs (**Failure F-10** — Heathrow/Grackle `mac-io` driver match).
+
+---
+
+## Stage 15: Beige G3 (`pmg3dt`) Failure F-10 Dissection, PowerSurge Open Firmware Shim & Failure F-11 Isolation (Beta B2-S)
+
+### 15.1 Live `LLNub` Capture & PEF Disassembly of `DFM` and `PSMotherboard`
+
+After correcting `LLNub` frame unpacking (`seq, ptype = struct.unpack(">HH", pay[:4])`) with live `0x0002` auto-ACK on `pmg3dt`, the baseline F-09 shim (`gossamer_of20f1_boot_shim.fs`) emitted the exact Copland D11E4 kernel debug message after `73` NuKernel idle samples (`5000 ms` timeout):
+
+```text
+LLNub #1: seq=3, type=0x03e8 (50 bytes) — boot handshake
+LLNub #2: seq=5, type=0x0451 (144 bytes) —
+  "A System Fatal Situation has occured.
+   Area: 'io  ', Client 'DFM-', OSStatus 0, Message < IO System startup failure>"
+```
+
+Unpacking and disassembling the native `DFM` PEF (`disk 0x2417600`, `StartDFM` `+0x1154..0x11b0`) and `PSMotherboard` PEF (`disk 0x1bf8600`, `notificationHandler` `+0x6bd4..0x7028`, `updateDeviceTree` `+0x5f68..0x66ec`, `updatePCINode` `+0x4808..0x4998`, `updateGrandCentralNode` `+0x4c20..0x4e1c`) revealed five exact device-tree requirements:
+1. Root `/` `compatible` must match `AAPL,9500`, `AAPL,8500`, `AAPL,7500`, `AAPL,7300`, or `AAPL,7200` (not `AAPL,Gossamer`).
+2. `AAPL,7200` (`box = 4`) skips `chaos` and the 2nd `bandit` bridge, requiring only `/platinum`, `/AAPL,ROM` (already present on `pmg3dt`), one `/bandit`, and `/bandit/gc`.
+3. `updatePCINode` calls `CreateAreaForPhysicalRange(reg[0], reg[1])` on `/bandit`; Beige G3's Grackle `reg = 0x80000000 0x7F000000` (`2 GB`) fails kernel area allocation and does not cover Heathrow (`0xF3000000`), whereas shrinking `/bandit` `reg` in-place to `0xF2000000 0x02000000` (`32 MB`) places Heathrow at `bandit_virt + 0x01000000`.
+4. `/pci/mac-io` must be named `"gc"` with its pre-existing `AAPL,address` property deleted so `RegCreateProperty("AAPL,address")` succeeds.
+5. `updateDeviceTree`'s `gc` child loop (`+0x6440..0x6564`) requires all 8 PowerSurge children (`53c94`, `mace`, `ch-a`, `ch-b`, `awacs`, `swim3`, `via-cuda`, `nvram`).
+
+### 15.2 PowerSurge Open Firmware Compatibility Shim (`copland-os/tools/boot/gossamer_of20f1_powersurge_shim.fs`)
+
+**Original Code (`copland-os/tools/boot/gossamer_of20f1_boot_shim.fs`, baseline F-09):**
+```forth
+\ 5. Boot Copland Apple_MacOSPrep Partition 2
+boot scsi/sd@0:2
+```
+
+**Changed / Added Code (`copland-os/tools/boot/gossamer_of20f1_powersurge_shim.fs`):**
+```forth
+\ Expose PowerSurge (AAPL,7200) root, /platinum, /bandit/gc + stub children,
+\ save RAM pointer to /bandit reg, load Partition 2, shrink /bandit reg in-place
+\ to 0xF2000000 0x02000000, install F-09 aligned claim shadows, and execute go.
+: +i encode-int encode+ ;
+0 value pci-reg
+dev /
+" compatible" delete-property
+" AAPL,7200" encode-string " compatible" property
+...
+dev /pci
+" bandit" device-name
+" compatible" delete-property
+" bandit" encode-string " compatible" property
+" reg" active-package get-package-property drop drop to pci-reg
+device-end
+...
+load /bandit/gc/mesh/sd@0:2
+F2000000 pci-reg !
+02000000 pci-reg 4 + !
+...
+go
+```
+
+### 15.3 Live Verification: F-10 Cleared & Failure F-11 Isolated (Grand Central vs. Heathrow NVRAM)
+
+Booting `pmg3dt` (`64 MB`) with `gossamer_of20f1_powersurge_shim.fs` verified all three OF device-tree assertions (`AAPL,7200`, `/bandit` `0xF2000000 0x02000000`, `/bandit/gc`), eliminated `DFM-` `IO System startup failure`, and caused Copland D11E4 NuKernel to recognize `AAPL,7200` and actively probe Grand Central's banked NVRAM registers (`12` pairs of `mac-io_heathrow: write @1d000.b = a0` / `read @1f000.b` / `read @1f010.b`). Because Heathrow relocated NVRAM to `0xF3060000`, those unmapped reads returned `0xFF`, setting all NuKernel debug flags and triggering **Failure F-11**: `LLNub #2` (`seq = 5`, `type = 0x0451`): `In kernel startup with LL Debugger...`.
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-10 Cleared, F-11 Isolated)
+
+* **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
+* **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09 & F-10 CLEARED** purely via Open Firmware 2.0f1 shims (`gossamer_of20f1_boot_shim.fs` + `gossamer_of20f1_powersurge_shim.fs`) with zero binary patches — Copland D11E4 NuKernel boots live with MMU ON (`MSR = 0x00003030`), recognizes `AAPL,7200`, clears `DFM-` `IO System startup failure`, and reaches **Failure F-11** (hardware-level Grand Central `0xF301D000`/`0xF301F000` banked NVRAM vs. Heathrow `0xF3060000` linear NVRAM → `0xFF` → `In kernel startup with LL Debugger...`).
