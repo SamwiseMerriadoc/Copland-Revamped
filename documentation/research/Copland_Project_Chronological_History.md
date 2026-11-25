@@ -682,8 +682,78 @@ Booting `pmg3dt` (`64 MB`) with `gossamer_of20f1_powersurge_shim.fs` verified al
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-10 Cleared, F-11 Isolated)
+## Stage 16: Beige G3 (`pmg3dt`) Failure F-11 & F-12 Dissection, Live `LLNub Continue` Protocol (`cmd=105`), & F-13 Isolation
+
+### 16.1 Failure F-11 Root Cause: `OFBooter` (`PEF 0x1ca4480`) `readKeyMap` Option-Key Fallback
+
+Disassembly of `NuKernel` (`PEF 0x28b5600`, `main()` `+0x909c..0x90bc`) and `OFBooter` (`PEF 0x1ca4480`, `readKeyMap` `+0x5280..0x5404`, `GetKeyMap` `+0x69e8..0x6bc2`) proved that `"In kernel startup with LL Debugger..."` was triggered by `KeyIsPressed(58)` (Option key = bit 2 of byte 7 in `BootKeyMap`) after Open Firmware `call-method "get-key-map"` failed on serial `input-device=ttya`. On failure, `readKeyMap` intentionally set `BootKeyMap[1] = 0x00000004` to force NuKernel into the low-level debugger.
+
+**Original Code Block (`OFBooter` PEF @ `0x1ca4480`, `readKeyMap +0x535c..0x5394`, disk offset `0x1ca99b8`):**
+
+```asm
+0000535c: addi    r4,r2,16952
+00005360: lwz     r5,0(r4)          ; gBootInfoPtr
+00005364: addi    r5,r5,56          ; BootKeyMap[0..3]
+00005368: li      r6,0
+0000536c: stw     r6,0(r5)          ; BootKeyMap[0] = 0x00000000
+00005378: li      r8,4              ; 39 00 00 04 @ disk 0x1ca99b8 -> bit 58 (Option key)
+0000537c: stw     r8,4(r7)          ; BootKeyMap[1] = 0x00000004
+00005388: stw     r6,8(r9)          ; BootKeyMap[2] = 0x00000000
+00005394: stw     r6,12(r10)        ; BootKeyMap[3] = 0x00000000
+```
+
+**Changed Code Block (Non-Destructive Scratch Patch via `copland-os/tools/boot/gossamer_f11_f12_llnub_probe.py --patch-f11`, disk offset `0x1ca99b8`):**
+
+```asm
+00005378: li      r8,0              ; 39 00 00 00 @ disk 0x1ca99b8 -> clean zero BootKeyMap
+```
+
+### 16.2 Exact `LLNub Continue` Protocol Decoded & Verified Live (`cmd = 105`, `L{LLD}W`)
+
+Disassembly of `NuKernel` `TLLNub` (`vtable` @ `nk_data+0x95c8`, `DispatchPacket` @ `code+0x456a0`, `Continue__6TLLNubFv` @ `code+0x30f8c`) identified the exact wire format for stepping past `0x0451` `LLDebugStr` halts without any disk patch.
+
+**Original Code Block (Unpaced 4-byte `cmd=105` / wrong-opcode `cmd=107` probe):**
+
+```python
+# Failed: 4-byte body rejected by GetArgs("L{LLD}W"); cmd=107 hit vtable+0x64 (Unimplemented -> 0x95c1)
+pkt = llnub_frame(host_seq, 105, struct.pack(">I", 1))
+```
+
+**Changed Code Block (Verified 22-byte `L{LLD}W` `cmd=105` in `gossamer_f11_f12_llnub_probe.py`):**
+
+```python
+LLNUB_CMD_CONTINUE = 105  # 0x0069 -> TLLNub vtable+0x5c (92(r5)) -> Continue__6TLLNubFv
+cont_body = struct.pack(">IIIQH", 0, 0, 0, 0, 0)  # 22 bytes matching format string "L{LLD}W"
+pkt = llnub_frame(host_seq, LLNUB_CMD_CONTINUE, cont_body)
+# Live pmg3dt reply: type=0x0000, body=0000 (noErr) -> cleanly resumed NuKernel!
+```
+
+### 16.3 Failure F-12 Dissected & Cleared Live (`MeshDriver` Heathrow ID `0x04` vs. `0xE2`) & F-13 Isolated
+
+Stepping past F-11 live on `pmg3dt` (both via `0x1ca99b8` patch and via `LLNub cmd=105`) executed `PSMotherboard`, `SWIM3` (`swim3.cpp:148`), and **`MeshDriver` (`PEF 0x1c0c600`)** on Heathrow, immediately surfacing **Failure F-12** (`LLNub 0x0451`: `'(MESH ID = 0x04, should be 0xE2 for CHRP'`).
+
+**Original Code Block (`MeshDriver` PEF @ `0x1c0c600`, `code+0x2284..0x229c`, disk offset `0x1c0eef8`):**
+
+```asm
+00002284: cmpwi   cr1,r5,225        ; 0xE1 (Grand Central rev 1)
+00002288: beq     cr1,0x2310
+00002290: cmpwi   cr6,r6,226        ; 0xE2 (Grand Central / CHRP rev 2)
+00002294: beq     cr6,0x2310
+00002298: b       0x22a0            ; 48 00 00 08 @ disk 0x1c0eef8 -> DebugStr("MESH ID = 0x04...")
+```
+
+**Changed Code Block (Non-Destructive Scratch Patch via `gossamer_f11_f12_llnub_probe.py --patch-f12`, disk offset `0x1c0eef8`):**
+
+```asm
+00002298: b       0x2310            ; 48 00 00 78 @ disk 0x1c0eef8 -> accept Heathrow MESH ID 0x04
+```
+
+Clearing F-11 + F-12 live on `pmg3dt` eliminated both halts and isolated **Failure F-13**: `DefaultAllocator` heap assertions (`block->magic == 'dblk'`, `header->type == kBlockType_Free || header->type == kBlockType_Used`) escalating to hardware DSI exception `0x044d` (`exc_vector = 0x0300`, `PC = 0xC008044C`, `LR = 0xC00804B8`) alongside continuous unmapped Bandit PCI config-address accesses at `phys_addr = 0xF2800000` (vs. Beige G3 Grackle at `0xFEC00000`).
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-11 & F-12 Cleared Live, F-13 Isolated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09 & F-10 CLEARED** purely via Open Firmware 2.0f1 shims (`gossamer_of20f1_boot_shim.fs` + `gossamer_of20f1_powersurge_shim.fs`) with zero binary patches — Copland D11E4 NuKernel boots live with MMU ON (`MSR = 0x00003030`), recognizes `AAPL,7200`, clears `DFM-` `IO System startup failure`, and reaches **Failure F-11** (hardware-level Grand Central `0xF301D000`/`0xF301F000` banked NVRAM vs. Heathrow `0xF3060000` linear NVRAM → `0xFF` → `In kernel startup with LL Debugger...`).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11 & F-12 CLEARED LIVE** (`F-08`–`F-10` purely via Open Firmware 2.0f1 shims; `F-11` via `OFBooter` `0x1ca99b8` or live `LLNub Continue` `cmd=105` `L{LLD}W`; `F-12` via `MeshDriver` `0x1c0eef8` or `LLNub cmd=105`), executing `PSMotherboard`, `SWIM3`, and `MeshDriver` live on Heathrow and isolating **Failure F-13** (`DefaultAllocator` `block->magic == 'dblk'` → `0x044d` DSI `0x0300` at `PC=0xC008044C`, alongside Bandit PCI config scan at unmapped `0xF2800000` vs. Grackle `0xFEC00000`).

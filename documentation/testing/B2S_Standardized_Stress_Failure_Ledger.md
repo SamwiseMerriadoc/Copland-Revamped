@@ -107,10 +107,34 @@
   * Authored a standalone PowerSurge Open Firmware 2.0f1 compatibility shim that applies the `AAPL,7200` / `/platinum` / `/bandit` / `/bandit/gc` + stub children edits before `open-dev` and `load /bandit/gc/mesh/sd@0:2`, shrinks `/bandit` `reg` in-place via saved RAM pointer `pci-reg` to `0xF2000000 0x02000000` after `load`, and installs the F-09 aligned `claim` shadows before `go`.
   * **Live Result on `pmg3dt` (`64 MB`):** `DFM-` `IO System startup failure` is eliminated; NuKernel recognizes `AAPL,7200` and advances directly into native Grand Central NVRAM probing (isolating **Failure F-11**).
 
-### Failure F-11: Beige G3 (`pmg3dt`) Hardware-Level Grand Central vs. Heathrow NVRAM Mismatch (`0xF301D000`/`0xF301F000` → `0xFF`) — **NEW (ISOLATED)**
-* **Severity:** High (Beige G3 `pmg3dt` Hardware Silicon Boundary) — Reached immediately after `gossamer_of20f1_powersurge_shim.fs` clears F-10.
+### Failure F-11: Beige G3 (`pmg3dt`) `OFBooter` `readKeyMap` Option-Key Fallback & `LLNub` Startup Halt (`In kernel startup with LL Debugger...`) — **DISSECTED & CLEARED LIVE**
+* **Severity:** High (Beige G3 `pmg3dt` NuKernel Startup Debugger Halt) — Reached immediately after `gossamer_of20f1_powersurge_shim.fs` clears F-10.
 * **Live Hardware & `LLNub` Trace (`g3_f10_real23`..`real26`):**
-  * `dingusppc.log` (`t = 16.259s..16.260s`, post-`go`): `12` pairs of `mac-io_heathrow: write @1d000.b = a0` followed by `mac-io_heathrow: read @1f000.b` and `read @1f010.b`.
-  * `LLNub #2` (`t = 3.11s`, `seq = 5`, `type = 0x0451`, `66` bytes): `In kernel startup with LL Debugger...` (halting NuKernel at `0xC0055BD0..0xC0055C08` before `DFMInit` completes).
-* **Root Cause:** Once Copland D11E4 NuKernel recognizes a PowerSurge motherboard (`AAPL,7200`), its early kernel-startup NVRAM reader accesses Grand Central's banked NVRAM ports at `0xF301D000` (page select `0xA0` = Copland debug flags) and `0xF301F000`/`0xF301F010` (data). On Beige G3's **Heathrow** (`maciotwo.cpp`), NVRAM was relocated to linear offset `0xF3060000` (`128 KB`), leaving `0x1D000..0x1F010` unmapped. Reading unmapped Heathrow I/O space returns `0xFF`, which NuKernel interprets as **all kernel debug flags enabled** (including break-on-startup in `LL Debugger`), halting immediately with `In kernel startup with LL Debugger...`.
-* **Next Investigation Step:** Either (a) locate and patch Copland D11E4's early `0xF301D000`/`0xF301F000` NVRAM debug-flag read in NuKernel (or map a clean zeroed `0x1D000..0x1F010` shim in DingusPPC / OF) so NuKernel reads `0x00` debug flags and proceeds into `PSMotherboard` + `Mesh/DBDMA`, or (b) inspect `LLNub`'s early-startup resume opcode to step past `In kernel startup with LL Debugger...`.
+  * `dingusppc.log` (`t = 3.446s..3.483s`, post-`go`): `12` pairs of `mac-io_heathrow: write @1d000.b = a0` followed by `mac-io_heathrow: read @1f000.b` and `read @1f010.b` (unmapped Grand Central banked NVRAM probe on Heathrow, which relocated NVRAM to `0xF3060000`).
+  * `LLNub #2` (`t = 3.1s`, `seq = 5`, `type = 0x0451`, `66` bytes): `In kernel startup with LL Debugger...` (halting NuKernel before `Im_Initialization`, `StartDFM`, and `PSMotherboard`).
+* **Exact Disassembly & Root Cause (`NuKernel` PEF @ `0x28b5600` & `OFBooter` PEF @ `0x1ca4480`):**
+  * `NuKernel main()` (`code+0x909c..0x90bc`) calls `KeyIsPressed(58)` (`bl 0x8c08`, testing bit 2 of byte 7 in `BootKeyMap` at `*(gBootInfoPtr + 56)`) and invokes `LLDebugStr("In kernel startup with LL Debugger...")` (`bl 0x5ec48`) if bit 58 (Option key) is set.
+  * `OFBooter` (`PEF 0x1ca4480`) `readKeyMap` (`code+0x5280..0x5404`) calls `GetKeyMap` (`0x69e8`), which invokes Open Firmware `call-method "get-key-map"` on `stdin`. Because `pmg3dt` is booted with `input-device=ttya` for serial `LLNub`, `get-key-map` fails (`"GetKeyMap: GET-KEY-MAP failed (no such service)"`).
+  * On failure (`code+0x5340..0x5398`), `readKeyMap` logs `"Can't get keyboard map; setting option key down for debugging"` and deliberately executes `li r8, 4` (`0x39000004`) at `code+0x5378` (disk offset `0x1ca99b8`), writing `BootKeyMap[1] = 0x00000004` (bit 58 = Option key) to force NuKernel into `LL Debugger`.
+* **Two Independent Live-Verified Clearances (`copland-os/tools/boot/gossamer_f11_f12_llnub_probe.py`):**
+  1. **Non-Destructive Scratch Patch (Rule 15):** Patching `0x1ca99b8` (`39 00 00 04` → `39 00 00 00`, `li r8, 4` → `li r8, 0`) zeroes `BootKeyMap` cleanly when `get-key-map` is unavailable. Live `pmg3dt` boot completely skips `"In kernel startup with LL Debugger..."` and executes `PSMotherboard`, `SWIM3` (`swim3.cpp:148`), and `MeshDriver` on Heathrow.
+  2. **Targeted `LLNub Continue` Debugger Session (Unpatched Golden Image):** Disassembly of `TLLNub` (`vtable` @ `nk_data+0x95c8`, `DispatchPacket` @ `code+0x456a0`, `Continue__6TLLNubFv` @ `code+0x30f8c`, format string `"L{LLD}W"`) revealed the exact Continue command: **`ptype = 105` (`0x0069`)** with a **22-byte big-endian payload** (`struct.pack(">IIIQH", 0, 0, 0, 0, 0)`). Sending `cmd=105` live on `pmg3dt` returned `reply type=0x0000, body=0000` (`noErr`) and cleanly stepped past `"In kernel startup with LL Debugger..."` straight into `SWIM3` and `MeshDriver`.
+
+### Failure F-12: Beige G3 (`pmg3dt`) `MeshDriver` Heathrow Chip ID Mismatch (`MESH ID = 0x04, should be 0xE2 for CHRP`) — **DISSECTED & CLEARED LIVE**
+* **Severity:** High (Beige G3 `pmg3dt` Heathrow SCSI Bring-Up) — Reached immediately after F-11 is cleared (via either `0x1ca99b8` patch or `LLNub cmd=105`).
+* **Live `LLNub` Capture (`0x0451`, `seq = 5/7`):** `'(MESH ID = 0x04, should be 0xE2 for CHRP'` (accompanied by `SWIM3: reading from 0x0 register` in `dingusppc.log`).
+* **Exact Disassembly & Root Cause (`MeshDriver` PEF @ disk `0x1c0c600`, `code+0x2270..0x22b8`):**
+  * `MeshDriver` probes the MESH chip ID register and compares against `0xE1` (`225`, Grand Central rev 1) at `code+0x2284` and `0xE2` (`226`, Grand Central/CHRP rev 2) at `code+0x2290`.
+  * On Beige G3's Heathrow (`MeshController`), the chip ID register returns **`0x04`**, falling through `code+0x2298` (`b 0x22a0`, disk offset `0x1c0eef8`, `48 00 00 08`) into `DebugStr("MESH ID = 0x04, should be 0xE2 for CHRP")`.
+* **Live-Verified Fix (`copland-os/tools/boot/gossamer_f11_f12_llnub_probe.py --patch-f12`):**
+  * Patching `0x1c0eef8` (`48 00 00 08` → `48 00 00 78`, `b 0x22a0` → `b 0x2310`) — or stepping past with `LLNub cmd=105` — accepts Heathrow's MESH ID `0x04` cleanly and eliminates the `MESH ID = 0x04` halt, advancing into **Failure F-13**.
+
+### Failure F-13: Beige G3 (`pmg3dt`) Post-`MeshDriver` `DefaultAllocator` Heap Corruption (`block->magic == 'dblk'`) & Unmapped Bandit PCI Config Scan (`0xF2800000`) — **NEW (ISOLATED)**
+* **Severity:** High (Beige G3 `pmg3dt` Bandit vs. Grackle PCI Host Bridge Boundary) — Reached immediately after clearing F-11 and F-12 on `pmg3dt`.
+* **Live `LLNub` & Hardware Trace (Rule 14 `0x0451` vs `0x044d` Separated):**
+  * `0x0451` (`LLNub #6`, `seq = 9`): `Assert Failed, Component "?*?*", Assert "block->magic == 'dblk'", File ":Allocators:Default:DefaultAllocator..."`
+  * `0x0451` (`LLNub #8`, `seq = 11`): `Assert "header->type == kBlockType_Free || header->type == kBlockType_Used"`
+  * `0x0451` (`LLNub #10`, `seq = 13`): `Assert "inHeader->type == kBlockType_Free || inHeader->type == kBlockType_Used"`
+  * `0x044d` (`LLNub #12`, `seq = 15`): Hardware Exception — DSI (`exc_vector = 0x0300`), `PC = 0xC008044C`, `LR = 0xC00804B8`.
+  * `dingusppc.log`: Continuous `ppcmmu.cpp:879 WARN| Access to unmapped physical memory, phys_addr=0xF2800000` (Bandit PCI config-address port `0xF2000000 + 0x00800000`, whereas Beige G3's Grackle PCI config-address/data ports live at `0xFEC00000` / `0xFEE00000`).
+* **Next Investigation Step:** Dissect the `DefaultAllocator` assertion (`0xC008044C`) and `Bandit`/PCI config-space probe (`0xF2800000` vs. Grackle `0xFEC00000`) to determine whether `BanditDriver` or `PSMotherboard` is corrupting an allocator block after reading `0xFFFFFFFF` from unmapped `0xF2800000`.
