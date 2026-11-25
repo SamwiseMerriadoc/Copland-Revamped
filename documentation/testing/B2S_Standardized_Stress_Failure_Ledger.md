@@ -183,8 +183,17 @@
 * **Live Fix & Verification:** Fixed `mesh.cpp` to require `ack_was_set && test_ctrl_lines(SCSI_CTRL_ATN)` in `SeqCmd::BusFree` and assert `SCSI_CTRL_REQ` in `MeshReg::BusStatus0` when `this->int_mask != 0` across `ScsiPhase::COMMAND..ScsiPhase::MESSAGE_OUT` (`4..9`, leaving Open Firmware's polled `int_mask == 0` loader untouched). Live `pmg3dt` boot executed end-to-end interrupt-driven SCSI-2 transactions on Heathrow MESH: `TEST UNIT READY (0x00)` on ID 0, full bus scan of IDs `1..6`, `INQUIRY (0x12)` via live Heathrow **`DBDMA0` (`00800080`)**, a second `TEST UNIT READY (0x00)`, and reached **`READ CAPACITY (0x25)`**, isolating **Failure F-17**.
 
 #### Failure F-17 — `pmg3dt` (`MeshDriver` PIO `SeqCmd::DataIn` `0x06` Stall on `READ CAPACITY` `0x25`)
-* **Status:** **ISOLATED LIVE (2026-11-24 — F-08 through F-16 all cleared)**
+* **Status:** **DISSECTED & CLEARED LIVE (2026-11-24 — 59 consecutive Heathrow MESH SCSI-2 transactions completed, `0` LLNub errors, `0` unmapped accesses)**
 * **Debug Codes & Signals (Rule 14 — Separated):**
-  * **LLNub Events (`0x0451` / `0x044d` / `0x044c`):** **`0`** (`Unmapped: {}`).
-  * **Live Trace:** While DMA `DataIn` (`0x86` + `DBDMA0`) on `INQUIRY (12 00 00 00 60 00)` completed cleanly, `READ CAPACITY (25 00 00 00 00 00 00 00 00 00)` issued non-DMA PIO `SeqCmd::DataIn (0x06)` (`8 bytes`) and stalled without completing the transfer.
-* **Next Investigation Step:** Inspect DingusPPC `scsibusctrl.cpp` / `mesh.cpp` non-DMA (`is_dma_cmd == false`) `SeqCmd::DataIn (0x06)` FIFO pull and `step_completed()` IRQ signaling.
+  * **LLNub Events (`0x0451` / `0x044d` / `0x044c`):** **`0`** across 45s live soak (`Unmapped: {}`).
+* **Dissection (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.cpp`):**
+  * On non-DMA PIO `SeqCmd::DataIn (0x06)` (`to_xfer = 8` for `READ CAPACITY 0x25`), `ScsiBusController::sequencer()` (`case ScsiPhase::DATA_IN`, line 115) called `rcv_data()`, which pulled all 8 bytes into the 16-byte FIFO and decremented `to_xfer` to `0`, then exited without transitioning to `SeqState::XFER_END` or calling `step_completed()`, starving `MeshDriver` of its completion IRQ.
+  * `ScsiBusController::xfer_from()` also lacked a `cur_state == SeqState::RCV_DATA` guard, partial-FIFO `memmove`, and accurate `bytes_moved` return; `fifo_pop()` called `sequencer()` even after transitioning to `SeqState::IDLE`.
+* **Live Fix & Verification:** Patched `scsibusctrl.cpp` to transition to `SeqState::XFER_END` → `SeqState::IDLE` + `step_completed()` when `!is_dma_cmd && int_mask && to_xfer == 0`, fixed `xfer_from()` DMA handling (`is_dma_cmd` retry in `DATA_IN`, `memmove`, `bytes_moved`), and guarded `fifo_pop()` with `cur_state != SeqState::IDLE`. Rebuilding `dingusppc` and booting `pmg3dt` (`256 MB` RAM) completed **59 consecutive post-OF SCSI-2 commands** on Heathrow MESH (up from 3 prior to F-17) with **`0` LLNub events** and **`0` unmapped physical accesses**, displaying the 640×480 8bpp **"Welcome to Mac OS 8"** splash screen on ATI Rage (`0x82000000`, `frame_md5=a93a31675ef7`) before isolating **Failure F-18**.
+
+#### Failure F-18 — `pmg3dt` (Post-59th SCSI-2 Command Boot Idle Pause on "Welcome to Mac OS 8" Splash Screen)
+* **Status:** **ISOLATED LIVE (2026-11-24 — F-08 through F-17 all cleared)**
+* **Debug Codes & Signals (Rule 14 — Separated):**
+  * **LLNub Events (`0x0451` / `0x044d` / `0x044c`):** **`0`** across 45s soak (`Unmapped: {}`).
+  * **Live Telemetry:** After completing 59 consecutive Heathrow MESH SCSI-2 commands (`t = +10s..+20s`), disk I/O stops (`scsi_done = 59` steady at `t = +20s, +30s, +45s`), the ATI Rage framebuffer holds steady on the 640×480 **"Welcome to Mac OS 8"** splash (`frame_md5=a93a31675ef7`), and NuKernel sits in its idle loop (`PC = 0xC0018F5C..0xC0018F6C`).
+* **Next Investigation Step:** Capture the exact 59th/60th SCSI CDBs and inspect blocked NuKernel tasks / driver registry state in `dingusdbg>` (checking whether boot volume mounting, PCI/ATI Rage video driver, or Cuda/VIA pseudo-command `0x10` is blocking progression past the splash screen).
