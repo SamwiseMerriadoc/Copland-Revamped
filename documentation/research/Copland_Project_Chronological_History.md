@@ -922,9 +922,74 @@ Booting `pmg3dt` with the updated OF shim and F-11..F-13B non-destructive patche
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-14 Cleared Live, Zero LLNub Errors, F-15 Isolated)
+## Stage 20: Beige G3 (`pmg3dt`) Failure F-15A & F-15B Dissected & Cleared Live (Heathrow MESH IRQ `0x0C` Delivery Restored) & Failure F-16 Isolated
+
+### 20.1 Failure F-15A (`PSMotherboard` `PEF 0x1bf8600` `+0x47dc`, disk `0x1bfcddc`)
+
+Verbose `--log-verbosity 9` tracing of Heathrow PIC (`@24.l` `INT_MASK1`) and `MESH` (`@10000..@100f0`) proved `MeshDriver` initiated a live SCSI `SELECT (0x22)` on target `0`, but `PSMotherboard::initializeInterruptTree` wired `/bandit/gc/mesh` to Grand Central's `DevSCSI1` (`IRQ 0x0D`, bit 13) + `DmaSCSI1` (`DMA IRQ 0x0A`) instead of Heathrow's `DevSCSI0` (`IRQ 0x0C`, bit 12) + `DmaSCSI0` (`DMA IRQ 0x00`).
+
+**Original Code Block (`PSMotherboard` PEF @ `0x1bf8600` `+0x47dc`, disk `0x1bfcddc` & `gossamer_of20f1_powersurge_shim.fs`):**
+
+```asm
+000047dc (disk 0x1bfcddc): 38 81 00 68  addi r4,r1,104  ; Grand Central MESH IST (IRQ 0x0D + DMA 0x0A)
+```
+
+```forth
+new-device
+  " 53c94" device-name
+  " scsi" device-type
+```
+
+**Changed Code Block (Non-Destructive Patch `--patch-f15a` & Updated OF Shim):**
+
+```asm
+000047dc (disk 0x1bfcddc): 38 81 00 50  addi r4,r1,80   ; Heathrow MESH IST (IRQ 0x0C + DMA 0x00)
+```
+
+```forth
+new-device
+  " 53c94" device-name
+  " disabled" device-type
+```
+
+### 20.2 Failure F-15B (DingusPPC `devices/common/scsi/mesh.cpp:56` Soft `ResetMesh` `int_mask` Wipe)
+
+Live `--log-verbosity 9` tracing after F-15A revealed that `MeshDriver` writes `MeshReg::IntMask = 0x07` (`@10090.b`) at `t = 32.002s`, then issues a soft `SeqCmd::ResetMesh` (`@10030.b = 0x0E`) at `t = 32.071s` before `SELECT (0x22)`. DingusPPC's `MeshController::reset(false)` unconditionally zeroed `this->int_mask = 0`, preventing `update_irq()` from raising Heathrow IRQ `0x0C`.
+
+**Original Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/mesh.cpp:51-69`):**
+
+```cpp
+    this->int_stat      = 0;
+    this->int_mask      = 0;
+    ...
+    if (is_hard_reset) {
+        this->bus_stat    = 0;
+        this->sync_params = (0 << 16) | 2; // fast async operation (guessed)
+    }
+```
+
+**Changed Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/mesh.cpp:51-70`):**
+
+```cpp
+    this->int_stat      = 0;
+    ...
+    if (is_hard_reset) {
+        this->int_mask    = 0;
+        this->bus_stat    = 0;
+        this->sync_params = (0 << 16) | 2; // fast async operation (guessed)
+    }
+    update_irq();
+```
+
+### 20.3 Live Verification & Failure F-16 Isolation
+
+With F-15A + F-15B applied, Heathrow MESH IRQ `0x0C` (`mac-io_heathrow: write @28.l = 00100000`) fired live **3 consecutive times** directly into Copland D11E4's `MeshDriver` ISR at `t = 32.228s` (`0` LLNub errors, `0` unmapped accesses), isolating **Failure F-16**: after `SELECT (0x22)` with ATN completes on `device 0`, `MeshDriver`'s ISR issues `SeqCmd::BusFree` (`0x29`) twice (`EXC_PHASE_MM` x2) and then `SeqCmd::DataIn` (`0x26`, `XferCount = 1`) while `device 0` is still in `MSG_OUT` phase.
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-15B Cleared Live, MESH IRQ `0x0C` Active, F-16 Isolated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11, F-12, F-13A, F-13B & F-14 CLEARED LIVE** (`0` LLNub errors, `0` unmapped physical accesses over 30s; Grackle PCI Bus 0 enumerated, `SWIM3`, `Cuda`, and `AWACS`/`DMA_AUDIO_IN` initialized); **Failure F-15 ISOLATED** (clean NuKernel idle loop at `0xC0018F5C..0xC0018F6C` with `0` post-OF `MeshDriver` SCSI CDBs).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11, F-12, F-13A, F-13B, F-14, F-15A & F-15B CLEARED LIVE** (`0` LLNub errors, `0` unmapped accesses; Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`/`DMA_AUDIO_IN`, and Heathrow MESH IRQ `0x0C` all active); **Failure F-16 ISOLATED** (`MeshDriver` vs. DingusPPC `mesh.cpp` SCSI phase state machine issuing `BusFree 0x29` x2 and `DataIn 0x26` after `SELECT 0x22`).
 * **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.

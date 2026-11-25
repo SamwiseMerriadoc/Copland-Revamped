@@ -36,6 +36,7 @@ from pathlib import Path
 PATCH_F11 = (0x1CA99B8, b"\x39\x00\x00\x04", b"\x39\x00\x00\x00", "OFBooter readKeyMap li r8,4 -> li r8,0")
 PATCH_F12 = (0x1C0EEF8, b"\x48\x00\x00\x08", b"\x48\x00\x00\x78", "MeshDriver ID check b 0x22a0 -> b 0x2310")
 PATCH_F13A = (0x1C38508, b"\x40\x81\x00\x24", b"\x48\x00\x00\x24", "SCSI Family FindAndInitializeDriver ble 0x55dc -> b 0x55dc")
+PATCH_F15A = (0x1BFCDDC, b"\x38\x81\x00\x68", b"\x38\x81\x00\x50", "PSMotherboard mesh IST r1+104 -> r1+80 (Heathrow IRQ 0x0C + DMA 0x00)")
 PATCHES_F13B = [
     (0x1BD4A20, b"\x80\xa1\x00\x3c", b"\x48\x00\x06\xf4", "BanditDriver Type 0 -> unified Mech #1 (b +0x15f4)"),
     (0x1BD5138, b"\x60\xa5\x00\x01", b"\x64\xa5\x80\x00", "BanditDriver Mech #1 Enable bit (oris r5,r5,0x8000)"),
@@ -64,6 +65,7 @@ def apply_patches_non_destructive(
     patch_f12: bool = False,
     patch_f13a: bool = False,
     patch_f13b: bool = False,
+    patch_f15a: bool = False,
 ) -> list[str]:
     """Copy src -> dst (enforcing src != dst) and apply requested verified patches."""
     src_r = src.resolve()
@@ -85,6 +87,8 @@ def apply_patches_non_destructive(
         patches.append(PATCH_F13A)
     if patch_f13b:
         patches.extend(PATCHES_F13B)
+    if patch_f15a:
+        patches.append(PATCH_F15A)
 
     with open(dst_r, "r+b") as fh:
         for offset, expected, replacement, label in patches:
@@ -108,6 +112,7 @@ def main() -> int:
     ap.add_argument("--patch-f12", action="store_true", help="Apply F-12 MeshDriver Heathrow ID 0x1c0eef8 patch")
     ap.add_argument("--patch-f13a", action="store_true", help="Apply F-13A SCSI Family DFMRemovePlugIns 0x1c38508 patch")
     ap.add_argument("--patch-f13b", action="store_true", help="Apply F-13B BanditDriver -> Grackle MPC106 Mech #1 patches")
+    ap.add_argument("--patch-f15a", action="store_true", help="Apply F-15A PSMotherboard mesh IST Heathrow IRQ 0x0C/DMA 0x00 patch")
     args = ap.parse_args()
 
     applied = apply_patches_non_destructive(
@@ -117,6 +122,7 @@ def main() -> int:
         patch_f12=args.patch_f12,
         patch_f13a=args.patch_f13a,
         patch_f13b=args.patch_f13b,
+        patch_f15a=args.patch_f15a,
     )
     for line in applied:
         print(f"APPLIED: {line}")
