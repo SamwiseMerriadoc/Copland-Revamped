@@ -1044,9 +1044,148 @@ Booting `pmg3dt` with the rebuilt `dingusppc` achieved full interrupt-driven SCS
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-16 Cleared Live, Live MESH SCSI-2 + DBDMA0 `INQUIRY`, F-17 Isolated)
+## Stage 22: Beige G3 (`pmg3dt`) Failure F-17 Dissected & Cleared Live (59 Completed Heathrow MESH SCSI-2 Commands & "Welcome to Mac OS 8" Splash) & Failure F-18 Isolated
+
+### 22.1 Failure F-17 Dissection (`scsibusctrl.cpp` Non-DMA PIO `DataIn` & `xfer_from` / `fifo_pop`)
+
+Inspecting DingusPPC `devices/common/scsi/scsibusctrl.cpp` identified why `MeshDriver`'s non-DMA PIO `SeqCmd::DataIn (0x06)` (`8 bytes` for `READ CAPACITY 0x25`) stalled without completing:
+
+1. In `ScsiBusController::sequencer()` (`case ScsiPhase::DATA_IN`), `rcv_data()` pulled all 8 bytes into the 16-byte FIFO and decremented `to_xfer` to `0`, then broke out of `DATA_IN` without transitioning to `SeqState::XFER_END` or calling `step_completed()`.
+2. `ScsiBusController::xfer_from()` lacked a `cur_state == SeqState::RCV_DATA` guard, `memmove` for partial FIFO pops, and accurate `bytes_moved` reporting; `SeqState::XFER_END` did not reset `cur_state = SeqState::IDLE`; and `fifo_pop()` could re-enter `sequencer()` when `cur_state == SeqState::IDLE`.
+
+**Original Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.cpp`):**
+
+```cpp
+        case ScsiPhase::DATA_IN:
+            this->cur_state = SeqState::RCV_DATA;
+            this->rcv_data();
+        }
+        break;
+    case SeqState::XFER_END:
+        if (this->is_initiator)
+            this->bus_obj->target_next_step();
+        this->step_completed();
+        break;
+```
+
+```cpp
+int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
+    if (len > this->to_xfer + this->fifo_pos)
+        LOG_F(WARNING, "%s: DMA xfer len > command xfer len", this->name.c_str());
+
+    if (this->fifo_pos) {
+        int fifo_bytes = std::min(this->fifo_pos, len);
+        std::memcpy(buf, this->data_fifo, fifo_bytes);
+        this->fifo_pos -= fifo_bytes;
+        len -= fifo_bytes;
+        buf += fifo_bytes;
+    }
+
+    int dma_bytes = std::min(this->to_xfer, len);
+
+    if (this->bus_obj->pull_data(this->dst_id, buf, dma_bytes)) {
+        this->to_xfer -= dma_bytes;
+        if (this->to_xfer <= 0) {
+            this->xfer_count = this->to_xfer;
+            this->cur_state = SeqState::XFER_END;
+            this->sequencer();
+        }
+        return 0;
+    }
+
+    return len;
+}
+```
+
+```cpp
+    // see if we need to refill FIFO
+    if (!this->fifo_pos)
+        this->sequencer();
+```
+
+**Changed Code Block (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.cpp`):**
+
+```cpp
+        case ScsiPhase::DATA_IN:
+            this->cur_state = SeqState::RCV_DATA;
+            if (this->is_dma_cmd && this->channel_obj)
+                this->channel_obj->xfer_retry();
+            if (this->cur_state == SeqState::RCV_DATA && this->to_xfer > 0) {
+                this->rcv_data();
+                if (!this->is_dma_cmd && this->int_mask && this->to_xfer == 0) {
+                    this->cur_state = SeqState::XFER_END;
+                    this->sequencer();
+                }
+            }
+            break;
+        }
+        break;
+    case SeqState::XFER_END:
+        if (this->is_initiator)
+            this->bus_obj->target_next_step();
+        this->cur_state = SeqState::IDLE;
+        this->step_completed();
+        break;
+```
+
+```cpp
+int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
+    int bytes_moved = 0;
+
+    if (!this->is_dma_cmd || this->cur_state != SeqState::RCV_DATA)
+        return 0;
+
+    if (len > this->to_xfer + this->fifo_pos)
+        LOG_F(WARNING, "%s: DMA xfer len > command xfer len", this->name.c_str());
+
+    if (this->fifo_pos) {
+        int fifo_bytes = std::min(this->fifo_pos, len);
+        std::memcpy(buf, this->data_fifo, fifo_bytes);
+        this->fifo_pos -= fifo_bytes;
+        if (this->fifo_pos > 0)
+            std::memmove(this->data_fifo, &this->data_fifo[fifo_bytes], this->fifo_pos);
+        len -= fifo_bytes;
+        buf += fifo_bytes;
+        bytes_moved += fifo_bytes;
+    }
+
+    int dma_bytes = std::min(this->to_xfer, len);
+    if (dma_bytes > 0) {
+        if (this->bus_obj->pull_data(this->dst_id, buf, dma_bytes)) {
+            this->to_xfer -= dma_bytes;
+            bytes_moved += dma_bytes;
+        }
+    }
+
+    if (!this->fifo_pos && this->to_xfer <= 0) {
+        this->xfer_count = this->to_xfer;
+        this->cur_state = SeqState::XFER_END;
+        this->sequencer();
+    }
+
+    return bytes_moved;
+}
+```
+
+```cpp
+    // see if we need to refill FIFO
+    if (!this->fifo_pos && this->cur_state != SeqState::IDLE)
+        this->sequencer();
+```
+
+### 22.2 Live Verification & Failure F-18 Isolation
+
+Rebuilding `dingusppc` and running a 45-second live `pmg3dt` (`256 MB` RAM) soak verified:
+
+* **59 consecutive post-OF Heathrow MESH SCSI-2 commands completed** (up from 3 prior to F-17), with **`0` LLNub errors** (`0x0451`/`0x044d`/`0x044c`) and **`0` unmapped physical accesses**.
+* The Beige G3 ATI Rage framebuffer (`0x82000000`, 640×480 8bpp) rendered the **"Welcome to Mac OS 8"** splash screen (`frame_md5=a93a31675ef7`).
+* **Failure F-18 Isolated:** After the 59th SCSI-2 command, disk I/O halts (`scsi_done = 59` steady at `t = +20s, +30s, +45s`) and NuKernel sits in its idle loop (`PC = 0xC0018F5C..0xC0018F6C`).
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-17 Cleared Live, 59 MESH SCSI-2 Commands & "Welcome to Mac OS 8" Splash, F-18 Isolated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 through F-16 CLEARED LIVE** (`0` LLNub errors, `0` unmapped accesses; Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`, and full Heathrow MESH SCSI-2 bus scan + `DBDMA0` `INQUIRY` working live); **Failure F-17 ISOLATED** (`MeshDriver` non-DMA PIO `SeqCmd::DataIn` `0x06` stall on `READ CAPACITY` `0x25`).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 through F-17 CLEARED LIVE** (`0` LLNub errors, `0` unmapped accesses; Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`, and 59 consecutive Heathrow MESH SCSI-2 commands + "Welcome to Mac OS 8" splash rendered live); **Failure F-18 ISOLATED** (idle pause at `0xC0018F5C..0xC0018F6C` after SCSI command #59).
 * **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.
