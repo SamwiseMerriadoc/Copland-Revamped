@@ -811,9 +811,77 @@ Updated `documentation/mvp/roadmap.md`, `documentation/research/findings/Copland
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-13 Dissected, Beta B4 Goals Updated)
+## Stage 18: Beige G3 (`pmg3dt`) Failure F-13A & F-13B Cleared Live (Zero Unmapped Accesses, Grackle Bus 0 Enumerated) & Failure F-14 Isolated
+
+### 18.1 Failure F-13A Live Clearance (`SCSI Family` `DFMRemovePlugIns` Bypass)
+
+Applying the single-instruction non-destructive patch at disk offset `0x1c38508` (`SCSI Family` `PEF 0x1c32600`, `FindAndInitializeDriver +0x55b8`) via `gossamer_f11_f12_llnub_probe.py --patch-f13a` bypassed the buggy `count > 1` `DFMRemovePlugIns` deallocation path after `DFMReportInitStatus('scsi', 0)` succeeded, eliminating all `DefaultAllocator.c:423` (`block->magic == 'dblk'`) assertions (`0x0451`) and the cascading `0x044d` DSI (`PC = 0xC008044C`).
+
+**Original Code Block (`SCSI Family` PEF @ `0x1c32600`, `FindAndInitializeDriver +0x55b0..0x55b8`, disk `0x1c38508`):**
+
+```asm
+000055b0: lwz     r4,84(r1)         ; matched plugin count (= 2 on pmg3dt)
+000055b4: cmplwi  r4,1
+000055b8: ble     0x55dc            ; 40 81 00 24 @ disk 0x1c38508 -> falls through into DFMRemovePlugIns
+```
+
+**Changed Code Block (Non-Destructive Scratch Patch via `--patch-f13a`, disk `0x1c38508`):**
+
+```asm
+000055b8: b       0x55dc            ; 48 00 00 24 @ disk 0x1c38508 -> skip DFMRemovePlugIns cleanly
+```
+
+### 18.2 Failure F-13B Live Clearance (`BanditDriver` Grackle MPC106 Mechanism #1 Translation & `/bandit` `reg` Expansion)
+
+Disassembling `BanditDriver` (`PEF 0x1bd3600`) `PCIPluginConfigReadByte` (`code+0x01b8..0x01f0`) revealed why `0xF2800000` produced `8,987,547` unmapped memory warnings: `BanditDriver` writes the config address to `0xF2800000` and spins in an infinite write-and-readback loop (`stw r6,0(r5); lwz r5,0(r4); cmplw r5,r6; bne 0x1b8`) until hardware echoes back the value. Cross-referencing DingusPPC's `MPC106` (`devices/memctrl/mpc106.cpp`) confirmed Grackle maps PCI Config Address at `0xFEC00000` and Config Data at `0xFEE00000` using standard byte-swapped Mechanism #1 (`0x80000000 | (bus<<16) | (dev<<11) | (func<<8) | (reg&0xFC)`).
+
+**Original Code Block (`BanditDriver` PEF @ `0x1bd3600` & `gossamer_of20f1_powersurge_shim.fs`):**
+
+```asm
+; BanditDriver PCIPluginInitDeviceEntry:
+00000f00 (disk 0x1bd4a20): 80 a1 00 3c  lwz     r5,60(r1)        ; Bandit Type 0 (1 << dev) switch
+00001618 (disk 0x1bd5138): 60 a5 00 01  ori     r5,r5,1          ; Bandit Type 1 bit (no bit 31 Enable)
+00001668 (disk 0x1bd5188): 65 29 00 80  oris    r9,r9,0x0080     ; Config Addr = 0xF2800000
+00001684 (disk 0x1bd51a4): 65 8c 00 c0  oris    r12,r12,0x00C0   ; Config Data = 0xF2C00000
+```
+
+```forth
+\ gossamer_of20f1_powersurge_shim.fs:
+F2000000 pci-reg !
+02000000 pci-reg 4 + !
+```
+
+**Changed Code Block (Non-Destructive Scratch Patch via `--patch-f13b` & Updated OF Shim):**
+
+```asm
+; BanditDriver PCIPluginInitDeviceEntry -> Grackle MPC106 Mechanism #1:
+00000f00 (disk 0x1bd4a20): 48 00 06 f4  b       0x15f4           ; route Type 0 through unified Mech #1 builder
+00001618 (disk 0x1bd5138): 64 a5 80 00  oris    r5,r5,0x8000     ; set Grackle Config Enable bit 31
+00001668 (disk 0x1bd5188): 3d 29 0c c0  addis   r9,r9,0x0CC0     ; Config Addr = 0xF2000000 + 0x0CC00000 = 0xFEC00000
+00001684 (disk 0x1bd51a4): 3d 8c 0c e0  addis   r12,r12,0x0CE0   ; Config Data = 0xF2000000 + 0x0CE00000 = 0xFEE00000
+```
+
+```forth
+\ gossamer_of20f1_powersurge_shim.fs:
+F2000000 pci-reg !
+0D000000 pci-reg 4 + !
+```
+
+### 18.3 Live `pmg3dt` Verification & Failure F-14 Isolation (`SoundPlugInInit` / `'SNDF'`)
+
+Running the combined F-11 + F-12 + F-13A + F-13B non-destructive stack live on `pmg3dt` with `LLNub` `0x0002` auto-ACK produced:
+
+* **Unmapped physical memory warnings:** **`8,987,547` → `0` (`Unmapped: {}`)**.
+* **PCI Bus 0 Enumeration:** Patched `BanditDriver` enumerated `00:0b.0..00:1f.0` cleanly on Grackle, recognizing Heathrow (`00:10.0`) and ATI Rage (`00:12.0`), followed by `SWIM3` and `Cuda` (`viacuda`) initialization.
+* **New Failure F-14 (`Sound Family` / task `'SNDF'`):**
+  * `t = 3.41s`: `LLNub 0x0451` (`DebugStr`): `"SoundPlugInInit: RegistryPropertyGet failed."`
+  * Stepping past via `LLNub Continue` (`cmd = 105`) at `t = 3.50s` triggered `0x044d` (`TaskException`, `186 B`) + `0x0451` `"Unhandled task exception at 0xC010A5B8, task 'SNDF', type kUnmappedMemoryException (0x300, data a..."` → repeating `0x0451` `"Unhandled non-task exception at 0xC0005D60, task 'SNDF', type kTrapException (0x700, program)"`.
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-13A/F-13B Cleared Live, F-14 Isolated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11 & F-12 CLEARED LIVE**; **Failure F-13 DISSECTED** into two exact root causes: **F-13A** (`SCSI Family` `PEF 0x1c32600` `FindAndInitializeDriver` `+0x55d0` calling `DFMRemovePlugIns` when `count = 2` → `DefaultAllocator.c:423` after `DFMReportInitStatus('scsi', 0)` already succeeded) and **F-13B** (`BanditDriver` `PEF 0x1bd3600` `PCIPluginInitDeviceEntry` `+0x1668`/`+0x1684` hardcoding Bandit PCI Config `0xF2800000`/`0xF2C00000` instead of Beige G3 Grackle `0xFEC00000`/`0xFEE00000`).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11, F-12, F-13A & F-13B CLEARED LIVE** (`0` unmapped `0xF2800000` accesses, full Grackle PCI bus 0 enumeration `00:0b.0..00:1f.0`, `SWIM3` + `Cuda` active); **Failure F-14 ISOLATED** (`0x0451` `"SoundPlugInInit: RegistryPropertyGet failed."` → `0x044d` `kUnmappedMemoryException (0x300)` at `0xC010A5B8` in task `'SNDF'`).
 * **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.
