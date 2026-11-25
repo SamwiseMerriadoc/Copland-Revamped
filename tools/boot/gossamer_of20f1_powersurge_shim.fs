@@ -1,0 +1,116 @@
+\ Gossamer (Beige Power Mac G3 / pmg3dt) Open Firmware 2.0f1 PowerSurge Compatibility Shim
+\ Clears Failure F-10 (DFM- "IO System startup failure" on AAPL,Gossamer/grackle/heathrow)
+\ by exposing a PowerSurge (AAPL,7200 / box=4) Open Firmware device tree to Copland D11E4's
+\ PSMotherboard family, advancing live pmg3dt boot to Failure F-11 (Grand Central 0xF301D000/
+\ 0xF301F000 banked NVRAM read vs. Heathrow 0xF3060000 linear NVRAM).
+
+\ Helper word to append a 32-bit integer to an encoded property buffer
+: +i encode-int encode+ ;
+0 value pci-reg
+
+\ 1. Expose PowerSurge root compatible ("AAPL,7200", box=4: skips chaos & 2nd bandit)
+\    and stub /platinum node required by PSMotherboard::updateDeviceTree(box=4).
+dev /
+" compatible" delete-property
+" AAPL,7200" encode-string " compatible" property
+new-device
+  " platinum" device-name
+  " display" device-type
+  F1000000 encode-int 100000 +i F8000000 +i 1000 +i
+  " reg" property
+finish-device
+
+\ 2. Rename /pci/mac-io (Heathrow @ 0xF3000000) to "gc", delete pre-existing AAPL,address
+\    so PSMotherboard::updateDeviceTree RegCreateProperty("AAPL,address") succeeds, and
+\    add stub PowerSurge children (53c94, mace, awacs) with AAPL,interrupts.
+dev /pci/mac-io
+" gc" device-name
+" compatible" delete-property
+" gc" encode-string " compatible" property
+" AAPL,address" delete-property
+new-device
+  " 53c94" device-name
+  " scsi" device-type
+  10000 encode-int 100 +i 8000 +i 200 +i " reg" property
+  0C encode-int 0 +i " AAPL,interrupts" property
+finish-device
+new-device
+  " mace" device-name
+  " network" device-type
+  11000 encode-int 1000 +i 8200 +i 100 +i 8300 +i 100 +i
+  " reg" property
+  0E encode-int 2 +i 3 +i " AAPL,interrupts" property
+finish-device
+new-device
+  " awacs" device-name
+  " sound" device-type
+  14000 encode-int 1000 +i 8800 +i 100 +i 8900 +i 100 +i
+  " reg" property
+  11 encode-int 8 +i 9 +i " AAPL,interrupts" property
+finish-device
+
+\ 3. Rename /pci (Grackle) to "bandit" and save RAM pointer to its reg property so it can
+\    be shrunk from 0x80000000/0x7F000000 (2 GB) to 0xF2000000/0x02000000 (32 MB, covering
+\    Heathrow at 0xF3000000 = bandit_phys + 0x01000000) after load.
+dev /pci
+" bandit" device-name
+" compatible" delete-property
+" bandit" encode-string " compatible" property
+" reg" active-package get-package-property drop drop to pci-reg
+device-end
+
+\ 4. Patch OF 2.0f1 MESH do-cmd, open bootIH & screenIH via /bandit/gc/mesh/sd@0 and
+\    /bandit/ATY,mach64_3DU, and expose /AAPL,boot-display (F-08 fix).
+4BFD5205 FF836294 code!
+" /bandit/gc/mesh/sd@0" open-dev constant bootIH
+" /bandit/ATY,mach64_3DU" open-dev constant screenIH
+" devalias screen /bandit/ATY,mach64_3DU" eval
+dev /
+new-device
+  " AAPL,boot-display" device-name
+  " display" device-type
+  280 encode-int " width" property
+  1E0 encode-int " height" property
+  280 encode-int " linebytes" property
+  8 encode-int " depth" property
+  frame-buffer-adr encode-int " address" property
+  : open true ;
+  : close ;
+  : set-colors " set-colors" screenIH $call-method ;
+finish-device
+device-end
+
+\ 5. Load Copland Apple_MacOSPrep Partition 2 with vanilla OF claim, then shrink /bandit
+\    reg in-place to 0xF2000000 0x02000000 so PSMotherboard::updatePCINode maps 32 MB.
+load /bandit/gc/mesh/sd@0:2
+F2000000 pci-reg !
+02000000 pci-reg 4 + !
+
+\ 6. Install aligned /cpus/PowerPC,750 (mmu) and /memory claim shadows (F-09 fix) and go.
+dev /cpus/PowerPC,750
+10000000 value mmu-bump
+: claim
+  dup if
+    1- dup mmu-bump + swap invert and to mmu-bump
+    dup mmu-bump swap 0 [ ' claim ] literal execute
+    swap mmu-bump + to mmu-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+
+dev /memory
+2000000 value mem-bump
+: claim
+  dup if
+    1- dup mem-bump + swap invert and to mem-bump
+    dup mem-bump swap 0 [ ' claim ] literal execute
+    swap mem-bump + to mem-bump
+  else
+    [ ' claim ] literal execute
+  then
+;
+device-end
+
+go
