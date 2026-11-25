@@ -879,9 +879,52 @@ Running the combined F-11 + F-12 + F-13A + F-13B non-destructive stack live on `
 
 ---
 
-## Summary of Current Project State (Beta B2-S — Beige G3 F-13A/F-13B Cleared Live, F-14 Isolated)
+## Stage 19: Beige G3 (`pmg3dt`) Failure F-14 Dissected & Cleared Live (`AwacsGCPlugIn` / Native `davbus` → `awacs`, Zero LLNub Errors) & Failure F-15 Isolated
+
+### 19.1 Failure F-14 Dissection (`AwacsGCPlugIn` `PEF 0x1aab600`, `SoundPlugInInit`)
+
+Disassembling `AwacsGCPlugIn` (`PEF 0x1aab600`, code @ `0x1aaba00`, `SoundPlugInInit +0x05c0..+0x07b4`) showed that at `+0x0628` it calls `RegistryPropertyGet(entry, "AAPL,address", gAddresses, &size=20)`, expecting `[0] = AWACS (0xF3014000)`, `[1] = Tx DBDMA ch 8 (0xF3008800)`, and `[2] = Rx DBDMA ch 9 (0xF3008900)`. On failure it emits `DebugStr("SoundPlugInInit: RegistryPropertyGet failed.")` (`+0x0648`) and falls through with zeroed `gAddresses` into `OpenDBDMAChannel(0)` (`+0x0674`), causing the `0x044d` DSI (`0xC010A5B8`) in task `'SNDF'`.
+
+Inspecting Beige G3's native OF 2.0f1 `/pci/mac-io` tree revealed the exact mismatch: Heathrow natively exposes `/pci/mac-io/davbus@14000` (which already carries `reg = 14000/1000, 8800/100, 8900/100` and `AAPL,interrupts = 11 8 9`) with a child `/pci/mac-io/davbus/sound@0,0` carrying `compatible = "awacs" "screamer"` and `device_type = "sound"` **without** `reg` or `AAPL,address`. `AwacsGCPlugIn` matched the child `davbus/sound` node instead of a direct `gc` child populated by `PSMotherboard`.
+
+**Original Code Block (`copland-os/tools/boot/gossamer_of20f1_powersurge_shim.fs`):**
+
+```forth
+new-device
+  " awacs" device-name
+  " sound" device-type
+  14000 encode-int 1000 +i 8800 +i 100 +i 8900 +i 100 +i
+  " reg" property
+  11 encode-int 8 +i 9 +i " AAPL,interrupts" property
+finish-device
+```
+
+**Changed Code Block (`copland-os/tools/boot/gossamer_of20f1_powersurge_shim.fs`):**
+
+```forth
+\ Neutralize native /pci/gc/davbus/sound (compatible="awacs", lacks reg/AAPL,address, F-14)
+\ and rename /pci/gc/davbus (which already carries reg 14000/8800/8900 + AAPL,interrupts) to awacs.
+dev /pci/gc/davbus/sound
+" compatible" delete-property
+" device_type" delete-property
+dev /pci/gc/davbus
+" awacs" device-name
+" sound" device-type
+```
+
+### 19.2 Live `pmg3dt` Verification & Failure F-15 Isolation (Clean NuKernel Idle Stall)
+
+Booting `pmg3dt` with the updated OF shim and F-11..F-13B non-destructive patches cleared F-14 completely:
+
+* **`AwacsGCPlugIn` initialized Heathrow audio:** `mac-io_heathrow: Unsupported DMA channel 9 DMA_AUDIO_IN write @00.l = 000000c8` at `t = 26.457s` (confirming `AAPL,address` resolved cleanly and `OpenDBDMAChannel` wrote to `0xF3008900`).
+* **Zero errors across 30s:** `Total LLNub frames = 0` (`0` asserts, `0` exceptions, `0` DebugStrs) and `Unmapped: {}` (`0` unmapped physical accesses).
+* **Failure F-15 Isolated:** NuKernel entered its clean idle loop (`PC = 0xC0018F5C..0xC0018F6C`, `2,124` PC samples) with `Total SCSI_CDBs = 40` (all 40 from OF `load`; `0` post-boot `MeshDriver` SCSI reads), pointing next to Heathrow 64-bit PIC IRQ routing (`0xF3000010..0xF300002C`) vs. Grand Central 32-bit PIC or `MeshDriver` bus-scan dispatch.
+
+---
+
+## Summary of Current Project State (Beta B2-S — Beige G3 F-08..F-14 Cleared Live, Zero LLNub Errors, F-15 Isolated)
 
 * **Clean-Room Repository:** `120+` tracked files, `make check` (`100%` ctest, synthetic HFS/PEF fixture test, Python syntax lint, `0` broken Markdown links) and `make debug` passing cleanly.
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
-* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11, F-12, F-13A & F-13B CLEARED LIVE** (`0` unmapped `0xF2800000` accesses, full Grackle PCI bus 0 enumeration `00:0b.0..00:1f.0`, `SWIM3` + `Cuda` active); **Failure F-14 ISOLATED** (`0x0451` `"SoundPlugInInit: RegistryPropertyGet failed."` → `0x044d` `kUnmappedMemoryException (0x300)` at `0xC010A5B8` in task `'SNDF'`).
+* **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08, F-09, F-10, F-11, F-12, F-13A, F-13B & F-14 CLEARED LIVE** (`0` LLNub errors, `0` unmapped physical accesses over 30s; Grackle PCI Bus 0 enumerated, `SWIM3`, `Cuda`, and `AWACS`/`DMA_AUDIO_IN` initialized); **Failure F-15 ISOLATED** (clean NuKernel idle loop at `0xC0018F5C..0xC0018F6C` with `0` post-OF `MeshDriver` SCSI CDBs).
 * **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.
