@@ -15,9 +15,8 @@ dev /
 " AAPL,7200" encode-string " compatible" property
 new-device
   " platinum" device-name
-  " display" device-type
-  F1000000 encode-int 100000 +i F8000000 +i 1000 +i
-  " reg" property
+  " disabled" device-type
+  F1000000 encode-int 1000 +i F1800000 +i 400000 +i " reg" property
 finish-device
 
 \ 2. Rename /pci/mac-io (Heathrow @ 0xF3000000) to "gc", delete pre-existing AAPL,address
@@ -60,9 +59,16 @@ dev /pci
 " reg" active-package get-package-property drop drop to pci-reg
 device-end
 
-\ 4. Patch OF 2.0f1 MESH do-cmd, open bootIH & screenIH via /bandit/gc/mesh/sd@0 and
-\    /bandit/ATY,mach64_3DU, and expose /AAPL,boot-display (F-08 fix).
+\ 4. Patch OF 2.0f1 MESH do-cmd, add ATY,mach64 compatibility + AAPL,boot-display and
+\    AAPL,frame-buffer-address on /bandit/ATY,mach64_3DU before open-dev (F-19 fix),
+\    open bootIH & screenIH, and expose /AAPL,boot-display (F-08 fix).
 4BFD5205 FF836294 code!
+dev /bandit/ATY,mach64_3DU
+" ATY,mach64" encode-string " compatible" property
+" AAPL,address" delete-property
+0 encode-int " AAPL,boot-display" property
+82000000 encode-int " AAPL,frame-buffer-address" property
+device-end
 " /bandit/gc/mesh/sd@0" open-dev constant bootIH
 " /bandit/ATY,mach64_3DU" open-dev constant screenIH
 " devalias screen /bandit/ATY,mach64_3DU" eval

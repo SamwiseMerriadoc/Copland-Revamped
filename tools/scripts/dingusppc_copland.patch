@@ -694,3 +694,35 @@ index 0000000..16c05ec
 +};
 +
 +REGISTER_DEVICE(OhciUsb, OhciUsb_Descriptor);
+diff --git a/devices/video/atirage.cpp b/devices/video/atirage.cpp
+index 3bccaaff..b025afb8 100644
+--- a/devices/video/atirage.cpp
++++ b/devices/video/atirage.cpp
+@@ -165,6 +165,7 @@ ATIRage::ATIRage(uint16_t dev_id)
+     uint8_t mon_code = this->disp_id->read_monitor_sense(0, 0);
+ 
+     this->regs[ATI_GP_IO] = ((mon_code & 6) << 11) | ((mon_code & 1) << 8);
++    insert_bits<uint32_t>(this->regs[ATI_DAC_CNTL], mon_code, ATI_DAC_GIO_STATE, ATI_DAC_GIO_STATE_size);
+     insert_bits<uint32_t>(this->regs[ATI_GUI_STAT], 32, ATI_FIFO_CNT, ATI_FIFO_CNT_size);
+     set_bit(regs[ATI_CRTC_GEN_CNTL], ATI_CRTC_DISPLAY_DIS); // because blank_on is true
+ 
+@@ -557,6 +558,19 @@ void ATIRage::write_reg(uint32_t reg_offset, uint32_t value, uint32_t size) {
+             }
+         }
+         break;
++    case ATI_DAC_CNTL:
++        new_value = value;
++        if (offset <= 3 && offset + size > 3) {
++            uint8_t gio_state = extract_bits<uint32_t>(
++                new_value, ATI_DAC_GIO_STATE, ATI_DAC_GIO_STATE_size);
++            uint8_t gio_dir = extract_bits<uint32_t>(
++                new_value, ATI_DAC_GIO_DIR, ATI_DAC_GIO_DIR_size);
++            gio_state &= ~gio_dir;
++            gio_state = this->disp_id->read_monitor_sense(gio_state, gio_dir);
++            insert_bits<uint32_t>(
++                new_value, gio_state, ATI_DAC_GIO_STATE, ATI_DAC_GIO_STATE_size);
++        }
++        break;
+     case ATI_GEN_TEST_CNTL:
+         new_value = value;
+         if (bit_changed(old_value, new_value, ATI_GEN_CUR_ENABLE)) {

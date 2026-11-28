@@ -1272,3 +1272,23 @@ Rebuilding `dingusppc` and booting `pmg3dt` (`256 MB` RAM) verified:
 * **Verified Golden Image Stack (`32 MB`–`256 MB`, PPC `601`/`604e`/`750`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` with 11 tracked, non-destructive patches (`pm7500` **13/13** stress suites passing, including `STRESS-11B` end-to-end QuickDraw GX PDD disk write).
 * **Beige G3 (`pmg3dt`, OF 2.0f1) Status:** **F-08 through F-18 CLEARED LIVE** (Grackle PCI Bus 0, `SWIM3`, `Cuda`, `AWACS`, and 357 consecutive Heathrow MESH SCSI-2 read/write commands + live HFS volume mount + "Welcome to Mac OS 8" boot progress bar on ATI Rage); **Failure F-19 ISOLATED** (7 unmapped accesses to PowerSurge `Control`/`Platinum` video `0xF1000100..0xF10003A0` / `0xF8000000` → `LLNub 0x03E8`).
 * **Beta B4 Goals Locked:** Full driver parity for target PowerPC hardware; verification of complete memory isolation between the Classic environment and NuKernel; passing an exhaustive stress test suite without a single kernel panic or memory leak; Prototype SDK & OpenDoc/QuickDraw GX soak verification.
+
+---
+
+## Stage 24: Beige G3 (`pmg3dt`) Failure F-19 Dissected & Cleared Live (`ATI_DAC_CNTL` Monitor Sense + Pre-`open-dev` `AAPL,boot-display`) & Failure F-20 Isolated
+
+### 24.1 Failure F-19 Root Causes & Clean Fix (`atirage.cpp` + `gossamer_of20f1_powersurge_shim.fs`)
+
+Dissecting `.Display_Video_ATI_mach64`, `OldDisplay`, `FBufServer`, and `Mac OS Loader` resolved Failure F-19 (`"OldDisplay can't find a FrameBufferID"` / `DMGetNextResolution failed, status == -2419`) without any binary patch to `.Display_Video_ATI_mach64` or `BanditDriver` `dev0_guard`:
+
+1. **`ATI_DAC_CNTL` (`0x00C4`) Hardware Monitor Sense (`dingusppc-copland-src/devices/video/atirage.cpp`):** Unmodified `.Display_Video_ATI_mach64` drives monitor sense lines via `ATI_DAC_CNTL` byte 3 (`ATI_DAC_GIO_STATE` bits `24..26`, `ATI_DAC_GIO_DIR` bits `27..29`) rather than `ATI_GP_IO`. Adding `ATI_DAC_CNTL` initialization in `ATIRage::ATIRage()` and `case ATI_DAC_CNTL:` handling via `disp_id->read_monitor_sense(gio_state, gio_dir)` in `ATIRage::write_reg()` returns live monitor sense (`mon_code = 0x06`, `Sense 1`) so `.Display_Video_ATI_mach64` initializes cleanly at `640×480` 8bpp.
+2. **Pre-`open-dev` `AAPL,boot-display` & `AAPL,frame-buffer-address` Properties (`tools/boot/gossamer_of20f1_powersurge_shim.fs`):** `FBufServer::InitializePlugIn` only sets the boot-display flag (`flags[+116] |= 1`) checked by `OldDisplay` (`FBufGetFrameBuffers('boot', 1, ...)`) if the plugin node itself carries `"AAPL,boot-display"` (or matches `/AAPL,boot-display` `"FrameBufferID"`). Because Open Firmware `2.0f1` silently drops property writes on `/bandit/ATY,mach64_3DU` after `open-dev`, adding `0 encode-int " AAPL,boot-display" property` and `82000000 encode-int " AAPL,frame-buffer-address" property` **before** `open-dev` persists both properties into Copland's NameRegistry.
+3. **`/platinum` `reg` Validation:** Removing `" reg" property` from `/platinum` triggered `PSMotherboard` `DFM-` `<IO System startup failure>` at `+2.56s`, verifying that `/platinum` must retain `" disabled" device-type` and `" reg" property` (`F1000000 1000 F1800000 400000`).
+
+### 24.2 Live Verification & Failure F-20 Isolation
+
+Booting `pmg3dt` (`64 MB` RAM, rebuilt `dingusppc`, updated `gossamer_of20f1_powersurge_shim.fs`, zero ATI binary patches, no `dev0_guard`) verified:
+
+* `"OldDisplay can't find a FrameBufferID. No working graphics plugin?"` and `DMGetNextResolution failed, status == -2419` are **100% eliminated** on both `copland_b2_outer_banks_winref_fix.img` and `copland_b2_1gb_tester.img`.
+* ATI Rage switched into live mode and painted the patterned desktop top strip (`frame_05_2d1492742de7.png` at `+1.61s`).
+* **Failure F-20 Isolated (`+6.04s`):** Execution advanced past video initialization to `Assert "status == noErr" ... File ":PreemptiveSPI.c"; Line 540 #` inside `_eGetToolboxCriticalSectionCount()`, where `GetProcessManagerObject()` failed `RegLookupEntry` for `Operating System:Runtime:Process Manager:ProcessServer` with `r3 = 0xFFFFF603` (`-2557`, `nrNotFoundErr`), followed by `:Errors.c:112` upon `LLNub Continue`.
