@@ -1,23 +1,19 @@
 \ Gossamer (Beige Power Mac G3 / pmg3dt) Open Firmware 2.0f1 PowerSurge Compatibility Shim
 \ Clears Failure F-10 (DFM- "IO System startup failure" on AAPL,Gossamer/grackle/heathrow)
 \ by exposing a PowerSurge (AAPL,7200 / box=4) Open Firmware device tree to Copland D11E4's
-\ PSMotherboard family, advancing live pmg3dt boot to Failure F-11 (Grand Central 0xF301D000/
-\ 0xF301F000 banked NVRAM read vs. Heathrow 0xF3060000 linear NVRAM).
+\ PSMotherboard family and setting pre-open-dev ATI boot-display properties for F-19.
+\ Requires PSMotherboard --patch-f21 so /platinum is treated as optional (matching sixty6),
+\ preventing FBufPlatinumPlugin from claiming MainScreen at unmapped 0xF1800000 on Beige G3.
 
 \ Helper word to append a 32-bit integer to an encoded property buffer
 : +i encode-int encode+ ;
 0 value pci-reg
 
-\ 1. Expose PowerSurge root compatible ("AAPL,7200", box=4: skips chaos & 2nd bandit)
-\    and stub /platinum node required by PSMotherboard::updateDeviceTree(box=4).
+\ 1. Expose PowerSurge root compatible ("AAPL,7200", box=4: skips chaos & 2nd bandit).
+\    No synthetic /platinum node is exposed (pmg3dt has no Platinum hardware; F-21 skips it).
 dev /
 " compatible" delete-property
 " AAPL,7200" encode-string " compatible" property
-new-device
-  " platinum" device-name
-  " disabled" device-type
-  F1000000 encode-int 1000 +i F1800000 +i 400000 +i " reg" property
-finish-device
 
 \ 2. Rename /pci/mac-io (Heathrow @ 0xF3000000) to "gc", delete pre-existing AAPL,address
 \    so PSMotherboard::updateDeviceTree RegCreateProperty("AAPL,address") succeeds, and
