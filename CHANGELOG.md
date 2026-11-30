@@ -18,6 +18,9 @@
 - Synced `tools/scripts/dingusppc_copland.patch` to include the previously missing Beige G3 Heathrow MESH SCSI fixes (`F-15B`, `F-16`, `F-17`, `F-18` in `devices/common/scsi/mesh.cpp`, `scsibusctrl.h`, and `scsibusctrl.cpp`).
 - Fixed broken relative Markdown link to `atirage.cpp` in `documentation/research/findings/Copland_Beige_G3_Failure_F19_Deep_Dive.md` so `make docs` passes (`36` Markdown files, `0` broken links).
 
+### Changed
+- Named Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) with its codename **"Piedmont"** across `documentation/mvp/roadmap.md`, `documentation/progress/current-status.md`, `documentation/research/Copland_Project_Overview_Layman_Guide.md`, `documentation/research/findings/Copland_Alpha_Master_Document_FINAL.md`, and `documentation/research/findings/Copland_Beta_Master_Document_v2.5_Outer_Banks_WIP.md` (naming only; no B3 scope or exit-criteria change).
+
 ## [Unreleased] - 2026-11-28
 ### Fixed
 - Cleared Beige G3 (`pmg3dt`, OF `2.0f1`) Failures F-20 (`Emulated68KContext` `Init68KEmulator` `+16 -> +40` offset for Beige G3 ROM `79D68D63`) and F-21 (`PSMotherboard::updateDeviceTree` optional `/platinum` + removal of synthetic `/platinum` from `tools/boot/gossamer_of20f1_powersurge_shim.fs`), reaching Copland's live Finder desktop on ATI Rage (`0x82000000`) with `0` LLNub events and `0` unmapped accesses on `copland_b2_1gb_tester.img`.

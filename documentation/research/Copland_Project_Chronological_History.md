@@ -1311,3 +1311,8 @@ With F-20 and F-21 cleared at `64 MB` (`task-2585`, `task-2642`) and `128 MB` (`
 
 Because PowerPC `DBAT3` is unused (`0x00000000`) across all tested Copland boot stages, installing a 10-instruction RAM-size-agnostic `DBAT3` trampoline in the dead F-21 `/platinum` branch (`0x01A34E9C..0x01A34EC0`), branched from `initializeInterruptTree` exit (`0x01A33584: 38600000 -> 48001918`, returning to `0x01A33588`), reads `gGrandCentralBase` dynamically (`lwz r3, -0x28(r2); lwz r3, 8(r3)`) and pins `gGrandCentralBase..+512 KB → 0xF3000000` (`WIMG = 0101`, `PP = 10`) in `DBAT3`. Live `pmg3dt` boots on `scratch_f19_pmg3dt.img` verified the live Copland Finder desktop (`Copland HD`, `File Edit View Outer Banks` menu bar, `0` LLNub events) across **`256 MB`** (`128+128`, `task-2948`), **`192 MB`** (`128+64`, `task-2953`), **`128 MB`** (`128+0`, `task-2964`), and **`64 MB`** (`64+0`, `task-2959`) RAM. See [F-22 Deep Dive](findings/Copland_Beige_G3_Failure_F22_Deep_Dive.md).
 
+---
+
+## Maintenance Note (2026-11-29): Beta B3 Codename "Piedmont"
+
+Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **Beta B3 "Piedmont"** throughout the documentation, following the `B1` "Tidewater" / `B2` "Outer Banks" convention. This is a naming change only; B3 scope and exit criteria are unchanged and still to be defined before B3 begins.

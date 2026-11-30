@@ -42,5 +42,5 @@ However, Copland grew too complex and fell behind schedule. In August 1996, Appl
 
 ## 5. Long-Term Scope & Roadmap
 - **Near Term (Closing Beta B2-S):** Design and run a new standardized stress-test suite inside our isolated lab (sustained multi-app multitasking, rapid menu/window stress, 128–256 MB endurance runs, and strict automated pass/fail verification).
-- **Medium Term (Beta B3 & B4):** Complete 68k compatibility and System 7.5.5 stability (B3), then achieve full driver parity for target PowerPC hardware, verify complete memory isolation between the Classic environment and NuKernel, pass an exhaustive stress test suite without a single kernel panic or memory leak, and validate QuickDraw GX / OpenDoc and the Prototype SDK (B4).
+- **Medium Term (Beta B3 "Piedmont" & B4):** Complete 68k compatibility and System 7.5.5 stability (B3), then achieve full driver parity for target PowerPC hardware, verify complete memory isolation between the Classic environment and NuKernel, pass an exhaustive stress test suite without a single kernel panic or memory leak, and validate QuickDraw GX / OpenDoc and the Prototype SDK (B4).
 - **Long Term (Preservation & SDK):** Package a turnkey, reproducible preservation kit for modern Linux, Windows, and macOS hosts paired with complete clean-room documentation and a lightweight developer toolkit.

@@ -14,7 +14,7 @@
 
 * **Beta B1 ("Tidewater"):** **COMPLETE (2026-11-22)** — Inaugurates the internal-build codename series.
 
-* **Upcoming Beta Milestones:** `B2` (+ supplemental `B2-S`: Flash, USB `1.0–3.1`, Ethernet), `B3` (68k stack & System 7.5.5 software stability), `B4` (Full driver parity for target PowerPC hardware, verification of complete memory isolation between the Classic environment and NuKernel, passing an exhaustive stress test suite without a single kernel panic or memory leak, plus Prototype SDK & OpenDoc/QuickDraw GX soak testing.).
+* **Upcoming Beta Milestones:** `B2` (+ supplemental `B2-S`: Flash, USB `1.0–3.1`, Ethernet), `B3` ("Piedmont" — 68k stack & System 7.5.5 software stability), `B4` (Full driver parity for target PowerPC hardware, verification of complete memory isolation between the Classic environment and NuKernel, passing an exhaustive stress test suite without a single kernel panic or memory leak, plus Prototype SDK & OpenDoc/QuickDraw GX soak testing.).
 
 ## 1. Pillar 1: Finder `fmnu 512/518` Rebuild (`Spaz` → `Tidewater`)
 
