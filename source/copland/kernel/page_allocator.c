@@ -5,8 +5,14 @@
  */
 #include "page_allocator.h"
 #include <stdarg.h>
+#if defined(__STDC_HOSTED__) && (__STDC_HOSTED__ == 1) && !defined(__powerpc__)
 #include <stdio.h>
 #include <string.h>
+#else
+/* Imported at CFM runtime from Copland BootUtilities (config/pef/page_allocator.json) */
+extern int vsprintf(char *buf, const char *fmt, va_list ap);
+extern void *memset(void *dst, int c, size_t len);
+#endif
 
 static const char kSourceFile[] = ":Allocators:Page:PageAllocator.c";
 

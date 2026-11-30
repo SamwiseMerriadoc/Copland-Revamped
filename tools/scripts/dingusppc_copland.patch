@@ -4,7 +4,7 @@
 # Includes: Copland instrumentation, Beige G3 SCSI/MESH/Reset fixes, and PciOhci (--pci_A1=OhciUsb, --usb_msc_img)
 
 diff --git a/cpu/ppc/ppcexec.cpp b/cpu/ppc/ppcexec.cpp
-index e089312..9c70aa5 100644
+index e089312d..9c70aa53 100644
 --- a/cpu/ppc/ppcexec.cpp
 +++ b/cpu/ppc/ppcexec.cpp
 @@ -462,9 +462,10 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
@@ -20,10 +20,50 @@ index e089312..9c70aa5 100644
                      max_cycles = process_events();
                      if (!(exec_flags & EXEF_SLEEP)) {
 diff --git a/devices/common/scsi/mesh.cpp b/devices/common/scsi/mesh.cpp
-index fd8356c..f16ab56 100644
+index fd8356ca..688d8534 100644
 --- a/devices/common/scsi/mesh.cpp
 +++ b/devices/common/scsi/mesh.cpp
-@@ -174,8 +174,18 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -53,19 +53,19 @@ void MeshController::reset(bool is_hard_reset) {
+     this->fifo_pos      = 0;
+     this->to_xfer       = 0;
+     this->int_stat      = 0;
+-    this->int_mask      = 0;
+     this->exception     = 0;
+     this->xfer_count    = 0;
+     this->src_id        = 7;
+     this->check_parity  = true;
+ 
+     this->cur_state = Scsi_Bus_Controller::SeqState::BUS_FREE;
+-    update_irq();
+ 
+     if (is_hard_reset) {
++        this->int_mask    = 0;
+         this->bus_stat    = 0;
+         this->sync_params = (0 << 16) | 2; // fast async operation (guessed)
+     }
++    update_irq();
+ }
+ 
+ uint8_t MeshController::read(uint8_t reg_offset) {
+@@ -78,8 +78,15 @@ uint8_t MeshController::read(uint8_t reg_offset) {
+         return this->fifo_pop();
+     case MeshReg::Sequence:
+         return this->cur_cmd;
+-    case MeshReg::BusStatus0:
+-        return this->bus_obj->test_ctrl_lines(0xFFU);
++    case MeshReg::BusStatus0: {
++        uint8_t bs0 = this->bus_obj->test_ctrl_lines(0xFFU);
++        int phase = this->bus_obj->current_phase();
++        if (this->int_mask && phase >= ScsiPhase::COMMAND && phase <= ScsiPhase::MESSAGE_OUT &&
++            !(bs0 & SCSI_CTRL_ACK)) {
++            bs0 |= SCSI_CTRL_REQ;
++        }
++        return bs0;
++    }
+     case MeshReg::BusStatus1:
+         return this->bus_obj->test_ctrl_lines(0xE000U) >> 8;
+     case MeshReg::FIFOCount:
+@@ -174,8 +181,18 @@ void MeshController::perform_command(const uint8_t cmd) {
          this->sequencer();
          break;
      case SeqCmd::Command:
@@ -44,7 +84,7 @@ index fd8356c..f16ab56 100644
          this->cur_state = Scsi_Bus_Controller::SeqState::SEND_CMD;
          if (this->fifo_pos)
              this->sequencer();
-@@ -183,7 +193,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -183,7 +200,7 @@ void MeshController::perform_command(const uint8_t cmd) {
      case SeqCmd::Status:
          if (this->bus_obj->current_phase() != ScsiPhase::STATUS)
              LOG_F(WARNING, "%s: not in STATUS phase", this->name.c_str());
@@ -53,7 +93,7 @@ index fd8356c..f16ab56 100644
          this->cur_state = Scsi_Bus_Controller::SeqState::RCV_STATUS;
          this->sequencer();
          break;
-@@ -211,7 +221,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -211,11 +228,12 @@ void MeshController::perform_command(const uint8_t cmd) {
      case SeqCmd::MessageIn:
          if (this->bus_obj->current_phase() != ScsiPhase::MESSAGE_IN)
              LOG_F(WARNING, "%s: not in MESSAGE IN phase", this->name.c_str());
@@ -62,11 +102,19 @@ index fd8356c..f16ab56 100644
          this->cur_state = Scsi_Bus_Controller::SeqState::RCV_MESSAGE;
          this->sequencer();
          break;
-@@ -224,8 +234,14 @@ void MeshController::perform_command(const uint8_t cmd) {
+-    case SeqCmd::BusFree:
++    case SeqCmd::BusFree: {
++        bool ack_was_set = this->bus_obj->test_ctrl_lines(SCSI_CTRL_ACK);
+         // Don't release ACK if ATN is asserted. This condition indicates
+         // that the initiator wants to reject last message.
+         if (!this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN))
+@@ -223,9 +241,15 @@ void MeshController::perform_command(const uint8_t cmd) {
+         // Let the target switch to next bus phase if
          // - both ACK and ATN are asserted so the target will reject last message
          // - when in MESSAGE_IN phase to tell the target the initiator accepts last message
-         if (this->is_initiator && (this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN) ||
+-        if (this->is_initiator && (this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN) ||
 -            this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN))
++        if (this->is_initiator && ((ack_was_set && this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN)) ||
 +            this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN)) {
 +            if (this->bus_obj->current_phase() == ScsiPhase::MESSAGE_IN &&
 +                !this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN)) {
@@ -78,8 +126,16 @@ index fd8356c..f16ab56 100644
          // generate phase mismatch exception
          // if the target is still connected
          if (this->bus_obj->test_ctrl_lines(SCSI_CTRL_BSY)) {
+@@ -235,6 +259,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+             this->int_stat |= INT_CMD_DONE;
+         this->update_irq();
+         break;
++    }
+     case SeqCmd::EnaParityCheck:
+         this->check_parity = true;
+         break;
 diff --git a/devices/common/scsi/sc53c94.cpp b/devices/common/scsi/sc53c94.cpp
-index 1f9cefa..d75f64f 100644
+index 1f9cefa5..d75f64f9 100644
 --- a/devices/common/scsi/sc53c94.cpp
 +++ b/devices/common/scsi/sc53c94.cpp
 @@ -281,6 +281,7 @@ void Sc53C94::update_command_reg(uint8_t cmd)
@@ -91,7 +147,7 @@ index 1f9cefa..d75f64f 100644
      this->is_dma_cmd = !!(this->cmd_fifo[0] & CMD_ISDMA);
  
 diff --git a/devices/common/scsi/scsibus.cpp b/devices/common/scsi/scsibus.cpp
-index 4e341fa..a6d6bfe 100644
+index 4e341fa0..a6d6bfee 100644
 --- a/devices/common/scsi/scsibus.cpp
 +++ b/devices/common/scsi/scsibus.cpp
 @@ -89,6 +89,7 @@ void ScsiBus::assert_ctrl_line(int initiator_id, uint16_t mask)
@@ -103,23 +159,39 @@ index 4e341fa..a6d6bfe 100644
      }
  }
 diff --git a/devices/common/scsi/scsibusctrl.cpp b/devices/common/scsi/scsibusctrl.cpp
-index fd69460..d81f444 100644
+index fd694606..04b47b42 100644
 --- a/devices/common/scsi/scsibusctrl.cpp
 +++ b/devices/common/scsi/scsibusctrl.cpp
-@@ -114,7 +114,11 @@ void ScsiBusController::sequencer() {
+@@ -111,15 +111,27 @@ void ScsiBusController::sequencer() {
+         switch (this->cur_bus_phase) {
+         case ScsiPhase::DATA_OUT:
+             this->cur_state = SeqState::SEND_DATA;
++            if (this->is_dma_cmd && this->channel_obj)
++                this->channel_obj->xfer_retry();
              break;
          case ScsiPhase::DATA_IN:
              this->cur_state = SeqState::RCV_DATA;
 -            this->rcv_data();
 +            if (this->is_dma_cmd && this->channel_obj)
 +                this->channel_obj->xfer_retry();
-+            if (this->cur_state == SeqState::RCV_DATA && this->to_xfer > 0)
++            if (this->cur_state == SeqState::RCV_DATA && this->to_xfer > 0) {
 +                this->rcv_data();
++                if (!this->is_dma_cmd && this->int_mask && this->to_xfer == 0) {
++                    this->cur_state = SeqState::XFER_END;
++                    this->sequencer();
++                }
++            }
 +            break;
          }
          break;
      case SeqState::XFER_END:
-@@ -233,6 +237,11 @@ int ScsiBusController::send_data(uint8_t* dst_ptr, int count) {
+         if (this->is_initiator)
+             this->bus_obj->target_next_step();
++        this->cur_state = SeqState::IDLE;
+         this->step_completed();
+         break;
+     case SeqState::SEND_DATA:
+@@ -233,6 +245,11 @@ int ScsiBusController::send_data(uint8_t* dst_ptr, int count) {
  }
  
  int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
@@ -131,7 +203,7 @@ index fd69460..d81f444 100644
      if (len > this->to_xfer + this->fifo_pos)
          LOG_F(WARNING, "%s: DMA xfer len > command xfer len", this->name.c_str());
  
-@@ -240,23 +249,28 @@ int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
+@@ -240,23 +257,56 @@ int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
          int fifo_bytes = std::min(this->fifo_pos, len);
          std::memcpy(buf, this->data_fifo, fifo_bytes);
          this->fifo_pos -= fifo_bytes;
@@ -155,10 +227,8 @@ index fd69460..d81f444 100644
 +            this->to_xfer -= dma_bytes;
 +            bytes_moved += dma_bytes;
          }
--        return 0;
-     }
- 
--    return len;
++    }
++
 +    if (!this->fifo_pos && this->to_xfer <= 0) {
 +        this->xfer_count = this->to_xfer;
 +        this->cur_state = SeqState::XFER_END;
@@ -166,11 +236,61 @@ index fd69460..d81f444 100644
 +    }
 +
 +    return bytes_moved;
++}
++
++int ScsiBusController::xfer_to(DmaChannel *ch_obj, uint8_t *buf, int len) {
++    int bytes_moved = 0;
++
++    if (!this->is_dma_cmd || this->cur_state != SeqState::SEND_DATA)
+         return 0;
++
++    if (len > this->to_xfer)
++        LOG_F(WARNING, "%s: DMA xfer_to len > command xfer len", this->name.c_str());
++
++    int dma_bytes = std::min(this->to_xfer, len);
++    if (dma_bytes > 0) {
++        if (this->bus_obj->push_data(this->dst_id, buf, dma_bytes)) {
++            this->to_xfer -= dma_bytes;
++            bytes_moved += dma_bytes;
++        } else {
++            LOG_F(WARNING, "%s: xfer_to failed to push data", this->name.c_str());
++        }
++    }
++
++    if (this->to_xfer <= 0) {
++        this->xfer_count = this->to_xfer;
++        this->cur_state = SeqState::XFER_END;
++        this->sequencer();
+     }
+ 
+-    return len;
++    return bytes_moved;
  }
  
  void ScsiBusController::update_irq() {
+@@ -288,7 +338,7 @@ uint8_t ScsiBusController::fifo_pop() {
+     }
+ 
+     // see if we need to refill FIFO
+-    if (!this->fifo_pos)
++    if (!this->fifo_pos && this->cur_state != SeqState::IDLE)
+         this->sequencer();
+ 
+     return data;
+diff --git a/devices/common/scsi/scsibusctrl.h b/devices/common/scsi/scsibusctrl.h
+index 589beac0..05828eb8 100644
+--- a/devices/common/scsi/scsibusctrl.h
++++ b/devices/common/scsi/scsibusctrl.h
+@@ -82,6 +82,7 @@ public:
+ 
+     // DmaDevice methods
+     int xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) override;
++    int xfer_to(DmaChannel *ch_obj, uint8_t *buf, int len) override;
+ 
+ protected:
+     void seq_defer_state(uint64_t delay_ns);
 diff --git a/devices/common/scsi/scsihd.cpp b/devices/common/scsi/scsihd.cpp
-index fde42cb..009c032 100644
+index fde42cba..009c0328 100644
 --- a/devices/common/scsi/scsihd.cpp
 +++ b/devices/common/scsi/scsihd.cpp
 @@ -80,6 +80,7 @@ void ScsiHardDisk::process_command() {
@@ -182,7 +302,7 @@ index fde42cb..009c032 100644
      switch (cmd[0]) {
      case ScsiCommand::FORMAT_UNIT:
 diff --git a/devices/common/scsi/scsiphysdevice.cpp b/devices/common/scsi/scsiphysdevice.cpp
-index b98ce46..da742ed 100644
+index b98ce46d..da742ed3 100644
 --- a/devices/common/scsi/scsiphysdevice.cpp
 +++ b/devices/common/scsi/scsiphysdevice.cpp
 @@ -32,6 +32,10 @@ void ScsiPhysDevice::notify(ScsiNotification notif_type, int param)
@@ -196,167 +316,9 @@ index b98ce46..da742ed 100644
              break;
          case ScsiPhase::SELECTION:
              // check if something tries to select us
-diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
-index 0f7c2c5..8be5882 100644
---- a/devices/ioctrl/amic.cpp
-+++ b/devices/ioctrl/amic.cpp
-@@ -785,6 +785,7 @@ void AmicScsiDma::xfer_from_device() {
-     MapDmaResult res = mmu_map_dma_mem(this->addr_ptr, len, false);
- 
-     int got_bytes = this->dev_obj->xfer_from(this, res.host_va, len);
-+    if (len >= 16384) fprintf(stderr, "[AMIC_DMA] addr=0x%08x len=%u got=%d head=%02x%02x%02x%02x\n", this->addr_ptr, len, got_bytes, res.host_va[0], res.host_va[1], res.host_va[2], res.host_va[3]);
-     if (got_bytes > 0) {
-         this->addr_ptr += got_bytes;
-     }
-diff --git a/devices/serial/escc.cpp b/devices/serial/escc.cpp
-index 2154c48..aac6703 100644
---- a/devices/serial/escc.cpp
-+++ b/devices/serial/escc.cpp
-@@ -390,6 +390,11 @@ uint8_t EsccChannel::read_reg(int reg_num)
- 
- void EsccChannel::send_byte(uint8_t value)
- {
-+    static FILE *fa = fopen("/tmp/serial_a.log", "wb");
-+    static FILE *fb = fopen("/tmp/serial_b.log", "wb");
-+    if (this->name == "ESCC_A" && fa) { fputc(value, fa); fflush(fa); }
-+    if (this->name == "ESCC_B" && fb) { fputc(value, fb); fflush(fb); }
-+
-     // TODO: put one byte into the Data FIFO
- 
-     this->write_regs[WR8] = value;
-diff --git a/devices/sound/soundserver_cubeb.cpp b/devices/sound/soundserver_cubeb.cpp
-index d8af3a9..86f74cf 100644
---- a/devices/sound/soundserver_cubeb.cpp
-+++ b/devices/sound/soundserver_cubeb.cpp
-@@ -186,7 +186,7 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
-            return;
-         }
-         // Drain the DMA buffer, but don't do anything else.
--        while(1) {
-+        for (int i = 0; i < 2; i++) {
-             uint8_t *chunk;
-             uint32_t chunk_size;
-             if (DmaPullResult::MoreData == dma_ch->pull_data(1024, &chunk_size, &chunk)) {
-diff --git a/devices/storage/blockstoragedevice.cpp b/devices/storage/blockstoragedevice.cpp
-index 599113e..47b826b 100644
---- a/devices/storage/blockstoragedevice.cpp
-+++ b/devices/storage/blockstoragedevice.cpp
-@@ -106,6 +106,7 @@ void BlockStorageDevice::fill_cache(const int nblocks) {
-     uint32_t read_size = nblocks * this->raw_blk_size;
- 
-     this->img_file.read(this->data_cache.get(), this->cur_fpos, read_size);
-+    { static int rcnt = 0; if (rcnt < 20) { rcnt++; fprintf(stderr, "[BLK_READ] fpos=0x%llx size=%u\n", (unsigned long long)this->cur_fpos, (unsigned)read_size); } }
-     this->cur_fpos += read_size;
- 
-     // extract block data from raw images while discarding anything else
-diff --git a/devices/video/display_sdl.cpp b/devices/video/display_sdl.cpp
-index e983a86..a7be824 100644
---- a/devices/video/display_sdl.cpp
-+++ b/devices/video/display_sdl.cpp
-@@ -482,6 +482,14 @@ void Display::update(std::function<void(uint8_t *dst_buf, int dst_pitch)> conver
-     if (cursor_ovl_cb != nullptr)
-         cursor_ovl_cb(dst_buf, dst_pitch);
- 
-+    {
-+        static int fcnt = 0;
-+        if ((fcnt++ % 60) == 0 && impl->display_w > 0 && impl->display_h > 0) {
-+            SDL_Surface *surf = SDL_CreateRGBSurfaceFrom(dst_buf, impl->display_w, impl->display_h, 32, dst_pitch, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
-+            if (surf) { SDL_SaveBMP(surf, "/tmp/frame.bmp"); SDL_FreeSurface(surf); }
-+        }
-+    }
-+
-     SDL_UnlockTexture(impl->disp_texture);
-     SDL_RenderClear(impl->renderer);
-     SDL_RenderCopy(impl->renderer, impl->disp_texture, NULL, &impl->dest_rect);
-diff --git a/machines/machinefactory.cpp b/machines/machinefactory.cpp
-index b3dbfb7..e8cd089 100644
---- a/machines/machinefactory.cpp
-+++ b/machines/machinefactory.cpp
-@@ -72,6 +72,7 @@ static const map<string, string> PropHelp = {
-     {"cdr_config",      "CD-ROM device path in [bus]:[device#] format"},
-     {"cdr_img",         "specifies path(s) to CD-ROM image(s)"},
-     {"cdr_img2",        "specifies path(s) to secondary CD-ROM image(s)"},
-+    {"usb_msc_img",     "specifies path to USB Mass Storage disk image"},
-     {"mon_id",          "specifies which monitor to emulate"},
-     {"pci_GPU",         "specifies PCI device for Beige G3 grackle device @12"},
-     {"pci_J12",         "insert a PCI device into 32-bit 66MHz slot J12"},
-diff --git a/devices/common/usb/ohci.h b/devices/common/usb/ohci.h
-new file mode 100644
-index 0000000..0b4efbd
---- /dev/null
-+++ b/devices/common/usb/ohci.h
-@@ -0,0 +1,67 @@
-+/*
-+DingusPPC - The Experimental PowerPC Macintosh emulator
-+Copyright (C) 2018-26 The DingusPPC Development Team
-+
-+Minimal PCI OHCI 1.0 USB Host Controller (OPTi 82C861, Class 0x0C0310)
-+with host-image-backed (or built-in fallback) Port 1 USB Mass Storage device
-+for Copland Beta B2-S bring-up.
-+*/
-+
-+#ifndef PCI_OHCI_H
-+#define PCI_OHCI_H
-+
-+#include <devices/common/pci/pcidevice.h>
-+
-+#include <array>
-+#include <cstdint>
-+#include <fstream>
-+#include <string>
-+
-+class PciOhci : public PCIDevice {
-+public:
-+    PciOhci();
-+    ~PciOhci() override;
-+
-+    static std::unique_ptr<HWComponent> create() {
-+        return std::unique_ptr<PciOhci>(new PciOhci());
-+    }
-+
-+    uint32_t read(uint32_t rgn_start, uint32_t offset, int size) override;
-+    void write(uint32_t rgn_start, uint32_t offset, uint32_t value, int size) override;
-+
-+protected:
-+    void notify_bar_change(int bar_num);
-+    void reset_controller();
-+    void init_virtual_msc_media();
-+    void load_active_sector(uint32_t lba);
-+    void flush_active_sector();
-+
-+private:
-+    static constexpr uint32_t kMmioSize        = 0x1000;
-+    static constexpr uint32_t kSectorSize      = 512;
-+    static constexpr uint32_t kDefaultSectors  = 16;
-+
-+    uint32_t mmio_base      = 0;
-+    uint32_t hc_control     = 0;
-+    uint32_t hc_cmd_status  = 0;
-+    uint32_t hc_int_status  = 0;
-+    uint32_t hc_int_enable  = 0;
-+    uint32_t hc_hcca        = 0;
-+    uint32_t hc_fm_interval = 0x00002EDF;
-+    uint32_t hc_rh_desc_a   = 0x01000002; // 2 downstream root-hub ports
-+    uint32_t hc_rh_desc_b   = 0x00000000;
-+    uint32_t hc_rh_status   = 0x00000000;
-+    uint32_t hc_rh_port[2]  = { 0, 0 };
-+
-+    // Virtual USB-MSC storage mailbox (BAR0 + 0x100..0x3FF)
-+    uint32_t msc_lba           = 0;
-+    uint32_t msc_total_sectors = kDefaultSectors;
-+    uint32_t msc_status        = 1; // bit 0: media ready, bit 1: host file backed
-+    bool     msc_file_backed   = false;
-+    std::string msc_img_path;
-+    std::fstream msc_file;
-+    std::array<uint8_t, kSectorSize> msc_sector_buf{};
-+    std::array<uint8_t, kDefaultSectors * kSectorSize> msc_fallback_media{};
-+};
-+
-+#endif /* PCI_OHCI_H */
-
 diff --git a/devices/common/usb/ohci.cpp b/devices/common/usb/ohci.cpp
 new file mode 100644
-index 0000000..16c05ec
+index 00000000..16c05ec8
 --- /dev/null
 +++ b/devices/common/usb/ohci.cpp
 @@ -0,0 +1,334 @@
@@ -694,6 +656,132 @@ index 0000000..16c05ec
 +};
 +
 +REGISTER_DEVICE(OhciUsb, OhciUsb_Descriptor);
+diff --git a/devices/common/usb/ohci.h b/devices/common/usb/ohci.h
+new file mode 100644
+index 00000000..0b4efbd7
+--- /dev/null
++++ b/devices/common/usb/ohci.h
+@@ -0,0 +1,67 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++
++Minimal PCI OHCI 1.0 USB Host Controller (OPTi 82C861, Class 0x0C0310)
++with host-image-backed (or built-in fallback) Port 1 USB Mass Storage device
++for Copland Beta B2-S bring-up.
++*/
++
++#ifndef PCI_OHCI_H
++#define PCI_OHCI_H
++
++#include <devices/common/pci/pcidevice.h>
++
++#include <array>
++#include <cstdint>
++#include <fstream>
++#include <string>
++
++class PciOhci : public PCIDevice {
++public:
++    PciOhci();
++    ~PciOhci() override;
++
++    static std::unique_ptr<HWComponent> create() {
++        return std::unique_ptr<PciOhci>(new PciOhci());
++    }
++
++    uint32_t read(uint32_t rgn_start, uint32_t offset, int size) override;
++    void write(uint32_t rgn_start, uint32_t offset, uint32_t value, int size) override;
++
++protected:
++    void notify_bar_change(int bar_num);
++    void reset_controller();
++    void init_virtual_msc_media();
++    void load_active_sector(uint32_t lba);
++    void flush_active_sector();
++
++private:
++    static constexpr uint32_t kMmioSize        = 0x1000;
++    static constexpr uint32_t kSectorSize      = 512;
++    static constexpr uint32_t kDefaultSectors  = 16;
++
++    uint32_t mmio_base      = 0;
++    uint32_t hc_control     = 0;
++    uint32_t hc_cmd_status  = 0;
++    uint32_t hc_int_status  = 0;
++    uint32_t hc_int_enable  = 0;
++    uint32_t hc_hcca        = 0;
++    uint32_t hc_fm_interval = 0x00002EDF;
++    uint32_t hc_rh_desc_a   = 0x01000002; // 2 downstream root-hub ports
++    uint32_t hc_rh_desc_b   = 0x00000000;
++    uint32_t hc_rh_status   = 0x00000000;
++    uint32_t hc_rh_port[2]  = { 0, 0 };
++
++    // Virtual USB-MSC storage mailbox (BAR0 + 0x100..0x3FF)
++    uint32_t msc_lba           = 0;
++    uint32_t msc_total_sectors = kDefaultSectors;
++    uint32_t msc_status        = 1; // bit 0: media ready, bit 1: host file backed
++    bool     msc_file_backed   = false;
++    std::string msc_img_path;
++    std::fstream msc_file;
++    std::array<uint8_t, kSectorSize> msc_sector_buf{};
++    std::array<uint8_t, kDefaultSectors * kSectorSize> msc_fallback_media{};
++};
++
++#endif /* PCI_OHCI_H */
+diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
+index 0f7c2c5a..8be5882f 100644
+--- a/devices/ioctrl/amic.cpp
++++ b/devices/ioctrl/amic.cpp
+@@ -785,6 +785,7 @@ void AmicScsiDma::xfer_from_device() {
+     MapDmaResult res = mmu_map_dma_mem(this->addr_ptr, len, false);
+ 
+     int got_bytes = this->dev_obj->xfer_from(this, res.host_va, len);
++    if (len >= 16384) fprintf(stderr, "[AMIC_DMA] addr=0x%08x len=%u got=%d head=%02x%02x%02x%02x\n", this->addr_ptr, len, got_bytes, res.host_va[0], res.host_va[1], res.host_va[2], res.host_va[3]);
+     if (got_bytes > 0) {
+         this->addr_ptr += got_bytes;
+     }
+diff --git a/devices/serial/escc.cpp b/devices/serial/escc.cpp
+index 2154c48a..aac6703d 100644
+--- a/devices/serial/escc.cpp
++++ b/devices/serial/escc.cpp
+@@ -390,6 +390,11 @@ uint8_t EsccChannel::read_reg(int reg_num)
+ 
+ void EsccChannel::send_byte(uint8_t value)
+ {
++    static FILE *fa = fopen("/tmp/serial_a.log", "wb");
++    static FILE *fb = fopen("/tmp/serial_b.log", "wb");
++    if (this->name == "ESCC_A" && fa) { fputc(value, fa); fflush(fa); }
++    if (this->name == "ESCC_B" && fb) { fputc(value, fb); fflush(fb); }
++
+     // TODO: put one byte into the Data FIFO
+ 
+     this->write_regs[WR8] = value;
+diff --git a/devices/sound/soundserver_cubeb.cpp b/devices/sound/soundserver_cubeb.cpp
+index d8af3a99..86f74cf6 100644
+--- a/devices/sound/soundserver_cubeb.cpp
++++ b/devices/sound/soundserver_cubeb.cpp
+@@ -186,7 +186,7 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+            return;
+         }
+         // Drain the DMA buffer, but don't do anything else.
+-        while(1) {
++        for (int i = 0; i < 2; i++) {
+             uint8_t *chunk;
+             uint32_t chunk_size;
+             if (DmaPullResult::MoreData == dma_ch->pull_data(1024, &chunk_size, &chunk)) {
+diff --git a/devices/storage/blockstoragedevice.cpp b/devices/storage/blockstoragedevice.cpp
+index 599113ec..47b826bb 100644
+--- a/devices/storage/blockstoragedevice.cpp
++++ b/devices/storage/blockstoragedevice.cpp
+@@ -106,6 +106,7 @@ void BlockStorageDevice::fill_cache(const int nblocks) {
+     uint32_t read_size = nblocks * this->raw_blk_size;
+ 
+     this->img_file.read(this->data_cache.get(), this->cur_fpos, read_size);
++    { static int rcnt = 0; if (rcnt < 20) { rcnt++; fprintf(stderr, "[BLK_READ] fpos=0x%llx size=%u\n", (unsigned long long)this->cur_fpos, (unsigned)read_size); } }
+     this->cur_fpos += read_size;
+ 
+     // extract block data from raw images while discarding anything else
 diff --git a/devices/video/atirage.cpp b/devices/video/atirage.cpp
 index 3bccaaff..b025afb8 100644
 --- a/devices/video/atirage.cpp
@@ -726,3 +814,34 @@ index 3bccaaff..b025afb8 100644
      case ATI_GEN_TEST_CNTL:
          new_value = value;
          if (bit_changed(old_value, new_value, ATI_GEN_CUR_ENABLE)) {
+diff --git a/devices/video/display_sdl.cpp b/devices/video/display_sdl.cpp
+index e983a864..a7be824b 100644
+--- a/devices/video/display_sdl.cpp
++++ b/devices/video/display_sdl.cpp
+@@ -482,6 +482,14 @@ void Display::update(std::function<void(uint8_t *dst_buf, int dst_pitch)> conver
+     if (cursor_ovl_cb != nullptr)
+         cursor_ovl_cb(dst_buf, dst_pitch);
+ 
++    {
++        static int fcnt = 0;
++        if ((fcnt++ % 60) == 0 && impl->display_w > 0 && impl->display_h > 0) {
++            SDL_Surface *surf = SDL_CreateRGBSurfaceFrom(dst_buf, impl->display_w, impl->display_h, 32, dst_pitch, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
++            if (surf) { SDL_SaveBMP(surf, "/tmp/frame.bmp"); SDL_FreeSurface(surf); }
++        }
++    }
++
+     SDL_UnlockTexture(impl->disp_texture);
+     SDL_RenderClear(impl->renderer);
+     SDL_RenderCopy(impl->renderer, impl->disp_texture, NULL, &impl->dest_rect);
+diff --git a/machines/machinefactory.cpp b/machines/machinefactory.cpp
+index b3dbfb7f..e8cd0896 100644
+--- a/machines/machinefactory.cpp
++++ b/machines/machinefactory.cpp
+@@ -72,6 +72,7 @@ static const map<string, string> PropHelp = {
+     {"cdr_config",      "CD-ROM device path in [bus]:[device#] format"},
+     {"cdr_img",         "specifies path(s) to CD-ROM image(s)"},
+     {"cdr_img2",        "specifies path(s) to secondary CD-ROM image(s)"},
++    {"usb_msc_img",     "specifies path to USB Mass Storage disk image"},
+     {"mon_id",          "specifies which monitor to emulate"},
+     {"pci_GPU",         "specifies PCI device for Beige G3 grackle device @12"},
+     {"pci_J12",         "insert a PCI device into 32-bit 66MHz slot J12"},

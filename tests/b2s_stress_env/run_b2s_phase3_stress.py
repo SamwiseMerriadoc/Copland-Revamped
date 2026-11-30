@@ -23,6 +23,8 @@ from copland_stress_env import (  # noqa: E402
     DEFAULT_ENV_ROOT,
     CoplandStressSession,
     StressEnvConfig,
+    add_common_stress_args,
+    apply_common_stress_args,
     xdo,
 )
 from run_b2s_standardized_stress import format_fault_summary  # noqa: E402
@@ -251,7 +253,9 @@ def run_stress_13_control_panels_sound_applemenu() -> dict[str, Any]:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run Beta B2-S Phase 3 deep torture suite (STRESS-11..13).")
     ap.add_argument("--tests", default="11,12,13", help="Comma-separated test numbers (11,12,13)")
+    add_common_stress_args(ap)
     args = ap.parse_args()
+    apply_common_stress_args(args)
     wanted = {int(x.strip()) for x in args.tests.split(",") if x.strip()}
 
     dispatch = {
@@ -270,6 +274,7 @@ def main() -> int:
 
     tag = "_".join(str(n) for n in sorted(wanted))
     out = DEFAULT_ENV_ROOT / "runs" / f"stress_phase3_summary_{tag}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"\n[SAVED] {out}")
     return 0

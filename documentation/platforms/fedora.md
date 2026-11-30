@@ -1,20 +1,17 @@
 # Fedora Linux Build & Emulation Guide
 
-**Status:** **HOST BUILD DOCUMENTED — NOT YET EXECUTED ON FEDORA HOST IN THIS ENVIRONMENT.**
+**Status:** **VERIFIED** on Fedora 45 (`x86_64`, GCC `16.2.1`, `powerpc64-linux-gnu-gcc 16.2.1 -m32 -mcpu=601`, CMake `4.3.0`) — builds host targets (`Release`/`Debug`), all **9/9** PowerPC 601 CFM PEFs (`make pef`), CTests, Python fixtures, and DingusPPC emulation.
 
 ## 1. Prerequisites
 ```bash
-sudo dnf install -y gcc gcc-c++ cmake make git python3 SDL2-devel xorg-x11-server-Xvfb xdotool ImageMagick
-# Note: PowerPC 601 PEF cross-compilation requires a powerpc-linux-gnu-gcc cross-toolchain
-# (e.g. Fedora gcc-powerpc64-linux-gnu or container-based Debian gcc-powerpc-linux-gnu).
+sudo dnf install -y gcc gcc-c++ cmake make git python3 gcc-powerpc64-linux-gnu qemu-user-static-ppc SDL2-devel xorg-x11-server-Xvfb xdotool ImageMagick hfsutils
 ```
 
 ## 2. Build & Host Unit Tests
 ```bash
-cmake --preset linux-release
-cmake --build --preset linux-release
-ctest --test-dir build/release --output-on-failure
+make check    # Builds host Release binaries + 9/9 PPC601 PEFs (auto-detects powerpc64-linux-gnu-gcc -m32)
+make debug    # Builds host Debug binaries + 9/9 PPC601 PEFs
 ```
 
-## 3. Known Differences vs. Debian
-- `gcc-powerpc-linux-gnu` is packaged in Debian `main` (`powerpc-linux-gnu-gcc`), whereas Fedora ships `gcc-powerpc64-linux-gnu`; verify 32-bit `-mcpu=601 -mbig-endian` support or use `make build` for host targets + container/toolbox for PEF generation.
+## 3. Notes vs. Debian
+- `Makefile` automatically selects `powerpc-linux-gnu-gcc` when present (Debian) or `powerpc64-linux-gnu-gcc -m32` on Fedora without requiring target PowerPC `libc` headers (`source/copland/` compiles with `-ffreestanding`).

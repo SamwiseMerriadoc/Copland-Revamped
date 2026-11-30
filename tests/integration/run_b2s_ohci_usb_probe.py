@@ -4,6 +4,7 @@ run_b2s_ohci_usb_probe.py — Live DingusPPC PCI OHCI USB 1.1 + host-backed USB-
 read/write persistence probe on Beige Power Mac G3 (pmg3dt, Open Firmware 2.0f1)
 with --pci_A1=OhciUsb --usb_msc_img=<host_img>.
 """
+import os
 import re
 import socket
 import struct
@@ -12,10 +13,19 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-ROM = ROOT / "artifacts/copland_emu/roms/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM"
-WORK = ROOT / "artifacts/copland_emu/b2_outer_banks/gossamer_work"
-DINGUS = ROOT / "artifacts/copland_emu/dingusppc/build/bin/dingusppc"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ROOT = REPO_ROOT.parent
+ROM = (
+    REPO_ROOT / "assets/rom/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM"
+    if (REPO_ROOT / "assets/rom/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM").exists()
+    else ROOT / "artifacts/copland_emu/roms/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM"
+)
+WORK = REPO_ROOT / "build/b2s_ohci_probe"
+DINGUS = (
+    REPO_ROOT / "third_party/dingusppc/build/bin/dingusppc"
+    if (REPO_ROOT / "third_party/dingusppc/build/bin/dingusppc").exists()
+    else ROOT / "artifacts/copland_emu/dingusppc/build/bin/dingusppc"
+)
 
 
 def build_host_hfs_usb_image(img_path: Path, total_sectors: int = 128) -> None:
@@ -76,6 +86,15 @@ def main() -> int:
     if sock_path.exists():
         sock_path.unlink()
 
+    env = os.environ.copy()
+    env.setdefault("SDL_AUDIODRIVER", "dummy")
+    if "DISPLAY" not in env:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from copland_a2_harness import ensure_xvfb
+
+        ensure_xvfb(":47")
+        env["DISPLAY"] = ":47"
+
     proc = subprocess.Popen(
         [
             str(DINGUS), "-m", "pmg3dt", "-b", str(ROM), "-w", str(WORK),
@@ -85,6 +104,7 @@ def main() -> int:
             "--setenv", "auto-boot?=false", "--setenv", "input-device=ttya",
             "--setenv", "output-device=ttya", "-r",
         ],
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -140,7 +160,11 @@ def main() -> int:
 
     sock.close()
     proc.terminate()
-    proc.communicate(timeout=3)
+    try:
+        proc.communicate(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate(timeout=3)
 
     full_out = "\n".join(transcript)
     persisted = usb_img.read_bytes()[12 * 512 : 12 * 512 + 8]

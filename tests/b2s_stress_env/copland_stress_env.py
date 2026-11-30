@@ -26,28 +26,174 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE_ROOT = REPO_ROOT.parent
 
-# Reuse pure protocol & display helpers without sharing mutable fixture directories
-sys.path.insert(0, str(WORKSPACE_ROOT / "artifacts/copland_emu/a2_harness"))
-from copland_a2_harness import (  # noqa: E402
-    P2_FORTH_LINES,
-    ensure_xvfb,
-    llnub_frame,
-    parse_llnub_frames,
-    save_frame_png,
-    xdo,
-)
-sys.path.insert(0, str(WORKSPACE_ROOT / "artifacts/copland_emu/a4_stress"))
-from run_a4_side_by_side_stress import decode_044d_exception  # noqa: E402
+# Reuse pure protocol & display helpers when legacy artifacts/ tree is present;
+# otherwise use self-contained local equivalents so clean checkouts work standalone.
+_A2_HARNESS_DIR = WORKSPACE_ROOT / "artifacts/copland_emu/a2_harness"
+_A4_STRESS_DIR = WORKSPACE_ROOT / "artifacts/copland_emu/a4_stress"
+
+P2_FORTH_LINES = [
+    "dev /chaos/control",
+    "hex",
+    "82015818 encode-int 0 encode-int encode+",
+    "90000000 encode-int encode+ 0 encode-int encode+",
+    "04000000 encode-int encode+ 82015814 encode-int encode+",
+    "0 encode-int encode+ 94000000 encode-int encode+",
+    "0 encode-int encode+ 00001000 encode-int encode+",
+    '" assigned-addresses" property',
+    "device-end",
+]
 
 
-DEFAULT_ENV_ROOT = WORKSPACE_ROOT / "artifacts/copland_emu/b2s_stress_env"
-DEFAULT_GOLDEN_IMG = DEFAULT_ENV_ROOT / "golden/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img"
-DEFAULT_OFPT_SCRIPT = WORKSPACE_ROOT / "artifacts/copland_emu/a2_harness/ofpt/ofpt_4177.txt"
-DEFAULT_DINGUS_BIN = WORKSPACE_ROOT / "artifacts/copland_emu/dingusppc/build/bin/dingusppc"
-DEFAULT_ROM_PATH = (
-    WORKSPACE_ROOT
-    / "user_uploaded_files/ttl=63d/user_uploaded/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM"
+def _llnub_cksum(data: bytes) -> int:
+    if len(data) % 2:
+        data += b"\x00"
+    s = 0
+    for i in range(0, len(data), 2):
+        s = (s + struct.unpack(">H", data[i : i + 2])[0]) & 0xFFFF
+    return s
+
+
+def llnub_frame(seq: int, ptype: int, body: bytes = b"") -> bytes:
+    payload = struct.pack(">HH", seq, ptype) + body
+    dck = _llnub_cksum(payload)
+    hck = (dck + len(payload)) & 0xFFFF
+    inner = struct.pack(">HHH", hck, dck, len(payload)) + payload
+    return b"\xbd\xbd" + inner.replace(b"\xbd", b"\xbd\x9d")
+
+
+def parse_llnub_frames(buf: bytearray) -> list[tuple[int, int, int, bytes]]:
+    frames: list[tuple[int, int, int, bytes]] = []
+    while True:
+        idx = buf.find(b"\xbd\xbd")
+        if idx < 0:
+            break
+        if idx > 0:
+            del buf[:idx]
+        pos = 2
+        unesc: bytearray | None = bytearray()
+        need_more = False
+        while pos < len(buf) and unesc is not None:
+            b = buf[pos]
+            if b == 0xBD:
+                if pos + 1 >= len(buf):
+                    need_more = True
+                    break
+                if buf[pos + 1] == 0x9D:
+                    unesc.append(0xBD)
+                    pos += 2
+                elif buf[pos + 1] == 0xBD:
+                    del buf[:pos]
+                    unesc = None
+                    break
+                else:
+                    unesc.append(b)
+                    pos += 1
+            else:
+                unesc.append(b)
+                pos += 1
+            if unesc is not None and len(unesc) >= 6:
+                hck, dck, dlen = struct.unpack(">HHH", unesc[:6])
+                if len(unesc) == 6 + dlen:
+                    frames.append((hck, dck, dlen, bytes(unesc[6:])))
+                    del buf[:pos]
+                    unesc = None
+                    break
+        if need_more or (unesc is not None):
+            break
+    return frames
+
+
+def decode_044d_exception(pay: bytes) -> dict[str, Any]:
+    """Decode Copland NuKernel TLLNub 0x044d (1101) exception report frame."""
+    info: dict[str, Any] = {"raw_len": len(pay), "raw_hex": pay.hex()}
+    if len(pay) >= 12:
+        info["seq"] = struct.unpack(">H", pay[0:2])[0]
+        info["ptype"] = f"0x{struct.unpack('>H', pay[2:4])[0]:04x}"
+        info["hdr_word0"] = f"0x{struct.unpack('>I', pay[4:8])[0]:08x}"
+        info["exc_vector"] = f"0x{struct.unpack('>H', pay[8:10])[0]:04x}"
+        info["sub_code"] = f"0x{struct.unpack('>I', pay[10:14])[0]:08x}"
+    words_p2 = []
+    for off in range(6, len(pay) - 3, 4):
+        w = struct.unpack(">I", pay[off : off + 4])[0]
+        words_p2.append({"off": f"+0x{off:02x}", "val": f"0x{w:08x}"})
+    info["words_off6"] = words_p2
+    return info
+
+
+def ensure_xvfb(display: str = ":45") -> subprocess.Popen | None:
+    """Ensure Xvfb is listening on display; clean stale lock files if not running."""
+    disp_num = display.lstrip(":")
+    sock_file = Path(f"/tmp/.X11-unix/X{disp_num}")
+    lock_file = Path(f"/tmp/.X{disp_num}-lock")
+    r = subprocess.run(["pgrep", "-f", f"Xvfb {display}"], capture_output=True)
+    if r.returncode == 0 and sock_file.exists():
+        return None
+    if r.returncode != 0:
+        if lock_file.exists():
+            lock_file.unlink()
+        if sock_file.exists():
+            sock_file.unlink()
+    xproc = subprocess.Popen(
+        ["Xvfb", display, "-screen", "0", "1024x768x24"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(30):
+        if sock_file.exists():
+            break
+        time.sleep(0.1)
+    return xproc
+
+
+def xdo(display: str, *args: str) -> subprocess.CompletedProcess:
+    env = os.environ.copy()
+    env["DISPLAY"] = display
+    return subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True)
+
+
+if (_A2_HARNESS_DIR / "copland_a2_harness.py").exists():
+    sys.path.insert(0, str(_A2_HARNESS_DIR))
+    from copland_a2_harness import P2_FORTH_LINES, llnub_frame, parse_llnub_frames  # type: ignore # noqa: E402,F811
+if (_A4_STRESS_DIR / "run_a4_side_by_side_stress.py").exists():
+    sys.path.insert(0, str(_A4_STRESS_DIR))
+    from run_a4_side_by_side_stress import decode_044d_exception  # type: ignore # noqa: E402,F811
+
+
+def _first_existing(candidates: list[Path]) -> Path:
+    for p in candidates:
+        if p.exists():
+            return p
+    return candidates[0]
+
+
+DEFAULT_ENV_ROOT = (
+    WORKSPACE_ROOT / "artifacts/copland_emu/b2s_stress_env"
+    if (WORKSPACE_ROOT / "artifacts/copland_emu/b2s_stress_env").exists()
+    else REPO_ROOT / "build/b2s_stress_env"
 )
+DEFAULT_GOLDEN_IMG = _first_existing([
+    WORKSPACE_ROOT / "artifacts/copland_emu/b2s_stress_env/golden/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img",
+    REPO_ROOT / "assets/disk-images/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img",
+    REPO_ROOT / "Copland_Master_Archive_Alpha_v3.0_to_Beta_v2.1_Complete/builds/disk_images/copland_b2_outer_banks.img",
+])
+DEFAULT_OFPT_SCRIPT = _first_existing([
+    REPO_ROOT / "tests/fixtures/ofpt/ofpt_4177.txt",
+    WORKSPACE_ROOT / "artifacts/copland_emu/a2_harness/ofpt/ofpt_4177.txt",
+])
+DEFAULT_GOSSAMER_SHIM = REPO_ROOT / "tools/boot/gossamer_of20f1_powersurge_shim.fs"
+DEFAULT_DINGUS_BIN = _first_existing([
+    REPO_ROOT / "third_party/dingusppc/build/bin/dingusppc",
+    WORKSPACE_ROOT / "artifacts/copland_emu/dingusppc/build/bin/dingusppc",
+])
+DEFAULT_ROM_PATH = _first_existing([
+    REPO_ROOT / "assets/rom/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM",
+    WORKSPACE_ROOT / "user_uploaded_files/ttl=63d/user_uploaded/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM",
+])
+DEFAULT_G3_ROM_PATH = _first_existing([
+    REPO_ROOT / "assets/rom/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM",
+    WORKSPACE_ROOT / "artifacts/copland_emu/roms/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM",
+])
 
 
 def ram_mb_to_bank_args(ram_mb: int) -> list[str]:
@@ -106,11 +252,14 @@ def analyze_framebuffer(png_path: Path) -> dict[str, Any]:
 
     all_px = [im.getpixel((x, y)) for y in range(0, h, 16) for x in range(0, w, 16)]
     black_ratio = sum(1 for r, g, b in all_px if r < 15 and g < 15 and b < 15) / max(1, len(all_px))
+    white_ratio = sum(1 for r, g, b in all_px if r > 245 and g > 245 and b > 245) / max(1, len(all_px))
 
     if midgray_top >= 0.85 and midgray_border >= 0.85 and picasso_blue >= 0.35 and bright_top <= 0.05:
         status = "SAD_MAC_HALT"
     elif black_ratio >= 0.95:
         status = "BLACK_SCREEN_HALT"
+    elif white_ratio >= 0.95:
+        status = "WHITE_SCREEN_HALT"
     elif bright_top < 0.50:
         status = "NO_MENU_BAR_STALL"
     else:
@@ -126,6 +275,7 @@ def analyze_framebuffer(png_path: Path) -> dict[str, Any]:
             "border_midgray": round(midgray_border, 3),
             "picasso_blue": round(picasso_blue, 3),
             "black_ratio": round(black_ratio, 3),
+            "white_ratio": round(white_ratio, 3),
         },
     }
 
@@ -155,10 +305,45 @@ def classify_llnub_events(
             return "SAD_MAC_HALT", fb_list
         if "BLACK_SCREEN_HALT" in statuses:
             return "BLACK_SCREEN_HALT", fb_list
+        if "WHITE_SCREEN_HALT" in statuses:
+            return "WHITE_SCREEN_HALT", fb_list
         if "FRAMEBUFFER_FREEZE" in statuses:
             return "FRAMEBUFFER_FREEZE", fb_list
         return "NO_MENU_BAR_STALL", fb_list
     return "SURVIVED", []
+
+
+RUNTIME_OVERRIDES: dict[str, Any] = {}
+
+
+def add_common_stress_args(ap: Any) -> None:
+    """Register shared machine/image/NVRAM overrides on a stress runner CLI parser."""
+    ap.add_argument("--machine", default="pm7500", choices=["pm7500", "pmg3dt"], help="Target DingusPPC machine")
+    ap.add_argument("--golden-img", type=Path, default=None, help="Override golden/scratch-source disk image")
+    ap.add_argument("--ram-mb", type=int, default=None, help="Override guest RAM size (MB) for all selected tests")
+    ap.add_argument("--nvram-seed", type=Path, default=None, help="Optional OF nvram.bin seed path")
+    ap.add_argument("--desktop-wait", type=float, default=None, help="Override post-go boot wait seconds")
+    ap.add_argument(
+        "--auto-continue-llnub",
+        action="store_true",
+        help="Send LLNub cmd=105 Continue after 0x0451 DebugStr events (still recorded in telemetry)",
+    )
+
+
+def apply_common_stress_args(args: Any) -> None:
+    """Apply parsed CLI overrides for all StressEnvConfig instances in this process."""
+    RUNTIME_OVERRIDES.clear()
+    RUNTIME_OVERRIDES["machine"] = args.machine
+    if args.golden_img is not None:
+        RUNTIME_OVERRIDES["golden_img"] = args.golden_img
+    if args.ram_mb is not None:
+        RUNTIME_OVERRIDES["ram_mb"] = args.ram_mb
+    if args.nvram_seed is not None:
+        RUNTIME_OVERRIDES["nvram_seed"] = args.nvram_seed
+    if args.desktop_wait is not None:
+        RUNTIME_OVERRIDES["desktop_wait_sec"] = args.desktop_wait
+    if args.auto_continue_llnub:
+        RUNTIME_OVERRIDES["auto_continue_llnub"] = True
 
 
 @dataclass
@@ -166,19 +351,34 @@ class StressEnvConfig:
     run_name: str
     ram_mb: int = 128
     cpu: str = "601"
+    machine: str = "pm7500"
     display: str = ":45"
     desktop_wait_sec: float = 45.0
     env_root: Path = field(default_factory=lambda: DEFAULT_ENV_ROOT)
     golden_img: Path = field(default_factory=lambda: DEFAULT_GOLDEN_IMG)
     ofpt_script: Path = field(default_factory=lambda: DEFAULT_OFPT_SCRIPT)
+    gossamer_shim: Path = field(default_factory=lambda: DEFAULT_GOSSAMER_SHIM)
     dingus_bin: Path = field(default_factory=lambda: DEFAULT_DINGUS_BIN)
-    rom_path: Path = field(default_factory=lambda: DEFAULT_ROM_PATH)
+    rom_path: Path | None = None
+    nvram_seed: Path | None = None
+    auto_continue_llnub: bool = False
     keep_scratch: bool = False
     wipe_nvram: bool = False
 
+    def __post_init__(self) -> None:
+        for k, v in RUNTIME_OVERRIDES.items():
+            setattr(self, k, v)
+        if self.machine == "pmg3dt":
+            self.cpu = "750"
+
+    def resolved_rom_path(self) -> Path:
+        if self.rom_path is not None:
+            return self.rom_path
+        return DEFAULT_G3_ROM_PATH if self.machine == "pmg3dt" else DEFAULT_ROM_PATH
+
 
 class CoplandStressSession:
-    """Isolated single-boot DingusPPC pm7500 session for standardized stress testing."""
+    """Isolated single-boot DingusPPC session (pm7500 or pmg3dt) for standardized stress testing."""
 
     def __init__(self, cfg: StressEnvConfig):
         self.cfg = cfg
@@ -189,6 +389,7 @@ class CoplandStressSession:
         self.sock_path = self.run_dir / "dingussocket"
         self.bmp_path = Path("/tmp/frame.bmp")
 
+        self.xproc: subprocess.Popen | None = None
         self.proc: subprocess.Popen | None = None
         self.sock: socket.socket | None = None
         self.wid: str = ""
@@ -215,8 +416,15 @@ class CoplandStressSession:
     def _seed_nvram_files(self) -> None:
         if self.cfg.wipe_nvram:
             return
+        if self.cfg.nvram_seed is not None and self.cfg.nvram_seed.exists():
+            shutil.copyfile(self.cfg.nvram_seed, self.run_dir / "nvram.bin")
+            pram_sibling = self.cfg.nvram_seed.parent / "pram.bin"
+            if pram_sibling.exists():
+                shutil.copyfile(pram_sibling, self.run_dir / "pram.bin")
         golden_dir = self.cfg.env_root / "golden"
         for base in ("nvram", "pram"):
+            if (self.run_dir / f"{base}.bin").exists():
+                continue
             ram_specific = golden_dir / f"{base}_{self.cfg.ram_mb}mb.bin"
             default_seed = golden_dir / f"{base}.bin"
             src = ram_specific if ram_specific.exists() else default_seed
@@ -227,6 +435,9 @@ class CoplandStressSession:
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         if not self.cfg.golden_img.exists():
             raise FileNotFoundError(f"Golden image missing: {self.cfg.golden_img}")
+        rom_path = self.cfg.resolved_rom_path()
+        if not rom_path.exists():
+            raise FileNotFoundError(f"ROM missing: {rom_path}")
         shutil.copyfile(self.cfg.golden_img, self.scratch_img)
         self._seed_nvram_files()
         if self.sock_path.exists():
@@ -234,26 +445,47 @@ class CoplandStressSession:
         if self.bmp_path.exists():
             self.bmp_path.unlink()
 
-        ensure_xvfb(self.cfg.display)
+        self.xproc = ensure_xvfb(self.cfg.display)
         env = os.environ.copy()
         env["DISPLAY"] = self.cfg.display
+        env.setdefault("SDL_AUDIODRIVER", "dummy")
 
-        cmd = [
-            str(self.cfg.dingus_bin),
-            "-m", "pm7500",
-            "--cpu", self.cfg.cpu,
-            "-b", str(self.cfg.rom_path),
-            "-w", ".",
-            "--hdd_img", str(self.scratch_img),
-            "--serial_backend", "socket",
-            *ram_mb_to_bank_args(self.cfg.ram_mb),
-            "--mon_id", "HiRes12-14in",
-            "--swap-command-option",
-            "--setenv", "auto-boot?=false",
-            "--setenv", "input-device=ttya",
-            "--setenv", "output-device=ttya",
-            "-r",
-        ]
+        if self.cfg.machine == "pmg3dt":
+            cmd = [
+                str(self.cfg.dingus_bin),
+                "-m", "pmg3dt",
+                "-b", str(rom_path),
+                "-w", ".",
+                "--hdd_img2", str(self.scratch_img),
+                "--serial_backend", "socket",
+                *ram_mb_to_bank_args(self.cfg.ram_mb),
+                "--mon_id", "HiRes12-14in",
+                "--swap-command-option",
+                "--setenv", "auto-boot?=false",
+                "--setenv", "input-device=ttya",
+                "--setenv", "output-device=ttya",
+                "-r",
+            ]
+        elif self.cfg.machine == "pm7500":
+            cmd = [
+                str(self.cfg.dingus_bin),
+                "-m", "pm7500",
+                "--cpu", self.cfg.cpu,
+                "-b", str(rom_path),
+                "-w", ".",
+                "--hdd_img", str(self.scratch_img),
+                "--serial_backend", "socket",
+                *ram_mb_to_bank_args(self.cfg.ram_mb),
+                "--mon_id", "HiRes12-14in",
+                "--swap-command-option",
+                "--setenv", "auto-boot?=false",
+                "--setenv", "input-device=ttya",
+                "--setenv", "output-device=ttya",
+                "-r",
+            ]
+        else:
+            raise ValueError(f"Unsupported machine {self.cfg.machine!r}")
+
         self.proc = subprocess.Popen(
             cmd,
             cwd=str(self.run_dir),
@@ -289,27 +521,40 @@ class CoplandStressSession:
         if b"0 > " not in pbuf:
             return False
 
-        for ln in P2_FORTH_LINES:
-            self.send_bytes((ln + "\r").encode("ascii"), 0.003)
+        if self.cfg.machine == "pmg3dt":
+            shim_lines = [
+                ln.strip()
+                for ln in self.cfg.gossamer_shim.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.strip().startswith("\\")
+            ]
+            for ln in shim_lines:
+                self.send_bytes((ln + "\r").encode("ascii"), 0.002)
+                if ln == "go":
+                    break
+                wait_s = 4.0 if ln.startswith("load ") else 0.15
+                self.drain(wait_s, stop_pat=b"0 > ", handle_llnub=False)
+        else:
+            for ln in P2_FORTH_LINES:
+                self.send_bytes((ln + "\r").encode("ascii"), 0.003)
+                self.drain(0.20, handle_llnub=False)
+
+            ofpt_lines = (
+                self.cfg.ofpt_script.read_text(encoding="latin1")
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+                .splitlines()
+            )
+            for ln in ofpt_lines:
+                ln = ln.strip()
+                if not ln or ln.startswith("\\"):
+                    continue
+                self.send_bytes((ln + "\r").encode("ascii"), 0.002)
+                self.drain(0.04, handle_llnub=False)
+
             self.drain(0.20, handle_llnub=False)
-
-        ofpt_lines = (
-            self.cfg.ofpt_script.read_text(encoding="latin1")
-            .replace("\r\n", "\n")
-            .replace("\r", "\n")
-            .splitlines()
-        )
-        for ln in ofpt_lines:
-            ln = ln.strip()
-            if not ln or ln.startswith("\\"):
-                continue
-            self.send_bytes((ln + "\r").encode("ascii"), 0.002)
-            self.drain(0.04, handle_llnub=False)
-
-        self.drain(0.20, handle_llnub=False)
-        self.send_bytes(b"setenv load-base 600000\r", 0.003)
-        self.drain(0.25, handle_llnub=False)
-        self.send_bytes(b'" scsi/sd@0" try\r', 0.003)
+            self.send_bytes(b"setenv load-base 600000\r", 0.003)
+            self.drain(0.25, handle_llnub=False)
+            self.send_bytes(b'" scsi/sd@0" try\r', 0.003)
 
         self.boot_t0 = time.time()
         self.drain(self.cfg.desktop_wait_sec, handle_llnub=True)
@@ -362,6 +607,9 @@ class CoplandStressSession:
                             ev["decoded_044d"] = decode_044d_exception(pay)
                         self.events.append(ev)
                         self.send_bytes(llnub_frame(seq, 0x0002), 0.0)
+                        if self.cfg.auto_continue_llnub and ptype == 0x0451:
+                            cont_body = struct.pack(">IIIQH", 0, 0, 0, 0, 0)
+                            self.send_bytes(llnub_frame(seq + 1, 105, cont_body), 0.0)
                 if stop_pat and stop_pat in buf:
                     break
         return bytes(buf)
@@ -402,24 +650,36 @@ class CoplandStressSession:
         xdo(self.cfg.display, "keyup", "Alt_L")
 
     def snapshot(self, name: str, expect_change: bool = False) -> Path:
-        if self.bmp_path.exists():
-            self.bmp_path.unlink()
-        xdo(self.cfg.display, "key", "F12")
-        prev_sz = -1
-        for _ in range(60):
-            if self.bmp_path.exists():
-                sz = self.bmp_path.stat().st_size
-                if sz >= 921600 and sz == prev_sz:
-                    break
-                prev_sz = sz
-            time.sleep(0.05)
         stem = name[:-4] if name.endswith(".png") else name
         out_png = self.shots_dir / f"{stem}.png"
-        if not self.bmp_path.exists():
-            raise RuntimeError(f"DingusPPC did not write {self.bmp_path} for snapshot {name}")
-        from PIL import Image
+        captured = False
+        if self.wid and shutil.which("import"):
+            env = os.environ.copy()
+            env["DISPLAY"] = self.cfg.display
+            res = subprocess.run(
+                ["import", "-window", self.wid, str(out_png)],
+                env=env,
+                capture_output=True,
+            )
+            captured = res.returncode == 0 and out_png.exists()
 
-        Image.open(self.bmp_path).convert("RGB").save(out_png)
+        if not captured:
+            if self.bmp_path.exists():
+                self.bmp_path.unlink()
+            xdo(self.cfg.display, "key", "F12")
+            prev_sz = -1
+            for _ in range(60):
+                if self.bmp_path.exists():
+                    sz = self.bmp_path.stat().st_size
+                    if sz >= 921600 and sz == prev_sz:
+                        break
+                    prev_sz = sz
+                time.sleep(0.05)
+            if not self.bmp_path.exists():
+                raise RuntimeError(f"DingusPPC did not write {self.bmp_path} for snapshot {name}")
+            from PIL import Image
+
+            Image.open(self.bmp_path).convert("RGB").save(out_png)
         fb = analyze_framebuffer(out_png)
         fb["t"] = round(time.time() - self.boot_t0, 2) if self.boot_t0 else 0.0
         fb["name"] = stem
@@ -454,6 +714,7 @@ class CoplandStressSession:
         verdict, faults = self.verdict()
         payload = {
             "run_name": self.cfg.run_name,
+            "machine": self.cfg.machine,
             "ram_mb": self.cfg.ram_mb,
             "cpu": self.cfg.cpu,
             "golden_img": str(self.cfg.golden_img),
@@ -489,3 +750,13 @@ class CoplandStressSession:
             self.proc = None
         if not self.cfg.keep_scratch and self.scratch_img.exists():
             self.scratch_img.unlink()
+        if self.xproc is not None:
+            try:
+                self.xproc.terminate()
+                self.xproc.wait(timeout=3)
+            except Exception:
+                try:
+                    self.xproc.kill()
+                except Exception:
+                    pass
+            self.xproc = None

@@ -3,7 +3,6 @@
  * Reconstructed variable-size segregated-freelist pool allocator with dummy boundary blocks.
  */
 #include "pool_allocator.h"
-#include <string.h>
 
 static uint32_t SizeToListIndex(ByteCount sz) {
     uint32_t idx = 0;

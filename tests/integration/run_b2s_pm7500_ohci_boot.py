@@ -14,8 +14,9 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "artifacts/copland_emu/a2_harness"))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ROOT = REPO_ROOT.parent
+sys.path.insert(0, str(REPO_ROOT / "tests/integration"))
 from copland_a2_harness import (
     P2_FORTH_LINES,
     ensure_xvfb,
@@ -23,7 +24,7 @@ from copland_a2_harness import (
     parse_llnub_frames,
     save_frame_png,
 )
-sys.path.insert(0, str(ROOT / "artifacts/copland_emu/a3_stress"))
+sys.path.insert(0, str(REPO_ROOT / "tests/regression"))
 from run_a3_stress import count_hfs_catalog_records
 
 
@@ -44,11 +45,20 @@ def build_host_hfs_usb_image(img_path: Path, total_sectors: int = 128) -> None:
 
 
 def main() -> int:
-    workdir = ROOT / "artifacts/copland_emu/a2_harness/fixtures"
-    ofpt_dir = ROOT / "artifacts/copland_emu/a2_harness/ofpt"
-    dingus = ROOT / "artifacts/copland_emu/dingusppc/build/bin/dingusppc"
-    rom = ROOT / "user_uploaded_files/ttl=63d/user_uploaded/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM"
-    img_src = ROOT / "artifacts/copland_emu/b2_outer_banks/copland_b2_outer_banks_winref_fix.img"
+    workdir = REPO_ROOT / "build/b2s_pm7500_ohci"
+    workdir.mkdir(parents=True, exist_ok=True)
+    ofpt_dir = REPO_ROOT / "tests/fixtures/ofpt"
+    dingus = (
+        REPO_ROOT / "third_party/dingusppc/build/bin/dingusppc"
+        if (REPO_ROOT / "third_party/dingusppc/build/bin/dingusppc").exists()
+        else ROOT / "artifacts/copland_emu/dingusppc/build/bin/dingusppc"
+    )
+    rom = REPO_ROOT / "assets/rom/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM"
+    img_src = (
+        REPO_ROOT / "build/gossamer_live/copland_b2s_256mb_pm7500.img"
+        if (REPO_ROOT / "build/gossamer_live/copland_b2s_256mb_pm7500.img").exists()
+        else REPO_ROOT / "Copland_Master_Archive_Alpha_v3.0_to_Beta_v2.1_Complete/builds/disk_images/copland_b2_outer_banks.img"
+    )
 
     for p in (dingus, rom, img_src, ofpt_dir / "ofpt_4177.txt"):
         if not p.exists():
@@ -167,13 +177,17 @@ def main() -> int:
         while time.time() - boot_t0 < 44.0:
             drain(0.25, handle_llnub=True)
             if not shot_ok and (time.time() - boot_t0) >= 40.0:
-                shot_path = ROOT / "artifacts/copland_emu/b2_outer_banks/runs/b2s_pm7500_ohci_40s.png"
+                shot_path = workdir / "b2s_pm7500_ohci_40s.png"
                 shot_path.parent.mkdir(parents=True, exist_ok=True)
                 shot_ok = save_frame_png(shot_path, bmp_path)
         sock.close()
     finally:
         proc.terminate()
-        _, err_bytes = proc.communicate(timeout=3)
+        try:
+            _, err_bytes = proc.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            _, err_bytes = proc.communicate(timeout=3)
         cat_after = count_hfs_catalog_records(scratch)
         if scratch.exists():
             scratch.unlink()
@@ -181,10 +195,12 @@ def main() -> int:
             usb_img.unlink()
 
     err_text = err_bytes.decode("latin1", errors="replace")
+    log_path = workdir / "dingusppc.log"
+    log_text = log_path.read_text(encoding="latin1", errors="replace") if log_path.exists() else ""
     checks = {
         "ofw_105_prompt": ofw_ok,
         "bandit_ohci_enumerated": "pci1045,c861" in pci_probe_text and "000C0310" in pci_probe_text.upper(),
-        "host_usb_img_mounted": "Mounted host USB-MSC image" in err_text,
+        "host_usb_img_mounted": "Mounted host USB-MSC image" in err_text or "Mounted host USB-MSC image" in log_text,
         "copland_boot_zero_llnub_faults": len(llnub_faults) == 0,
         "copland_hfs_catalog_intact": cat_after["total"] >= cat_before["total"],
         "copland_40s_framebuffer_captured": shot_ok,

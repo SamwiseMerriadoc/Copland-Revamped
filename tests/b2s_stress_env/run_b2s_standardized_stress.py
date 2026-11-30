@@ -26,6 +26,8 @@ from copland_stress_env import (  # noqa: E402
     DEFAULT_ENV_ROOT,
     CoplandStressSession,
     StressEnvConfig,
+    add_common_stress_args,
+    apply_common_stress_args,
     xdo,
 )
 
@@ -478,7 +480,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tests", default="all", help="Comma-separated test IDs (1..6) or 'all'")
     ap.add_argument("--out", default="", help="Optional path to write summary JSON")
+    add_common_stress_args(ap)
     args = ap.parse_args()
+    apply_common_stress_args(args)
 
     selected = list(TESTS.keys()) if args.tests == "all" else [t.strip() for t in args.tests.split(",") if t.strip()]
     results = []

@@ -9,9 +9,18 @@ JOBS         ?= $(shell nproc 2>/dev/null || echo 4)
 CMAKE        := cmake
 CTEST        := ctest
 PYTHON       := python3
-PPC_CC       := powerpc-linux-gnu-gcc
+ifneq ($(shell command -v powerpc-linux-gnu-gcc 2>/dev/null),)
+PPC_CC       ?= powerpc-linux-gnu-gcc
+PPC_ARCH     ?=
+else ifneq ($(shell command -v powerpc64-linux-gnu-gcc 2>/dev/null),)
+PPC_CC       ?= powerpc64-linux-gnu-gcc
+PPC_ARCH     ?= -m32
+else
+PPC_CC       ?= powerpc-linux-gnu-gcc
+PPC_ARCH     ?=
+endif
 ELF2PEF      := tools/binary-analysis/elf2pef.py
-PPC_CFLAGS   := -mbig-endian -mcpu=601 -msoft-float -maix-struct-return \
+PPC_CFLAGS   := $(PPC_ARCH) -mbig-endian -mcpu=601 -msoft-float -maix-struct-return \
                 -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding \
                 -O2 -std=c99 -Wall -Wextra -Werror -I$(CURDIR)/include/copland
 
@@ -129,6 +138,7 @@ test: test-unit
 test-unit: build
 	$(CTEST) --test-dir $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --output-on-failure
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_binary_tools_fixture.py
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_b2s_golden_patcher.py
 
 test-integration:
 	@echo "Checking integration harness syntax..."

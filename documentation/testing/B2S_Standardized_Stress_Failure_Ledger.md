@@ -1,10 +1,11 @@
 # Beta B2-S Standardized Adversarial Stress Test — Failure Ledger & Debug Code Reference
 
-**Date:** 2026-11-24  
+**Date:** 2026-11-29  
 **Milestone:** Beta B2-S (Adversarial Stress, Patch Promotion, GX PDD Disk Write & Beige G3 `pmg3dt` Bring-Up)  
-**Harness:** `copland-os/tests/b2s_stress_env/{copland_stress_env.py,run_b2s_standardized_stress.py,run_b2s_phase2_stress.py,run_b2s_phase3_stress.py}`  
-**Active Golden Image (Read-Only `0444`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)  
-**Host Emulators:** DingusPPC `pm7500` (ROM `9630C68B`) & Beige G3 `pmg3dt` (ROM `79D68D63`, OF 2.0f1)
+**Harness:** `tests/b2s_stress_env/{copland_stress_env.py,run_b2s_standardized_stress.py,run_b2s_phase2_stress.py,run_b2s_phase3_stress.py}`  
+**Reproducible Golden Builder:** [b2s_golden_patcher.py](../../tools/image-analysis/b2s_golden_patcher.py) (builds reproducible `256 MB` B2-S / Gossamer disk images via HFS Catalog resolution from the `120 MB` `copland_b2_outer_banks.img` archive baseline)  
+**Historical Scratch Baseline (Uncommitted `0444`):** `copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` (`SHA-256: 38b8fddc7b2da1b8aeca0897ee8f18f7a79c6aa1c0d8589190e36c30cb11c245`)  
+**Host Emulators:** DingusPPC `pm7500` (ROM `9630C68B`) & Beige G3 `pmg3dt` (ROM `79D68D63`, OF 2.0f1; emulator changes committed in [dingusppc_copland.patch](../../tools/scripts/dingusppc_copland.patch))
 
 ---
 
@@ -27,29 +28,31 @@
 | **STRESS-11B** | End-to-End QuickDraw GX Print-to-PDD (`Copies: 1` → Navigation Services → Save `testpdd` to disk) | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | **F-05 & F-06 FIXED & PROMOTED** (`testpdd` physically verified on HFS!) |
 | **STRESS-12** | Trash-with-Files (`del0`..`del2` + `System Log File` copies) & HFS Deletion / Empty Trash | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
 | **STRESS-13** | Control Panels, Sound Manager Alert Storm & Full Apple Menu Sweep | 128 MB / `601` / `pm7500` | **SURVIVED** (0) | — |
-| **STRESS-G3-01 / 02** | Beige G3 Gossamer OF 2.0f1 Boot Stress (`64 MB` & `128 MB` RAM) | 64–128 MB / `750` / `pmg3dt` | **NUKERNEL_LIVE_IDLE** | **F-08 & F-09 FIXED** (NuKernel MMU ON + live `LLNub` handshake!); **F-10 (NEW):** Idle wait at `0xC0055BD0..0xC0055C0C` (Heathrow/Grackle driver match) |
+| **STRESS-G3-01 / 02** | Beige G3 Gossamer OF 2.0f1 Boot Stress (`64 MB` & `128 MB` RAM) | 64–128 MB / `750` / `pmg3dt` | **DESKTOP_OK** | **F-08..F-21 CLEARED LIVE**; live `pmg3dt` (`128 MB`) on [b2s_golden_patcher.py](../../tools/image-analysis/b2s_golden_patcher.py) `256 MB` Gossamer build (`hfsck -v` clean, `36,600` free blocks, incl. 11 Beta B2 Finder guards): **11 / 11 (`STRESS-01`, `02`, `03`, `06`, `07`, `08`, `09`, `10`, `11`, `12`, `13`) `SURVIVED (0)`**; `STRESS-04` (`32 MB`) hit `WHITE_SCREEN_HALT` (`mem-bump = 0x02000000`). On `pm7500` (`copland_b2s_256mb_pm7500.img`): **13 / 14 `SURVIVED (0)`** (`STRESS-01`..`12` incl. `32 MB` `STRESS-04` and `256 MB` `STRESS-05` `604e`/`750`; `STRESS-13` hit `0x0451` `NB TeardownATConfig - gConfigor is not NULL`). See [Gossamer_B2S_256MB_Verification_Summary.md](Gossamer_B2S_256MB_Verification_Summary.md). |
 
 ---
 
 ## 2. Detailed Failure Dossiers, Disassemblies & Patch Status
 
 ### Failure F-01: QuickDraw `_eDisposePixPat` (`STRESS-01`) — **PROMOTED & VERIFIED**
-* **Code:** `0x0451` `"qd  "` `"pat != 0"` `":HighLevel:Ports.c":1561`. **Patch:** disk `0x02f64ec0` (`41820008` → `418202fc`).
+* **Code:** `0x0451` `"qd  "` `"pat != 0"` `":HighLevel:Ports.c":1561`. **Patch:** `System Libraries:Quickdraw` data fork `+0x298c0` (`120 MB` disk `0x01bbf4c0`, historical `256 MB` scratch `0x02f64ec0`; `41820008` → `418202fc`).
 
 ### Failure F-02: Finder `TCopy::CheckBeingCopied` UAF DSI (`STRESS-03`) — **PROMOTED & VERIFIED**
-* **Code:** `0x044d` PPC DSI `0x0300`, `PC = 0x6fc9c0ac` (`__ptr_glue`), `LR = 0x6fbd869c` (`TCopy::CheckBeingCopied`), `r3 = 0x00000420`, `r12 = 0xFFFFFFFF`. **Patch:** disk `0x0111ec80` (`80630028 54600017 4081001c 60000000`).
+* **Code:** `0x044d` PPC DSI `0x0300`, `PC = 0x6fc9c0ac` (`__ptr_glue`), `LR = 0x6fbd869c` (`TCopy::CheckBeingCopied`), `r3 = 0x00000420`, `r12 = 0xFFFFFFFF`. **Patch:** `Finder` data fork `+0xba680` (`120 MB` disk `0x002aba80`, historical `256 MB` scratch `0x0111ec80`; `80030028 28000000 4182001c 80630028` → `80630028 54600017 4081001c 60000000`).
 
 ### Failure F-03: 16 MB Sad Picasso Mac Permanent-Pool Floor (`STRESS-04B`) — **ISOLATED**
-* **Code:** `0xFB01` `SAD_MAC_HALT`: `FATAL Error: Memory allocation failed (4194336) permanent pool` (`0x00400020`). Operational RAM envelope: **`32 MB` – `256 MB`**.
+* **Code:** `0xFB01` `SAD_MAC_HALT`: `FATAL Error: Memory allocation failed (4194336) permanent pool` (`0x00400020`). Operational RAM envelope: **`32 MB` – `256 MB`** on `pm7500` (`64 MB` – `128 MB` on `pmg3dt` with stock `64 KB` permanent pool; `256 MB` RAM on `pmg3dt` hits DSI `0x0300`, while forcing the `2 MB` `Mac OS Loader` permanent-pool override on `pmg3dt` triggers `Dispatcher: No kernel stacks available!`).
 
 ### Failure F-04: Window Manager Two-Hop Invalid `WindowRef` Chain (`STRESS-08` & `STRESS-09`) — **PROMOTED & VERIFIED**
-* **Hop 1 (`WindowRefToWindowData`):** `0x0451` `Asked to convert an invalid WindowRef` → disk `0x03a1aa30` (`4082000c` → `4082001c`).
-* **Hop 2 (`_eGetWindowCollectionItem`):** `0x0451` `theWindow != 0` (`WindowAccessors.c:1098`) → disk `0x03a0283c` (`41820008` → `4182003c`).
+* **Hop 1 (`WindowRefToWindowData`):** `0x0451` `Assert "windowRef != 0 && windowRef != (WindowRef) -1"` / `Asked to convert an invalid WindowRef` (`WindowReference.c:328`) in `System Libraries:Windows:Windows` data fork: guards `windowRef == 0` (`+0x203cc` / `120 MB` `0x01e827cc`: `41820018` → `41820080`), `windowRef == -1` (`+0x203dc` / `120 MB` `0x01e827dc`: `41860008` → `41860070`), and `!IsValid` (`+0x20430` / `120 MB` `0x01e82830`, historical `256 MB` scratch `0x03a1aa30`: `4082000c` → `4082001c`).
+* **Hop 2 (`_eGetWindowCollectionItem`):** `0x0451` `theWindow != 0` (`WindowAccessors.c:1098`) → `System Libraries:Windows:Windows` data fork `+0x0823c` (`120 MB` `0x01e6a63c`, historical `256 MB` scratch `0x03a0283c`; `41820008` → `4182003c`).
 
 ### Failure F-05 & F-06: Navigation Services (`TVolume.cp:757`) & Dialog Manager (`DialogsAuxInfo.c:372`) — **PROMOTED & END-TO-END PDD WRITE VERIFIED**
-* **F-05 (`VolumeCache::Synchronize`):** `0x0451` `Nav: 'fHasSystemFolder' failed` → disk `0x02868424` & `0x02aa7104` (`409e003c` → `4800003c`).
-* **F-06 (`GetDialogItemPtr`):** `0x0451` `theDialog->numNestedCallsToSetupItemList > 0` → disk `0x023b54d0` (`40810008` → `48000038`).
+* **F-05 (`VolumeCache::Synchronize`):** `0x0451` `Nav: 'fHasSystemFolder' failed` → `System Libraries:IconServer` (`+0x08e24`, `120 MB` `0x00d91a24`, historical `256 MB` `0x02868424`) & `System Libraries:Navigation` (`+0x52b04`, `120 MB` `0x00fcdf04`, historical `256 MB` `0x02aa7104`; `409e003c` → `4800003c`).
+* **F-06 (`GetDialogItemPtr`):** `0x0451` `theDialog->numNestedCallsToSetupItemList > 0` → `System Libraries:Dialogs` (`+0x03ed0`, `120 MB` `0x009b02d0`, historical `256 MB` `0x023b54d0`; `40810008` → `48000038`).
 * **End-to-End Verification (`STRESS-11B`):** Opening `GXSlidemaster` → `File -> Print...` (`Print to: PDDMaker GX 1.2`) → setting `Copies: 1` → Navigation Services `Save as: testpdd` passed **`SURVIVED` (`0` faults)** and physically wrote `testpdd` to the HFS volume (`4` raw image hits: `0x211e95`, `0x22e96b`, `0x22ea17` in HFS catalog B-tree + `0x7dbda29` in allocated data blocks; visually verified via `03_copies_set_to_1.png`, `06_nav_typed_testpdd.png`, `07_after_pdd_spool_complete.png`).
+
+> **Note on `F-07`:** Failure ID `F-07` is intentionally unassigned/skipped in the sequential numbering between `F-06` and Beige G3 bring-up `F-08`.
 
 ---
 
@@ -118,7 +121,7 @@
   * On failure (`code+0x5340..0x5398`), `readKeyMap` logs `"Can't get keyboard map; setting option key down for debugging"` and deliberately executes `li r8, 4` (`0x39000004`) at `code+0x5378` (disk offset `0x1ca99b8`), writing `BootKeyMap[1] = 0x00000004` (bit 58 = Option key) to force NuKernel into `LL Debugger`.
 * **Two Independent Live-Verified Clearances (`copland-os/tools/boot/gossamer_f11_f12_llnub_probe.py`):**
   1. **Non-Destructive Scratch Patch (Rule 15):** Patching `0x1ca99b8` (`39 00 00 04` → `39 00 00 00`, `li r8, 4` → `li r8, 0`) zeroes `BootKeyMap` cleanly when `get-key-map` is unavailable. Live `pmg3dt` boot completely skips `"In kernel startup with LL Debugger..."` and executes `PSMotherboard`, `SWIM3` (`swim3.cpp:148`), and `MeshDriver` on Heathrow.
-  2. **Targeted `LLNub Continue` Debugger Session (Unpatched Golden Image):** Disassembly of `TLLNub` (`vtable` @ `nk_data+0x95c8`, `DispatchPacket` @ `code+0x456a0`, `Continue__6TLLNubFv` @ `code+0x30f8c`, format string `"L{LLD}W"`) revealed the exact Continue command: **`ptype = 105` (`0x0069`)** with a **22-byte big-endian payload** (`struct.pack(">IIIQH", 0, 0, 0, 0, 0)`). Sending `cmd=105` live on `pmg3dt` returned `reply type=0x0000, body=0000` (`noErr`) and cleanly stepped past `"In kernel startup with LL Debugger..."` straight into `SWIM3` and `MeshDriver`.
+  2. **Targeted `LLNub Continue` Debugger Session (Unpatched Golden Image):** Disassembly of `TLLNub` (`vtable` @ `nk_data+0x95c8`, `DispatchPacket` @ `code+0x456a0`, `Continue__6TLLNubFv` @ `code+0x30f8c`, format string `"L{LLD}W"` — 5 big-endian fields: `L` = 4-byte `procID` (`I`), `L` = 4-byte `teamID` (`I`), `L` = 4-byte `taskID` (`I`), `D` = 8-byte `threadID` (`Q`), `W` = 2-byte `flags` (`H`) totaling 22 bytes) revealed the exact Continue command: **`ptype = 105` (`0x0069`)** with `struct.pack(">IIIQH", 0, 0, 0, 0, 0)`. Sending `cmd=105` live on `pmg3dt` returned `reply type=0x0000, body=0000` (`noErr`) and cleanly stepped past `"In kernel startup with LL Debugger..."` straight into `SWIM3` and `MeshDriver`.
 
 ### Failure F-12: Beige G3 (`pmg3dt`) `MeshDriver` Heathrow Chip ID Mismatch (`MESH ID = 0x04, should be 0xE2 for CHRP`) — **DISSECTED & CLEARED LIVE**
 * **Severity:** High (Beige G3 `pmg3dt` Heathrow SCSI Bring-Up) — Reached immediately after F-11 is cleared (via either `0x1ca99b8` patch or `LLNub cmd=105`).
@@ -149,8 +152,8 @@
     * `code+0x16d8`/`0x16f4` (`0x1FA`/`0x1FC`): PCI I/O / Control = `base | 0x01FA0000` / `0x01FC0000`
   * On Beige G3 (`pmg3dt`), the PCI host bridge is **Grackle (MPC106)**, whose PCI Config Address and Config Data registers live at **`0xFEC00000`** and **`0xFEE00000`**, leaving `0xF2800000` unmapped and causing `BanditDriver` to spin continuously on unmapped physical memory (`8.98M` warnings in `18s`).
 * **Live Fix & Verification (2026-11-24 — BOTH F-13A & F-13B CLEARED LIVE ON `pmg3dt`):**
-  * **F-13A (`SCSI Family` `PEF 0x1c32600`, disk `0x1c38508`):** Patched `code+0x55b8` (`40 81 00 24` `ble 0x55dc` → `48 00 00 24` `b 0x55dc`) via `gossamer_f11_f12_llnub_probe.py --patch-f13a`. Eliminated all `DefaultAllocator.c:423` (`block->magic == 'dblk'`) assertions (`0x0451`) and the cascading `0x044d` DSI (`PC = 0xC008044C`).
-  * **F-13B (`BanditDriver` `PEF 0x1bd3600` + OF shim `/bandit` `reg` size `0x0D000000`):** Disassembly of `PCIPluginConfigReadByte` (`code+0x01b8..0x01f0`) revealed why `0xF2800000` flooded `8,987,547` warnings — it spins forever in a write-and-readback verify loop (`stw r6,0(r5); lwz r5,0(r4); cmplw r5,r6; bne 0x1b8`) until Config Addr echoes back. Applied 4-instruction Grackle MPC106 Mechanism #1 translation (`--patch-f13b`: `0x1bd4a20` `b +0x15f4`, `0x1bd5138` `oris r5,r5,0x8000`, `0x1bd5188` `addis r9,r9,0x0CC0`, `0x1bd51a4` `addis r12,r12,0x0CE0`) paired with `/bandit` `reg` = `0xF2000000 0x0D000000`.
+  * **F-13A (`SCSI Family` `PEF 0x1c32600`, disk `0x1c38508` / `copland_b2_outer_banks.img` `0x228cb08`):** Patched `code+0x55b8` (`40 81 00 24`, PowerPC `bc` `BO=4/BI=1` = `bge cr0, 0x55dc` [branch if `!LT`], → `48 00 00 24` `b 0x55dc`) via `gossamer_f11_f12_llnub_probe.py --patch-f13a`. Eliminated all `DefaultAllocator.c:423` (`block->magic == 'dblk'`) assertions (`0x0451`) and the cascading `0x044d` DSI (`PC = 0xC008044C`).
+  * **F-13B (`BanditDriver` `PEF 0x1bd3600` + OF shim `/bandit` `reg` size `0x0D000000`):** Disassembly of `PCIPluginConfigReadByte` (`code+0x01b8..0x01f0`) revealed why `0xF2800000` flooded `8,987,547` warnings — it spins forever in a write-and-readback verify loop (`stw r6,0(r5); lwz r5,0(r4); cmplw r5,r6; bne 0x1b8`) until Config Addr echoes back. Applied 4-instruction Grackle MPC106 Mechanism #1 translation (`--patch-f13b`: raw disk `0x1bd4a20` [`winref`/`b2_outer_banks`: `0x2235020`] `b +0x6f4` [PEF-relative `code+0x15f4`], `0x1bd5138` `oris r5,r5,0x8000`, `0x1bd5188` `addis r9,r9,0x0CC0`, `0x1bd51a4` `addis r12,r12,0x0CE0`) paired with `/bandit` `reg` = `0xF2000000 0x0D000000`.
   * **Live Telemetry:** Unmapped physical memory warnings dropped from **`8,987,547` → `0` (`Unmapped: {}`)**. Patched `BanditDriver` enumerated the entire Beige G3 Grackle PCI bus 0 (`00:0b.0..00:1f.0`), detected Heathrow (`00:10.0`) and ATI Rage (`00:12.0`), initialized `SWIM3` and `Cuda` (`viacuda`), and advanced cleanly to **Failure F-14**.
 
 #### Failure F-14 — `pmg3dt` (`AwacsGCPlugIn` / task `'SNDF'` `RegistryPropertyGet("AAPL,address")` Failure on Native `davbus/sound` Node)
@@ -186,7 +189,7 @@
 * **Status:** **DISSECTED & CLEARED LIVE (2026-11-24 — 59 consecutive Heathrow MESH SCSI-2 transactions completed, `0` LLNub errors, `0` unmapped accesses)**
 * **Debug Codes & Signals (Rule 14 — Separated):**
   * **LLNub Events (`0x0451` / `0x044d` / `0x044c`):** **`0`** across 45s live soak (`Unmapped: {}`).
-* **Dissection (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.cpp`):**
+* **Dissection (`devices/common/scsi/scsibusctrl.cpp` in [dingusppc_copland.patch](../../tools/scripts/dingusppc_copland.patch); formerly scratch `artifacts/copland_emu/`):**
   * On non-DMA PIO `SeqCmd::DataIn (0x06)` (`to_xfer = 8` for `READ CAPACITY 0x25`), `ScsiBusController::sequencer()` (`case ScsiPhase::DATA_IN`, line 115) called `rcv_data()`, which pulled all 8 bytes into the 16-byte FIFO and decremented `to_xfer` to `0`, then exited without transitioning to `SeqState::XFER_END` or calling `step_completed()`, starving `MeshDriver` of its completion IRQ.
   * `ScsiBusController::xfer_from()` also lacked a `cur_state == SeqState::RCV_DATA` guard, partial-FIFO `memmove`, and accurate `bytes_moved` return; `fifo_pop()` called `sequencer()` even after transitioning to `SeqState::IDLE`.
 * **Live Fix & Verification:** Patched `scsibusctrl.cpp` to transition to `SeqState::XFER_END` → `SeqState::IDLE` + `step_completed()` when `!is_dma_cmd && int_mask && to_xfer == 0`, fixed `xfer_from()` DMA handling (`is_dma_cmd` retry in `DATA_IN`, `memmove`, `bytes_moved`), and guarded `fifo_pop()` with `cur_state != SeqState::IDLE`. Rebuilding `dingusppc` and booting `pmg3dt` (`256 MB` RAM) completed **59 consecutive post-OF SCSI-2 commands** on Heathrow MESH (up from 3 prior to F-17) with **`0` LLNub events** and **`0` unmapped physical accesses**, displaying the 640×480 8bpp **"Welcome to Mac OS 8"** splash screen on ATI Rage (`0x82000000`, `frame_md5=a93a31675ef7`) before isolating **Failure F-18**.
@@ -195,7 +198,7 @@
 * **Status:** **DISSECTED & CLEARED LIVE (2026-11-25 — 357 consecutive Heathrow MESH SCSI-2 commands completed including live `WRITE(6)`, HFS boot volume mounted, live "Starting up..." boot progress bar drawn on ATI Rage)**
 * **Debug Codes & Signals (Rule 14 — Separated):**
   * **LLNub Events (`0x0451` / `0x044d` / `0x044c`):** **`0`** at the F-18 stall (`PC = 0xC0018F5C..0xC0018F6C`).
-* **Dissection (`artifacts/copland_emu/dingusppc/devices/common/scsi/scsibusctrl.{h,cpp}`):**
+* **Dissection (`devices/common/scsi/scsibusctrl.{h,cpp}` in [dingusppc_copland.patch](../../tools/scripts/dingusppc_copland.patch); formerly scratch `artifacts/copland_emu/`):**
   * Uncapped `[SCSI_CDB]` logging revealed 60 post-NuKernel SCSI-2 commands (`#658..#717`): `TEST UNIT READY`, `INQUIRY`, `TEST UNIT READY`, `READ CAPACITY`, 55 consecutive `READ(6)` (`0x08`) commands reading the Apple Partition Map (`0x01..0x03`), HFS Master Directory Block (`0x82`), Volume Bitmap (`0x83..0x92`), and Catalog B-Tree (`0x93`, `0x108b..0x1173`), followed by **#717: `WRITE(6)` (`0a 00 00 82 01 00`, 1 sector = 512 bytes to HFS MDB LBA `0x82`)**, which stalled without completing.
   * `ScsiBusController` (`scsibusctrl.h:84`) overrode `xfer_from()` for DMA `DATA_IN` but **completely omitted `xfer_to()`** for DMA `DATA_OUT`, falling through to the no-op base stub `DmaDevice::xfer_to() { return len; }` in `dmacore.h:114`. Meanwhile `ScsiBusController::sequencer()` (`case ScsiPhase::DATA_OUT`) set `cur_state = SeqState::SEND_DATA` without invoking `channel_obj->xfer_retry()`. As a result, `DBDMA0` `OUTPUT_LAST` discarded the 512-byte HFS MDB sector without pushing it to the disk or triggering `SeqState::XFER_END` / `step_completed()`.
 * **Live Fix & Verification:** Implemented `ScsiBusController::xfer_to()` (symmetric with `Sc53C94::xfer_to()` and `xfer_from()`) and added `if (this->is_dma_cmd && this->channel_obj) this->channel_obj->xfer_retry();` in `case ScsiPhase::DATA_OUT`. Rebuilding `dingusppc` and booting `pmg3dt` (`256 MB` RAM) cleared the `WRITE(6)` stall, mounted `Copland HD`, completed **357 consecutive post-NuKernel SCSI-2 commands** (`#658..#1014`, up from 59), and drew Copland's live **"Starting up..." boot progress bar** on ATI Rage (`frame_md5`: `a93a31675ef7` → `f23d76468e27`, diff bbox `(170, 361, 467, 377)`), advancing directly to **Failure F-19**.
@@ -203,11 +206,11 @@
 #### Failure F-19 — `pmg3dt` (`.Display_Video_ATI_mach64` `ATI_DAC_CNTL` Monitor Sense & Missing `/bandit/ATY,mach64_3DU` `AAPL,boot-display` → `OldDisplay` `-2419` / `0xF1000100` Fallback)
 * **Status:** **DISSECTED & CLEARED LIVE (2026-11-28 — Zero ATI Driver Binary Patches Required)**
 * **Root Causes Identified:**
-  1. **Hardware `ATI_DAC_CNTL` (`0x00C4`) Monitor Sense Missing (`dingusppc-copland-src/devices/video/atirage.cpp`):** Unmodified `.Display_Video_ATI_mach64` drives monitor sense pins via `ATI_DAC_CNTL` (`0x00C4`) byte 3 (`ATI_DAC_GIO_STATE` bits `24..26`, `ATI_DAC_GIO_DIR` bits `27..29`) rather than `ATI_GP_IO` alone. Without handling writes to `ATI_DAC_CNTL` via `disp_id->read_monitor_sense(gio_state, gio_dir)`, `.Display_Video_ATI_mach64` read back `0` (`kDisplayNotConnected`) and returned an unconnected monitor ID.
+  1. **Hardware `ATI_DAC_CNTL` (`0x00C4`) Monitor Sense Missing (`devices/video/atirage.cpp` in [dingusppc_copland.patch](../../tools/scripts/dingusppc_copland.patch)):** Unmodified `.Display_Video_ATI_mach64` drives monitor sense pins via `ATI_DAC_CNTL` (`0x00C4`) byte 3 (`ATI_DAC_GIO_STATE` bits `24..26`, `ATI_DAC_GIO_DIR` bits `27..29`) rather than `ATI_GP_IO` alone. Without handling writes to `ATI_DAC_CNTL` via `disp_id->read_monitor_sense(gio_state, gio_dir)`, `.Display_Video_ATI_mach64` read back `0` (`kDisplayNotConnected`) and returned an unconnected monitor ID.
   2. **OF `2.0f1` `AAPL,boot-display` Property Placement & Persistence (`copland-os/tools/boot/gossamer_of20f1_powersurge_shim.fs`):** `OldDisplay` queries `FBufGetFrameBuffers('boot', 1, ...)`, which checks `plugin->flags[+116] & 1` set by `FBufServer::InitializePlugIn` from `"AAPL,boot-display"` on the display plugin's NameRegistry node (or matching `"FrameBufferID"` from `/AAPL,boot-display`). Writing `" AAPL,boot-display"` / `" AAPL,frame-buffer-address"` on `/bandit/ATY,mach64_3DU` *after* `open-dev` silently failed to persist in OF `2.0f1`, whereas setting `0 encode-int " AAPL,boot-display" property` and `82000000 encode-int " AAPL,frame-buffer-address" property` **before** `open-dev` persisted cleanly into the NameRegistry.
   3. **`/platinum` `reg` Requirement Check:** Removing `" reg" property` from `/platinum` triggered `PSMotherboard::updateDeviceTree(box=4)` `DFM-` `< IO System startup failure>` at `+2.56s`, confirming `/platinum` must keep `" disabled" device-type` + `" reg" property` (`F1000000 1000 F1800000 400000`).
 * **Live Fix & Verification:**
-  * Updated `ATIRage::ATIRage()` and `ATIRage::write_reg()` (`case ATI_DAC_CNTL:`) in `dingusppc-copland-src/devices/video/atirage.cpp` and rebuilt `dingusppc`.
+  * Updated `ATIRage::ATIRage()` and `ATIRage::write_reg()` (`case ATI_DAC_CNTL:`) in `devices/video/atirage.cpp` (committed in [dingusppc_copland.patch](../../tools/scripts/dingusppc_copland.patch)) and rebuilt `dingusppc`.
   * Updated `copland-os/tools/boot/gossamer_of20f1_powersurge_shim.fs` to add `0 encode-int " AAPL,boot-display" property` and `82000000 encode-int " AAPL,frame-buffer-address" property` on `/bandit/ATY,mach64_3DU` before `open-dev`.
   * Booting `pmg3dt` (`64 MB` RAM, zero ATI binary patches, no `BanditDriver` `dev0_guard`) on both `copland_b2_outer_banks_winref_fix.img` and `copland_b2_1gb_tester.img` cleared `"OldDisplay can't find a FrameBufferID. No working graphics plugin?"` and `DMGetNextResolution failed, status == -2419` completely, initialized ATI Rage `640x480` 8bpp, painted the desktop top pattern strip (`frame_05_2d1492742de7.png` at `+1.61s`), and advanced to **Failure F-20**.
 
