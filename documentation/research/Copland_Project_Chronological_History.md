@@ -1348,3 +1348,12 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
 - **Harness repair:** Xvfb pinning (Wayland leak), closed-loop pointer placement (three-frame cursor location robust to GX animation; edge-clamp re-homing), held presses for app switching under GXSlidemaster, keyboard-only Finder launches, `SERIAL_SEND_TIMEOUT` fault class, and per-test `target_exercised` evidence (frame saturation; dialog/PDD catalog evidence; HFS catalog + MDB `drNxtCNID`/file/folder counters).
 - **Outcomes:** `STRESS-08` and `STRESS-12` exercise their targets on both machines with `0` faults (PDD file written to `Desktop Folder`; trashed items absent from the catalog with 183–186 CNIDs consumed). `STRESS-07` reaches Monitors CP and isolates **F-23 (candidate)**: `0x0451` "about to adjust" → `WindowNudging.c:685` / `:397` asserts → unhandled task exception at `0xC010C348` and repeating non-task exception at `0xC0005D60`, `kTrapException (0x700, program)`; reproduced on `pm7500` and `pmg3dt`. Not yet dissected (Rule 22 deep dive due on dissection/clearance).
 
+---
+
+## Stage 28: Beta B2-S Closed by Decision; Beta B3 "Piedmont" Opened (2026-11-30)
+
+- **Decision:** [ADR-0008](../decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md) records the owner's declaration that B2-S, though "not … completed to the most intense standard possible", met a standard "intense enough" to defer Failure F-23 to Beta B3 "Piedmont" and close the stage.
+- **Deferred to B3 as mandatory closure gates:** in-guest driver binding (`B2S_Drivers.pef` lookup returns `-2550`; no `"AAPL,address"` mapping), the PageAllocator swap (`DefaultAllocator.c:168`), and `BSStoreRW` (SysV vs. Apple PowerPC 64-bit argument registers). **Deferred to B3:** Failure F-23 (candidate), evidence in `documentation/testing/evidence/F23_candidate_2026-11-30.json`.
+- **B3 first deliverable:** a standardized 15-stage stress test suite reproducible by any tester outside the original environment (B2-S used a 13-stage suite).
+- **Release:** annotated tag `beta-b2s-closed`; `develop` and `main` fast-forwarded to the closure commit.
+

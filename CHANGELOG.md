@@ -1,5 +1,11 @@
 # Changelog
 
+## [beta-b2s-closed] - 2026-11-30 — Beta B2-S Closed by Decision
+### Changed
+- **Beta B2-S (`M3-S`) closed** per `documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md` (owner declaration recorded verbatim). Failure F-23 (candidate) deferred to Beta B3 "Piedmont" with evidence in `documentation/testing/evidence/F23_candidate_2026-11-30.json`.
+- **Beta B3 "Piedmont" (`M4`) opened.** First deliverable: a standardized 15-stage stress test suite reproducible outside the original environment. Mandatory closure gates: in-guest driver binding, PageAllocator swap, `BSStoreRW` 64-bit argument ABI.
+- Roadmap, `AGENTS.md`, `README.md`, current status, blockers, completed work, and the failure ledger updated to match.
+
 ## [Unreleased] - 2026-11-30
 ### Added
 - `tests/b2s_stress_env/copland_stress_env.py`: closed-loop pointer control (`locate_cursor`, `seek_pointer`, `seek_click`, `menu_select`, edge-clamp `home_pointer`), keyboard-only `open_by_name`, `frame_saturation`, and `hfs_catalog_summary` (MDB counters + Catalog paths of a stopped scratch image).

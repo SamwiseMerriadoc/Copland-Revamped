@@ -1,0 +1,777 @@
+{
+  "failure": "F-23 (candidate) \u2014 Monitors CP colour-depth change crash",
+  "status": "DEFERRED to Beta B3 \"Piedmont\" (ADR-0008, 2026-11-30); isolated, not dissected",
+  "classification": "VERIFIED reproduction (pm7500 and pmg3dt); root cause UNKNOWN",
+  "harness_commit": "35b419e",
+  "trigger": "STRESS-07 (tests/b2s_stress_env/run_b2s_phase2_stress.py): GXSlidemaster running; Monitors CP 'Grays' radio selected",
+  "golden_images_sha256": {
+    "copland_b2s_256mb_gossamer.img": "7d57d6110e83064e3999d12ffe77ae1a4c901fad8dde1f3c814919f59cc3c694",
+    "copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img": "f1a35eb28106a055d86d4220c458d641392bcc80e653d587ba172159cc4b0750"
+  },
+  "note": "Screenshots and disk images are not committed (Apple-derived content); they remain in the local build/b2s_stress_env/runs/ directories named below. Run 20261130_010130 (harness crash on a blocked serial send, fixed by the SERIAL_SEND_TIMEOUT fault class) and 20261130_000714 (earlier STRESS-07 revision that never reached Monitors CP) are excluded.",
+  "runs": [
+    {
+      "run_dir": "20261130_004653_STRESS_07_display_depth_torture",
+      "machine": "pmg3dt",
+      "ram_mb": 128,
+      "cpu": "750",
+      "golden_img": "copland_b2s_256mb_gossamer.img",
+      "verdict": "DEBUG_ASSERT_HALT",
+      "fault_count": 5,
+      "mode": "strict",
+      "steps": [
+        {
+          "step": "Launch_GX_and_MonitorsCP",
+          "verdict": "SURVIVED",
+          "faults": []
+        },
+        {
+          "step": "ColorDepth_And_Options_Storm",
+          "verdict": "DEBUG_ASSERT_HALT",
+          "faults": [
+            {
+              "t_sec": 92.85,
+              "type_hex": "0x0451",
+              "seq": 5,
+              "debug_msg": "about to adjust"
+            },
+            {
+              "t_sec": 95.39,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 99.57,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 107.57,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 109.12,
+              "type_hex": "0xFB01",
+              "seq": null
+            }
+          ]
+        }
+      ],
+      "evidence": {
+        "finder_strip_hit": true,
+        "saturation_grays": 0.0,
+        "saturation_colors": 0.0,
+        "target_exercised": false
+      },
+      "distinct_events": [
+        {
+          "t": 92.85,
+          "type_hex": "0x03e8",
+          "seq": 3
+        },
+        {
+          "t": 92.85,
+          "type_hex": "0x0451",
+          "seq": 5,
+          "msg": "about to adjust"
+        }
+      ],
+      "total_events": 2
+    },
+    {
+      "run_dir": "20261130_005355_STRESS_07_display_depth_torture",
+      "machine": "pm7500",
+      "ram_mb": 128,
+      "cpu": "601",
+      "golden_img": "copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img",
+      "verdict": "DEBUG_ASSERT_HALT",
+      "fault_count": 5,
+      "mode": "strict",
+      "steps": [
+        {
+          "step": "Launch_GX_and_MonitorsCP",
+          "verdict": "SURVIVED",
+          "faults": []
+        },
+        {
+          "step": "ColorDepth_And_Options_Storm",
+          "verdict": "DEBUG_ASSERT_HALT",
+          "faults": [
+            {
+              "t_sec": 96.04,
+              "type_hex": "0x0451",
+              "seq": 5,
+              "debug_msg": "about to adjust"
+            },
+            {
+              "t_sec": 98.82,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 102.98,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 110.94,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 112.48,
+              "type_hex": "0xFB01",
+              "seq": null
+            }
+          ]
+        }
+      ],
+      "evidence": {
+        "finder_strip_hit": true,
+        "saturation_grays": 0.0,
+        "saturation_colors": 0.0,
+        "target_exercised": false
+      },
+      "distinct_events": [
+        {
+          "t": 96.04,
+          "type_hex": "0x03e8",
+          "seq": 3
+        },
+        {
+          "t": 96.04,
+          "type_hex": "0x0451",
+          "seq": 5,
+          "msg": "about to adjust"
+        }
+      ],
+      "total_events": 2
+    },
+    {
+      "run_dir": "20261130_011648_STRESS_07_display_depth_torture",
+      "machine": "pm7500",
+      "ram_mb": 128,
+      "cpu": "601",
+      "golden_img": "copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img",
+      "verdict": "DEBUG_ASSERT_HALT",
+      "fault_count": 98,
+      "mode": "auto-continue-llnub",
+      "steps": [
+        {
+          "step": "Launch_GX_and_MonitorsCP",
+          "verdict": "SURVIVED",
+          "faults": []
+        },
+        {
+          "step": "ColorDepth_And_Options_Storm",
+          "verdict": "DEBUG_ASSERT_HALT",
+          "faults": [
+            {
+              "t_sec": 99.3,
+              "type_hex": "0x0451",
+              "seq": 5,
+              "debug_msg": "about to adjust"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 7,
+              "debug_msg": "Assert Failed, Component\t\"?*?*\"\rAssert\t\"result == noErr\"\rException\t\"exception_DefaultNudgeWindowHandler_GetProcessInformation\"\rFile \":Source:WindowNudging.c\"; Line 685 #"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 7,
+              "debug_msg": "Assert Failed, Component\t\"?*?*\"\rAssert\t\"result == noErr\"\rException\t\"exception_DefaultNudgeWindowHandler_GetProcessInformation\"\rFile \":Source:WindowNudging.c\"; Line 685 #"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 9,
+              "debug_msg": "Assert Failed, Component\t\"?*?*\"\rAssert\t\"result == noErr\"\rException\t\"exception_SendNudgeWindowEvent_AESendEventToSelf\"\rFile \":Source:WindowNudging.c\"; Line 397 #"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 11,
+              "debug_msg": "Unhandled task exception at 0xC010C348, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 11,
+              "debug_msg": "Unhandled task exception at 0xC010C348, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 11,
+              "debug_msg": "Unhandled task exception at 0xC010C348, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 13,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 13,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.31,
+              "type_hex": "0x0451",
+              "seq": 15,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 15,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 17,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 17,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 19,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 19,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 21,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 21,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 23,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.32,
+              "type_hex": "0x0451",
+              "seq": 23,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.33,
+              "type_hex": "0x0451",
+              "seq": 25,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.33,
+              "type_hex": "0x0451",
+              "seq": 25,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.33,
+              "type_hex": "0x0451",
+              "seq": 27,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.33,
+              "type_hex": "0x0451",
+              "seq": 27,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 99.33,
+              "type_hex": "0x0451",
+              "seq": 29,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 109.42,
+              "type_hex": "0x0451",
+              "seq": 29,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 109.42,
+              "type_hex": "0x0451",
+              "seq": 31,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 119.48,
+              "type_hex": "0x0451",
+              "seq": 31,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 119.48,
+              "type_hex": "0x0451",
+              "seq": 33,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 129.53,
+              "type_hex": "0x0451",
+              "seq": 33,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 129.53,
+              "type_hex": "0x0451",
+              "seq": 35,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 139.57,
+              "type_hex": "0x0451",
+              "seq": 35,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 139.57,
+              "type_hex": "0x0451",
+              "seq": 37,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 144.58,
+              "type_hex": "0x0451",
+              "seq": 37,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 144.58,
+              "type_hex": "0x0451",
+              "seq": 39,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 154.59,
+              "type_hex": "0x0451",
+              "seq": 39,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 164.96,
+              "type_hex": "0x0451",
+              "seq": 41,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 164.96,
+              "type_hex": "0x0451",
+              "seq": 41,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 175.02,
+              "type_hex": "0x0451",
+              "seq": 43,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 175.02,
+              "type_hex": "0x0451",
+              "seq": 43,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 185.08,
+              "type_hex": "0x0451",
+              "seq": 45,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 185.08,
+              "type_hex": "0x0451",
+              "seq": 45,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 195.11,
+              "type_hex": "0x0451",
+              "seq": 47,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 195.11,
+              "type_hex": "0x0451",
+              "seq": 47,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 205.13,
+              "type_hex": "0x0451",
+              "seq": 49,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 205.13,
+              "type_hex": "0x0451",
+              "seq": 49,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 210.14,
+              "type_hex": "0x0451",
+              "seq": 51,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 220.59,
+              "type_hex": "0x0451",
+              "seq": 51,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 220.59,
+              "type_hex": "0x0451",
+              "seq": 53,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 230.65,
+              "type_hex": "0x0451",
+              "seq": 53,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 230.65,
+              "type_hex": "0x0451",
+              "seq": 55,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 240.71,
+              "type_hex": "0x0451",
+              "seq": 55,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 240.71,
+              "type_hex": "0x0451",
+              "seq": 57,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 250.74,
+              "type_hex": "0x0451",
+              "seq": 57,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 255.75,
+              "type_hex": "0x0451",
+              "seq": 59,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 265.76,
+              "type_hex": "0x0451",
+              "seq": 59,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 265.76,
+              "type_hex": "0x0451",
+              "seq": 61,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 275.81,
+              "type_hex": "0x0451",
+              "seq": 63,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": 275.82,
+              "type_hex": "0x0451",
+              "seq": 63,
+              "debug_msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": null,
+              "type_hex": "0xFFFE",
+              "seq": null
+            },
+            {
+              "t_sec": 109.37,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 164.63,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 275.8,
+              "type_hex": "0xFB01",
+              "seq": null
+            },
+            {
+              "t_sec": 280.84,
+              "type_hex": "0xFB01",
+              "seq": null
+            }
+          ]
+        }
+      ],
+      "evidence": {
+        "finder_strip_hit": false,
+        "saturation_grays": 0.0,
+        "saturation_colors": 0.0,
+        "target_exercised": false
+      },
+      "distinct_events": [
+        {
+          "t": 99.3,
+          "type_hex": "0x03e8",
+          "seq": 3
+        },
+        {
+          "t": 99.3,
+          "type_hex": "0x0451",
+          "seq": 5,
+          "msg": "about to adjust"
+        },
+        {
+          "t": 99.3,
+          "type_hex": "0x0000",
+          "seq": 6
+        },
+        {
+          "t": 99.31,
+          "type_hex": "0x0451",
+          "seq": 7,
+          "msg": "Assert Failed, Component\t\"?*?*\"\rAssert\t\"result == noErr\"\rException\t\"exception_DefaultNudgeWindowHandler_GetProcessInformation\"\rFile \":Source:WindowNudging.c\"; Line 685 #"
+        },
+        {
+          "t": 99.31,
+          "type_hex": "0x0451",
+          "seq": 9,
+          "msg": "Assert Failed, Component\t\"?*?*\"\rAssert\t\"result == noErr\"\rException\t\"exception_SendNudgeWindowEvent_AESendEventToSelf\"\rFile \":Source:WindowNudging.c\"; Line 397 #"
+        },
+        {
+          "t": 99.31,
+          "type_hex": "0x0451",
+          "seq": 11,
+          "msg": "Unhandled task exception at 0xC010C348, task '????', type kTrapException (0x700, program)"
+        },
+        {
+          "t": 99.31,
+          "type_hex": "0x0451",
+          "seq": 13,
+          "msg": "Unhandled non-task exception at 0xC0005D60, task '????', type kTrapException (0x700, program)"
+        },
+        {
+          "t_sec": 104.34,
+          "type_hex": "0xFFFE",
+          "status": "SERIAL_SEND_TIMEOUT"
+        }
+      ],
+      "total_events": 97
+    }
+  ]
+}

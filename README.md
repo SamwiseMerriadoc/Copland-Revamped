@@ -3,7 +3,7 @@
 Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and reproducible DingusPPC emulation for **Apple Mac OS Copland (D11E4, June 1996)**.
 
 ## Current Status
-- **Stage:** **Beta Milestone B2 ("Outer Banks") — COMPLETE & CLOSED (2026-11-22)**; **Beta Milestone B2-S — IN CLOSURE** ([blockers](documentation/progress/blockers.md)); next: **Beta B3 ("Piedmont")**
+- **Stage:** **Beta Milestone B2 ("Outer Banks") — COMPLETE & CLOSED (2026-11-22)**; **Beta Milestone B2-S — CLOSED (2026-11-30, [ADR-0008](documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md))**; **Beta B3 ("Piedmont") — OPEN** ([closure gates](documentation/progress/blockers.md))
 - **Verified Capabilities (Rule 16 Separation):**
   - **Patched Apple Copland D11E4 Binaries (Live Emulation):** `copland_b2_outer_banks_winref_fix.img` (`List.cp`, `FSObject.cp`, `Copy.cp:1463`, `WindowReference.c:328` patched) survived **5/5 consolidated 145 s escalating stress runs** (`601`, `604e`, `750` G3) with `0` `TLLNub` faults, `5/5` MDB convergence, and `694 -> 752..754` HFS catalog growth. Also booted cleanly on `pm7500` alongside DingusPPC's new PCI `OhciUsb` card (`0` faults).
   - **DingusPPC Hardware Emulation Extensions:** Beige G3 (`pmg3dt`, OF `2.0f1`) SCSI/DBDMA/Reset fixes + `gossamer_of20f1_boot_shim.fs` reaching Copland's `Tertiary Loader`; new PCI OHCI 1.0 USB host controller (`OhciUsb`, `1045:C861`, Class `0x0C0310`) with `--usb_msc_img` host-backed write-through persistence (`13/13` live checks PASS on `pmg3dt`).

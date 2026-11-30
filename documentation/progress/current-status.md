@@ -1,8 +1,9 @@
 # Current Project Status
 
-- **Date:** 2026-11-29
-- **Active Stage:** **Beta Milestone B2 ("Outer Banks") — COMPLETE & CLOSED** | **Beta Milestone B2-S (`M3-S`) — IN CLOSURE (final verification pending; see [blockers.md](blockers.md))** | **Next: Beta Milestone B3 ("Piedmont") (`M4`, 68k Compatibility & System 7.5.5 Apps)**
+- **Date:** 2026-11-30
+- **Active Stage:** **Beta Milestone B2 ("Outer Banks") — COMPLETE & CLOSED** | **Beta Milestone B2-S (`M3-S`) — CLOSED (2026-11-30, by decision — [ADR-0008](../decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md))** | **Active: Beta Milestone B3 ("Piedmont") (`M4`, 68k Compatibility & System 7.5.5 Apps) — OPEN; first deliverable: standardized 15-stage stress test suite; closure gates in [blockers.md](blockers.md)**
 - **Latest Verified State:**
+  - **Beta B2-S Closed by Decision (2026-11-30):** per [ADR-0008](../decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md), B2-S is closed with Failure F-23 (candidate) deferred to Beta B3 "Piedmont" (evidence: [F23_candidate_2026-11-30.json](../testing/evidence/F23_candidate_2026-11-30.json)); in-guest driver binding, the PageAllocator swap and `BSStoreRW` move to B3 as mandatory closure gates; B3 opens with a standardized 15-stage stress suite reproducible outside the original environment. Tag: `beta-b2s-closed`.
   - **Full Stress Matrix & Harness Coverage Repair (2026-11-30):** current-HEAD golden images — `pm7500` **14/14** and `pmg3dt` **12/12** `SURVIVED (0)` (incl. `STRESS-04` 32 MB on both). Harness repaired so `STRESS-08` (GX print-to-PDD file on HFS) and `STRESS-12` (HFS create/delete proven from the guest catalog) exercise their targets on both machines; `STRESS-07` now reaches Monitors CP and isolates **F-23 (candidate)**: colour-depth change → `WindowNudging.c` asserts → unhandled `kTrapException (0x700)` loop on both machines (not yet dissected).
   - **`elf2pef v3.1` CFM ABI Fixes, Fedora Bundle Refresh & Stress Environment Restored (2026-11-29):**
     - Replaced the SysV Saved-LR rewriter with per-TVect CFM entry thunks, raised the import-trampoline frame to `64 B`, and made unmapped imports and unknown relocations or sections build errors ([ADR-0007](../decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md)).
