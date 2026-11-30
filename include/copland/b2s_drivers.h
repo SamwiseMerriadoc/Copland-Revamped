@@ -189,6 +189,31 @@ OSStatus B2S_FlashBlock_GetWearStats(B2SFlashWearStats *out_stats);
 
 uint32_t B2S_GetDriverCapsMask(void);
 
+/* --------------------------------------------------------------------------
+ * 4. Copland / Mac OS Native Driver (NDRV) Descriptor & Entry Points
+ * -------------------------------------------------------------------------- */
+typedef struct B2SDriverDescription {
+    uint32_t driverDescSignature; /* 'mdev' (0x6D646576) */
+    uint32_t driverDescVersion;   /* 0 (kInitialDriverDescriptor) */
+    uint8_t  nameInfoStr[32];     /* Pascal string */
+    uint32_t version;             /* NumVersion BCD (0x01008000 = 1.0) */
+    uint32_t driverRuntime;       /* kDriverIsLoadedUponDiscovery (1) */
+    uint8_t  driverName[32];      /* Pascal string */
+    uint32_t driverDescReserved[8];
+    uint32_t nServices;
+    uint32_t serviceCategory;     /* 'ndrv' */
+    uint32_t serviceType;         /* 'usbs' */
+    uint32_t serviceVersion;      /* 0x01008000 */
+} B2SDriverDescription;
+
+extern const B2SDriverDescription TheDriverDescription;
+OSStatus B2S_NdrvInit(void);
+OSStatus DoDriverIO(uint32_t addressSpaceID,
+                    void *ioCommandID,
+                    void *ioCommandContents,
+                    uint32_t ioCommandCode,
+                    uint32_t ioCommandKind);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,7 +1,11 @@
 {
   "elf": "build/pef/b2s_drivers.ppc.o",
   "out_pef": "build/pef/B2S_Drivers.pef",
+  "init": "B2S_NdrvInit",
   "exports": [
+    "TheDriverDescription",
+    "DoDriverIO",
+    "B2S_NdrvInit",
     "B2S_EthernetMACE_Init",
     "B2S_EthernetMACE_SetMode",
     "B2S_EthernetMACE_TxPacket",

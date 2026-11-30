@@ -25,3 +25,6 @@ make debug    # Verify Debug configuration
 3. Never commit copyrighted Apple ROMs or Copland disk images.
 4. Keep `build/` outputs out of `source/` and `include/`.
 5. Update `documentation/progress/` and `CHANGELOG.md` whenever behavior or status changes.
+6. **Mandatory Post-Failure Documentation (F-Series Failures):** After every F-Series Failure (`F-XX`) is dissected and/or cleared, produce documentation of the exact same type, structure, and calibre as was produced after Failure F-19:
+   - Create a dedicated comprehensive technical report in `documentation/research/findings/Copland_Beige_G3_Failure_F<XX>_Deep_Dive.md` (matching the structure and rigor of `Copland_Beige_G3_Failure_F19_Deep_Dive.md`: Document ID/metadata header, Executive Summary, Diagnostic Investigation & Reverse Engineering Findings with exact PEF/disk/memory offsets, architectural/disproven-hypothesis audits, Code/Shim/Patch Changes, Live Verification matrix with task IDs/timestamps/frame evidence, and Next Failure Isolation).
+   - Synchronize `documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`, `documentation/research/Copland_Project_Chronological_History.md` (new Stage), `documentation/progress/current-status.md`, `documentation/progress/development-log.md`, and `documentation/README.md`.

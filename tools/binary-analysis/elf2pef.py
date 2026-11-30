@@ -209,6 +209,13 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
             orig_w = struct.unpack(">I", code[pc:pc+4])[0]
             new_w = (orig_w & 0xFC000003) | delta
             code[pc:pc+4] = struct.pack(">I", new_w)
+        elif rtype == 10 and sym["shndx"] == text_idx: # Intra-module R_PPC_REL24
+            pc = r["offset"]
+            tgt = sym["value"] + r["addend"]
+            delta = (tgt - pc) & 0x03FFFFFC
+            orig_w = struct.unpack(">I", code[pc:pc+4])[0]
+            new_w = (orig_w & 0xFC000003) | delta
+            code[pc:pc+4] = struct.pack(">I", new_w)
         elif rtype in (4, 6) and sym["shndx"] in sec1_map:
             # ELF R_PPC_ADDR16_HA/LO r_offset points to the 2-byte immediate field (insn_pc + 2)
             insn_pc = r["offset"] - 2

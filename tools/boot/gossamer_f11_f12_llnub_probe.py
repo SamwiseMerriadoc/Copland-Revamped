@@ -82,6 +82,25 @@ TARGET_PATCH_TABLES: dict[str, dict[str, list[PatchSpec]]] = {
         "f15a": [(0x1A32FDC, b"\x38\x81\x00\x68", b"\x38\x81\x00\x50", "F-15A PSMotherboard mesh IST Heathrow IRQ 0x0C")],
         "f20": [(0x3B82C3C, b"\x38\xc6\x00\x10", b"\x38\xc6\x00\x28", "F-20 Emulated68KContext Init68KEmulator +16 -> +40")],
         "f21": [(0x1A34E98, b"\x38\x60\x00\x01", b"\x48\x00\x00\x30", "F-21 PSMotherboard optional /platinum (skip when absent)")],
+        "f22": [
+            (0x1A33584, b"\x38\x60\x00\x00", b"\x48\x00\x19\x18", "F-22 PSMotherboard initializeInterruptTree exit -> DBAT3 trampoline"),
+            (
+                0x1A34E9C,
+                bytes.fromhex("480006143861006c8081007c80a100804bffef1d90610084808100842c0400004182000c80610084"),
+                bytes.fromhex("3c60f3006063002a7c7f83a68062ffd880630008606300077c7e83a64c00012c386000004bffe6c8"),
+                "F-22 PSMotherboard DBAT3 gGrandCentralBase pinning trampoline",
+            ),
+        ],
+        "ram256": [
+            (0x028AA830, b"\x00\x10\x00\x08", b"\x00\x40\x00\x08", "256MB MemAllocatorGlobals totalSize 1MB -> 4MB"),
+            (0x028AA938, b"\x00\x4D\x00\x0C", b"\x00\x4D\x00\x30", "256MB MemAllocatorGlobals pool0 size 256KB -> 1MB"),
+            (0x028AA944, b"\x00\x08\x00\x08", b"\x00\x20\x00\x08", "256MB MemAllocatorGlobals pool1 offset/size 256KB -> 1MB"),
+            (0x028AA94C, b"\x00\x1D\x00\x04", b"\x00\x1D\x00\x10", "256MB MemAllocatorGlobals pool2 size 256KB -> 1MB"),
+            (0x028B79AC, b"\x3C\xC0\x00\x04", b"\x3C\xC0\x00\x10", "256MB MemAllocators lis r6, 4 -> lis r6, 16"),
+            (0x028B79CC, b"\x3D\x40\x00\x04", b"\x3D\x40\x00\x10", "256MB MemAllocators lis r10, 4 -> lis r10, 16"),
+            (0x028B7A68, b"\x3C\xE0\x00\x04", b"\x3C\xE0\x00\x10", "256MB MemAllocators lis r7, 4 -> lis r7, 16"),
+            (0x028B7A88, b"\x3D\x60\x00\x04", b"\x3D\x60\x00\x10", "256MB MemAllocators lis r11, 4 -> lis r11, 16"),
+        ],
     },
 }
 
@@ -109,6 +128,8 @@ def apply_patches_non_destructive(
     patch_f15a: bool = False,
     patch_f20: bool = False,
     patch_f21: bool = False,
+    patch_f22: bool = False,
+    patch_ram256: bool = False,
     target: str = "b2",
 ) -> list[str]:
     """Copy src -> dst (enforcing src != dst) and apply requested verified patches."""
@@ -129,6 +150,8 @@ def apply_patches_non_destructive(
         ("f15a", patch_f15a),
         ("f20", patch_f20),
         ("f21", patch_f21),
+        ("f22", patch_f22),
+        ("ram256", patch_ram256),
     ]
     patches: list[PatchSpec] = []
     for key, enabled in selected:
@@ -158,7 +181,7 @@ def apply_patches_non_destructive(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Non-destructive Beige G3 F-11..F-21 patcher")
+    ap = argparse.ArgumentParser(description="Non-destructive Beige G3 F-11..F-22 + 256MB RAM patcher")
     ap.add_argument("--src", required=True, type=Path, help="Read-only golden disk image")
     ap.add_argument("--dst", required=True, type=Path, help="Output scratch image path (must differ from --src)")
     ap.add_argument("--target", default="b2", choices=sorted(TARGET_PATCH_TABLES), help="Disk image offset table (default: b2)")
@@ -169,6 +192,8 @@ def main() -> int:
     ap.add_argument("--patch-f15a", action="store_true", help="Apply F-15A PSMotherboard mesh IST Heathrow IRQ 0x0C/DMA 0x00 patch")
     ap.add_argument("--patch-f20", action="store_true", help="Apply F-20 Emulated68KContext Init68KEmulator +16 -> +40 patch")
     ap.add_argument("--patch-f21", action="store_true", help="Apply F-21 PSMotherboard optional /platinum patch")
+    ap.add_argument("--patch-f22", action="store_true", help="Apply F-22 PSMotherboard DBAT3 gGrandCentralBase pinning trampoline")
+    ap.add_argument("--patch-ram256", action="store_true", help="Apply 256MB RAM MemAllocatorGlobals + Mac OS Loader expansion")
     ap.add_argument("--patch-all", action="store_true", help="Apply all patches defined for the selected --target")
     args = ap.parse_args()
 
@@ -182,6 +207,8 @@ def main() -> int:
         patch_f15a=args.patch_f15a or args.patch_all,
         patch_f20=args.patch_f20 or (args.patch_all and "f20" in TARGET_PATCH_TABLES[args.target]),
         patch_f21=args.patch_f21 or (args.patch_all and "f21" in TARGET_PATCH_TABLES[args.target]),
+        patch_f22=args.patch_f22 or (args.patch_all and "f22" in TARGET_PATCH_TABLES[args.target]),
+        patch_ram256=args.patch_ram256 or (args.patch_all and "ram256" in TARGET_PATCH_TABLES[args.target]),
         target=args.target,
     )
     for line in applied:

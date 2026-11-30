@@ -679,3 +679,39 @@ uint32_t B2S_GetDriverCapsMask(void) {
     }
     return mask;
 }
+
+/* --------------------------------------------------------------------------
+ * 5. Copland / Mac OS Native Driver (NDRV) Descriptor & Entry Points
+ * -------------------------------------------------------------------------- */
+const B2SDriverDescription TheDriverDescription = {
+    0x6D646576u, /* 'mdev' */
+    0u,          /* kInitialDriverDescriptor */
+    "\x0b""B2S_Drivers",
+    0x01008000u, /* 1.0 */
+    1u,          /* kDriverIsLoadedUponDiscovery */
+    "\x0c"".B2S_OhciUsb",
+    {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
+    1u,
+    0x6E647276u, /* 'ndrv' */
+    0x75736273u, /* 'usbs' */
+    0x01008000u
+};
+
+OSStatus B2S_NdrvInit(void) {
+    return kB2SNoErr;
+}
+
+OSStatus DoDriverIO(uint32_t addressSpaceID,
+                    void *ioCommandID,
+                    void *ioCommandContents,
+                    uint32_t ioCommandCode,
+                    uint32_t ioCommandKind) {
+    (void)addressSpaceID;
+    (void)ioCommandID;
+    (void)ioCommandContents;
+    (void)ioCommandKind;
+    if (ioCommandCode == 0u || ioCommandCode == 1u) {
+        return B2S_NdrvInit();
+    }
+    return kB2SNoErr;
+}
