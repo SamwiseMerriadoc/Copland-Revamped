@@ -271,7 +271,9 @@
   * Strict mode (run `20261130_171248`): unchanged; halt at the first `0x0451` "about to adjust", then `WHITE_SCREEN_HALT`. That message is a Display Manager (`System Libraries:Displays`) DebugStr. Power Mac Debugger 2.1d13 keeps the task halted after a PrintfMsg until the host sends Continue (`HandleLogStringEvent`; see [PMD findings](../research/findings/Power_Mac_Debugger_2.1d13_Host_Protocol.md)), so strict mode is a debugger that never resumes.
   * `--auto-continue-llnub` (run `20261130_171500`): **no `kTrapException`, no `0xC0005D60` loop, no `0x044d`**. The trap loop was the duplicate-ACK harness defect (now `VERIFIED` on `pm7500`).
   * The asserts are real and repeat on every depth change: `WindowNudging.c:685` (`DefaultNudgeWindowHandler` `GetProcessInformation` fails) → `:397` (`AESendEventToSelf`) → `:320` → `:121` → `WindowEvents.c:976` (`!EmptyRgn(rgnToUpdate)`); later `CoreClassicButtons.c:590` (`false`). The system survives; 39 PrintfMsg events, all continued.
-  * Line 685 is the first failure in each cascade; the root cause is `UNKNOWN`. `pmg3dt` re-run pending.
+  * Line 685 is the first failure in each cascade; the root cause is `UNKNOWN`.
+  * **`pmg3dt` (128 MB `750`, `copland_b2s_256mb_gossamer.img`, run `20261130_173824`, `--auto-continue-llnub`, `VERIFIED`):** identical cascade (`685` → `397` → `320` → `121` → `WindowEvents.c:976`, then `CoreClassicButtons.c:590`), **no `kTrapException` loop, no `0x044d`**. The trap loop is a harness artifact on both machines; the asserts are a real OS defect on both.
+  * Invalid attempt excluded: run `20261130_173559` booted the pm7500 image on `pmg3dt` ("IO System startup failure"); the harness now defaults `pmg3dt` to the Gossamer image.
 
 #### Failure F-24 (Candidate, provisional number) — 68K (Blue Box) Access Fault Kills the Cooperative Application
 * **Status:** **ISOLATED by CST-15 (`VERIFIED` reproduction, `pm7500` 128 MB `601`, 3/3 runs, 2026-11-30); NOT YET DISSECTED.** Number provisional pending owner decision; evidence: [F24_candidate_2026-11-30.json](evidence/F24_candidate_2026-11-30.json).

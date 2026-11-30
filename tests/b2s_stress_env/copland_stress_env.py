@@ -199,6 +199,10 @@ DEFAULT_GOLDEN_IMG = _first_existing([
     REPO_ROOT / "assets/disk-images/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img",
     REPO_ROOT / "Copland_Master_Archive_Alpha_v3.0_to_Beta_v2.1_Complete/builds/disk_images/copland_b2_outer_banks.img",
 ])
+# pmg3dt (Beige G3) needs the Gossamer-patched image; booting the pm7500 image on pmg3dt ends in
+# "IO System startup failure" (run 20261130_173559). Used when --machine pmg3dt and no
+# --golden-img override is given.
+DEFAULT_GOSSAMER_GOLDEN_IMG = REPO_ROOT / "assets/disk-images/copland_b2s_256mb_gossamer.img"
 DEFAULT_OFPT_SCRIPT = _first_existing([
     REPO_ROOT / "tests/fixtures/ofpt/ofpt_4177.txt",
     WORKSPACE_ROOT / "artifacts/copland_emu/a2_harness/ofpt/ofpt_4177.txt",
@@ -469,6 +473,8 @@ class StressEnvConfig:
             setattr(self, k, v)
         if self.machine == "pmg3dt":
             self.cpu = "750"
+            if self.golden_img == DEFAULT_GOLDEN_IMG and "golden_img" not in RUNTIME_OVERRIDES:
+                self.golden_img = DEFAULT_GOSSAMER_GOLDEN_IMG
 
     def resolved_rom_path(self) -> Path:
         if self.rom_path is not None:
