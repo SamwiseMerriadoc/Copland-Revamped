@@ -5,6 +5,7 @@
 - **Beta B2-S (`M3-S`) closed** per `documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md` (owner declaration recorded verbatim). Failure F-23 (candidate) deferred to Beta B3 "Piedmont" with evidence in `documentation/testing/evidence/F23_candidate_2026-11-30.json`.
 - **Beta B3 "Piedmont" (`M4`) opened.** First deliverable: a standardized 15-stage stress test suite reproducible outside the original environment. Mandatory closure gates: in-guest driver binding, PageAllocator swap, `BSStoreRW` 64-bit argument ABI.
 - Roadmap, `AGENTS.md`, `README.md`, current status, blockers, completed work, and the failure ledger updated to match.
+- Release verification: GitHub Actions produced no runs (repository-level setting outside project access); the Linux CI jobs were reproduced in clean `ubuntu:24.04` and `fedora:40` containers against commit `c1ba45c` and passed (`make check` incl. 9/9 PEFs; CTest 3/3; lint; 39 Markdown files, 0 broken links).
 
 ## [Unreleased] - 2026-11-30
 ### Added
