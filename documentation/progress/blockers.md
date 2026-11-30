@@ -12,6 +12,7 @@
    - **Still open:** NuKernel virtual I/O mapping (`AAPL,address`), `BlockStorageServer` USB-MSC registration.
 3. **Exported 64-bit Argument ABI Mismatch:** `BSStoreRW(BSStoreRecord *, uint64_t, …)` is exported by `BlockStorageServer.pef`, but SysV PPC32 and Apple PowerPC assign `uint64_t` arguments to different GPRs. The CFM entry thunk cannot bridge this ([ADR-0007](../decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md)). No CFM caller has been exercised yet.
 4. **CI Parity Pending:** Windows 11 CI workflows remain unexecuted on a native Windows runner. After `main` was pushed to GitHub on 2026-11-29, no Actions runs appeared for any workflow (cause `UNKNOWN`).
+5. **F-23 (Candidate) — Monitors CP Colour-Depth Change Crash:** selecting *Grays* in Monitors CP (with GXSlidemaster running) triggers `WindowNudging.c:685/397` asserts and an unhandled `kTrapException (0x700)` loop on both `pm7500` and `pmg3dt` (`STRESS-07`, 2026-11-30). Isolated, not dissected; see the [failure ledger](../testing/B2S_Standardized_Stress_Failure_Ledger.md).
 
 > **Cleared Historical Blockers (Superseded 2026-11-29):**
 > - Beige G3 `MeshHeathrow` abort (`tools/scripts/dingusppc_copland.patch`).

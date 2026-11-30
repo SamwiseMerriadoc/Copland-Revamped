@@ -1338,3 +1338,13 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
   - (a) `pm7500` needs a seeded NVRAM: empty NVRAM leaves `--setenv` unapplied and OF never reaches ttya.
   - (b) Under a Wayland session SDL opened DingusPPC on the host display, so `xdotool` found no window and mouse steps were no-ops. The first smoke run misread the resulting guest restart (grey `?` disk) as `BLACK_SCREEN_HALT`.
 - **After fixes:** `smoke_verify_env.py` PASS (`pm7500` `128 MB` + `256 MB`, `0` faults) and `STRESS-02` `SURVIVED (0)` on `pmg3dt` `128 MB` with the current Gossamer image.
+
+---
+
+## Stage 27: Full B2-S Stress Matrix, Harness Coverage Repair & Failure F-23 (Candidate) Isolated (2026-11-29/30)
+
+- **Matrix (`VERIFIED`):** current-HEAD golden images, strict mode — `pm7500` 14/14 (`STRESS-01..13`, `STRESS-05` on `604e` and `750`) and `pmg3dt` 12/12 (`STRESS-01..04`, `06..13`) `SURVIVED (0)`; `STRESS-04` at 32 MB survived on both machines with the Alpha A2 NVRAM seed (no 32 MB-specific seed required).
+- **Coverage audit (`VERIFIED`):** contact sheets showed `STRESS-07` (Monitors CP never opened), `STRESS-08` (PDDMaker alert absorbed all steps) and `STRESS-12` (System Log File access alert absorbed all steps) passed without exercising their targets.
+- **Harness repair:** Xvfb pinning (Wayland leak), closed-loop pointer placement (three-frame cursor location robust to GX animation; edge-clamp re-homing), held presses for app switching under GXSlidemaster, keyboard-only Finder launches, `SERIAL_SEND_TIMEOUT` fault class, and per-test `target_exercised` evidence (frame saturation; dialog/PDD catalog evidence; HFS catalog + MDB `drNxtCNID`/file/folder counters).
+- **Outcomes:** `STRESS-08` and `STRESS-12` exercise their targets on both machines with `0` faults (PDD file written to `Desktop Folder`; trashed items absent from the catalog with 183–186 CNIDs consumed). `STRESS-07` reaches Monitors CP and isolates **F-23 (candidate)**: `0x0451` "about to adjust" → `WindowNudging.c:685` / `:397` asserts → unhandled task exception at `0xC010C348` and repeating non-task exception at `0xC0005D60`, `kTrapException (0x700, program)`; reproduced on `pm7500` and `pmg3dt`. Not yet dissected (Rule 22 deep dive due on dissection/clearance).
+

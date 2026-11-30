@@ -294,11 +294,14 @@ def classify_llnub_events(
     """
     fatal = [e for e in events if e["type_hex"] in ("0x044d", "0x044c")]
     asserts = [e for e in events if e["type_hex"] == "0x0451"]
+    serial = [e for e in events if e["type_hex"] == "0xFFFE"]   # emulator stopped reading serial
     fb_list = list(fb_faults or [])
     if fatal:
-        return "FATAL_EXCEPTION", fatal + asserts + fb_list
+        return "FATAL_EXCEPTION", fatal + asserts + serial + fb_list
     if asserts:
-        return "DEBUG_ASSERT_HALT", asserts + fb_list
+        return "DEBUG_ASSERT_HALT", asserts + serial + fb_list
+    if serial:
+        return "SERIAL_SEND_TIMEOUT", serial + fb_list
     if fb_list:
         statuses = {f.get("status") for f in fb_list}
         if "SAD_MAC_HALT" in statuses:
@@ -311,6 +314,58 @@ def classify_llnub_events(
             return "FRAMEBUFFER_FREEZE", fb_list
         return "NO_MENU_BAR_STALL", fb_list
     return "SURVIVED", []
+
+
+def frame_saturation(png_path: Path) -> float:
+    """Mean chroma (max(R,G,B) - min(R,G,B), scaled to 0..1) of a captured frame.
+    A Monitors CP "Grays" depth renders every pixel neutral, so this drops to ~0.0;
+    the Copland desktop pattern in "Colors" is strongly saturated."""
+    from PIL import Image
+
+    im = Image.open(png_path).convert("RGB").resize((160, 120))
+    px = list(im.getdata())
+    return round(sum(max(p) - min(p) for p in px) / (255.0 * len(px)), 4)
+
+
+def hfs_catalog_summary(img_path: Path) -> dict[str, Any]:
+    """Read the guest volume's MDB counters and Catalog B-tree from a (stopped) scratch image.
+
+    Returns the MDB counters that prove create/delete activity even after deletion
+    (drNxtCNID only ever grows) plus every catalog path (":"-joined) for name lookups.
+    """
+    sys.path.insert(0, str(REPO_ROOT / "tools/image-analysis"))
+    import b2s_golden_patcher as gp  # noqa: E402
+
+    img = img_path.read_bytes()
+    vol = gp.parse_hfs_volume(img)
+    mdb = vol.mdb_bytes
+    out: dict[str, Any] = {
+        "next_cnid": struct.unpack(">I", mdb[30:34])[0],
+        "free_blocks": struct.unpack(">H", mdb[34:36])[0],
+        "file_count": struct.unpack(">I", mdb[84:88])[0],
+        "dir_count": struct.unpack(">I", mdb[88:92])[0],
+        "write_count": struct.unpack(">I", mdb[70:74])[0],
+    }
+    try:
+        ct = gp.read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz)
+        dirs, files = gp._parse_catalog_raw(ct)
+    except ValueError as exc:  # catalog grew into the extents-overflow file
+        out["catalog_error"] = str(exc)
+        out["paths"] = []
+        return out
+
+    def dir_path(dir_id: int) -> str:
+        parts, seen, cur = [], set(), dir_id
+        while cur in dirs and cur not in seen and cur > 1:
+            seen.add(cur)
+            par, name = dirs[cur]
+            parts.append(name)
+            cur = par
+        return ":".join(reversed(parts))
+
+    paths = sorted({f.path for f in files} | {dir_path(d) for d in dirs})
+    out["paths"] = paths
+    return out
 
 
 RUNTIME_OVERRIDES: dict[str, Any] = {}
@@ -576,11 +631,23 @@ class CoplandStressSession:
         assert self.sock is not None
         self.sock.setblocking(True)
         self.sock.settimeout(5.0)
-        for i in range(0, len(data), 8):
-            self.sock.sendall(data[i : i + 8])
-            if delay:
-                time.sleep(delay)
-        self.sock.setblocking(False)
+        try:
+            for i in range(0, len(data), 8):
+                self.sock.sendall(data[i : i + 8])
+                if delay:
+                    time.sleep(delay)
+        except (TimeoutError, BlockingIOError) as exc:
+            # The emulator stopped draining its serial socket (observed while Copland reprograms
+            # the display after Monitors CP "Grays"). Record it as a fault instead of crashing the
+            # whole session, so the run still produces a report.
+            self.events.append({
+                "t": round(time.time() - self.boot_t0, 2) if self.boot_t0 else 0.0,
+                "type_hex": "0xFFFE",
+                "status": "SERIAL_SEND_TIMEOUT",
+                "detail": f"{type(exc).__name__}: {len(data)} B send blocked > 5 s",
+            })
+        finally:
+            self.sock.setblocking(False)
 
     def drain(self, sec: float = 0.5, stop_pat: bytes | None = None, handle_llnub: bool = True) -> bytes:
         assert self.sock is not None
@@ -633,6 +700,126 @@ class CoplandStressSession:
             time.sleep(0.015)
         self.cur_x, self.cur_y = tx, ty
         self.drain(0.15, handle_llnub=True)
+
+    def home_pointer(self) -> None:
+        """Zero the guest/host cursor offset by clamping against the screen edges.
+
+        DingusPPC forwards relative mouse motion, so the guest cursor keeps a drifting offset from
+        the host pointer (Mac OS mouse acceleration; observed ~(+15, +23) px on pmg3dt). Sweeping
+        the host pointer slowly to the bottom-right corner pins the guest there (removing any
+        positive offset), and sweeping back to (0, 0) removes any negative one."""
+        if not self.wid:
+            return
+        self._host_step_to(639, 479, step=8)
+        self.drain(0.2, handle_llnub=True)
+        self._host_step_to(0, 0, step=8)
+        self.drain(0.3, handle_llnub=True)
+
+    def _grab_frame(self):
+        """Capture the DingusPPC window (640x480 guest framebuffer) as a PIL RGB image."""
+        from PIL import Image
+
+        tmp = self.run_dir / "_seek_grab.png"
+        env = os.environ.copy()
+        env["DISPLAY"] = self.cfg.display
+        subprocess.run(["import", "-window", self.wid, str(tmp)], env=env, capture_output=True)
+        return Image.open(tmp).convert("RGB")
+
+    def _host_step_to(self, hx: int, hy: int, step: int = 2) -> None:
+        """Move the host pointer in small (minimally accelerated) steps; cur_x/cur_y track the host."""
+        cx, cy = self.cur_x, self.cur_y
+        while cx != hx or cy != hy:
+            cx += max(-step, min(step, hx - cx))
+            cy += max(-step, min(step, hy - cy))
+            xdo(self.cfg.display, "mousemove", "--window", self.wid, str(cx), str(cy))
+            time.sleep(0.02)
+        self.cur_x, self.cur_y = hx, hy
+
+    def locate_cursor(self, nudge: int = 6, radius: int = 100) -> tuple[int, int] | None:
+        """Find the guest cursor hotspot from three frames: before a small horizontal nudge (a),
+        after it (b), and after undoing it (c).
+
+        Cursor pixels differ a->b and b->c but are identical in a and c; animated content
+        (GXSlidemaster auto-plays slides) also changes a->c, so it is masked out. Only a window
+        of +/- `radius` px around the tracked host position is considered. The mask's bounding
+        box starts at the arrow tip, which is where the cursor rests when this returns."""
+        from PIL import ImageChops
+
+        x0, y0 = max(0, self.cur_x - radius), max(0, self.cur_y - radius)
+        region = (x0, y0, min(640, self.cur_x + radius), min(480, self.cur_y + radius))
+
+        def changed(p, q):
+            return ImageChops.difference(p, q).convert("L").point(lambda v: 255 if v > 40 else 0)
+
+        a = self._grab_frame().crop(region)
+        self._host_step_to(self.cur_x + nudge, self.cur_y, step=nudge)
+        self.drain(0.25, handle_llnub=True)
+        b = self._grab_frame().crop(region)
+        self._host_step_to(self.cur_x - nudge, self.cur_y, step=nudge)   # undo the nudge
+        self.drain(0.25, handle_llnub=True)
+        c = self._grab_frame().crop(region)
+        mask = ImageChops.multiply(ImageChops.multiply(changed(a, b), changed(b, c)),
+                                   ImageChops.invert(changed(a, c)))
+        box = mask.getbbox()
+        if not box:
+            return None
+        return x0 + box[0], y0 + box[1]
+
+    def seek_pointer(self, tx: int, ty: int, tol: int = 2, max_iter: int = 6) -> bool:
+        """Closed-loop pointer placement: the guest cursor drifts from the host pointer (Mac OS
+        mouse acceleration; observed ~(+15, +23) px on pmg3dt), so open-loop move_to() misses
+        small targets such as menu titles. Returns True when within `tol` pixels."""
+        if not self.wid:
+            return False
+        self.move_to(tx, ty)
+        for _ in range(max_iter):
+            pos = self.locate_cursor()
+            if pos is None:
+                return False
+            ex, ey = tx - pos[0], ty - pos[1]
+            if abs(ex) <= tol and abs(ey) <= tol:
+                return True
+            hx, hy = self.cur_x + ex, self.cur_y + ey
+            if not (0 <= hx <= 639 and 0 <= hy <= 479):
+                # target unreachable with the current offset: re-zero it, then walk in
+                self.home_pointer()
+                self.move_to(tx, ty)
+                continue
+            self._host_step_to(hx, hy)
+            self.drain(0.2, handle_llnub=True)
+        return False
+
+    def seek_click(self, x: int, y: int, wait: float = 1.2, press_sec: float = 0.3) -> bool:
+        """Closed-loop click (see seek_pointer) held for `press_sec`.
+
+        A held press is used instead of an instantaneous click because an application busy in an
+        animation loop (GXSlidemaster's auto-playing slideshow) misses quick clicks, e.g. on a
+        background Finder window; a 1.5 s press reliably switches applications."""
+        ok = self.seek_pointer(x, y)
+        xdo(self.cfg.display, "mousedown", "1")
+        self.drain(press_sec, handle_llnub=True)
+        xdo(self.cfg.display, "mouseup", "1")
+        self.drain(wait, handle_llnub=True)
+        return ok
+
+    def open_by_name(self, text: str, wait: float) -> None:
+        """Finder type-select + Cmd+O (keyboard-only; no pointer dependence)."""
+        self.press_keys(text)
+        self.drain(0.8, handle_llnub=True)
+        self.cmd_key("o")
+        self.drain(wait, handle_llnub=True)
+
+    def menu_select(self, title_x: int, item_y: int, hold_sec: float = 0.8) -> bool:
+        """Pull down the menu whose title is at (title_x, 10) and release on the item at item_y,
+        using closed-loop placement on the title and slow vertical steps inside the menu."""
+        ok = self.seek_pointer(title_x, 10)
+        xdo(self.cfg.display, "mousedown", "1")
+        self.drain(0.6, handle_llnub=True)
+        self._host_step_to(self.cur_x, self.cur_y + (item_y - 10), step=1)
+        self.drain(hold_sec, handle_llnub=True)
+        xdo(self.cfg.display, "mouseup", "1")
+        self.drain(0.5, handle_llnub=True)
+        return ok
 
     def drag_menu(self, x1: int, y1: int, x2: int, y2: int, hold_sec: float = 0.8) -> None:
         self.move_to(x1, y1)

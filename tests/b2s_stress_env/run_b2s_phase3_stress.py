@@ -25,6 +25,7 @@ from copland_stress_env import (  # noqa: E402
     StressEnvConfig,
     add_common_stress_args,
     apply_common_stress_args,
+    hfs_catalog_summary,
     xdo,
 )
 from run_b2s_standardized_stress import format_fault_summary  # noqa: E402
@@ -117,77 +118,107 @@ def run_stress_11_gx_print_to_pdd() -> dict[str, Any]:
 
 
 def run_stress_12_trash_files_hfs_delete() -> dict[str, Any]:
-    """STRESS-12: Create folders + duplicate real files, drag/move to Trash, open Trash & Empty Trash."""
-    cfg = StressEnvConfig(run_name="STRESS_12_trash_files_hfs_delete", ram_mb=128, cpu="601")
+    """STRESS-12: Create folders + duplicate real files, move them to the Trash, open Trash & Empty Trash.
+
+    2026-11-30 fix: duplicating the open "System Log File" raises Copland's "couldn't be read ...
+    access privileges" Stop/Continue alert, which swallowed every later keystroke, so nothing was
+    ever trashed (the closing Return pressed "Continue"). The real-file payload is now a duplicate
+    of the "Mac OS 8 Applications" folder (three applications with data and resource forks), and
+    the result is checked in the guest's HFS catalog: the trashed names must be gone, and the MDB
+    next-CNID counter must have advanced (items really were created) while the file/folder counts
+    return to the golden image's values.
+    """
+    cfg = StressEnvConfig(run_name="STRESS_12_trash_files_hfs_delete", ram_mb=128, cpu="601", keep_scratch=True)
     s = CoplandStressSession(cfg)
     steps_log = []
+    trash_names = ["del0", "del1", "del2", "Mac OS 8 Applications copy"]
     try:
         if not s.start_and_boot_desktop():
             return {"id": "STRESS-12", "name": "Trash-with-Files & HFS Deletion Torture", "verdict": "BOOT_FAILED", "faults": []}
         s.snapshot("00_desktop")
 
-        # 1. Open Copland HD -> create 3 folders + duplicate System Log File x2
+        # 1. Open Copland HD; create 3 folders and trash each one while it is still selected;
+        #    duplicate the Mac OS 8 Applications folder and trash the selected copy. (Re-selecting
+        #    items later by type-select proved unreliable on pmg3dt and once selected Mac OS Folder.)
         ev_i, fb_i = len(s.events), len(s.fb_faults)
-        s.cmd_key("o")
-        s.drain(3.5, handle_llnub=True)
+
+        def cmd_delete() -> None:
+            xdo(cfg.display, "keydown", "Alt_L")
+            xdo(cfg.display, "key", "BackSpace")
+            xdo(cfg.display, "keyup", "Alt_L")
+            s.drain(2.5, handle_llnub=True)
+
+        s.open_by_name("copland", 4.0)
         for i in range(3):
             s.cmd_key("n")
-            s.drain(1.4, handle_llnub=True)
+            s.drain(1.6, handle_llnub=True)
             s.press_keys(f"del{i}")
             xdo(cfg.display, "key", "Return")
-            s.drain(1.0, handle_llnub=True)
-        s.press_keys("system log")
+            s.drain(1.2, handle_llnub=True)
+            if i == 2:
+                s.snapshot("01_created_folder_del2")
+            cmd_delete()
+        s.press_keys("mac os 8 applications")
         s.drain(0.8, handle_llnub=True)
-        for _ in range(2):
-            s.cmd_key("d")
-            s.drain(3.0, handle_llnub=True)
-            if s.verdict(ev_i, fb_i)[0] != "SURVIVED":
-                break
-        s.snapshot("01_created_items_for_trash")
+        s.cmd_key("d")
+        s.drain(20.0, handle_llnub=True)
+        s.snapshot("02_duplicated_app_folder")
+        cmd_delete()
+        s.snapshot("03_items_moved_to_trash")
         v, flt = s.verdict(ev_i, fb_i)
-        steps_log.append({"step": "Create_Folders_And_File_Copies", "verdict": v, "faults": format_fault_summary(flt)})
+        steps_log.append({"step": "Create_Duplicate_And_Trash_Items", "verdict": v, "faults": format_fault_summary(flt)})
 
-        # 2. Move del0, del1, del2 to Trash via File -> Move To Trash or Cmd+Delete, then open Trash & Empty Trash
+        # 2. Close the HD window, open the Trash, then Outer Banks (Special) -> Empty Trash... + confirm
         if s.verdict()[0] == "SURVIVED":
             ev_i, fb_i = len(s.events), len(s.fb_faults)
-            for nm in ("del0", "del1", "del2"):
-                s.press_keys(nm)
-                s.drain(0.7, handle_llnub=True)
-                xdo(cfg.display, "keydown", "Alt_L")
-                xdo(cfg.display, "key", "BackSpace")
-                xdo(cfg.display, "keyup", "Alt_L")
-                s.drain(1.5, handle_llnub=True)
-                if s.verdict(ev_i, fb_i)[0] != "SURVIVED":
-                    break
-            # Double-click Trash icon (594, 434) to inspect contents
-            _dblclick_at(s, 594, 434, 3.5)
-            s.snapshot("02_trash_window_open")
-            # Invoke Outer Banks (Special) -> Empty Trash (x=190, y=10 -> y=48)
-            if s.verdict(ev_i, fb_i)[0] == "SURVIVED":
-                s.drag_menu(190, 10, 190, 48, hold_sec=0.6)
-                s.drain(4.0, handle_llnub=True)
-                xdo(cfg.display, "key", "Return")
-                s.drain(5.0, handle_llnub=True)
-                s.snapshot("03_after_empty_trash")
+            s.cmd_key("w")
+            s.drain(1.5, handle_llnub=True)
+            s.open_by_name("trash", 4.0)
+            s.snapshot("04_trash_window_open")
+            s.menu_select(190, 32)          # Outer Banks: Empty Trash... (y~32); Eject Disk is y~56
+            s.drain(3.0, handle_llnub=True)
+            s.snapshot("05_empty_trash_confirm")
+            xdo(cfg.display, "key", "Return")
+            s.drain(15.0, handle_llnub=True)
+            s.snapshot("06_after_empty_trash")
             v, flt = s.verdict(ev_i, fb_i)
-            steps_log.append({"step": "Move_To_Trash_Open_And_Empty", "verdict": v, "faults": format_fault_summary(flt)})
+            steps_log.append({"step": "Open_And_Empty_Trash", "verdict": v, "faults": format_fault_summary(flt)})
 
         verdict, all_faults = s.verdict()
-        report = s.save_report({"id": "STRESS-12", "steps": steps_log})
-        return {
-            "id": "STRESS-12",
-            "name": "Trash-with-Files & HFS Deletion Torture (128 MB, 601)",
-            "ram_mb": 128,
-            "cpu": "601",
-            "verdict": verdict,
-            "fault_count": len(all_faults),
-            "faults": format_fault_summary(all_faults),
-            "steps": steps_log,
-            "run_dir": str(s.run_dir),
-            "report": str(report),
-        }
     finally:
         s.close()
+
+    try:
+        golden = hfs_catalog_summary(cfg.golden_img)
+        after = hfs_catalog_summary(s.scratch_img)
+        leftovers = [p for p in after["paths"] if p.split(":")[-1] in trash_names]
+        evidence = {
+            "golden": {k: golden[k] for k in ("next_cnid", "file_count", "dir_count", "free_blocks")},
+            "after": {k: after[k] for k in ("next_cnid", "file_count", "dir_count", "free_blocks", "write_count")},
+            "cnids_consumed": after["next_cnid"] - golden["next_cnid"],
+            "leftover_paths": leftovers,
+            "catalog_error": after.get("catalog_error"),
+        }
+    finally:
+        if s.scratch_img.exists():
+            s.scratch_img.unlink()
+    # >= 3 folders + the duplicated folder and its 3 applications = 7 new catalog IDs
+    evidence["target_exercised"] = bool(evidence["cnids_consumed"] >= 7 and not leftovers
+                                        and not evidence["catalog_error"])
+    report = s.save_report({"id": "STRESS-12", "steps": steps_log, "evidence": evidence})
+    return {
+        "id": "STRESS-12",
+        "name": "Trash-with-Files & HFS Deletion Torture (128 MB, 601)",
+        "ram_mb": 128,
+        "cpu": "601",
+        "verdict": verdict,
+        "fault_count": len(all_faults),
+        "faults": format_fault_summary(all_faults),
+        "steps": steps_log,
+        "evidence": evidence,
+        "run_dir": str(s.run_dir),
+        "report": str(report),
+    }
 
 
 def run_stress_13_control_panels_sound_applemenu() -> dict[str, Any]:
@@ -269,6 +300,8 @@ def main() -> int:
             r = dispatch[num]()
             results.append(r)
             print(f"[{r['id']:13s}] verdict={r['verdict']:18s} faults={len(r.get('faults', []))} ({r['name']})", flush=True)
+            if "evidence" in r:
+                print(f"    target_exercised={r['evidence'].get('target_exercised')} evidence={json.dumps({k: v for k, v in r['evidence'].items() if k != 'dialogs'})}", flush=True)
             for flt in r.get("faults", []):
                 print(f"    -> {flt}", flush=True)
 

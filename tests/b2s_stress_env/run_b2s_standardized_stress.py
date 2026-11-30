@@ -48,6 +48,8 @@ def format_fault_summary(faults: list[dict[str, Any]]) -> list[dict[str, Any]]:
             entry["debug_msg"] = f["msg"]
         if "decoded_044d" in f:
             entry["exception_044d"] = f["decoded_044d"]
+        if "status" in f:
+            entry["status"] = f["status"]
         out.append(entry)
     return out
 

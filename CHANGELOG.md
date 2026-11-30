@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] - 2026-11-30
+### Added
+- `tests/b2s_stress_env/copland_stress_env.py`: closed-loop pointer control (`locate_cursor`, `seek_pointer`, `seek_click`, `menu_select`, edge-clamp `home_pointer`), keyboard-only `open_by_name`, `frame_saturation`, and `hfs_catalog_summary` (MDB counters + Catalog paths of a stopped scratch image).
+- `target_exercised` evidence in `STRESS-07` (saturation in Grays vs. Colors), `STRESS-08` (dialog open/close + PDD file in catalog), and `STRESS-12` (catalog/MDB create-and-delete proof).
+- Ledger entry for **Failure F-23 (candidate)**: Monitors CP depth change → `WindowNudging.c` asserts → unhandled `kTrapException (0x700)` loop (isolated on `pm7500` and `pmg3dt`).
+
+### Fixed
+- Stress environment forced onto Xvfb (`SDL_VIDEODRIVER=x11`, `WAYLAND_DISPLAY` dropped); under Wayland every `xdotool` action was silently lost.
+- Blocked serial sends are recorded as `SERIAL_SEND_TIMEOUT` (`0xFFFE`) faults instead of crashing the session.
+- `STRESS-07`, `STRESS-08`, `STRESS-12` rewritten so they reach their targets (previously "SURVIVED" without exercising them).
+
 ## [Unreleased] - 2026-11-29
 ### Added
 - Added `documentation/decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md` and the asset-free `tests/unit/test_elf2pef_cfm_abi.py` (6 synthetic-ELF tests, wired into `make test-unit`; all 6 fail against `elf2pef v3.0`).

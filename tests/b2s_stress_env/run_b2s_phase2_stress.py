@@ -25,6 +25,8 @@ from copland_stress_env import (  # noqa: E402
     StressEnvConfig,
     add_common_stress_args,
     apply_common_stress_args,
+    frame_saturation,
+    hfs_catalog_summary,
     xdo,
 )
 from run_b2s_standardized_stress import format_fault_summary  # noqa: E402
@@ -43,67 +45,72 @@ def _dblclick_at(s: CoplandStressSession, x: int, y: int, wait: float = 2.5) -> 
 
 
 def run_stress_07_display_depth_torture() -> dict[str, Any]:
-    """STRESS-07: Rapid color-depth switching (256/Thousands/Millions/Grays) + Options while GXSlidemaster runs."""
+    """STRESS-07: Rapid color-depth switching (256/Thousands/Millions/Grays) + Options while GXSlidemaster runs.
+
+    2026-11-30 fix: the original "returned to the Finder" by clicking (610, 260), which lands on
+    GXSlidemaster's own window, so "monitors" + Cmd+O went to GX and Monitors CP never opened.
+    Now: keyboard-only launches; a closed-loop 1.5 s press on the visible left strip of the
+    Finder's Mac OS 8 Applications window (GX's animation loop misses quick clicks) brings the
+    Finder forward; Monitors CP controls are hit with closed-loop clicks. Target evidence: frame
+    saturation must fall to ~0 in Grays and recover in Colors (target_exercised).
+    """
     cfg = StressEnvConfig(run_name="STRESS_07_display_depth_torture", ram_mb=128, cpu="601")
     s = CoplandStressSession(cfg)
     steps_log = []
+    evidence: dict[str, Any] = {}
     try:
         if not s.start_and_boot_desktop():
             return {"id": "STRESS-07", "name": "Display Depth & Mode Switching Torture", "verdict": "BOOT_FAILED", "faults": []}
         s.snapshot("00_desktop")
 
-        # 1. Open Copland HD -> Mac OS 8 Applications -> Launch GXSlidemaster & MonitorsCP.ppc
+        # 1. Copland HD -> Mac OS 8 Applications -> GXSlidemaster, then Finder -> Monitors CP
         ev_i, fb_i = len(s.events), len(s.fb_faults)
-        s.cmd_key("o")
-        s.drain(3.5, handle_llnub=True)
-        s.press_keys("mac os 8")
-        s.drain(0.8, handle_llnub=True)
-        s.cmd_key("o")
-        s.drain(3.5, handle_llnub=True)
-        s.press_keys("gx")
-        s.drain(0.8, handle_llnub=True)
-        s.cmd_key("o")
-        s.drain(12.0, handle_llnub=True)
+        s.open_by_name("copland", 4.0)
+        s.open_by_name("mac os 8", 4.0)
+        s.open_by_name("gx", 12.0)
         s.snapshot("01_gx_active")
-
-        # Switch back to Finder (click desktop edge) and launch MonitorsCP.ppc
-        _click_at(s, 610, 260, 1.2)
-        s.press_keys("monitors")
-        s.drain(0.8, handle_llnub=True)
-        s.cmd_key("o")
-        s.drain(10.0, handle_llnub=True)
+        evidence["finder_strip_hit"] = s.seek_click(14, 140, wait=3.0, press_sec=1.5)
+        s.snapshot("02a_finder_front")
+        s.open_by_name("mon", 10.0)
         s.snapshot("02_monitors_open")
         v, flt = s.verdict(ev_i, fb_i)
         steps_log.append({"step": "Launch_GX_and_MonitorsCP", "verdict": v, "faults": format_fault_summary(flt)})
 
-        # 2. Rapidly toggle Grays/Colors and 256/Thousands/Millions in Monitors CP window
-        # Monitors CP coordinates (verified from 02_final_256mb_750.png):
-        #   Grays radio: (116, 128), Colors radio: (116, 145)
-        #   256 row: (190, 127), Thousands row: (190, 140), Millions row: (190, 152)
-        #   Options... button: (294, 138)
+        # 2. Depth storm in Monitors CP (640x480 layout): Grays radio (116, 128), Colors radio
+        #    (116, 145); list rows 256 (190, 127), Thousands (190, 140), Millions (190, 152);
+        #    Options... button (294, 138)
         if s.verdict()[0] == "SURVIVED":
             ev_i, fb_i = len(s.events), len(s.fb_faults)
+            s.seek_click(116, 128, wait=3.0)                      # Grays
+            g = s.snapshot("03_grays")
+            s.seek_click(116, 145, wait=3.0)                      # Colors
+            c = s.snapshot("04_colors")
+            evidence.update({"saturation_grays": frame_saturation(g), "saturation_colors": frame_saturation(c)})
             for (x, y, w) in [
-                (190, 127, 2.0),  # 256 Colors
-                (116, 128, 2.0),  # Grays
+                (190, 127, 2.0),  # 256
                 (190, 140, 2.0),  # Thousands
-                (116, 145, 2.0),  # Colors
                 (190, 152, 2.0),  # Millions
+                (116, 128, 2.0),  # Grays
+                (116, 145, 2.0),  # Colors
                 (190, 127, 1.5),  # 256
                 (190, 152, 2.0),  # Millions
-                (294, 138, 3.0),  # Options...
             ]:
-                _click_at(s, x, y, w)
+                s.seek_click(x, y, wait=w)
                 if s.verdict(ev_i, fb_i)[0] != "SURVIVED":
                     break
+            s.seek_click(294, 138, wait=3.0)                      # Options...
+            s.snapshot("05_options")
             xdo(cfg.display, "key", "Escape")
             s.drain(1.5, handle_llnub=True)
-            s.snapshot("03_after_depth_storm")
+            s.snapshot("06_after_depth_storm")
             v, flt = s.verdict(ev_i, fb_i)
             steps_log.append({"step": "ColorDepth_And_Options_Storm", "verdict": v, "faults": format_fault_summary(flt)})
 
+        evidence["target_exercised"] = bool(
+            evidence.get("saturation_grays", 1.0) < 0.02 and evidence.get("saturation_colors", 0.0) > 0.05
+        )
         verdict, all_faults = s.verdict()
-        report = s.save_report({"id": "STRESS-07", "steps": steps_log})
+        report = s.save_report({"id": "STRESS-07", "steps": steps_log, "evidence": evidence})
         return {
             "id": "STRESS-07",
             "name": "Display Color-Depth & Resolution Switching Torture (128 MB, 601)",
@@ -113,6 +120,7 @@ def run_stress_07_display_depth_torture() -> dict[str, Any]:
             "fault_count": len(all_faults),
             "faults": format_fault_summary(all_faults),
             "steps": steps_log,
+            "evidence": evidence,
             "run_dir": str(s.run_dir),
             "report": str(report),
         }
@@ -121,71 +129,124 @@ def run_stress_07_display_depth_torture() -> dict[str, Any]:
 
 
 def run_stress_08_gx_print_pddmaker() -> dict[str, Any]:
-    """STRESS-08: Open PDDMaker GX desktop printer + GXSlidemaster Page Setup / Print (Cmd+P) storm."""
-    cfg = StressEnvConfig(run_name="STRESS_08_gx_print_pddmaker", ram_mb=128, cpu="601")
+    """STRESS-08: Open PDDMaker GX desktop printer + GXSlidemaster Page Setup / Print (Cmd+P) storm.
+
+    2026-11-30 fix: double-clicking PDDMaker GX shows a modal "Portable Digital Document Maker"
+    alert, which the original never dismissed, so GXSlidemaster never launched and the Cmd+P
+    storm ran against the Finder. The alert is now dismissed, each Print / Page Setup dialog is
+    confirmed by a frame change (dialog_open) and its cancel by a return to the GX frame, and the
+    storm ends with one real print to PDD whose file must appear in the HFS catalog. Launches are
+    keyboard-only and Page Setup uses closed-loop menu selection (pointer drift on pmg3dt).
+    """
+    cfg = StressEnvConfig(run_name="STRESS_08_gx_print_pddmaker", ram_mb=128, cpu="601", keep_scratch=True)
     s = CoplandStressSession(cfg)
     steps_log = []
+    dialogs: list[dict[str, Any]] = []
+    evidence: dict[str, Any] = {}
+    pdd_name = "stress08pdd"
     try:
         if not s.start_and_boot_desktop():
             return {"id": "STRESS-08", "name": "QuickDraw GX Print & PDDMaker Storm", "verdict": "BOOT_FAILED", "faults": []}
         s.snapshot("00_desktop")
 
-        # 1. Double-click PDDMaker GX desktop printer icon (top-right: ~598, 46)
+        # 1. Open the PDDMaker GX desktop printer (keyboard type-select + Cmd+O; double-clicks are
+        #    unreliable on pmg3dt) and dismiss its alert
         ev_i, fb_i = len(s.events), len(s.fb_faults)
-        _dblclick_at(s, 598, 46, 5.0)
-        s.snapshot("01_pddmaker_open")
+        s.open_by_name("pdd", 5.0)
+        s.snapshot("01_pddmaker_alert")
+        xdo(cfg.display, "key", "Return")
+        s.drain(2.0, handle_llnub=True)
+        s.snapshot("01b_alert_dismissed")
         v, flt = s.verdict(ev_i, fb_i)
         steps_log.append({"step": "Open_PDDMaker_GX", "verdict": v, "faults": format_fault_summary(flt)})
 
-        # 2. Launch GXSlidemaster and hammer File->Page Setup + Cmd+P (Print)
+        # 2. Launch GXSlidemaster (Copland HD -> Mac OS 8 Applications -> GXSlidemaster)
         if s.verdict()[0] == "SURVIVED":
             ev_i, fb_i = len(s.events), len(s.fb_faults)
-            _dblclick_at(s, 598, 112, 3.5)  # Copland HD
-            s.press_keys("mac os 8")
-            s.drain(0.8, handle_llnub=True)
-            s.cmd_key("o")
-            s.drain(3.5, handle_llnub=True)
-            s.press_keys("gx")
-            s.drain(0.8, handle_llnub=True)
-            s.cmd_key("o")
-            s.drain(12.0, handle_llnub=True)
+            s.open_by_name("copland", 4.0)
+            s.open_by_name("mac os 8", 4.0)
+            s.open_by_name("gx", 12.0)
             s.snapshot("02_gx_ready_for_print")
             v, flt = s.verdict(ev_i, fb_i)
             steps_log.append({"step": "Launch_GXSlidemaster", "verdict": v, "faults": format_fault_summary(flt)})
 
+        # 3. Dialog storm: Cmd+P x3 and File -> Page Setup x2, each cancelled with Escape
         if s.verdict()[0] == "SURVIVED":
             ev_i, fb_i = len(s.events), len(s.fb_faults)
-            # Trigger Cmd+P (Print) -> wait -> Return/Escape x2
-            for cycle in range(2):
-                s.cmd_key("p")
+            plan = [("print", 0), ("page_setup", 0), ("print", 1), ("page_setup", 1), ("print", 2)]
+            for kind, n in plan:
+                base = s.snapshot(f"03_{kind}_{n}_before")
+                base_sha = s.snapshots[-1]["frame_sha16"]
+                if kind == "print":
+                    s.cmd_key("p")
+                else:
+                    s.menu_select(48, 92)   # GX File menu: Update/Open/Close | Page Setup... (y~92) | Print... (y~111)
                 s.drain(6.0, handle_llnub=True)
-                s.snapshot(f"03_print_dialog_{cycle}")
+                s.snapshot(f"03_{kind}_{n}_dialog")
+                dlg_sha = s.snapshots[-1]["frame_sha16"]
+                xdo(cfg.display, "key", "Escape")
+                s.drain(3.0, handle_llnub=True)
+                s.snapshot(f"03_{kind}_{n}_cancelled")
+                after_sha = s.snapshots[-1]["frame_sha16"]
+                dialogs.append({"kind": kind, "n": n, "dialog_open": dlg_sha != base_sha,
+                                "dialog_closed": after_sha != dlg_sha, "returned_to_base": after_sha == base_sha})
                 if s.verdict(ev_i, fb_i)[0] != "SURVIVED":
                     break
-                xdo(cfg.display, "key", "Return" if cycle == 0 else "Escape")
-                s.drain(5.0, handle_llnub=True)
-                if s.verdict(ev_i, fb_i)[0] != "SURVIVED":
-                    break
-            s.snapshot("04_after_print_storm")
             v, flt = s.verdict(ev_i, fb_i)
-            steps_log.append({"step": "GX_Print_Dialog_Storm", "verdict": v, "faults": format_fault_summary(flt)})
+            steps_log.append({"step": "GX_Print_PageSetup_Dialog_Storm", "verdict": v, "faults": format_fault_summary(flt)})
+
+        # 4. One real print to PDDMaker GX: Cmd+P -> Return -> name the PDD -> Return
+        if s.verdict()[0] == "SURVIVED":
+            ev_i, fb_i = len(s.events), len(s.fb_faults)
+            s.cmd_key("p")
+            s.drain(6.0, handle_llnub=True)
+            s.snapshot("04_print_dialog")
+            xdo(cfg.display, "key", "Return")
+            s.drain(6.0, handle_llnub=True)
+            s.snapshot("05_save_pdd_dialog")
+            # The name field is pre-filled "Untitled PDD" with the caret at its start and Cmd+A is not
+            # honoured there (it inserts "a"), so the typed name is prefixed to the default name.
+            s.press_keys(pdd_name)
+            xdo(cfg.display, "key", "Return")
+            s.drain(15.0, handle_llnub=True)
+            s.snapshot("06_after_pdd_spool")
+            v, flt = s.verdict(ev_i, fb_i)
+            steps_log.append({"step": "GX_Print_To_PDD", "verdict": v, "faults": format_fault_summary(flt)})
 
         verdict, all_faults = s.verdict()
-        report = s.save_report({"id": "STRESS-08", "steps": steps_log})
-        return {
-            "id": "STRESS-08",
-            "name": "QuickDraw GX Printing (PDDMaker GX) & Print Dialog Storm (128 MB, 601)",
-            "ram_mb": 128,
-            "cpu": "601",
-            "verdict": verdict,
-            "fault_count": len(all_faults),
-            "faults": format_fault_summary(all_faults),
-            "steps": steps_log,
-            "run_dir": str(s.run_dir),
-            "report": str(report),
-        }
     finally:
         s.close()
+
+    try:
+        cat = hfs_catalog_summary(s.scratch_img)
+        golden_paths = set(hfs_catalog_summary(cfg.golden_img)["paths"])
+        pdd_paths = [p for p in cat["paths"] if pdd_name in p.split(":")[-1].lower()]
+        evidence = {
+            "dialogs": dialogs,
+            "dialogs_opened": sum(1 for d in dialogs if d["dialog_open"]),
+            "dialogs_planned": 5,
+            "pdd_paths": pdd_paths,
+            "new_paths": sorted(set(cat["paths"]) - golden_paths),
+            "catalog_error": cat.get("catalog_error"),
+        }
+    finally:
+        if s.scratch_img.exists():
+            s.scratch_img.unlink()
+    evidence["target_exercised"] = bool(evidence["dialogs_opened"] == 5 and evidence["pdd_paths"])
+    report = s.save_report({"id": "STRESS-08", "steps": steps_log, "evidence": evidence})
+    return {
+        "id": "STRESS-08",
+        "name": "QuickDraw GX Printing (PDDMaker GX) & Print Dialog Storm (128 MB, 601)",
+        "ram_mb": 128,
+        "cpu": "601",
+        "verdict": verdict,
+        "fault_count": len(all_faults),
+        "faults": format_fault_summary(all_faults),
+        "steps": steps_log,
+        "evidence": evidence,
+        "run_dir": str(s.run_dir),
+        "report": str(report),
+    }
 
 
 def run_stress_09_finder_lifecycle_trash() -> dict[str, Any]:
@@ -356,6 +417,8 @@ def main() -> int:
             r = dispatch[num]()
             results.append(r)
             print(f"[{r['id']:13s}] verdict={r['verdict']:18s} faults={len(r.get('faults', []))} ({r['name']})", flush=True)
+            if "evidence" in r:
+                print(f"    target_exercised={r['evidence'].get('target_exercised')} evidence={json.dumps({k: v for k, v in r['evidence'].items() if k != 'dialogs'})}", flush=True)
             for flt in r.get("faults", []):
                 print(f"    -> {flt}", flush=True)
 
