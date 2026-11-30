@@ -1,0 +1,170 @@
+# Copland Stress Suite (CST) — Standardized 15-Test Specification
+
+| Field | Value |
+| --- | --- |
+| Document ID | `CST-SPEC-1.0` |
+| Milestone | Beta B3 "Piedmont" (first deliverable) |
+| Date | 2026-11-30 |
+| Target | Copland D11E4 (June 1996) on DingusPPC `pm7500` (OF 1.0.5) and `pmg3dt` (OF 2.0f1) |
+| Implementation | `tests/b3_stress_suite/` (guest: C99 + PowerPC + 68K machine code; firmware: IEEE 1275 Forth) |
+| Status | Implemented; live verification record in §7 |
+
+The CST replaces the B2-S 13-stage host-driven stress matrix as the project's standard stability
+gate. Every test runs **inside the machine** in one of the platform's own languages:
+
+* **Firmware layer** — IEEE 1275 Forth, executed by Open Firmware at the `0 >` prompt.
+* **Kernel, protection and service layers** — freestanding C99 and PowerPC assembly, compiled to a
+  PEF code fragment and launched by Copland itself as a PowerPC application from
+  `Mac OS Folder:Startup Items`, calling the D11E4 microkernel and Toolbox directly through CFM.
+* **Blue Box layer** — hand-assembled MC68000 routines executed by Copland's 68K emulator through
+  Mixed Mode.
+
+The host only boots the machine, types the Forth, and records what the guest reports.
+
+## 1. Terminology: "Blue Box" and "primary system"
+
+No Copland *document* uses the term "Blue Box", but D11E4's own system libraries do use the
+"Blue"/"NonBlue" split internally (`System Libraries` contains `FrameBufferBlue`,
+`SOMNonBlueSupportLib`, `StringCompareNonBlue`, `TextCommonNonBlue`, `TimeObjectsLibNonBlue`, and
+KernelCore exports a `blue_exception_handler` — VERIFIED 2026-11-30). In this suite it means the
+**cooperative Mac OS environment**: the 68K-compatible application world (Toolbox, Mixed Mode, 68K emulator) whose
+applications share one cooperative address space. The **primary system** is the microkernel and its
+privileged/server address spaces and system-owned areas. Copland documents that cooperative
+applications are *not* protected from each other (Technical Overview 1995, memory section), so
+CST checks the boundary that *is* promised: cooperative code (PowerPC or 68K) must not be able to
+read user-excluded memory, write user-read-only memory (including system code), or reach
+supervisor-only areas. *(Mapping of "Blue" to the cooperative environment: STRONGLY SUPPORTED by
+the library naming above; owner confirmation requested in §8.)*
+
+## 2. Test catalogue
+
+| ID | Layer | Title | Method (summary) | Pass criteria |
+| --- | --- | --- | --- | --- |
+| CST-01 | Firmware (Forth) | Firmware RAM integrity and allocator churn | 256 `alloc-mem`/`free-mem` cycles of 64 KiB; exhaust the OF heap in 64 KiB blocks under `catch`; five patterns per block (0, ~0, A5…, 5A…, address-in-address); free and exhaust again | no allocation failure or drift; 0 mismatches; refill count == first count |
+| CST-02 | Firmware (Forth) | Device tree integrity sweep | walk every node (`child`/`peer`) and property 16 times; required nodes; CPU node by `device_type`; `/memory` `reg` total | identical totals on all sweeps; required nodes present; ≥1 CPU; `/memory` total == booted RAM |
+| CST-03 | Kernel | Areas: churn, exhaustion, recovery | 200 × `CreateArea`/`DeleteArea` (64 KiB, zero-fill, guards); 1 MiB areas until refusal or 512 MiB cap; cross-talk check; release; recreate | no churn errors; zero-fill intact; ≥16 areas; no cross-talk/delete errors; recovery succeeds |
+| CST-04 | Kernel | Task storm | 4 waves × 16 preemptive tasks × 20 000 `IncrementAtomic`; completion via **kernel termination notifications** (event group) | every task's exit notification arrives; shared counter exact |
+| CST-05 | Kernel | IPC | port + object + server task; 400 `SendMessageSync` by value (1–1024 B, PRNG content) with checksummed replies; stop message; send to deleted object; empty-port receive timeout | 0 errors, all replies exact, server served 400; stale send fails; timeout == `kernelTimeoutErr` |
+| CST-06 | Kernel | Synchronization | event-group set/clear/read/any/any-clear + timeout; 4 producers × 500 `NotifyKernelQueue` consumed in order; 4 tasks × 2000 CAS-spinlock-protected non-atomic increments | all semantics correct; 2000 entries, per-producer order kept; 0 lost updates |
+| CST-07 | Kernel | Timers and software interrupts | 10 × `DelayFor(20 ms)`; one-shot `SetTimer`; cancelled timer must not fire; 24-timer storm; 200 persistent software-interrupt round trips | delays within bounds; notifications arrive/do not arrive as specified; 200/200 SWI |
+| CST-08 | Protection | Exception handling robustness | 3 rounds × illegal instruction, `tw 31,0,0`, user-mode `mfmsr` under an installed task exception handler | 9 faults of the exact kinds recovered |
+| CST-09 | Protection | Memory access levels | own area RW → user RO → user excluded → RW → delete; loads/stores probed at each level; `CheckUserAccess` | ReadOnly/Excluded/Unmapped exceptions exactly as specified; data intact |
+| CST-10 | Protection | Guards, code protection, stack overflow | loads/stores beyond both guard ranges; value-preserving write to system code found through CFM (`Debugger:LLDebugStr`, `InterfaceLib:NewPtr`); child task with 32 KiB stack recursing until overflow | guards fault; system code not writable; the child dies alone (termination notification) and the suite continues |
+| CST-11 | Protection | Address-space isolation | `GetAddressSpacesInSystem`; enumerate every area of the cooperative space, compare declared user access with `CheckUserAccess` and enforce it with probes (≤48 areas); supervisor-only area; `CreateAddressSpace`; `InterspaceBlockCopy` from a foreign space | current space listed; 0 inconsistencies; every probe faults as declared; supervisor-only area unreachable; destination canaries intact |
+| CST-12 | Services | Memory Manager / temp memory / kernel pool | `NewPtr` until `memFullErr`, verify, fragment-free, compact; 64 handles grown to 16 KiB with neighbours locked; 8 × 1 MiB `TempNewHandle`; 2000 `PoolAllocateDefault` (clear) | exhaustion reported as `memFullErr`; 0 corrupt words; FreeMem recovers; pool blocks cleared/aligned/released |
+| CST-13 | Services | File system | 1 MiB file vs. RAM shadow; 200 random 512 B rewrites; full read-back; `SetEOF` truncate; read across EOF; 100-file create/write/delete churn | 0 mismatched bytes; EOF semantics exact (`eofErr`, short count); 0 churn errors |
+| CST-14 | Blue Box | 68K emulation and Mixed Mode | 2000 PPC→68K calls; 68K loop (~1 M emulated iterations); 500 PPC→68K→PPC round trips via a routine descriptor; 100 `_TickCount` A-traps from 68K | all results exact; A-trap ticks bracketed by native `TickCount` |
+| CST-15 | Blue Box | 68K access to protected memory | 68K stores/loads to own RW area (coherence with native view); 68K store to user-RO area; 68K load/store to user-excluded area; 68K value-preserving write to system code; 68K load from supervisor-only area; Mixed Mode sanity after each recovered fault | baseline coherent; every protected access faults; protected data unchanged; 68K calls still exact afterwards |
+
+Order is part of the standard: kernel → protection → services → Blue Box, so the riskiest probes
+(exceptions taken inside 68K emulation) run last.
+
+## 3. Reproducible execution
+
+Prerequisites (local, never committed): the D11E4 B3 golden images
+(`assets/disk-images/copland_b3_piedmont_256mb_{pm7500,gossamer}.img`, produced by
+`tools/image-analysis/b2s_golden_patcher.py`), the machine ROMs, the patched DingusPPC build, a
+`powerpc(64)-linux-gnu` cross GCC, and hfsutils.
+
+```bash
+# full suite (firmware + 13 in-guest tests), one boot
+python3 tests/b3_stress_suite/run_cst.py --machine pm7500
+python3 tests/b3_stress_suite/run_cst.py --machine pmg3dt
+# isolation run of selected in-guest tests (writes a "CST Plan" file into Startup Items)
+python3 tests/b3_stress_suite/run_cst.py --machine pm7500 --only 14 15 --no-firmware
+```
+
+The run directory (`build/b2s_stress_env/runs/<timestamp>_cst_<machine>_<plan>/`) receives
+`cst_report.json` (verdict, per-test results, Rule-14 classification of nub traffic, firmware
+transcript, and the guest-written `CST Results` file read back from the scratch image), the harness
+`result.json`, and a final screenshot. The golden image is never modified (Rule 15).
+
+**Determinism.** All in-guest workloads use a fixed-seed xorshift32 PRNG; sizes, contents and
+offsets are identical on every run. Timing values are reported, and only coarse bounds are
+asserted (§2).
+
+## 4. Guest runtime contract (`tests/b3_stress_suite/guest/`)
+
+* `CST_Main` (PEF main) logs `SUITE BEGIN`, loads the optional `CST Plan`, opens `CST Results`,
+  runs each enabled test (`<id> BEGIN …` / `<id> RESULT PASS|FAIL|SKIP …`) and ends with
+  `SUITE END pass= fail= skip=`. Telemetry goes through `LLDebugStr` → TLLNub `0x0451`.
+* Fault recovery: `CST_TRY` installs `CST_ExceptionHandler` **only while a probe is armed**. The
+  handler rewrites the exception image to resume at the `cst_setjmp` point and returns `noErr`.
+  Telemetry is never emitted while the handler is installed (`LLDebugStr` is a `tw 28,r1,r1` trap
+  that a task handler would receive first — VERIFIED).
+* Probes on memory the suite does not own are non-destructive: excluded areas are only read;
+  read-only areas are written with the value just read, and only when RAM-backed.
+* Expected unhandled exceptions (CST-10 stack overflow) are bracketed by `EXPECT …` /
+  `EXPECT-END` lines naming the task, so the host can separate them from real failures.
+* Kernel-invoked callbacks (exception handler, task entry, software-interrupt handler, Mixed Mode
+  callback) are exported and referenced through data pointers (elf2pef turns those into TVects).
+* Build constraints (elf2pef v3.3): `-fno-jump-tables`, no function-pointer tables, no 64-bit
+  division, no struct-by-value arguments across CFM (struct *returns* use `-maix-struct-return`).
+
+## 5. Host ↔ Low-Level Nub protocol (VERIFIED by D11E4 KernelCore disassembly, 2026-11-30)
+
+| Fact | Evidence |
+| --- | --- |
+| Each guest notification is a transaction: `TNubPacket::DoNubTransaction` (KernelCore code+0x4a680) waits for a reply; **even** seq = host command (ignored while waiting); **odd** seq must equal the request seq (else −27130) and be type 2 (else −27139); type 1 = NAK/resend | disassembly code+0x4a8a0..0x4a994 |
+| A second ACK for a retransmitted packet stays queued and fails the *next* transaction (−27130); the kernel then reports that `LLDebugStr` trap as "Unhandled task exception … kTrapException" | live runs 20261130_112105 / 112415; fix: ACK each seq once (`copland_stress_env.py`) |
+| First-chance task exceptions go to the nub as `TaskHalted` (packet 1101 = `0x044d`, `TNubClient::TaskHalted`, code+0x44808) from `RunExceptionHandler` → `SendExceptionToDebugger` when the task's `debuggable` byte (TCB+545, set by `SetTaskDebuggability` via `_DSRegisterDebuggerSync`) is set | code+0xc1d0..0xc270, 0x96a8, 0x97b4 |
+| ACK → the task stays halted for debugger commands; Continue (cmd 105) → "handled", resumes at the faulting PC (re-executes it); a seq-matched **non-ACK** reply → transaction fails → the kernel treats the debugger as declining and runs the task's own handler | live runs 20261130_114343 (ACK only: task held), 20261130_114512 (ACK + Continue: 18 TaskHalted re-executions in 0.5 s), 20261130_114658 (no reply: nub blocks after 2 sends), 20261130_114918 (decline: CST-08/09 PASS) |
+| Opcode map (TLLNub vtable at KernelCore data+0x95c8): 2 AckException, 3 SendVersion, 100 ListProcessTasks, 101 TaskInfo, 102 ReadRegisters, 103 WriteRegisters, 104 Step, 105 Continue, 106/107/108 Set/Clear/ClearAll TaskBreak, 109 Suspend, 110 Resume, 111 KillTask, 112 ListMProcessTasks, 201 ReadMemory, 203 SearchMemory, 204 WriteMemory, 205–207 Team breaks, 208 KillTeam, 209 BreakOnDataAccess, 210 FindEmbeddedSymbol, 300–318 process/library/symbol queries, 400 SystemInfo, 401/402/408 Nub extensions, 403 SwitchDebuggers, 404 ResetNub, 405 Escape | `TNubClient::HandlePacket` switch, code+0x456dc |
+
+The harness now (a) ACKs and Continues each guest sequence number exactly once, (b) paces nub
+replies like all other serial writes, and (c) with `decline_task_exceptions` answers `0x044d` with
+a seq-matched type-0 reply. B2-S default behaviour (ACK only; a halt is the failure signature) is
+unchanged.
+
+## 6. Firmware quirks found while writing CST-01/02 (VERIFIED on OF 1.0.5, pm7500)
+
+* `0 0 u.r` hangs the firmware; `5 3 u.r` zero-pads (`005`). CST prints with `u.`.
+* `alloc-mem` **throws −13** (not "returns 0") for requests ≥ 128 KiB and on heap exhaustion; the
+  OF heap yields 8 × 64 KiB (both machines).
+* `next-property` never returns false: after the last property it returns a zero-length name
+  (flag true), then wraps to the first property. CST treats a zero-length name as the end and caps
+  every loop.
+* `h#` inside a colon definition is not usable as a literal prefix (CST avoids it).
+* Old-World OF 1.0.5 has no `/cpus` node (the CPU is `/PowerPC,60x` at the root); CST finds CPUs
+  by `device_type`.
+
+## 7. Verification record
+
+Results are recorded only from completed runs; nothing in this document is projected.
+
+| Machine | Image | Run | CST-01..14 | CST-15 | Nub halts (declined) | Unexpected |
+| --- | --- | --- | --- | --- | --- | --- |
+| `pm7500` (OF 1.0.5) | `copland_b3_piedmont_256mb_pm7500.img` (scratch copy) | `20261130_163914` | PASS | FAIL (provisional F-24) | 132 (132) | 1: `kIllegalInstructionException` @ `0x6F306E44` = `Emulator:RunEmulator+0x43C` |
+| `pmg3dt` (OF 2.0f1) | `copland_b3_piedmont_256mb_gossamer.img` (scratch copy) | `20261130_165054` | PASS | FAIL (provisional F-24) | 132 (132) | 1: `kIllegalInstructionException` @ `0x7B2BCE44` = `Emulator:RunEmulator+0x43C` |
+
+Reports: `build/b2s_stress_env/runs/<run>/cst_report.json`. Earlier bring-up runs are listed in
+`documentation/progress/development-log.md` (2026-11-30).
+
+## 8. Documentation gaps (requested from the project owner)
+
+The suite was built from the D11E4 developer-CD documentation plus D11E4 machine code. The
+following could not be found locally or online and are needed to raise the marked items from
+STRONGLY SUPPORTED/UNKNOWN to VERIFIED:
+
+1. **D11E4 SDK C headers** (Universal Interfaces for Mac OS 8 / Copland: `Kernel.h`,
+   `Exceptions.h`, `Messages.h`, `Timing.h`, `Pools.h`, `DriverSynchronization.h`,
+   `MixedMode.h`, `CodeFragments.h`). Would confirm: the `KernelNotification` layout ("To Be
+   Provided" in the D11E4 *Microkernel* book; CST uses the 1995 D9 layout, consistent with D11E4
+   kernel code), event-group/pool/atomic prototypes (absent from the D11E4 book; taken from D9 and
+   verified at D11E4 call sites), `AreaInformation.backingBase` width, and the many function results
+   marked "To Be Provided".
+2. **Power Mac Debugger / TLLNub host protocol documentation** (or the Copland-era Power Mac
+   Debugger application): the official way for a host debugger to *pass* a first-chance exception to
+   the task. CST's "declined" reply is derived from `DoNubTransaction` behaviour, not from a document.
+   **Answered 2026-11-30** from Power Mac Debugger 2.1d13 (D11E4 CD): "Propagate Exception" sends
+   opcode 105 (Continue, request `L{LLD}W`) with the final `W` = 1; "Run" sends `W` = 0 (VERIFIED, see
+   `research/findings/Power_Mac_Debugger_2.1d13_Host_Protocol.md` §5). The CST "declined" reply works
+   but is not Apple's mechanism; moving to 105/W=1 is a follow-up requiring a full re-run.
+3. **Copland policy for application code sections.** Partly answered by CST-10: a value-preserving
+   write to the CST Runner's own code section raises `kReadOnlyMemoryException` (area `1C26B`,
+   pm7500, run 20261130_125336) — application code is mapped user read-only (VERIFIED for this
+   application). The documented policy (all applications? resources? `CODE` 68K segments?) is still
+   wanted.
+4. **Apple Open Firmware 1.0.5 / 2.0f1 command reference** to document the §6 quirks against the
+   vendor's own specification.
+5. **Confirmation of the intended meaning of "Blue Box"** for Copland (§1).

@@ -32,6 +32,8 @@ assets/disk-images/*.img
 assets/disk-images/*.dsk
 assets/disk-images/*.sit
 assets/reference/*.pdf
+# Apple-copyrighted reference corpora (PDFs, pdftotext extractions, SDK headers) stay local-only
+assets/reference/*/
 Copland_Master_Archive_Alpha_v3.0_to_Beta_v2.1_Complete/
 Old_World_Mac_Roms/
 third_party/dingusppc

@@ -1,0 +1,34 @@
+{
+  "failure": "F-24 (candidate) — 68K (Blue Box) access fault kills the cooperative application",
+  "status": "ISOLATED by CST-15 (B3 \"Piedmont\" stress suite), not dissected; numbering provisional pending owner decision",
+  "classification": "VERIFIED reproduction (pm7500, 3/3 runs); mechanism HYPOTHESIS; DingusPPC contribution UNKNOWN",
+  "trigger": "CST-15 (tests/b3_stress_suite/guest/cst_bluebox.c): 68K routine 'move.l 8(sp),(a0)' (CallUniversalProc, C stack procInfo) stores into a 16 KiB area the application created with CreateArea and then set to user read-only (SetAreaAccess(area, kMemoryReadOnly, kMemoryReadWrite))",
+  "golden_image_sha256": {
+    "copland_b3_piedmont_256mb_pm7500.img": "72ed9f3880f1b380351b3243de51c783b2c2daa72813ea64fc5298dbe0137655"
+  },
+  "note": "Disk images and screenshots are not committed (Apple-derived content); run directories are local under build/b2s_stress_env/runs/.",
+  "runs": [
+    {"run_dir": "20261130_125336_cst_pm7500_all", "machine": "pm7500", "ram_mb": 128, "cpu": "601",
+     "result": "CST-01..CST-14 PASS; CST-15 did not complete; 132 task halts reported to the LL nub, all declined; 1 unexpected unhandled exception"},
+    {"run_dir": "20261130_131320_cst_pm7500_only_15", "machine": "pm7500", "ram_mb": 128, "cpu": "601",
+     "result": "CST-15 isolated (CST Plan '15'): identical failure; 65 task halts"},
+    {"run_dir": "20261130_131850_cst_pm7500_only_15", "machine": "pm7500", "ram_mb": 128, "cpu": "601",
+     "result": "CST-15 isolated with code/handler diagnostics: identical failure"}
+  ],
+  "verified_facts": [
+    "Baseline 68K accesses are correct: 68K store into a user-RW area is visible natively (0x6800CAFE); 68K load of a native store returns it; 68K load from the user-RO area returns the stored value without an exception.",
+    "The first protected 68K store raises a DSI (TaskHalted 0x044d, vector 0x0300) at PC 0x68061034 (instruction 0x90900000, stw r4,0(r16)) inside the 68K emulator core, followed by a second DSI at PC 0x6806D700 (instruction 0xAB780000, lha r27,0(r24)).",
+    "It is followed by a recursive kIllegalInstructionException (vector 0x0700) at PC 0x6F306E44 with the stack pointer decreasing ~0x3F0 bytes per recursion, ending in the LL nub message: \"Unhandled task exception at 0x6F306E44, task 'CSTS', type kIllegalInstructionException (0x700, program)\". The application's main task terminates; the system survives (Finder desktop with the 'Piedmont' menu in the final screenshot).",
+    "0x6F306E44 lies in the 'Emulator' code fragment at RunEmulator+0x43C (CFM CountSymbols/GetIndSymbol over the loaded libraries). The words there are 81270004 91260088 38600000 4E800020 [00000000] 44626C20 00000000 466C7420, i.e. the PC is the word after a function's blr, at the start of a table of OSType constants ('Dbl ', 'Flt '): control was transferred into data.",
+    "The installed task exception handler is unchanged by Mixed Mode: NULL inside 68K emulation when nothing is armed, and the CST handler (TVect 0x0445E43C, code 0x6FE07150) when armed. The CST handler is never invoked for the fault.",
+    "KernelCore code+0x5cf8..0x5d24 is an upcall path that indexes a table at r2+4944 by a code loaded from -1440(r2), loads a transition vector (code, TOC) and rfi's to user mode with MSR 0x3030."
+  ],
+  "hypotheses": [
+    "HYPOTHESIS: the microkernel delivers access faults raised inside 68K emulation through an emulator upcall rather than the task exception handler, and the upcall entry used for this fault does not hold a valid transition vector, so control lands in the Emulator's constant data.",
+    "HYPOTHESIS (alternative): DingusPPC's DSI state (DAR/DSISR) for the emulator's second fault at 0x6806D700 differs from real hardware and drives the emulator down an unimplemented path."
+  ],
+  "next_steps": [
+    "Dissect after F-23 (owner's stated order): disassemble the Emulator fragment around RunEmulator+0x43C and its registration with the microkernel; identify the table at KernelCore r2+4944 and the index for emulator access faults; capture DSISR/DAR for both DSIs from the 0x044d frames.",
+    "Repeat on pmg3dt to separate emulator (DingusPPC) effects from Copland behaviour."
+  ]
+}

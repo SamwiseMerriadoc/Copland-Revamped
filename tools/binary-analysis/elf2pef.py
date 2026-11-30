@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-elf2pef.py v3.1 — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
+elf2pef.py v3.3 — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
 (originated in Alpha Milestone A1 as v2.1; v3.0 added the CFM trampoline in Beta B1; v3.1 replaced
-the SysV saved-LR rewriter with CFM entry thunks and made unmapped imports / unknown relocations errors)
+the SysV saved-LR rewriter with CFM entry thunks and made unmapped imports / unknown relocations errors;
+v3.2 forwards argument words 9..16 for imports declared in the manifest's "import_stack_words";
+v3.3 addresses data TOC-relatively with full @ha/@l arithmetic, lifting the 32 KiB data limit)
 Converts a big-endian PowerPC 32-bit ELF relocatable object (.o) + import map into a
 spec-compliant Apple PEF container with:
   - sec 0 (Code): PowerPC .text (unmodified SysV bodies) + CFM cross-TOC import glue stubs
@@ -119,7 +121,8 @@ def check_register_only_args(code: bytearray, fstart: int, fsize: int, fname: st
                                f"arguments/varargs cannot be bridged by the CFM entry thunk")
 
 
-def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: list, entry_syms: dict | None = None):
+def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: list, entry_syms: dict | None = None,
+              import_stack_words: dict | None = None):
     raw = elf_path.read_bytes()
     shdrs, by_name, syms, relas = parse_elf32_be(raw)
 
@@ -199,9 +202,29 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
 
     # Generate CFM cross-TOC import glue stubs in sec 0 for every imported function
     imp_glue_off = {}
+    import_stack_words = import_stack_words or {}
+    for name, words in import_stack_words.items():
+        if not (isinstance(words, int) and 1 <= words <= 8):
+            raise RuntimeError(f"import_stack_words[{name!r}] must be 1..8, got {words!r}")
     for _, sn in imp_syms_ordered:
         disp = imp_toc_slot[sn] - toc_base
         imp_glue_off[sn] = len(code)
+        k = import_stack_words.get(sn, 0)
+        if k:
+            # v3.2 stack-argument-forwarding stub for imports with more than 8 argument words
+            # (e.g. D11E4 CreateArea: 10, CreateTask: 9). SysV places argument words 9.. at the
+            # caller's SP+8..; Apple PowerPC expects them in the caller's parameter area at
+            # SP+56.. . 96-byte frame: linkage 0..23, parameter area 24..87 (16 words), LR at 88.
+            words = [0x7C0802A6, 0x9421FFA0, 0x90010058]              # mflr r0; stwu r1,-96(r1); stw r0,88(r1)
+            for i in range(k):
+                words += [0x81610000 | (96 + 8 + 4 * i),               # lwz r11, (96+8+4i)(r1)  (caller's SysV word 9+i)
+                          0x91610000 | (56 + 4 * i)]                   # stw r11, (56+4i)(r1)    (Apple parameter word 9+i)
+            words += [0x81820000 | (disp & 0xFFFF), 0x90410014,        # lwz r12,disp(r2); stw r2,20(r1)
+                      0x800C0000, 0x804C0004, 0x7C0903A6, 0x4E800421, # lwz r0,0(r12); lwz r2,4(r12); mtctr r0; bctrl
+                      0x80410014, 0x80010058, 0x38210060,             # lwz r2,20(r1); lwz r0,88(r1); addi r1,r1,96
+                      0x7C0803A6, 0x4E800020]                         # mtlr r0; blr
+            code.extend(struct.pack(">" + "I" * len(words), *words))
+            continue
         # Self-Restoring CFM Trampoline Stub (56 bytes, v3.1 64-byte frame):
         # Allocates an Apple-PowerPC-minimum 64-byte frame (24 B linkage area + 32 B parameter
         # area + 8 B private), saves caller LR at private 56(r1), saves caller TOC r2 at the CFM
@@ -229,8 +252,11 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
 
     # Patch .text relocations:
     #   - R_PPC_REL24 (10): external calls -> CFM cross-TOC glue stubs
-    #   - R_PPC_ADDR16_HA (6): lis rD, sym@ha -> ori rD, r2, 0 (loads runtime toc_base from r2)
-    #   - R_PPC_ADDR16_LO (4): addi/lwz/stw rT, sym@l(rD) -> patch imm16 with (target_sec1_off - toc_base)
+    #   - R_PPC_ADDR16_HA (6): lis rD, sym@ha -> addis rD, r2, delta@ha   (delta = target - toc_base)
+    #   - R_PPC_ADDR16_LO (4): addi/lwz/stw rT, sym@l(rD) -> patch imm16 with delta@l
+    #     Standard HA/LO arithmetic relative to r2, so data may lie anywhere within +/-2 GiB of the
+    #     TOC base. (Up to v3.2 HA always became "ori rD,r2,0", which limited data to 32 KiB below the
+    #     TOC; v3.3 still emits exactly that when delta@ha == 0, so in-range builds are unchanged.)
     text_idx = by_name[".text"]["idx"]
     toc_ha_rewrites = 0
     toc_lo_rewrites = 0
@@ -257,10 +283,16 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
             orig_w = struct.unpack(">I", code[insn_pc:insn_pc+4])[0]
             target_sec1_off = sec1_map[sym["shndx"]] + sym["value"] + r["addend"]
             delta = target_sec1_off - toc_base
-            assert -32768 <= delta <= 32767, f"TOC delta {delta} out of signed 16-bit range for {sym['name']}"
-            if rtype == 6: # R_PPC_ADDR16_HA: rewrite 'lis rD, ha' (op 15) -> 'ori rD, r2, 0' (op 24, rS=2, rA=rD)
+            if not -0x80000000 <= delta <= 0x7FFFFFFF:
+                raise RuntimeError(f"TOC delta {delta} out of 32-bit range for {sym['name']}")
+            if rtype == 6: # R_PPC_ADDR16_HA: 'lis rD, sym@ha' (addis rD,0,imm) -> 'addis rD, r2, delta@ha'
+                if (orig_w >> 26) != 15 or ((orig_w >> 16) & 0x1F) != 0:
+                    raise RuntimeError(f"R_PPC_ADDR16_HA at .text+{insn_pc:#x} is not 'lis' ({orig_w:#010x})")
                 rD = (orig_w >> 21) & 0x1F
-                new_w = 0x60400000 | (rD << 16)
+                ha = ((delta + 0x8000) >> 16) & 0xFFFF
+                # ha == 0: keep the v3.2 encoding 'ori rD,r2,0' (same value) so every PEF whose data
+                # fits within 32 KiB of the TOC stays byte-identical to its verified v3.2 build.
+                new_w = (0x60400000 | (rD << 16)) if ha == 0 else ((15 << 26) | (rD << 21) | (2 << 16) | ha)
                 code[insn_pc:insn_pc+4] = struct.pack(">I", new_w)
                 toc_ha_rewrites += 1
             else: # R_PPC_ADDR16_LO: patch low signed 16-bit displacement with delta
@@ -565,6 +597,10 @@ if __name__ == "__main__":
         elf_p = cfg_path.parent.parent / elf_p
     if not out_p.is_absolute() and not out_p.parent.exists():
         out_p = cfg_path.parent.parent / out_p
-    res = build_pef(elf_p, cfg["imports"], out_p, cfg["exports"], {k: cfg.get(k) for k in ("main", "init", "term")})
+    unknown = set(cfg.get("import_stack_words", {})) - set(cfg["imports"])
+    if unknown:
+        raise SystemExit(f"import_stack_words names symbols not in imports: {sorted(unknown)}")
+    res = build_pef(elf_p, cfg["imports"], out_p, cfg["exports"], {k: cfg.get(k) for k in ("main", "init", "term")},
+                    cfg.get("import_stack_words", {}))
     abi_tag = " | 64B mema ABI PASS" if res["abi_checked"] else ""
     print(f"[PEF PASS] {out_p.name}: {res['pef_size']:,} B (code={res['code_size']} B, data={res['data_size']} B, loader={res['loader_size']} B) | {res['imp_libs']} imp libs ({res['imp_syms']} syms) | {res['data_ptr_relocs']} data-ptr, {res['toc_ha']}HA/{res['toc_lo']}LO TOC relocs | {res['exports_verified']}/{len(cfg['exports'])} hash-verified exports | {res['cfm_thunks']} CFM entry thunks{abi_tag}")

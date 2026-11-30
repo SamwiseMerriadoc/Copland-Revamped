@@ -9,9 +9,15 @@ Features:
   - Records raw ESCC_A serial stream (.bin + .log) and every decoded LLNub event with wall-clock timestamps
   - Optional Xvfb + xdotool ADB mouse/keyboard interaction suite with PNG framebuffer captures
 """
-import argparse, hashlib, json, os, select, socket, struct, subprocess, time
+import argparse, hashlib, json, os, select, socket, struct, subprocess, sys, time
 from pathlib import Path
 from PIL import Image
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "screenshots"))
+try:
+    from screenshot_archive import archive_screenshot  # noqa: E402
+except ImportError:  # relocated copy of this harness: archiving unavailable, never fatal
+    def archive_screenshot(*_a, **_k):
+        return None
 
 P2_FORTH_LINES = [
     "dev /chaos/control",
@@ -120,6 +126,7 @@ def save_frame_png(out_png: Path, bmp_src: Path = Path("/tmp/frame.bmp")) -> boo
     try:
         im = Image.open(bmp_src).convert("RGB")
         im.save(out_png, "PNG")
+        archive_screenshot(out_png)   # owner directive 2026-11-30: copy every screenshot centrally
         return True
     except Exception:
         return False

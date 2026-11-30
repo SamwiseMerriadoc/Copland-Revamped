@@ -36,7 +36,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/LocalDiagnostics.pef \
 	$(PEF_DIR)/B2S_Drivers.pef
 
-.PHONY: help configure build release debug pef clean test test-unit \
+.PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check run docs info
 
 help:
@@ -140,6 +140,9 @@ test-unit: build
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_binary_tools_fixture.py
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_b2s_golden_patcher.py
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_elf2pef_cfm_abi.py
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_finder_menu_title.py
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_cst_host.py
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_screenshot_archive.py
 
 test-integration:
 	@echo "Checking integration harness syntax..."
@@ -159,10 +162,19 @@ format:
 	fi
 
 lint:
-	cd $(CURDIR) && $(PYTHON) -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py
+	cd $(CURDIR) && $(PYTHON) -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py \
+		tests/b2s_stress_env/*.py tests/b3_stress_suite/*.py
 	@echo "Python syntax lint PASS."
 
-check: build test-unit lint docs
+# B3 CST in-guest runner (C99/PPC -> PEF -> CFM app). Needs a PowerPC cross GCC; skipped otherwise.
+cst-guest:
+	@if command -v powerpc-linux-gnu-gcc >/dev/null 2>&1 || command -v powerpc64-linux-gnu-gcc >/dev/null 2>&1; then \
+		cd $(CURDIR) && bash tests/b3_stress_suite/build_guest.sh; \
+	else \
+		echo "SKIP cst-guest: no powerpc(64)-linux-gnu-gcc cross compiler found"; \
+	fi
+
+check: build test-unit lint cst-guest docs
 
 run:
 	@echo "Emulation Run Instructions:"

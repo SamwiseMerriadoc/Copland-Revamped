@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Build the CST in-guest runner: C99/PPC601 objects -> one relocatable object -> PEF -> CFM app (MacBinary II).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+OUT=build/cst
+mkdir -p "$OUT"
+if command -v powerpc-linux-gnu-gcc >/dev/null 2>&1; then CC=powerpc-linux-gnu-gcc; LD=powerpc-linux-gnu-ld; ARCH=""; LDEMU=""
+else CC=powerpc64-linux-gnu-gcc; LD=powerpc64-linux-gnu-ld; ARCH="-m32"; LDEMU="-m elf32ppc"; fi
+CFLAGS="$ARCH -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 \
+ -fno-pic -ffreestanding -fno-builtin -fno-jump-tables -O2 -std=c99 -Wall -Wextra -Werror -fno-asynchronous-unwind-tables"
+objs=()
+for src in tests/b3_stress_suite/guest/*.c; do
+  [ "$(basename "$src")" = "cst_hello.c" ] && continue
+  obj="$OUT/$(basename "${src%.c}").ppc.o"
+  $CC $CFLAGS -c "$src" -o "$obj"
+  objs+=("$obj")
+done
+$LD $LDEMU -r "${objs[@]}" -o "$OUT/cst_runner.ppc.o"
+python3 tools/binary-analysis/elf2pef.py tests/b3_stress_suite/manifests/cst_runner.json
+python3 tools/packaging/make_cfm_app.py "$OUT/CSTRunner.pef" --name "CST Runner" --size-kb 6144 --out "$OUT/CSTRunner.bin"

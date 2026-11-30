@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased] - 2026-11-30 — Beta B3 "Piedmont": Standardized 15-Test Copland Stress Suite (CST)
+### Added
+- **Copland Stress Suite** (`tests/b3_stress_suite/`, spec `documentation/testing/CST_Suite_Specification.md`): 15 reproducible tests that run inside the machine in its own languages — **CST-01/02** IEEE 1275 Forth at the Open Firmware prompt (`firmware/cst_firmware.fs`); **CST-03..15** C99 + PowerPC + hand-assembled 68K code built into the "CST Runner" Copland application (`guest/`, 79 D11E4 imports each verified present in D11E4's export tables) and launched from `Startup Items`. Layers: firmware, microkernel (areas, tasks, IPC, synchronization, timers/software interrupts), protection (exceptions, access levels, guards/code protection/stack overflow, cooperative-space isolation), Toolbox services (Memory/File Manager), Blue Box (68K emulation, 68K access to protected memory). Optional `CST Plan` (per-boot test selection) and guest-written `CST Results` file.
+- `tests/b3_stress_suite/run_cst.py` (host driver: scratch image per Rule 15, firmware phase via a new harness `pre_boot_hook`, live telemetry, Rule-14 classification of nub traffic, `cst_report.json`), `build_guest.sh`, manifest, README; `make cst-guest` (in `make check`); `tests/unit/test_cst_host.py` (4 tests).
+- `tools/binary-analysis/pef_dump.py` (PEF imports/exports, pattern-initialized data, relocation interpreter incl. `RelocSmRepeat`/`RelocLgRepeat`), `tools/packaging/make_cfm_app.py` (`cfrg`/`SIZE` resource fork, MacBinary II; byte-exact vs. D11E4 applications), `tools/image-analysis/hfs_install_app.py`.
+- `documentation/development/Python_Code_Register.md` (all 49 project Python files and their functions, dispositions, migration targets) and `ADR-0009` (**accepted** 2026-11-30: C99 host tools; Python tools stay until each is relegated by its port; B2-S GUI suites kept).
+- Candidate **F-24** evidence (`documentation/testing/evidence/F24_candidate_2026-11-30.json`) and ledger entry.
+- `documentation/research/Reference_Library_Review_2026-11-30.md` (owner syntheses; D11E4 code compendium Vols 1–15 verified as a pristine-D11E4 hash manifest; USB DDK r26 and ResEdit 3.0 guide) and `documentation/research/findings/Power_Mac_Debugger_2.1d13_Host_Protocol.md` (host side of the nub protocol from the D11E4 CD's Power Mac Debugger: 45 request opcodes with wire formats, notification table, ACK and Continue semantics).
+### Changed
+- `elf2pef.py` **v3.2** (stack-argument forwarding stubs via `import_stack_words`, e.g. `CreateArea` 10 args, `CreateTask` 9 args) and **v3.3** (TOC-relative data addressing with full `@ha`/`@l` arithmetic, lifting the 32 KiB data limit; the v3.2 encoding is kept when `@ha` is 0, so all 9 project PEFs are byte-identical to v3.2 apart from the header timestamp). New unit tests for both.
+### Fixed
+- **TLLNub host protocol** in `tests/b2s_stress_env/copland_stress_env.py` (VERIFIED against D11E4 KernelCore `TNubPacket::DoNubTransaction`): ACK and Continue each guest sequence number exactly once (a second ACK for a retransmitted packet failed the next transaction with −27130 and surfaced as "Unhandled task exception … kTrapException"), pace nub replies, and optional `decline_task_exceptions` (seq-matched non-ACK reply to `0x044d` TaskHalted so the kernel runs the task's own exception handler). B2-S default behaviour is unchanged.
+- **`0x044c` is TaskCreated, not a fault** (Power Mac Debugger 2.1d13 `TNub::HandleNubPacket`): `copland_stress_env.classify_llnub_events` and `run_b2s_gui_menu_app_audit.classify_events` no longer count it as fatal; added `LLNUB_NOTIFICATION_NAMES`. No retained run recorded a `0x044c`, so no past verdict changes.
+### Findings
+- Final verification on the B3 golden images: pm7500 run `20261130_163914` and pmg3dt run `20261130_165054` — CST-01..CST-14 PASS on both (132/132 first-chance faults recovered per machine), CST-15 FAIL on both at `Emulator:RunEmulator+0x43C` (provisional F-24).
+- Power Mac Debugger passes a first-chance exception to the task with opcode 105 (Continue) final field `W` = 1 ("Propagate Exception"), not the harness's type-0 decline; per owner decision the harness switch is deferred to the F-23 harness work.
+- pm7500 (run `20261130_125336`): CST-01..CST-14 PASS; CST-15 FAIL → candidate F-24 (68K store into a user-RO area ends in a recursive `kIllegalInstructionException` at `Emulator:RunEmulator+0x43C`; application killed, system survives); reproduced on pmg3dt.
+- Open Firmware 1.0.5 quirks (`0 0 u.r` hangs; `alloc-mem` throws −13 for ≥128 KiB; `next-property` never returns false), D11E4 `figm` Memory Manager assertion on heap exhaustion, application code mapped read-only, and a lead that F-23's trap loop is the fixed harness defect.
+
+## [Unreleased] - 2026-11-30 — Beta B3 "Piedmont" Inauguration
+### Added
+- `tools/reverse-engineering/patch_finder_menu_title.py`: general, Rule 15-safe rename of the Finder milestone menu title (`fmnu` 512/518 title Pascal string, even-padded), rebuilding the resource fork data and map with the fork's logical length unchanged; generalises `patch_spaz_to_outer_banks.py`.
+- `b2s_golden_patcher.py --finder-menu-title TITLE` (records `finder_menu_title` in the JSON build report).
+- Asset-free `tests/unit/test_finder_menu_title.py` (5 tests: padding, map rebuild, byte-exact round trip, refusals, Rule 15 CLI guard), wired into `make test-unit`.
+### Changed
+- Beta B3 golden images built with the Finder menu renamed **"Outer Banks" → "Piedmont"** (`copland_b3_piedmont_256mb_pm7500.img` SHA-256 `72ed9f3880f1b380351b3243de51c783b2c2daa72813ea64fc5298dbe0137655`, `copland_b3_piedmont_256mb_gossamer.img` SHA-256 `b22f9fc0dbd4f59394fcea814d9f72122b2c0c4a30ff0f7bd342acc985b9af05`); every changed byte lies inside the Finder resource fork; `hfsck -v` clean; verified live on `pm7500` and `pmg3dt` (menu bar and opened menu, `0` faults).
+
 ## [beta-b2s-closed] - 2026-11-30 — Beta B2-S Closed by Decision
 ### Changed
 - **Beta B2-S (`M3-S`) closed** per `documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md` (owner declaration recorded verbatim). Failure F-23 (candidate) deferred to Beta B3 "Piedmont" with evidence in `documentation/testing/evidence/F23_candidate_2026-11-30.json`.

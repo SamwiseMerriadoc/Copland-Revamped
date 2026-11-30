@@ -6,7 +6,7 @@ This directory provides a separated, reproducible DingusPPC `pm7500` harness for
 - **Read-Only Golden Image:** Every session copies the read-only `256 MB` golden image (`copland_b2s_256mb_ram256_tmfix.img`) into a fresh timestamped run directory and removes the scratch image on teardown (`keep_scratch=False`).
 - **Isolated NVRAM / PRAM / Serial Socket:** Each run passes `-w <run_dir>` to DingusPPC so `nvram.bin`, `pram.bin`, and `dingussocket` are never shared across runs or with legacy Beta B1/B2 fixtures.
 - **Dedicated Display:** Uses Xvfb display `:45` (separate from legacy `:44`).
-- **Executable Pass/Fail Assertions (Rule 14):** Separates LLNub `PrintfMsg` / `DebugAssert` (`0x0451`) from fatal hardware exceptions (`0x044d`, `0x044c`) and writes a structured `result.json` + PNG screenshots for every run.
+- **Executable Pass/Fail Assertions (Rule 14):** Separates LLNub `PrintfMsg` / `DebugAssert` (`0x0451`) from task exceptions (`0x044d` TaskHalted; `0x044c` is TaskCreated and is not a fault) and writes a structured `result.json` + PNG screenshots for every run.
 
 ## Golden Image Patch Baseline (`copland_b2s_256mb_ram256_tmfix.img`)
 Built cleanly from Beta B2 FINAL (`copland_b2_outer_banks_winref_fix.img`) with four verified fixes:
@@ -22,6 +22,7 @@ The harness looks for local-only, git-ignored inputs inside `copland-os/`:
 - **Golden images:** build them with `tools/image-analysis/b2s_golden_patcher.py` from `copland_b2_outer_banks.img` (SHA-256 `04057473…`):
   - `pm7500`: `--out assets/disk-images/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`
   - `pmg3dt`: `--gossamer --out assets/disk-images/copland_b2s_256mb_gossamer.img`, then pass it to the run scripts with `--golden-img`.
+- **Beta B3 "Piedmont" golden images:** add `--finder-menu-title Piedmont` and name the outputs `assets/disk-images/copland_b3_piedmont_256mb_pm7500.img` / `copland_b3_piedmont_256mb_gossamer.img`; from source SHA-256 `0405747399943ade…` they reproduce as `72ed9f3880f1b380…` and `b22f9fc0dbd4f593…`. Pass them with `--golden-img` until the B3 15-stage suite sets new defaults.
 - **`pm7500` NVRAM seed (required):** with an empty NVRAM, DingusPPC logs `Cannot set Open Firmware variable …` and the OF console never reaches ttya. Copy a seeded `nvram.bin` + `pram.bin` (e.g. the Alpha A2 fixture `a2_harness/fixtures/`) to `build/b2s_stress_env/golden/`. RAM-specific seeds (`nvram_<MB>mb.bin`) are used when present; the 32 MB `STRESS-04` run has historically needed one.
 - **Display:** DingusPPC is forced onto Xvfb `:45` with `SDL_VIDEODRIVER=x11`. Run from any session; `WAYLAND_DISPLAY` is ignored.
 

@@ -666,6 +666,14 @@ def _apply_gossamer_prepatches(src: Path, work_dst: Path) -> list[str]:
     )
 
 
+def _current_finder_menu_title(img: bytearray, pfm) -> str:
+    """Read the Finder's current milestone menu title (fmnu 512) from an image buffer."""
+    vol = parse_hfs_volume(img)
+    _, files = _parse_catalog_raw(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    finder = _find_catalog_file(files, pfm.FINDER_PATH_SUFFIX)
+    return pfm.read_finder_title(read_fork(img, vol, finder.r_exts, finder.r_lg_len))
+
+
 def build_golden_image(
     src: Path,
     dst: Path | None,
@@ -673,6 +681,7 @@ def build_golden_image(
     expand_mb: int = 256,
     gossamer: bool = False,
     perm_pool_2mb: bool | None = None,
+    finder_menu_title: str | None = None,
 ) -> dict:
     """Non-destructively construct a B2-S (or Gossamer B2-S) Copland golden disk image."""
     src_res = src.resolve()
@@ -705,6 +714,15 @@ def build_golden_image(
 
     b2s_notes = apply_b2s_patches(img, perm_pool_2mb=perm_pool_2mb)
 
+    menu_title_note = None
+    if finder_menu_title is not None:
+        # Milestone codename shown as a Finder menu title (fmnu 512/518), e.g. Beta B3 "Piedmont"
+        sys.path.insert(0, str(REPO_ROOT / "tools/reverse-engineering"))
+        import patch_finder_menu_title as pfm  # noqa: E402
+
+        rsrc_title = _current_finder_menu_title(img, pfm)
+        menu_title_note = pfm.rename_in_image(img, rsrc_title, finder_menu_title)
+
     dst_res.parent.mkdir(parents=True, exist_ok=True)
     dst_res.write_bytes(bytes(img))
     dst_sha256 = hashlib.sha256(img).hexdigest()
@@ -719,6 +737,7 @@ def build_golden_image(
         "gossamer_patches": gossamer_notes,
         "expand": expand_info,
         "b2s_patches": b2s_notes,
+        "finder_menu_title": menu_title_note,
     }
 
 
@@ -742,6 +761,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_false",
         help="Keep original 64 KB Mac OS Loader permanent pool",
     )
+    parser.add_argument(
+        "--finder-menu-title",
+        default=None,
+        help="Rename the Finder milestone menu title (fmnu 512/518), e.g. 'Piedmont' for Beta B3",
+    )
     parser.add_argument("--json-report", type=Path, default=None, help="Optional path to write JSON build report")
     args = parser.parse_args(argv)
 
@@ -752,6 +776,7 @@ def main(argv: list[str] | None = None) -> int:
         expand_mb=args.expand_mb,
         gossamer=args.gossamer,
         perm_pool_2mb=args.perm_pool_2mb,
+        finder_menu_title=args.finder_menu_title,
     )
     if args.json_report is not None:
         args.json_report.parent.mkdir(parents=True, exist_ok=True)

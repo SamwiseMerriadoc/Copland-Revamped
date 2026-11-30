@@ -34,6 +34,20 @@ Notes on the initial import (2026-11-30, 414 images):
 * Many images are byte-identical (for example the same desktop reached by several runs); they are
   kept per run so each run's set is complete.
 
+## Automatic copying
+
+Since 2026-11-30 every screenshot the harnesses capture is copied here as it is taken, and a row
+is appended to `index.csv` ([`tools/screenshots/screenshot_archive.py`](../tools/screenshots/screenshot_archive.py)):
+
+* `tests/b2s_stress_env/copland_stress_env.py`: each `snapshot()`, plus the run's final
+  `_seek_grab.png` when the session closes (B2-S stress suites, the CST suite, F-series reruns);
+* `tests/integration/copland_a2_harness.py` `save_frame_png()`, shared by the older integration
+  and regression scripts (machine taken from the run name when it contains one, else `unknown`).
+
+An identical image is never copied twice; a changed image with the same name gets a `_2`, `_3`
+suffix. Set `COPLAND_NO_SCREENSHOT_ARCHIVE=1` to disable copying for a run. Copying puts the
+files in this folder only; they reach GitHub with the next commit.
+
 ## Sources
 
 * Harness captures are first written to `build/b2s_stress_env/runs/<run>/screenshots/` (not

@@ -228,13 +228,13 @@ def classify_events(evs: list) -> tuple[str, list]:
     faults = []
     for e in evs:
         t = e["type_hex"]
-        if t in ("0x044d", "0x044c"):
+        if t == "0x044d":  # 0x044c is TaskCreated, not an exception (PMD 2.1d13)
             faults.append(e)
         elif t == "0x0451":
             msg = e.get("msg", "")
             if any(k in msg for k in ("Assert", "Failed", "File ", "Debug", "Warning", "Error", "figm")):
                 faults.append(e)
-    if any(e["type_hex"] in ("0x044d", "0x044c") for e in faults):
+    if any(e["type_hex"] == "0x044d" for e in faults):
         return "TASK_EXCEPTION_CRASH", faults
     if any(e["type_hex"] == "0x0451" for e in faults):
         return "DEBUG_ASSERT_HALT", faults

@@ -23,6 +23,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+# Owner directive 2026-11-30: every screenshot is copied to the central screenshots/ repository.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "screenshots"))
+try:
+    from screenshot_archive import archive_screenshot  # noqa: E402
+except ImportError:  # relocated copy of this harness: archiving unavailable, never fatal
+    def archive_screenshot(*_a, **_k):
+        return None
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE_ROOT = REPO_ROOT.parent
 
@@ -51,6 +59,20 @@ def _llnub_cksum(data: bytes) -> int:
     for i in range(0, len(data), 2):
         s = (s + struct.unpack(">H", data[i : i + 2])[0]) & 0xFFFF
     return s
+
+
+# Seq-matched reply type that is neither ACK (2) nor NAK (1): TNubPacket::DoNubTransaction returns
+# -27139 for it, which TLLNub reports to the kernel as "debugger declined" (see decline_task_exceptions).
+LLNUB_REPLY_DECLINE = 0x0000
+
+# Guest->host notification types, from the host side: Power Mac Debugger 2.1d13 (D11E4 CD,
+# data-fork SHA-256 dbab4037c6dd) TNub::HandleNubPacket dispatch. VERIFIED 2026-11-30.
+LLNUB_NOTIFICATION_NAMES = {
+    0x03E8: "ConnectToHost", 0x044C: "TaskCreated", 0x044D: "TaskHalted",
+    0x044E: "TaskTerminated", 0x044F: "ProcessDied", 0x0450: "LoaderEvent",
+    0x0451: "PrintfMsg", 0x0456: "NubReturned", 0x0458: "GenericNubAlert",
+    0x0459: "ProcessCreated", 0x045A: "LanguageException",
+}
 
 
 def llnub_frame(seq: int, ptype: int, body: bytes = b"") -> bytes:
@@ -289,10 +311,14 @@ def classify_llnub_events(
     events: list[dict[str, Any]],
     fb_faults: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Separate fatal hardware exceptions (0x044d/0x044c), DebugAssert halts (0x0451),
+    """Separate task exceptions (0x044d TaskHalted), PrintfMsg/DebugStr halts (0x0451),
     and pre-LLNub framebuffer halts (SAD_MAC_HALT / BLACK_SCREEN_HALT / NO_MENU_BAR_STALL).
+
+    0x044c is TaskCreated, not an exception (Power Mac Debugger 2.1d13 TNub::HandleNubPacket,
+    D11E4; see LLNUB_NOTIFICATION_NAMES). It was wrongly counted as fatal before 2026-11-30;
+    no retained run ever recorded one.
     """
-    fatal = [e for e in events if e["type_hex"] in ("0x044d", "0x044c")]
+    fatal = [e for e in events if e["type_hex"] == "0x044d"]
     asserts = [e for e in events if e["type_hex"] == "0x0451"]
     serial = [e for e in events if e["type_hex"] == "0xFFFE"]   # emulator stopped reading serial
     fb_list = list(fb_faults or [])
@@ -383,6 +409,12 @@ def add_common_stress_args(ap: Any) -> None:
         action="store_true",
         help="Send LLNub cmd=105 Continue after 0x0451 DebugStr events (still recorded in telemetry)",
     )
+    ap.add_argument(
+        "--decline-task-exceptions",
+        action="store_true",
+        help="Answer 0x044d TaskHalted first-chance reports with a debugger-declined reply so the "
+        "microkernel runs the task's own exception handler (B3 CST suite; events still recorded)",
+    )
 
 
 def apply_common_stress_args(args: Any) -> None:
@@ -399,6 +431,8 @@ def apply_common_stress_args(args: Any) -> None:
         RUNTIME_OVERRIDES["desktop_wait_sec"] = args.desktop_wait
     if args.auto_continue_llnub:
         RUNTIME_OVERRIDES["auto_continue_llnub"] = True
+    if getattr(args, "decline_task_exceptions", False):
+        RUNTIME_OVERRIDES["decline_task_exceptions"] = True
 
 
 @dataclass
@@ -417,6 +451,16 @@ class StressEnvConfig:
     rom_path: Path | None = None
     nvram_seed: Path | None = None
     auto_continue_llnub: bool = False
+    # First-chance task exceptions reach the LL nub as a 0x044d TaskHalted transaction
+    # (RunExceptionHandler -> SendExceptionToDebugger -> TLLNub::HandleException). An ACK makes the
+    # nub hold the task for debugger commands (B2-S default: the halt is the failure signature); a
+    # Continue resumes at the faulting PC (re-executes it). When this is set the host instead answers
+    # with a seq-matched non-ACK reply: DoNubTransaction fails (-27139), the debugger is treated as
+    # declining, and the kernel runs the task's own exception handler. VERIFIED 2026-11-30 on pm7500.
+    decline_task_exceptions: bool = False
+    # Optional callable(session) run at the Open Firmware "0 >" prompt, before any boot words are
+    # sent (B3 CST firmware tests). It must leave the firmware at the "0 >" prompt.
+    pre_boot_hook: Any = None
     keep_scratch: bool = False
     wipe_nvram: bool = False
 
@@ -451,6 +495,8 @@ class CoplandStressSession:
         self.cur_x: int = 15
         self.cur_y: int = 15
         self.llnub_buf = bytearray()
+        self._last_llnub_seq: int | None = None
+        self._last_llnub_type: int | None = None
         self.events: list[dict[str, Any]] = []
         self.snapshots: list[dict[str, Any]] = []
         self.fb_faults: list[dict[str, Any]] = []
@@ -581,6 +627,8 @@ class CoplandStressSession:
         pbuf = self.drain(12.0, stop_pat=b"0 > ", handle_llnub=False)
         if b"0 > " not in pbuf:
             return False
+        if self.cfg.pre_boot_hook is not None:
+            self.cfg.pre_boot_hook(self)
 
         if self.cfg.machine == "pmg3dt":
             shim_lines = [
@@ -678,11 +726,28 @@ class CoplandStressSession:
                             ev["msg"] = decode_0451_message(pay)
                         elif ptype == 0x044d:
                             ev["decoded_044d"] = decode_044d_exception(pay)
+                        # TNubPacket::DoNubTransaction (KernelCore code+0x4a680, D11E4) retransmits a
+                        # notification whose ACK has not arrived yet, ignores even-seq (host command)
+                        # packets while waiting, and FAILS with -27130 on a type-2 reply whose odd seq
+                        # differs from the request's. ACKing each retransmitted copy therefore leaves a
+                        # stale ACK queued that poisons the next transaction (its LLDebugStr then surfaces
+                        # as "Unhandled task exception ... kTrapException"). ACK and Continue each guest
+                        # sequence number exactly once. Verified 2026-11-30 (CST bring-up, pm7500).
+                        duplicate = seq == self._last_llnub_seq and ptype == self._last_llnub_type
+                        self._last_llnub_seq, self._last_llnub_type = seq, ptype
+                        if duplicate:
+                            ev["duplicate"] = True
                         self.events.append(ev)
-                        self.send_bytes(llnub_frame(seq, 0x0002), 0.0)
+                        if duplicate:
+                            continue
+                        if ptype == 0x044d and self.cfg.decline_task_exceptions:
+                            ev["declined_to_task_handler"] = True
+                            self.send_bytes(llnub_frame(seq, LLNUB_REPLY_DECLINE))
+                            continue
+                        self.send_bytes(llnub_frame(seq, 0x0002))  # paced: unpaced nub replies are dropped
                         if self.cfg.auto_continue_llnub and ptype == 0x0451:
                             cont_body = struct.pack(">IIIQH", 0, 0, 0, 0, 0)
-                            self.send_bytes(llnub_frame(seq + 1, 105, cont_body), 0.0)
+                            self.send_bytes(llnub_frame(seq + 1, 105, cont_body))
                 if stop_pat and stop_pat in buf:
                     break
         return bytes(buf)
@@ -873,6 +938,8 @@ class CoplandStressSession:
             from PIL import Image
 
             Image.open(self.bmp_path).convert("RGB").save(out_png)
+        archive_screenshot(out_png, run_id=self.run_dir.name, machine=self.cfg.machine,
+                           meta={"cpu": self.cfg.cpu, "ram_mb": self.cfg.ram_mb})
         fb = analyze_framebuffer(out_png)
         fb["t"] = round(time.time() - self.boot_t0, 2) if self.boot_t0 else 0.0
         fb["name"] = stem
@@ -925,6 +992,10 @@ class CoplandStressSession:
         return out
 
     def close(self) -> None:
+        seek_grab = self.run_dir / "_seek_grab.png"   # final closed-loop seek frame of the run
+        if seek_grab.exists():
+            archive_screenshot(seek_grab, run_id=self.run_dir.name, machine=self.cfg.machine,
+                               meta={"cpu": self.cfg.cpu, "ram_mb": self.cfg.ram_mb})
         if self.sock is not None:
             try:
                 self.sock.close()

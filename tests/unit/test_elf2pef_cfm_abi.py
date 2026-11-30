@@ -130,6 +130,45 @@ class Elf2PefCfmAbiTests(unittest.TestCase):
         self.assertEqual(tuple(thunk[4:]), elf2pef.CFM_THUNK_TAIL)
         self.assertEqual(thunk[3], 0x48000001 | ((0 - (thunk_off + 12)) & 0x03FFFFFC))
 
+    def test_stack_argument_forwarding_stub(self):
+        # v3.2: an import declared with 2 extra stack words (e.g. CreateArea, 10 arguments)
+        with tempfile.TemporaryDirectory() as td:
+            elf, out = Path(td) / "t.o", Path(td) / "t.pef"
+            elf.write_bytes(self.nonleaf_elf())
+            elf2pef.build_pef(elf, {"ImportedFn": "Kernel"}, out, ["Exported_Fn"], {}, {"ImportedFn": 2})
+            words = code_words(out.read_bytes())
+        stub = words[8:8 + 3 + 4 + 11]
+        self.assertEqual(stub[:3], [0x7C0802A6, 0x9421FFA0, 0x90010058])          # 96-byte frame, LR at 88
+        self.assertEqual(stub[3:7], [0x81610068, 0x91610038, 0x8161006C, 0x9161003C])  # SysV SP+8/+12 -> Apple SP+56/+60
+        self.assertEqual(stub[-5:], [0x80410014, 0x80010058, 0x38210060, 0x7C0803A6, 0x4E800020])
+        with tempfile.TemporaryDirectory() as td:
+            elf, out = Path(td) / "t.o", Path(td) / "t.pef"
+            elf.write_bytes(self.nonleaf_elf())
+            with self.assertRaisesRegex(RuntimeError, "import_stack_words"):
+                elf2pef.build_pef(elf, {"ImportedFn": "Kernel"}, out, ["Exported_Fn"], {}, {"ImportedFn": 9})
+
+    def test_toc_relative_data_beyond_32k(self):
+        # v3.3: lis r9,big@ha ; lwz r3,big@l(r9) ; blr  with `big` 40000 bytes below the TOC base.
+        # v3.2 rewrote HA to "ori r9,r2,0" and could only reach 32 KiB below the TOC.
+        sys.path.insert(0, str(REPO / "tools/binary-analysis"))
+        import pef_dump  # noqa: E402
+        words = [0x3D200000, 0x80690000, 0x4E800020, 0x60000000]
+        syms = [("Fn", 0, 16, 1), ("big", 0, 4, 6)]
+        elf = build_elf(words, syms, [(2, 2, R_PPC_ADDR16_HA), (6, 2, R_PPC_ADDR16_LO)],
+                        extra_sections=[(".data", bytes(40000))])
+        res, pef = run_elf2pef(elf, {}, ["Fn"])
+        code = code_words(pef)
+        self.assertEqual(code[0] >> 16, (15 << 10) | (9 << 5) | 2)          # addis r9,r2,ha
+        ha = code[0] & 0xFFFF
+        lo = code[1] & 0xFFFF
+        delta = ((ha - 0x10000 if ha & 0x8000 else ha) << 16) + (lo - 0x10000 if lo & 0x8000 else lo)
+        data = pef_dump.section_image(pef, 1)
+        tv = next(e for e in pef_dump.parse_pef(pef)["exports"] if e["name"] == "Fn")["value"]
+        toc_base = struct.unpack(">I", data[tv + 4:tv + 8])[0]
+        self.assertLess(-toc_base, -32768)                                 # genuinely out of v3.2 range
+        self.assertEqual(toc_base + delta, 0)                              # r2 + delta == &big (.data+0)
+        self.assertEqual(res["toc_ha"], 1)
+
     def test_unmapped_import_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "Unmapped undefined symbol"):
             run_elf2pef(self.nonleaf_elf(), {}, ["Exported_Fn"])

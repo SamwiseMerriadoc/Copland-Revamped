@@ -1,0 +1,7 @@
+{
+  "elf": "build/cst/cst_hello.ppc.o",
+  "out_pef": "build/cst/CSTHello.pef",
+  "main": "CST_HelloMain",
+  "imports": { "LLDebugStr": "Debugger" },
+  "exports": []
+}

@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""
+run_cst.py — host driver for the Copland Stress Suite (CST, Beta B3 "Piedmont").
+
+One reproducible run =
+  1. build the in-guest runner (C99/PPC -> PEF -> CFM app; tests/b3_stress_suite/build_guest.sh),
+  2. copy the golden image to a scratch image in the run directory (Rule 15: never in place) and
+     install "CST Runner" (+ an optional "CST Plan") into ":Mac OS Folder:Startup Items:",
+  3. boot DingusPPC; at the Open Firmware "0 >" prompt run the firmware layer (CST-01, CST-02,
+     IEEE 1275 Forth from firmware/cst_firmware.fs), then boot Copland D11E4,
+  4. stream every "[CST]" line from the guest (LLDebugStr -> TLLNub 0x0451) until "SUITE END",
+  5. classify Low-Level Nub traffic (Rule 14): CST telemetry, expected task halts inside the
+     guest's EXPECT windows, and anything else (unexpected exceptions),
+  6. read the guest-written "CST Results" file back from the scratch image as a cross-check,
+  7. write cst_report.json and print a verdict.
+
+The microkernel reports every first-chance task exception to the LL nub (0x044d TaskHalted); the
+harness answers with a "debugger declined" reply (decline_task_exceptions) so the kernel runs the
+test's own exception handler. See documentation/testing/CST_Suite_Specification.md.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+sys.path.insert(0, str(REPO / "tools/packaging"))
+sys.path.insert(0, str(REPO / "tools/image-analysis"))
+import copland_stress_env as E  # noqa: E402
+from copland_stress_env import CoplandStressSession, StressEnvConfig  # noqa: E402
+import make_cfm_app  # noqa: E402
+import hfs_install_app  # noqa: E402
+
+DEFAULT_IMAGES = {
+    "pm7500": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
+    "pmg3dt": REPO / "assets/disk-images/copland_b3_piedmont_256mb_gossamer.img",
+}
+STARTUP_ITEMS = ":Mac OS Folder:Startup Items:"
+RESULT_RE = re.compile(r"^\[CST\] (CST-\d\d) RESULT (PASS|FAIL|SKIP)\b(.*)$")
+ANSI_INSERT = re.compile(rb"\x1b\[\d*@(.)", re.S)
+ANSI_OTHER = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def log(msg: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def clean_of_text(raw: bytes) -> str:
+    raw = ANSI_INSERT.sub(rb"\1", raw)
+    return ANSI_OTHER.sub(b"", raw).decode("latin1").replace("\r", "")
+
+
+def forth_lines(ram_bytes: int) -> list[str]:
+    src = (HERE / "firmware/cst_firmware.fs").read_text(encoding="ascii")
+    lines = [f"decimal {ram_bytes} value cst-ram"]
+    for ln in src.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("\\"):
+            continue
+        lines.append(re.sub(r"\s\\\s.*$", "", ln).rstrip())
+    return lines
+
+
+class FirmwarePhase:
+    """pre_boot_hook: defines the Forth suite, runs cst01/cst02, records the transcript."""
+
+    def __init__(self, ram_mb: int, enabled: bool):
+        self.ram_mb, self.enabled = ram_mb, enabled
+        self.transcript = ""
+        self.lines: list[str] = []
+
+    def __call__(self, s: CoplandStressSession) -> None:
+        if not self.enabled:
+            return
+        raw = bytearray()
+        for ln in forth_lines(self.ram_mb * 1024 * 1024):
+            s.send_bytes((ln + "\r").encode("ascii"), 0.003)
+            raw += s.drain(0.5, stop_pat=b"> ", handle_llnub=False)
+        for word in ("cst01", "cst02"):
+            s.send_bytes((word + "\r").encode("ascii"), 0.003)
+            chunk = s.drain(180.0, stop_pat=b"RESULT", handle_llnub=False)
+            chunk += s.drain(2.0, stop_pat=b"0 > ", handle_llnub=False)
+            raw += chunk
+            for line in clean_of_text(chunk).splitlines():
+                if line.startswith("[CST]"):
+                    log(f"OF  {line}")
+        # Restore Open Firmware's default number base: the Gossamer shim (and any boot words sent
+        # after this hook) are written in hex, and the CST Forth runs in decimal. Leaving decimal
+        # here produced a garbage device tree and a white-screen boot on pmg3dt (run 20261130_132222).
+        s.send_bytes(b"hex\r", 0.003)
+        raw += s.drain(0.5, stop_pat=b"0 > ", handle_llnub=False)
+        self.transcript = clean_of_text(bytes(raw))
+        self.lines = [ln.rstrip() for ln in self.transcript.splitlines() if ln.startswith("[CST]")]
+        if "CATCH" in self.transcript:
+            log("OF  firmware reported a CATCH (see report transcript)")
+        s.drain(0.5, handle_llnub=False)
+
+
+def build_guest() -> None:
+    log("building guest runner (tests/b3_stress_suite/build_guest.sh)")
+    subprocess.run(["bash", str(HERE / "build_guest.sh")], check=True)
+
+
+def prepare_image(golden: Path, out: Path, plan: list[int] | None) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    files = [REPO / "build/cst/CSTRunner.bin"]
+    if plan:
+        text = (" ".join(str(n) for n in plan) + "\r").encode("ascii")
+        plan_bin = out.parent / "CST_Plan.bin"
+        plan_bin.write_bytes(make_cfm_app.macbinary2("CST Plan", b"TEXT", b"CSTS", text, b""))
+        files.append(plan_bin)
+    hfs_install_app.install(golden, out, False, STARTUP_ITEMS, files)
+
+
+def read_results_file(image: Path) -> str | None:
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(os.environ, HOME=home)
+        try:
+            subprocess.run(["hmount", str(image), "1"], env=env, check=True, capture_output=True)
+            out = subprocess.run(["hcopy", "-t", STARTUP_ITEMS + "CST Results", "-"], env=env,
+                                 capture_output=True, check=True).stdout
+            return out.decode("mac_roman")
+        except subprocess.CalledProcessError:
+            return None
+        finally:
+            subprocess.run(["humount"], env=env, capture_output=True)
+
+
+def classify(events: list[dict]) -> dict:
+    """Rule 14: separate CST telemetry, expected halts and unexpected nub traffic."""
+    telemetry, expected, unexpected, other = [], [], [], []
+    in_expect = None
+    halts = declined = 0
+    for e in events:
+        t = e.get("type_hex")
+        if t == "0x044d":
+            if not e.get("duplicate"):
+                halts += 1
+                declined += bool(e.get("declined_to_task_handler"))
+            continue
+        if t != "0x0451" or e.get("duplicate"):
+            continue
+        msg = e.get("msg") or ""
+        if msg.startswith("[CST]"):
+            telemetry.append(msg)
+            m = re.match(r"\[CST\] EXPECT (\S+) task='(\w{4})'", msg)
+            if m:
+                in_expect = m.group(2)
+            elif msg.startswith("[CST] EXPECT-END"):
+                in_expect = None
+        elif msg.startswith(("Unhandled task exception", "Unhandled non-task exception")):
+            if in_expect and f"task '{in_expect}'" in msg:
+                expected.append(msg)
+            else:
+                unexpected.append(msg)
+        else:
+            other.append(msg)
+    return {"telemetry": telemetry, "expected_unhandled": expected, "unexpected": unexpected,
+            "other_nub_messages": other, "task_halts_reported": halts, "task_halts_declined": declined}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run the Copland Stress Suite (CST-01..CST-15)")
+    ap.add_argument("--machine", choices=sorted(DEFAULT_IMAGES), default="pm7500")
+    ap.add_argument("--image", type=Path, help="golden source image (default: B3 Piedmont image for the machine)")
+    ap.add_argument("--ram-mb", type=int, default=128)
+    ap.add_argument("--only", type=int, nargs="*", help="in-guest test numbers to run (3..15); writes a CST Plan")
+    ap.add_argument("--no-firmware", action="store_true", help="skip CST-01/02 (Open Firmware layer)")
+    ap.add_argument("--no-build", action="store_true", help="use the existing build/cst/CSTRunner.bin")
+    ap.add_argument("--timeout", type=float, default=1200.0, help="seconds to wait for SUITE END after boot")
+    args = ap.parse_args(argv)
+
+    golden = (args.image or DEFAULT_IMAGES[args.machine]).resolve()
+    if not golden.exists():
+        ap.error(f"golden image not found: {golden}")
+    if not args.no_build:
+        build_guest()
+    fw = FirmwarePhase(args.ram_mb, not args.no_firmware)
+    E.RUNTIME_OVERRIDES.clear()
+    E.RUNTIME_OVERRIDES.update({"machine": args.machine, "auto_continue_llnub": True,
+                                "decline_task_exceptions": True, "keep_scratch": True, "pre_boot_hook": fw})
+    tag = "all" if not args.only else "only_" + "_".join(str(n) for n in args.only)
+    s = CoplandStressSession(StressEnvConfig(run_name=f"cst_{args.machine}_{tag}", ram_mb=args.ram_mb))
+    prepared = s.run_dir / "cst_source.img"
+    prepare_image(golden, prepared, args.only)
+    s.cfg.golden_img = prepared
+    log(f"run dir {s.run_dir}")
+    log(f"machine {args.machine}, {args.ram_mb} MiB, source {golden.name} -> {prepared.name}")
+    report: dict = {"suite": "CST", "standard": "B3 Piedmont 15-test suite", "machine": args.machine,
+                    "ram_mb": args.ram_mb, "golden_image": str(golden), "plan": args.only, "run_dir": str(s.run_dir)}
+    suite_end = False
+    try:
+        booted = s.start_and_boot_desktop()
+        log(f"boot sequence sent: {booted}")
+        seen = 0
+        t0 = time.time()
+        while time.time() - t0 < args.timeout:
+            s.drain(2.0, handle_llnub=True)
+            for e in s.events[seen:]:
+                if e.get("type_hex") == "0x0451" and not e.get("duplicate"):
+                    log(f"OS  {e.get('msg')}")
+                    if (e.get("msg") or "").startswith("[CST] SUITE END"):
+                        suite_end = True
+            seen = len(s.events)
+            if suite_end:
+                s.drain(3.0, handle_llnub=True)
+                break
+        s.snapshot("cst_final")
+    finally:
+        s.save_report({"probe": "cst"})
+        s.close()
+    report["firmware_lines"] = fw.lines
+    report["firmware_transcript"] = fw.transcript
+    cls = classify(s.events)
+    report.update(cls)
+    results = {}
+    for line in fw.lines + cls["telemetry"]:
+        m = RESULT_RE.match(line)
+        if m:
+            results[m.group(1)] = {"verdict": m.group(2), "detail": m.group(3).strip()}
+    report["results"] = dict(sorted(results.items()))
+    report["suite_end_seen"] = suite_end
+    report["results_file"] = read_results_file(s.scratch_img)
+    expected_ids = ([] if args.no_firmware else ["CST-01", "CST-02"]) + [f"CST-{n:02d}" for n in range(3, 16)
+                                                                         if not args.only or n in args.only]
+    missing = [i for i in expected_ids if i not in results]
+    failed = [i for i, r in results.items() if r["verdict"] == "FAIL"]
+    ok = suite_end and not missing and not failed and not cls["unexpected"]
+    report["verdict"] = "PASS" if ok else "FAIL"
+    report["missing"], report["failed"] = missing, failed
+    out = s.run_dir / "cst_report.json"
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    if s.scratch_img.exists():
+        s.scratch_img.unlink()
+    log("------------------------------------------------------------------")
+    for i, r in report["results"].items():
+        log(f"{i} {r['verdict']} {r['detail']}")
+    log(f"task halts reported to LL nub: {cls['task_halts_reported']} (declined {cls['task_halts_declined']}); "
+        f"expected unhandled: {len(cls['expected_unhandled'])}; UNEXPECTED: {len(cls['unexpected'])}")
+    for m in cls["unexpected"][:10]:
+        log(f"  UNEXPECTED: {m}")
+    log(f"missing: {missing or 'none'}; failed: {failed or 'none'}; results file read back: "
+        f"{'yes' if report['results_file'] else 'no'}")
+    log(f"VERDICT {report['verdict']}  report: {out}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

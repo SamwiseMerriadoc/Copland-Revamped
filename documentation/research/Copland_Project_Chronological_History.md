@@ -1357,3 +1357,17 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
 - **B3 first deliverable:** a standardized 15-stage stress test suite reproducible by any tester outside the original environment (B2-S used a 13-stage suite).
 - **Release:** annotated tag `beta-b2s-closed`; `develop` and `main` fast-forwarded to the closure commit.
 
+---
+
+## Stage 29: Beta B3 "Piedmont" Inaugurated — Finder Milestone Menu Renamed (2026-11-30)
+
+- **Change:** the Finder milestone menu title (`fmnu` 512 and 518; "Spaz" → "Tidewater" → "Outer Banks" in earlier milestones) is now **"Piedmont"**. New tool [`patch_finder_menu_title.py`](../../tools/reverse-engineering/patch_finder_menu_title.py) generalises the B2 rename: it rebuilds the resource data and map, keeps the fork's logical length (slack 91 → 95 B), and refuses in-place writes (Rule 15). `b2s_golden_patcher.py` gained `--finder-menu-title`.
+- **Verification (`VERIFIED`):** `fmnu` 512/518 174 → 172 B; byte-level diff against the B2-S golden images confined to the Finder resource fork (`0x3a5607..0x3f75a4` within `0x3a5600..0x3f7600`); `hfsck -v` exit 0; live `pm7500` (128 MB, `601`) and `pmg3dt` (128 MB, `750`) boots show **File · Edit · View · Piedmont** and the opened menu (Empty Trash…, Eject Disk, Disconnect, Erase Disk…, Sleep, Restart, Shut Down) with `0` LLNub events. B3 golden SHA-256: `pm7500` `72ed9f3880f1b380351b3243de51c783b2c2daa72813ea64fc5298dbe0137655`, Gossamer `b22f9fc0dbd4f59394fcea814d9f72122b2c0c4a30ff0f7bd342acc985b9af05`.
+
+## Stage 30: B3 Copland Stress Suite Verified; Reference Library and Power Mac Debugger Ingested (2026-11-30)
+
+- **CST final verification (`VERIFIED`):** B3 golden images, `run_cst.py --machine {pm7500,pmg3dt}` — runs `20261130_163914` and `20261130_165054`. CST-01..CST-14 PASS on both machines (firmware Forth, microkernel, protection, Toolbox and Blue Box layers; 132/132 first-chance faults recovered per machine). CST-15 FAIL on both: the 68K store into a user-RO area ends in a recursive `kIllegalInstructionException` at `Emulator:RunEmulator+0x43C` (`0x6F306E44` pm7500, `0x7B2BCE44` pmg3dt); the application dies, the system survives. Recorded as provisional **F-24**.
+- **Reference library (`VERIFIED` where stated):** the owner's D11E4 code compendium (Vols 1–15) matches the B3 image byte-for-byte except for the 10 files our golden patcher modifies, so it is a pristine-D11E4 hash manifest; its PPC disassembly of 68K/Forth/ASCII data and its "reconstructed headers" are not adopted. USB DDK r26 and ResEdit 3.0 guide reviewed; D11E4 has no USB stack, but its `'expt'`/`'ndrv'` driver packaging is the model the later USB stack follows.
+- **Power Mac Debugger 2.1d13 (`VERIFIED`):** data fork matches the manifest (`dbab4037c6dd`). Its traceback names and marshalling format strings give the host-side protocol: 45 request opcodes with wire formats (Continue = 105, `L{LLD}W`, 22 B — identical to the harness), the notification table (`0x044c` TaskCreated, `0x044d` TaskHalted, `0x0451` PrintfMsg, …), type-2 ACK, re-ACK of a repeated sequence number, and "Propagate Exception" = Continue with `W` = 1. Harness defect fixed: `0x044c` had been counted as fatal (no retained run affected). Owner decision: the switch from the harness's type-0 decline to `W` = 1 is part of the F-23 work.
+- **Next:** F-23 dissection (STRESS-07, `WindowNudging.c` in `System Libraries:Windows:Windows`), then F-24.
+
