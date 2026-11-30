@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-elf2pef.py — Copland D11E4 Alpha Milestone A1 (v2.1) PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
+elf2pef.py v3.1 — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
+(originated in Alpha Milestone A1 as v2.1; v3.0 added the CFM trampoline in Beta B1; v3.1 replaced
+the SysV saved-LR rewriter with CFM entry thunks and made unmapped imports / unknown relocations errors)
 Converts a big-endian PowerPC 32-bit ELF relocatable object (.o) + import map into a
 spec-compliant Apple PEF container with:
-  - sec 0 (Code): PowerPC .text + CFM cross-TOC import glue stubs
+  - sec 0 (Code): PowerPC .text (unmodified SysV bodies) + CFM cross-TOC import glue stubs
+                  + 32-byte CFM entry thunks (one per exported / entry-point TVect)
   - sec 1 (Data): .rodata + .data + TOC (4-byte import pointer slots + 8-byte TVects)
   - sec 2 (Loader): PEFLoaderInfoHeader, imported libs/syms, PEF relocations
                     (RelocImportRun, RelocBySectC/RelocBySectD for TVects, and
@@ -74,10 +77,47 @@ def parse_elf32_be(data: bytes):
 
     return shdrs, by_name, syms, relas
 
+SEC1_NAMES = (".rodata", ".rodata.str1.4", ".rodata.str1.1", ".data", ".bss")
+
+# CFM entry thunk (32 B) emitted for every TVect (exports and main/init/term). A CFM caller
+# (Apple PowerPC ABI) reaches the SysV body through it:
+#   mflr r0 ; stw r0,8(r1)      -> CFM callee saves LR in the caller's linkage area (caller_SP+8)
+#   stwu r1,-64(r1)             -> 64-byte frame (24 B linkage + 32 B parameter area + 8 B pad), so
+#                                  the SysV body's own LR save at its caller_SP+4 lands in this frame
+#   bl body                     -> unmodified SysV function
+#   addi r1,r1,64 ; lwz r0,8(r1) ; mtlr r0 ; blr
+# Limits: register-only arguments (<= 8 words, no 64-bit scalars, which SysV and Apple PowerPC
+# assign to different GPRs) and no varargs; stack-passed parameters are rejected at build time.
+CFM_THUNK_HEAD = (0x7C0802A6, 0x90010008, 0x9421FFC0)
+CFM_THUNK_TAIL = (0x38210040, 0x80010008, 0x7C0803A6, 0x4E800020)
+
 def align16(buf: bytearray):
     rem = len(buf) % 16
     if rem:
         buf.extend(b"\x00" * (16 - rem))
+
+def check_register_only_args(code: bytearray, fstart: int, fsize: int, fname: str) -> None:
+    """Reject a CFM-entry function whose SysV body reads or writes its caller's frame above the
+    linkage words, i.e. uses stack-passed parameters or a va_list overflow area. A CFM caller
+    places those at caller_SP+24.. (Apple PowerPC), but SysV code expects them at caller_SP+8..,
+    so the entry thunk cannot bridge them."""
+    frame = 0
+    for off in range(fstart, fstart + fsize, 4):
+        w = struct.unpack(">I", code[off:off+4])[0]
+        if (w & 0xFFFF0000) == 0x94210000:                 # stwu r1,-N(r1)
+            frame = 0x10000 - (w & 0xFFFF)
+            break
+        if (w & 0xFC1FFFFF) == 0x7C01016E:                 # stwux rS,r1,rB (dynamic frame)
+            raise RuntimeError(f"{fname}: dynamic stack frame (stwux) is not supported for CFM entry")
+    for off in range(fstart, fstart + fsize, 4):
+        w = struct.unpack(">I", code[off:off+4])[0]
+        op, ra = w >> 26, (w >> 16) & 0x1F
+        disp = w & 0xFFFF
+        disp = disp - 0x10000 if disp & 0x8000 else disp
+        if ra == 1 and (op == 14 or 32 <= op <= 47) and disp >= frame + 8:
+            raise RuntimeError(f"{fname}: accesses caller frame at {disp}(r1) (frame {frame}): stack-passed "
+                               f"arguments/varargs cannot be bridged by the CFM entry thunk")
+
 
 def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: list, entry_syms: dict | None = None):
     raw = elf_path.read_bytes()
@@ -87,41 +127,26 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
     code = bytearray(by_name.get(".text", {"bytes": b""})["bytes"])
     align16(code)
 
-    # Beta B1 ("Tidewater") Apple CFM Saved-LR Slot Rewriter (Mac OS Runtime Architectures Ch. 4):
-    # SysV ELF saves LR at caller_SP + 4 (frame_size + 4), which clobbers Apple CFM's Saved CR slot
-    # and collides with 20(r1) on 16-byte frames. Rewrite every function's stw/lwz r0, (N+4)(r1)
-    # to Apple CFM's exact Saved LR slot (N+8)(r1)!
-    cfm_lr_rewrites = 0
-    func_ranges = sorted(
-        [(s["value"], s["size"]) for s in syms if s["shndx"] == by_name[".text"]["idx"] and s["size"] >= 8],
-        key=lambda x: x[0]
-    )
-    for fstart, fsize in func_ranges:
-        frame_sz = None
-        for off in range(fstart, fstart + fsize, 4):
-            w = struct.unpack(">I", code[off:off+4])[0]
-            # stwu r1, -N(r1): opcode 37 (0x9421xxxx)
-            if (w & 0xFFFF0000) == 0x94210000:
-                imm = w & 0xFFFF
-                if imm >= 0x8000:
-                    frame_sz = 0x10000 - imm
-                    break
-        if frame_sz is not None:
-            sysv_lr_off = frame_sz + 4
-            cfm_lr_off = frame_sz + 8
-            for off in range(fstart, fstart + fsize, 4):
-                w = struct.unpack(">I", code[off:off+4])[0]
-                # stw r0, (N+4)(r1) -> 0x9001xxxx ; lwz r0, (N+4)(r1) -> 0x8001xxxx
-                if w == (0x90010000 | (sysv_lr_off & 0xFFFF)):
-                    code[off:off+4] = struct.pack(">I", 0x90010000 | (cfm_lr_off & 0xFFFF))
-                    cfm_lr_rewrites += 1
-                elif w == (0x80010000 | (sysv_lr_off & 0xFFFF)):
-                    code[off:off+4] = struct.pack(">I", 0x80010000 | (cfm_lr_off & 0xFFFF))
-                    cfm_lr_rewrites += 1
+    # v3.1 (2026-11-29): SysV function bodies are no longer rewritten. Up to v3.0, every non-leaf
+    # function's `stw/lwz r0,(N+4)(r1)` was moved to `(N+8)(r1)` (the Apple CFM saved-LR slot).
+    # For intra-module SysV -> SysV calls, `caller_SP+8` is the *caller's* first local word, so the
+    # rewrite overwrote live locals with the return address (e.g. PageAllocator_NewFixed reloads
+    # the inlined Grow() areaID from 8(r1) after `bl SerialLog`). CFM compatibility is now provided
+    # at the module boundary instead: every TVect points at a CFM entry thunk (see below) that
+    # saves LR at the CFM slot `caller_SP+8` and gives the SysV body a frame of its own.
+
+    # Every allocated section with content must be one elf2pef knows how to lay out; anything
+    # else (e.g. .text.unlikely, .rodata.cst8, .sdata) would otherwise be silently dropped.
+    known_alloc = {".text", ".eh_frame"} | set(SEC1_NAMES)
+    unknown_alloc = sorted(s["name"] for s in shdrs if (s["flags"] & 0x2) and s["size"] > 0
+                           and s["name"] not in known_alloc)
+    if unknown_alloc:
+        raise RuntimeError(f"Unsupported allocated ELF section(s) {unknown_alloc}; elf2pef only lays out "
+                           f".text and {list(SEC1_NAMES)}")
 
     sec1 = bytearray()
     sec1_map = {}
-    sec1_names = (".rodata", ".rodata.str1.4", ".rodata.str1.1", ".data", ".bss")
+    sec1_names = SEC1_NAMES
     for sname in sec1_names:
         if sname in by_name and by_name[sname]["size"] > 0:
             align16(sec1)
@@ -139,10 +164,17 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
                 seen_u.add(sym["name"])
                 used_undef.append(sym["name"])
 
-    # Group undefined symbols by imported CFM library
+    # Group undefined symbols by imported CFM library. Every undefined symbol must be mapped
+    # explicitly in the manifest's "imports": up to v3.0 unmapped names silently defaulted to
+    # "Kernel", which hid compiler-generated runtime calls (__umoddi3, memcpy) that the real
+    # Copland "Kernel" library does not export (see ADR-0006 ground-truth import tables).
+    unmapped = [u for u in used_undef if u not in lib_import_map]
+    if unmapped:
+        raise RuntimeError(f"Unmapped undefined symbol(s) {unmapped}: add each to the manifest \"imports\" "
+                           f"with its D11E4 CFM library, or remove the reference from the source")
     imp_by_lib = {}
     for uname in used_undef:
-        lib = lib_import_map.get(uname, "Kernel")
+        lib = lib_import_map[uname]
         imp_by_lib.setdefault(lib, []).append(uname)
 
     # Flat ordered imported symbol list
@@ -170,14 +202,17 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
     for _, sn in imp_syms_ordered:
         disp = imp_toc_slot[sn] - toc_base
         imp_glue_off[sn] = len(code)
-        # Beta B1 ("Tidewater") Self-Restoring CFM Trampoline Stub (56 bytes):
-        # Allocates a 32-byte CFM-safe frame, saves caller LR at private 24(r1),
-        # saves caller TOC r2 at CFM slot 20(r1), calls callee via bctrl,
-        # restores caller r2 from 20(r1), restores LR & SP, and returns via blr!
+        # Self-Restoring CFM Trampoline Stub (56 bytes, v3.1 64-byte frame):
+        # Allocates an Apple-PowerPC-minimum 64-byte frame (24 B linkage area + 32 B parameter
+        # area + 8 B private), saves caller LR at private 56(r1), saves caller TOC r2 at the CFM
+        # TOC slot 20(r1), calls callee via bctrl, restores r2, LR & SP, and returns via blr.
+        # v3.0 used a 32-byte frame with LR at 24(r1): 24..55(r1) is the parameter area a CFM
+        # callee may legally home r3..r10 into (MrC varargs callees such as printf do), which
+        # would overwrite the saved LR and the SysV caller's frame.
         code.extend(struct.pack(">IIIIIIIIIIIIII",
             0x7C0802A6,                      # mflr  r0
-            0x9421FFE0,                      # stwu  r1, -32(r1)
-            0x90010018,                      # stw   r0, 24(r1)
+            0x9421FFC0,                      # stwu  r1, -64(r1)
+            0x90010038,                      # stw   r0, 56(r1)
             0x81820000 | (disp & 0xFFFF),    # lwz   r12, disp(r2)
             0x90410014,                      # stw   r2, 20(r1)
             0x800C0000,                      # lwz   r0, 0(r12)
@@ -185,8 +220,8 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
             0x7C0903A6,                      # mtctr r0
             0x4E800421,                      # bctrl
             0x80410014,                      # lwz   r2, 20(r1)
-            0x80010018,                      # lwz   r0, 24(r1)
-            0x38210020,                      # addi  r1, r1, 32
+            0x80010038,                      # lwz   r0, 56(r1)
+            0x38210040,                      # addi  r1, r1, 64
             0x7C0803A6,                      # mtlr  r0
             0x4E800020                       # blr
         ))
@@ -232,6 +267,15 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
                 new_w = (orig_w & 0xFFFF0000) | (delta & 0xFFFF)
                 code[insn_pc:insn_pc+4] = struct.pack(">I", new_w)
                 toc_lo_rewrites += 1
+        else:
+            # e.g. taking a function's address in code (ADDR16 against .text, which would need a
+            # TVect), REL14, or ADDR32 in .text. Up to v3.0 these were silently left unpatched.
+            raise RuntimeError(f"Unsupported .text relocation type {rtype} against {sym['name'] or '<section>'} "
+                               f"(shndx {sym['shndx']}) at .text+{r['offset']:#x}")
+
+    unsupported_rela = sorted(t for t in relas if t not in (".text", ".eh_frame") + tuple(sec1_names))
+    if unsupported_rela:
+        raise RuntimeError(f"Relocations against unsupported section(s) {unsupported_rela}")
 
     # Build Exported Symbols (TVects in sec 1 for functions, data offset for data exports)
     sym_by_name = {s["name"]: s for s in syms if s["bind"] == 1 and s["shndx"] != 0}
@@ -239,13 +283,28 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
     tvect_offsets = []       # offsets in sec 1 needing (RelocBySectC, RelocBySectD)
     exported_tvect = {}      # func_name -> sec 1 TVect offset
 
+    cfm_thunk_off = {}       # func_name -> code offset of its CFM entry thunk
+
+    def cfm_thunk(fn: str) -> int:
+        # Emit (once) the CFM entry thunk for a .text function and return its code offset.
+        if fn in cfm_thunk_off:
+            return cfm_thunk_off[fn]
+        s = sym_by_name[fn]
+        check_register_only_args(code, s["value"], s["size"], fn)
+        off = len(code)
+        bl_pc = off + 4 * len(CFM_THUNK_HEAD)
+        bl = 0x48000001 | ((s["value"] - bl_pc) & 0x03FFFFFC)
+        code.extend(struct.pack(">" + "I" * 8, *CFM_THUNK_HEAD, bl, *CFM_THUNK_TAIL))
+        cfm_thunk_off[fn] = off
+        return off
+
     for ename in export_list:
         if ename not in sym_by_name:
             continue
         s = sym_by_name[ename]
         if s["shndx"] == text_idx:
             tv_off = len(sec1)
-            sec1.extend(struct.pack(">II", s["value"], toc_base))
+            sec1.extend(struct.pack(">II", cfm_thunk(ename), toc_base))
             tvect_offsets.append(tv_off)
             exported_tvect[ename] = tv_off
             export_entries.append((ename, 2, 1, tv_off)) # kPEFTVectSymbol = 2
@@ -263,11 +322,12 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
                 entry_loc[kind] = (1, exported_tvect[fn])
             else:
                 tv_off = len(sec1)
-                sec1.extend(struct.pack(">II", sym_by_name[fn]["value"], toc_base))
+                sec1.extend(struct.pack(">II", cfm_thunk(fn), toc_base))
                 tvect_offsets.append(tv_off)
                 exported_tvect[fn] = tv_off
                 entry_loc[kind] = (1, tv_off)
     align16(sec1)
+    align16(code)
 
     # Patch R_PPC_ADDR32 (type == 1) relocations inside .rodata / .data (e.g. PageAllocatorExports)
     # In CFM PowerPC ABI, function pointers in data tables point to the target's sec 1 TVect
@@ -279,7 +339,7 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
         base_off = sec1_map[by_name[sname]["idx"]]
         for r in relas[sname]:
             if r["type"] != 1: # R_PPC_ADDR32
-                continue
+                raise RuntimeError(f"Unsupported relocation type {r['type']} in {sname}+{r['offset']:#x}")
             sym = syms[r["sym"]]
             patch_off = base_off + r["offset"]
             if sym["name"] in exported_tvect:
@@ -418,7 +478,7 @@ def verify_pef(pef_path: Path, expected_exports: list, data_ptr_reloc_cnt: int =
     secs = [struct.unpack(">iIIIIIBBBB", data[40+i*28:68+i*28]) for i in range(sec_cnt)]
     sec1_off = secs[1][5]
     lo = secs[2][5]
-    (_, _, _, _, _, _, imp_lc, imp_sc, rel_sc, rel_io, str_o, eh_o, eh_p, exp_c) = struct.unpack(">iIiIiIIIIIIIII", data[lo:lo+56])
+    (m_sec, m_off, i_sec, i_off, t_sec, t_off, imp_lc, imp_sc, rel_sc, rel_io, str_o, eh_o, eh_p, exp_c) = struct.unpack(">iIiIiIIIIIIIII", data[lo:lo+56])
     str_base = lo + str_o
     num_slots = 1 << eh_p
     slot_base = lo + eh_o
@@ -449,6 +509,24 @@ def verify_pef(pef_path: Path, expected_exports: list, data_ptr_reloc_cnt: int =
                     break
         assert found, f"Hash lookup failed for export {name}!"
 
+    # CFM entry-thunk self-check: every exported TVect must point at a 32-byte CFM entry thunk
+    # whose `bl` lands inside the code section.
+    sec0_off, code_len = secs[0][5], secs[0][4]
+    thunks_checked = 0
+    tvects = {vo: name for name, sclass, si, vo in resolved if sclass == 2}
+    for kind, sec, off in (("main", m_sec, m_off), ("init", i_sec, i_off), ("term", t_sec, t_off)):
+        if sec == 1:
+            tvects.setdefault(off, f"<{kind}>")
+    for vo, name in sorted(tvects.items()):
+        c_off = struct.unpack(">I", data[sec1_off + vo : sec1_off + vo + 4])[0]
+        words = struct.unpack(">8I", data[sec0_off + c_off : sec0_off + c_off + 32])
+        assert words[:3] == CFM_THUNK_HEAD and words[4:] == CFM_THUNK_TAIL, f"{name}: TVect does not point at a CFM entry thunk"
+        disp = words[3] & 0x03FFFFFC
+        disp = disp - 0x04000000 if disp & 0x02000000 else disp
+        tgt = c_off + 12 + disp
+        assert (words[3] & 0xFC000003) == 0x48000001 and 0 <= tgt < code_len, f"{name}: CFM entry thunk bl target {tgt:#x} out of range"
+        thunks_checked += 1
+
     # ABI Parity Self-Check for PageAllocatorExports (exact 64-byte / 16-word Apple D11E4 layout)
     abi_checked = False
     if "PageAllocatorExports" in res_map:
@@ -474,7 +552,8 @@ def verify_pef(pef_path: Path, expected_exports: list, data_ptr_reloc_cnt: int =
     return {
         "pef_size": len(data), "code_size": secs[0][4], "data_size": secs[1][4], "loader_size": secs[2][4],
         "imp_libs": imp_lc, "imp_syms": imp_sc, "data_ptr_relocs": data_ptr_reloc_cnt, "toc_ha": toc_ha, "toc_lo": toc_lo,
-        "exports_verified": len(resolved), "abi_checked": abi_checked, "resolved": resolved
+        "exports_verified": len(resolved), "abi_checked": abi_checked, "resolved": resolved,
+        "cfm_thunks": thunks_checked
     }
 
 if __name__ == "__main__":
@@ -488,4 +567,4 @@ if __name__ == "__main__":
         out_p = cfg_path.parent.parent / out_p
     res = build_pef(elf_p, cfg["imports"], out_p, cfg["exports"], {k: cfg.get(k) for k in ("main", "init", "term")})
     abi_tag = " | 64B mema ABI PASS" if res["abi_checked"] else ""
-    print(f"[PEF PASS] {out_p.name}: {res['pef_size']:,} B (code={res['code_size']} B, data={res['data_size']} B, loader={res['loader_size']} B) | {res['imp_libs']} imp libs ({res['imp_syms']} syms) | {res['data_ptr_relocs']} data-ptr, {res['toc_ha']}HA/{res['toc_lo']}LO TOC relocs | {res['exports_verified']}/{len(cfg['exports'])} hash-verified exports{abi_tag}")
+    print(f"[PEF PASS] {out_p.name}: {res['pef_size']:,} B (code={res['code_size']} B, data={res['data_size']} B, loader={res['loader_size']} B) | {res['imp_libs']} imp libs ({res['imp_syms']} syms) | {res['data_ptr_relocs']} data-ptr, {res['toc_ha']}HA/{res['toc_lo']}LO TOC relocs | {res['exports_verified']}/{len(cfg['exports'])} hash-verified exports | {res['cfm_thunks']} CFM entry thunks{abi_tag}")

@@ -1,7 +1,7 @@
 # ADR-0002: Cross-Compilation & Apple CFM ABI (`elf2pef.py v3.0`)
 
 ## Status
-Accepted
+Accepted; **amended by [ADR-0007](ADR-0007-cfm-entry-thunks.md) (2026-11-29)**: `elf2pef.py v3.1` no longer rewrites Saved-LR slots and uses 64-byte import frames plus CFM entry thunks.
 
 ## Context
 Copland D11E4 kernel servers and drivers are Apple Preferred Executable Format (PEF) containers using the PowerPC Code Fragment Manager (CFM) ABI (TOC pointer in `r2`, Saved-LR at `caller_SP+8`), whereas `powerpc-linux-gnu-gcc` emits SysV ABI ELF objects (no TOC restoration on cross-module calls, Saved-LR at `caller_SP+4`).
@@ -14,7 +14,7 @@ Cross-compile freestanding C99 (`-mbig-endian -mcpu=601 -msoft-float -maix-struc
 - **24-byte `bctr` stub**: Clobbers caller `r2` TOC on cross-fragment return.
 
 ## Rationale
-Verified live on PowerPC 601 (`PageAllocator.pef`, `LocalDiagnostics.pef`, `B2S_Drivers.pef`) with zero `r2` TOC corruption and zero Saved-CR collisions.
+Verified live on PowerPC 601 (`PageAllocator.pef`, `LocalDiagnostics.pef`, `B2S_Drivers.pef`) with zero `r2` TOC corruption. *(2026-11-29 note: the Saved-LR rewriter was later shown to clobber intra-module SysV callers' `8(r1)` locals; see ADR-0007.)*
 
 ## Consequences
 - **Advantages:** 100% reproducible, scriptable, zero-warning (`-Werror`) CI builds on Linux.

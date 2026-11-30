@@ -15,6 +15,16 @@ Built cleanly from Beta B2 FINAL (`copland_b2_outer_banks_winref_fix.img`) with 
 3. **`MemAllocatorGlobals` (`4 × 1 MB` BSS) + `MemAllocators` (`1 MB` early chunks):** Eliminates `Dispatcher: No kernel stacks available!` at `128 MB` and `256 MB` RAM.
 4. **`TimeManager.c:323` (`RmvTime`):** Bypasses debug-only `tmTaskContextPtr == 0` assert so `StartupOpenTptATBC` runs with `0` faults.
 
+## Local Setup (verified 2026-11-29 on Fedora 45)
+The harness looks for local-only, git-ignored inputs inside `copland-os/`:
+- **Emulator:** `third_party/dingusppc/build/bin/dingusppc` (e.g. `ln -s ../../dingusppc-copland-src third_party/dingusppc`).
+- **ROMs:** `assets/rom/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM` (`pm7500`) and `assets/rom/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM` (`pmg3dt`).
+- **Golden images:** build them with `tools/image-analysis/b2s_golden_patcher.py` from `copland_b2_outer_banks.img` (SHA-256 `04057473…`):
+  - `pm7500`: `--out assets/disk-images/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img`
+  - `pmg3dt`: `--gossamer --out assets/disk-images/copland_b2s_256mb_gossamer.img`, then pass it to the run scripts with `--golden-img`.
+- **`pm7500` NVRAM seed (required):** with an empty NVRAM, DingusPPC logs `Cannot set Open Firmware variable …` and the OF console never reaches ttya. Copy a seeded `nvram.bin` + `pram.bin` (e.g. the Alpha A2 fixture `a2_harness/fixtures/`) to `build/b2s_stress_env/golden/`. RAM-specific seeds (`nvram_<MB>mb.bin`) are used when present; the 32 MB `STRESS-04` run has historically needed one.
+- **Display:** DingusPPC is forced onto Xvfb `:45` with `SDL_VIDEODRIVER=x11`. Run from any session; `WAYLAND_DISPLAY` is ignored.
+
 ## Usage
 ```bash
 python3 copland-os/tests/b2s_stress_env/smoke_verify_env.py

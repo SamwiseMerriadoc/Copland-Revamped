@@ -7,4 +7,5 @@
 | [ADR-0003](ADR-0003-build-system.md) | Build System Architecture (CMake + Root Makefile) | Accepted |
 | [ADR-0004](ADR-0004-host-portability.md) | Host Portability & Platform Isolation | Accepted |
 | [ADR-0005](ADR-0005-asset-isolation.md) | Copyrighted ROM & OS Image Isolation | Accepted |
-- [ADR-0006: Ground-Truth Copland D11E4 CFM Import Tables & Manifest Reconciliation](ADR-0006-cfm-import-table-ground-truth.md)
+| [ADR-0006](ADR-0006-cfm-import-table-ground-truth.md) | Ground-Truth Copland D11E4 CFM Import Tables & Manifest Reconciliation | Accepted |
+| [ADR-0007](ADR-0007-cfm-entry-thunks.md) | CFM Entry Thunks Replace the SysV Saved-LR Rewriter (`elf2pef.py v3.1`) | Accepted (amends ADR-0002) |

@@ -249,6 +249,21 @@ int main(void) {
     CHECK(LocalDiag_GetStats(&dstats) == 0);
     CHECK(dstats.totalLogged >= 6U);
 
+    /* BSUInt64ModUInt32 must equal the C '%' operator (checked on the host, where libgcc exists) */
+    {
+        static const uint64_t ns[] = {
+            0ULL, 1ULL, 511ULL, 512ULL, 513ULL, 0xFFFFFFFFULL, 0x100000000ULL, 0x100000003ULL,
+            0x123456789ABCDEFULL, 0xFFFFFFFFFFFFFFFFULL, 4ULL * 1024ULL * 1024ULL * 1024ULL + 512ULL
+        };
+        static const uint32_t ds[] = { 1U, 2U, 3U, 512U, 2048U, 4096U, 0x7FFFFFFFU, 0x80000000U, 0xFFFFFFFFU };
+        for (size_t i = 0; i < sizeof(ns) / sizeof(ns[0]); i++) {
+            for (size_t j = 0; j < sizeof(ds) / sizeof(ds[0]); j++) {
+                CHECK(BSUInt64ModUInt32(ns[i], ds[j]) == (uint32_t)(ns[i] % ds[j]));
+            }
+        }
+        CHECK(BSUInt64ModUInt32(12345ULL, 0U) == 0U);
+    }
+
     printf("[OS INTEGRATION PASS] ADR-0006 symbols + USB-MSC <-> BlockStorage('USB0') writes=%u reads=%u events=%u\n",
            wstats.write_sectors, wstats.read_sectors, gDeviceEventCount);
     return 0;

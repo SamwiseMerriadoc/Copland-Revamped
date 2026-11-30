@@ -139,6 +139,7 @@ test-unit: build
 	$(CTEST) --test-dir $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --output-on-failure
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_binary_tools_fixture.py
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_b2s_golden_patcher.py
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_elf2pef_cfm_abi.py
 
 test-integration:
 	@echo "Checking integration harness syntax..."

@@ -126,13 +126,27 @@ OSStatus BSCPIStartBackgroundTask(BSStoreRecord *s, uint32_t taskCode) {
     return DevNNotifyEvents(TheFamilyDescription.familyID, taskCode, s->storeID);
 }
 
+uint32_t BSUInt64ModUInt32(uint64_t n, uint32_t d) {
+    /* Restoring long division of the low word, seeded with (high word % d). Only 32-bit
+     * divide/compare/shift instructions are emitted, so no libgcc helper is referenced. */
+    if (d == 0U) return 0U;
+    uint32_t r = (uint32_t)(n >> 32) % d;
+    const uint32_t lo = (uint32_t)n;
+    for (int bit = 31; bit >= 0; bit--) {
+        const uint32_t carry = r >> 31;
+        r = (r << 1) | ((lo >> (uint32_t)bit) & 1U);
+        if (carry != 0U || r >= d) r -= d;
+    }
+    return r;
+}
+
 OSStatus BSStoreRW(BSStoreRecord *s, uint64_t offset, void *buf, ByteCount len, bool isWrite) {
     if (!s || !buf || len == 0U) return kParamErr;
     if (s->mpiPrivate != NULL) {
         const BSBlockBackingOps *ops = (const BSBlockBackingOps *)s->mpiPrivate;
         if (ops->magic == kBSBlockBackingMagic && ops->ioFn != NULL) {
             if (s->accessState == 0U) return kMemFullErr;
-            if (ops->sectorSize != 0U && ((offset % ops->sectorSize) != 0U || (len % ops->sectorSize) != 0U)) {
+            if (ops->sectorSize != 0U && (BSUInt64ModUInt32(offset, ops->sectorSize) != 0U || (len % ops->sectorSize) != 0U)) {
                 return kParamErr;
             }
             if (offset > ops->totalBytes || (uint64_t)len > (ops->totalBytes - offset)) {

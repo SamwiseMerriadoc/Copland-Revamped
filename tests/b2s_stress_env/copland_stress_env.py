@@ -449,6 +449,12 @@ class CoplandStressSession:
         env = os.environ.copy()
         env["DISPLAY"] = self.cfg.display
         env.setdefault("SDL_AUDIODRIVER", "dummy")
+        # Keep DingusPPC on the private Xvfb display. When launched from a Wayland desktop session,
+        # SDL (sdl2-compat on Fedora 42+) prefers WAYLAND_DISPLAY, so the window opened on the host
+        # desktop instead: xdotool found no "DingusPPC" window, move_to() became a no-op, and every
+        # mouse-driven stress step silently did nothing.
+        env.pop("WAYLAND_DISPLAY", None)
+        env["SDL_VIDEODRIVER"] = "x11"
 
         if self.cfg.machine == "pmg3dt":
             cmd = [

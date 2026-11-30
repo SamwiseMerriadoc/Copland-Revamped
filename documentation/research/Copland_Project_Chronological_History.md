@@ -1316,3 +1316,25 @@ Because PowerPC `DBAT3` is unused (`0x00000000`) across all tested Copland boot 
 ## Maintenance Note (2026-11-29): Beta B3 Codename "Piedmont"
 
 Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **Beta B3 "Piedmont"** throughout the documentation, following the `B1` "Tidewater" / `B2` "Outer Banks" convention. This is a naming change only; B3 scope and exit criteria are unchanged and still to be defined before B3 begins.
+
+---
+
+## Stage 26: `elf2pef v3.1` CFM ABI Fixes, Fedora Bundle Refresh & B2-S Stress Environment Restored (2026-11-29)
+
+### 26.1 `elf2pef v3.1` (ADR-0007)
+- **Defect (`STRONGLY SUPPORTED`, byte-level):** the v3.0 Saved-LR rewriter made non-leaf callees save LR at `caller_SP+8`. In SysV callers that slot is a local: in `PageAllocator.pef`, `SerialLog` (`code+0x28C` `90010148`) overwrote the `areaID` that `PageAllocator_NewFixed` reloads from `8(r1)` at `code+0x620`.
+- **Fix:** per-TVect 32-byte CFM entry thunks; a 64-byte import frame (LR at `56(r1)`); build errors for unmapped imports (`__umoddi3`, `memcpy` previously defaulted to `Kernel`), unsupported relocations or sections, and stack-argument CFM entries.
+- **Source fixes:** `BSUInt64ModUInt32` in `BlockStorageServer`, `memcpy -> BootUtilities`, and an Apple-style `va_list` block for `BootUtilities` `vsprintf` in `SerialLog`.
+- **Verification:** `make check` + `make debug` PASS; `test_elf2pef_cfm_abi.py` `6/6` (`0/6` against v3.0).
+- **Live `pmg3dt` (`VERIFIED`):**
+  - `run_b2s_pef_ohci_live.py` PASS with v3.0 (`22,128 B`) and v3.1 (`22,864 B`).
+  - `run_b2s_ndrv_autoload.py` with the uncommitted NDRV probe: Copland CFM resolved `NameRegistryLib`/`Debugger` and `B2S_NdrvInit` ran through its thunk, logging `lookup err=FFFFF60A`.
+  - Injected `PageAllocator.pef` v3.0 and v3.1 both stop at `DefaultAllocator.c:168`; the LR clobber as its cause is `DISPROVEN`, and the import map matches ADR-0006 `15/15`.
+
+### 26.2 Fedora Bundle & Stress Environment
+- **Fedora bundle:** `dingusppc_copland_b2s_fedora_x86_64/` now carries the current patch and both OF shims, plus a native Fedora 45 binary rebuilt from `8dcac6fb` + patch. `build_native_fedora.sh` failed at CMake configure without the `capstone`/`cubeb` submodules and now initializes them.
+- **Golden images:** `b2s_golden_patcher.py` at `d766611` reproduced both recorded golden images byte-for-byte (`d923a650…`, `c195505f…`). Current-HEAD images (with `BASE-OpenTptATalk-TeardownATConfig`) pass `hfsck -v` with `0` errors.
+- **Harness defects found:**
+  - (a) `pm7500` needs a seeded NVRAM: empty NVRAM leaves `--setenv` unapplied and OF never reaches ttya.
+  - (b) Under a Wayland session SDL opened DingusPPC on the host display, so `xdotool` found no window and mouse steps were no-ops. The first smoke run misread the resulting guest restart (grey `?` disk) as `BLACK_SCREEN_HALT`.
+- **After fixes:** `smoke_verify_env.py` PASS (`pm7500` `128 MB` + `256 MB`, `0` faults) and `STRESS-02` `SURVIVED (0)` on `pmg3dt` `128 MB` with the current Gossamer image.

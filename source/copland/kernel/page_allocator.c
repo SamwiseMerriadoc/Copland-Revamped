@@ -9,18 +9,49 @@
 #include <stdio.h>
 #include <string.h>
 #else
-/* Imported at CFM runtime from Copland BootUtilities (config/pef/page_allocator.json) */
-extern int vsprintf(char *buf, const char *fmt, va_list ap);
+/* Imported at CFM runtime from Copland BootUtilities (config/pef/page_allocator.json).
+ * BootUtilities is MrC-compiled, so its vsprintf takes an Apple PowerPC (AIX-style) va_list:
+ * a plain pointer to the argument words laid out contiguously. That is not the SysV PPC32
+ * va_list (a pointer to a __va_list_tag register-save descriptor), so SerialLog() builds an
+ * Apple-style argument block instead of forwarding its own va_list. */
+extern int vsprintf(char *buf, const char *fmt, const void *cfmArgs);
 extern void *memset(void *dst, int c, size_t len);
+#define COPLAND_CFM_VSPRINTF 1
 #endif
 
 static const char kSourceFile[] = ":Allocators:Page:PageAllocator.c";
+
+#if defined(COPLAND_CFM_VSPRINTF)
+/* Number of word-sized conversions in fmt ("%%" excluded). Every SerialLog() format in this
+ * file uses only one-word conversions (%lx, %ld, %s). */
+static unsigned CountFormatArgs(const char *fmt) {
+    unsigned n = 0U;
+    for (const char *p = fmt; *p != '\0'; p++) {
+        if (*p == '%') {
+            if (p[1] == '%') { p++; continue; }
+            n++;
+        }
+    }
+    return n;
+}
+#endif
 
 static void SerialLog(const char *fmt, ...) {
     char buf[256];
     va_list ap;
     va_start(ap, fmt);
+#if defined(COPLAND_CFM_VSPRINTF)
+    enum { kSerialLogMaxArgs = 8 };
+    uint32_t cfmArgs[kSerialLogMaxArgs];
+    unsigned nargs = CountFormatArgs(fmt);
+    if (nargs > kSerialLogMaxArgs) nargs = kSerialLogMaxArgs;
+    for (unsigned i = 0U; i < nargs; i++) {
+        cfmArgs[i] = va_arg(ap, uint32_t);
+    }
+    vsprintf(buf, fmt, cfmArgs);
+#else
     vsprintf(buf, fmt, ap);
+#endif
     va_end(ap);
     SerialPutStr(buf);
 }

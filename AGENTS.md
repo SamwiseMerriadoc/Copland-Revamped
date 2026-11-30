@@ -4,12 +4,12 @@ Read this file before modifying any code or documentation in `copland-os/`.
 
 ## 1. Project Objective & Current State
 - **Goal:** Get Apple Mac OS Copland D11E4 operational through reverse engineering, C99 PowerPC 601 PEF reconstruction, and reproducible DingusPPC emulation.
-- **Current Stage:** Beta Milestone B2 ("Outer Banks") — **IN PROGRESS (Not Closed)**.
+- **Current Stage:** Beta Milestone B2 ("Outer Banks") — **CLOSED (2026-11-22)**; Beta Milestone B2-S — **IN CLOSURE** (see `documentation/progress/blockers.md`); next: Beta Milestone B3 ("Piedmont").
 
 ## 2. Repository Map
 - `include/copland/` & `source/copland/`: Freestanding C99 PowerPC 601 modules (`kernel/`, `system/`, `drivers/`).
 - `config/pef/`: JSON manifests for `tools/binary-analysis/elf2pef.py`.
-- `tools/`: `elf2pef.py v3.0`, `hfs_inject_pef.py`, Finder binary patchers, and `dingusppc_copland.patch`.
+- `tools/`: `elf2pef.py v3.1` (CFM entry thunks, ADR-0007), `hfs_inject_pef.py`, Finder binary patchers, and `dingusppc_copland.patch`.
 - `tests/`: Host CTest unit tests (`tests/unit/`), DingusPPC integration harnesses (`tests/integration/`), and regression suites (`tests/regression/`).
 - `assets/`: Local-only proprietary ROMs/disk images (`.gitignore`d — never commit).
 

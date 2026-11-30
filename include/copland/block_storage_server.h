@@ -49,5 +49,8 @@ OSStatus BSSetPartitioningPIPrivateData(BSStoreRecord *s, void *data);
 OSStatus BSCPINotifyFamilyContainerChangedState(BSStoreRecord *s, uint32_t state);
 OSStatus BSCPIStartBackgroundTask(BSStoreRecord *s, uint32_t taskCode);
 OSStatus BSStoreRW(BSStoreRecord *s, uint64_t offset, void *buf, ByteCount len, bool isWrite);
+/* Freestanding 64-by-32-bit unsigned remainder. Used instead of the C '%' operator on uint64_t,
+ * which GCC lowers to libgcc's __umoddi3 on PPC32; no Copland D11E4 CFM library exports that. */
+uint32_t BSUInt64ModUInt32(uint64_t n, uint32_t d);
 OSStatus BlockStorageServer_Main(void);
 #endif

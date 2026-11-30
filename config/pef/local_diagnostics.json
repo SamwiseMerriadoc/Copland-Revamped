@@ -2,7 +2,9 @@
   "elf": "build/pef/copland_local_diag.ppc.o",
   "out_pef": "build/pef/LocalDiagnostics.pef",
   "init": "LocalDiag_Init",
-  "imports": {},
+  "imports": {
+    "memcpy": "BootUtilities"
+  },
   "exports": [
     "LocalDiag_Init",
     "LocalDiag_Log",

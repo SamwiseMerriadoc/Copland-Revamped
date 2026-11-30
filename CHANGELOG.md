@@ -2,6 +2,8 @@
 
 ## [Unreleased] - 2026-11-29
 ### Added
+- Added `documentation/decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md` and the asset-free `tests/unit/test_elf2pef_cfm_abi.py` (6 synthetic-ELF tests, wired into `make test-unit`; all 6 fail against `elf2pef v3.0`).
+- Added `BSUInt64ModUInt32()` to `BlockStorageServer` (host-checked against the C `%` operator over 100 operand pairs in `test_usb_storage_os_integration.c`).
 - Added reproducible, Rule 15 non-destructive B2-S & Gossamer golden disk image builder `tools/image-analysis/b2s_golden_patcher.py` (lossless `120 MB -> 256 MB` HFS `4096 B` allocation-block expansion with B-tree node alignment + Catalog-resolved patches for `TimeManager.c:323`, `MemAllocatorGlobals` `4x1 MB`, `MemAllocators` `1 MB`, 11 Beta B2 `Finder` debug-assert guards [`7x List.cp`, `3x FSObject.cp`, `Copy.cp:1463`], optional `Mac OS Loader` `2 MB` permanent pool [`--perm-pool-2mb`, off by default], `F-01`, `F-02`, full `F-04` `0`/`-1`/`IsValid`, `F-05`, `F-06`, and `--gossamer` `F-11..F-21`).
 - Added asset-free synthetic APM/HFS fixture tests `tests/unit/test_b2s_golden_patcher.py` wired into `make test-unit` / `make check`.
 - Added committed verification summary `documentation/testing/Gossamer_B2S_256MB_Verification_Summary.md` recording reproducible build SHA-256 digests, `/usr/bin/hfsck -v` results, **`11/11` `SURVIVED (0)` on `pmg3dt` (`128 MB`: `STRESS-01..03, 06..13`)**, **`13/14` `SURVIVED (0)` on `pm7500` (`STRESS-01..12` across `32 MB`/`128 MB`/`256 MB` `601`/`604e`/`750`; `STRESS-13` hit `NB TeardownATConfig - gConfigor is not NULL`)**, **`13/13` `PASS` on `run_b2s_ohci_usb_probe.py`**, and **`6/6` `PASS` on `run_b2s_pm7500_ohci_boot.py`**.
@@ -17,6 +19,18 @@
 - Updated `tests/b2s_stress_env/copland_stress_env.py` `_seed_nvram_files()` to also copy a sibling `pram.bin` alongside `--nvram-seed`.
 - Synced `tools/scripts/dingusppc_copland.patch` to include the previously missing Beige G3 Heathrow MESH SCSI fixes (`F-15B`, `F-16`, `F-17`, `F-18` in `devices/common/scsi/mesh.cpp`, `scsibusctrl.h`, and `scsibusctrl.cpp`).
 - Fixed broken relative Markdown link to `atirage.cpp` in `documentation/research/findings/Copland_Beige_G3_Failure_F19_Deep_Dive.md` so `make docs` passes (`36` Markdown files, `0` broken links).
+
+### Changed
+- `tools/binary-analysis/elf2pef.py` v3.1 (ADR-0007, amends ADR-0002):
+  - Removed the SysV Saved-LR `(N+4)->(N+8)` rewriter, which overwrote intra-module SysV callers' `8(r1)` locals (e.g. `PageAllocator_NewFixed` after `bl SerialLog`).
+  - Every exported and `main`/`init`/`term` TVect now targets a 32-byte CFM entry thunk.
+  - Raised the import-trampoline frame from 32 B to the Apple PowerPC minimum of 64 B (LR saved at `56(r1)`).
+  - Unmapped imports, unsupported relocations or sections, and stack-argument CFM entries are now build errors; `verify_pef` checks every thunk.
+- `config/pef/local_diagnostics.json` maps the compiler-generated `memcpy` to `BootUtilities` (ADR-0006).
+- `source/copland/kernel/page_allocator.c` `SerialLog()` passes an Apple-style argument block to `BootUtilities` `vsprintf` instead of a SysV `va_list`.
+- `tests/b2s_stress_env/copland_stress_env.py` now forces `SDL_VIDEODRIVER=x11` and drops `WAYLAND_DISPLAY`, so DingusPPC stays on the private Xvfb display. Under a Wayland session the window opened on the host desktop and all `xdotool` input was silently lost.
+- `.gitignore`: `third_party/dingusppc` (no trailing slash) so a local symlink to the DingusPPC tree is ignored.
+- Documentation status reconciled: B2-S is **in closure**, not complete (`AGENTS.md`, `README.md`, `current-status.md`, `blockers.md`).
 
 ### Changed
 - Named Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) with its codename **"Piedmont"** across `documentation/mvp/roadmap.md`, `documentation/progress/current-status.md`, `documentation/research/Copland_Project_Overview_Layman_Guide.md`, `documentation/research/findings/Copland_Alpha_Master_Document_FINAL.md`, and `documentation/research/findings/Copland_Beta_Master_Document_v2.5_Outer_Banks_WIP.md` (naming only; no B3 scope or exit-criteria change).
