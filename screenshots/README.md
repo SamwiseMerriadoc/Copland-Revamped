@@ -17,6 +17,23 @@ screenshots/
 * Manual captures use `<HHMMSS>_manual_<machine>` as the run id.
 * Keep the harness's own file names; do not re-encode images.
 
+## Index
+
+`index.csv` lists every screenshot: date, run folder, machine, CPU, RAM, the run's verdict, the
+file path here, the original source path, and its SHA-256. Rebuild it whenever images are added.
+
+Notes on the initial import (2026-11-30, 414 images):
+
+* `_seek_grab.png` in a run folder is the harness's working capture for closed-loop pointer
+  seeking (the last grab of that run), kept because every capture taken is preserved.
+* `2026-11-21/alpha_a2_v3_verification_bundle/` holds the three screenshots from the Alpha A2 v3
+  verification bundle (`Alpha Files/Alpha OS Files/copland_a2_verification_bundle_v3.0/`); the
+  date is the files' modification date and the machine is not recorded.
+* `<HHMMSS>_manual_<machine>/piedmont_finder_menu.png` are the live B3 "Piedmont" Finder-menu
+  verification grabs.
+* Many images are byte-identical (for example the same desktop reached by several runs); they are
+  kept per run so each run's set is complete.
+
 ## Sources
 
 * Harness captures are first written to `build/b2s_stress_env/runs/<run>/screenshots/` (not
@@ -28,4 +45,5 @@ screenshots/
 
 Screenshots of the guest show Apple's pre-release Mac OS 8 ("Copland") software. Until this
 folder was created, the project kept screenshots out of git as Apple-derived content (see the
-`note` in the F-23 evidence file). Which captures are committed here is the owner's decision.
+`note` in the F-23 evidence file). On 2026-11-30 the owner directed that all screenshots taken so
+far be committed here.
