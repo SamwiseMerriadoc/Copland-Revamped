@@ -697,7 +697,67 @@ const B2SDriverDescription TheDriverDescription = {
     0x01008000u
 };
 
+#if defined(__powerpc__) || defined(__PPC__)
+typedef struct {
+    uint32_t contents[4];
+} B2SRegEntryID;
+
+extern OSStatus RegistryEntryIDInit(B2SRegEntryID *id);
+extern OSStatus RegistryCStrEntryLookup(const B2SRegEntryID *searchPointID,
+                                        const char *pathName,
+                                        B2SRegEntryID *foundEntry);
+extern OSStatus RegistryPropertyGet(const B2SRegEntryID *entryID,
+                                    const char *propertyName,
+                                    void *propertyValue,
+                                    uint32_t *propertySize);
+extern void LLDebugStr(const unsigned char *debuggerMsg);
+
+static void b2s_ndrv_log_hex(const char *prefix, uint32_t val) {
+    static const char hex[] = "0123456789ABCDEF";
+    unsigned char pstr[64];
+    uint32_t i = 0u;
+    while (prefix[i] != '\0' && i < 48u) {
+        pstr[1u + i] = (unsigned char)prefix[i];
+        i++;
+    }
+    for (int shift = 28; shift >= 0; shift -= 4) {
+        pstr[1u + i++] = (unsigned char)hex[(val >> shift) & 0xFu];
+    }
+    pstr[0] = (unsigned char)i;
+    LLDebugStr(pstr);
+}
+#endif
+
 OSStatus B2S_NdrvInit(void) {
+#if defined(__powerpc__) || defined(__PPC__)
+    B2SRegEntryID entry;
+    uint32_t aapl_addrs[4] = {0u, 0u, 0u, 0u};
+    uint32_t prop_sz = (uint32_t)sizeof(aapl_addrs);
+    OSStatus err;
+
+    (void)RegistryEntryIDInit(&entry);
+    err = RegistryCStrEntryLookup(NULL, "Devices:device-tree:bandit:pci1045,c861", &entry);
+    if (err != 0) {
+        err = RegistryCStrEntryLookup(NULL, "Devices:device-tree:pci:pci1045,c861", &entry);
+    }
+    if (err != 0) {
+        b2s_ndrv_log_hex("B2S_NdrvInit lookup err=", (uint32_t)err);
+        return kB2SNoErr;
+    }
+
+    err = RegistryPropertyGet(&entry, "AAPL,address", aapl_addrs, &prop_sz);
+    if (err == 0 && aapl_addrs[0] != 0u) {
+        uint32_t rev = 0u, ndp = 0u, sectors = 0u;
+        OSStatus perr = B2S_USB_ProbeOhciHardware(aapl_addrs[0], &rev, &ndp, &sectors);
+        if (perr == kB2SNoErr) {
+            b2s_ndrv_log_hex("B2S_NdrvInit OHCI rev=", rev);
+        } else {
+            b2s_ndrv_log_hex("B2S_NdrvInit probe err=", (uint32_t)perr);
+        }
+    } else {
+        b2s_ndrv_log_hex("B2S_NdrvInit AAPL,address err=", (uint32_t)err);
+    }
+#endif
     return kB2SNoErr;
 }
 

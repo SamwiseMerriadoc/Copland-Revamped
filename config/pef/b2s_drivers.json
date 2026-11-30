@@ -28,5 +28,10 @@
     "B2S_FlashBlock_GetWearStats",
     "B2S_GetDriverCapsMask"
   ],
-  "imports": {}
+  "imports": {
+    "RegistryEntryIDInit": "NameRegistryLib",
+    "RegistryCStrEntryLookup": "NameRegistryLib",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "LLDebugStr": "Debugger"
+  }
 }

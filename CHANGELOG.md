@@ -4,6 +4,7 @@
 ### Added
 - `tests/b2s_stress_env/copland_stress_env.py`: closed-loop pointer control (`locate_cursor`, `seek_pointer`, `seek_click`, `menu_select`, edge-clamp `home_pointer`), keyboard-only `open_by_name`, `frame_saturation`, and `hfs_catalog_summary` (MDB counters + Catalog paths of a stopped scratch image).
 - `target_exercised` evidence in `STRESS-07` (saturation in Grays vs. Colors), `STRESS-08` (dialog open/close + PDD file in catalog), and `STRESS-12` (catalog/MDB create-and-delete proof).
+- `B2S_NdrvInit` NameRegistry probe in `source/copland/drivers/b2s_drivers.c` (PPC builds only) with `NameRegistryLib`/`Debugger` imports in `config/pef/b2s_drivers.json`: verified live that D11E4's CFM loader resolves the imports and `DFMInit` runs `B2S_NdrvInit`; the hard-coded registry-path lookup returns `-2550` (work in progress, see `documentation/progress/blockers.md`).
 - Ledger entry for **Failure F-23 (candidate)**: Monitors CP depth change → `WindowNudging.c` asserts → unhandled `kTrapException (0x700)` loop (isolated on `pm7500` and `pmg3dt`).
 
 ### Fixed
