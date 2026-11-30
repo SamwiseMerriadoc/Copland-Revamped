@@ -513,6 +513,16 @@ def apply_b2s_patches(img: bytearray, perm_pool_2mb: bool = True) -> list[dict]:
         )],
     )
 
+    # Baseline: OpenTptAppleTalkLib TeardownATConfig non-fatal ";dprintf" ("gConfigor is not NULL") bypass
+    patch_file(
+        ":System Libraries:OpenTptAppleTalkLib",
+        [(
+            "BASE-OpenTptATalk-TeardownATConfig",
+            bytes.fromhex("2c870000418600188062ffe43083000c48001ab98041001448000af4"),
+            bytes.fromhex("2c870000418600188062ffe43083000c600000008041001448000af4"),
+        )],
+    )
+
     # Baseline: Mac OS Loader initializePermanentPool 64 KB -> 2 MB (skipped on Gossamer where it overflows kernel stacks)
     if perm_pool_2mb:
         loader_old = bytes.fromhex(

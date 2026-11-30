@@ -105,7 +105,9 @@ dev /cpus/PowerPC,750
 device-end
 
 dev /memory
-2000000 value mem-bump
+" reg" active-package get-package-property drop drop 4 + l@ 1 rshift
+dup 2000000 > if drop 2000000 then
+value mem-bump
 : claim
   dup if
     1- dup mem-bump + swap invert and to mem-bump

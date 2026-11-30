@@ -178,6 +178,7 @@ def _build_synthetic_copland_disk() -> bytes:
     # Catalog B-tree: node 0 header + leaf nodes 1..2 (enough for dirs + 10 files)
     ct_files = [
         (20, "Timer", 100, b"\x00\x00" + bytes.fromhex("80e2ffe830a702a830c702c0310702c8") + b"\xaa\xbb"),
+        (20, "OpenTptAppleTalkLib", 101, b"\x00\x00" + bytes.fromhex("2c870000418600188062ffe43083000c48001ab98041001448000af4") + b"\xaa\xbb"),
         (
             10,
             "Mac OS Loader",
@@ -337,7 +338,7 @@ class B2SGoldenPatcherTests(unittest.TestCase):
             self.assertEqual(report["expand"]["old_size_bytes"], 512 * 1024)
             self.assertEqual(report["expand"]["new_size_bytes"], 1024 * 1024)
             self.assertEqual(report["expand"]["new_al_blk_siz"], 4096)
-            self.assertEqual(report["expand"]["repacked_files"], 10)
+            self.assertEqual(report["expand"]["repacked_files"], 11)
 
             out_img = bytearray(dst.read_bytes())
             vol = patcher.parse_hfs_volume(out_img)
