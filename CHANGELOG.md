@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased] - 2026-12-01 — Beta B3 "Piedmont": Failure F-24 Cleared; CST-15 Revised; B3 Images Promoted
+### Added
+- **`68kExceptionVectors`** (`source/copland/system/blue_box_68k_exception_vectors.c`, `config/pef/blue_box_68k_exception_vectors.json`, `make pef`): a C99 library whose CFM init installs 68K vectors 2–9 → Mixed Mode descriptors → `DSErrCode` + `ExitTask(0, 7.5.5 error number)` (F-24 R1).
+- `b2s_golden_patcher.py --blue-box-68k-vectors PEF`, which:
+  - adds the library and a weak `68kEnvironment` import of it;
+  - applies `F-24f`.
+- New patcher helpers: `pef_add_weak_import_library`, `pef_append_import`, `install_obit_interaction`.
+- **CST-15 revision** (owner-approved):
+  - `tests/b3_stress_suite/guest68k/` holds the 68K guarded-access routine and "CST Fault Helper", built by `build.sh` in the m68k-binutils podman image;
+  - `tests/b3_stress_suite/reference/` holds the alert template crops;
+  - `run_cst.py` builds and installs the helper and runs the on-screen alert check (it turns CST-15 into FAIL if the check fails).
+- `tests/unit/test_pef_weak_import.py` (5 tests, in `make check`).
+- Harness options: `run_cst.py --capture-halts-after/--capture-reads`; `run_busprobe_copland.py --probe/--capture-assert-context/--capture-reads/--capture-resource-chain/--post-action`.
+- `documentation/research/findings/Copland_B3_Failure_F24_Deep_Dive.md`.
+### Fixed
+- **F-24q** (`b2s_golden_patcher.py`): D11E4 QuickDraw `InitializeCursors` no longer writes Fixed 10.0 through a NULL `CG[1]` onto 68K vectors 2/3 (two `stw` → `nop`, code `+0x5F5BC`/`+0x5F5CC`).
+- **F-24f** (`b2s_golden_patcher.py`): ProcessServer's `'obit'` now carries interaction level `'alwi'`, so the Finder shows "…has unexpectedly quit, because an error of type N occurred". This uses an appended `AEPutAttributePtr` import, a TOC slot and a `sendAppDiedMessage` rewrite.
+- **F-24 cleared:** full CST PASS (0 UNEXPECTED) and STRESS-07 `SURVIVED (0)` on `pm7500` and `pmg3dt`.
+- `cst_elapsed_us` no longer saturates beyond 2³² time-base units (it reported `ms=4294967`).
+### Changed
+- **CST-15 (standard):**
+  - 68K protection probes now use the 68K program's own bus-error handler; previously they relied on CST Runner's native handler;
+  - a new sub-probe checks that an unhandled 68K fault ends a separate application with the Finder alert.
+- CST Runner imports `GetNextProcess`, `GetCurrentProcess`, `GetProcessInformation` and `WaitNextEvent`.
+- B3 golden images promoted: `pm7500` `d9f05ca3…` and Gossamer `6d8c77ce…`, bit-reproducible from `04057473…`; the previous ones are kept as `*.pre_f24.img`.
+- `blockers.md` item 7 is cleared (R3 still open).
+
 ## [Unreleased] - 2026-12-01 — Beta B3 "Piedmont": Native System 7.5.5 Reference Machines; F-24 Re-Scoped
 ### Added
 - **Two native System 7.5.5 reference machines** for the B3 "agnostic" 68K criterion:

@@ -54,10 +54,21 @@ the library naming above; owner confirmation requested in §8.)*
 | CST-12 | Services | Memory Manager / temp memory / kernel pool | `NewPtr` until `memFullErr`, verify, fragment-free, compact; 64 handles grown to 16 KiB with neighbours locked; 8 × 1 MiB `TempNewHandle`; 2000 `PoolAllocateDefault` (clear) | exhaustion reported as `memFullErr`; 0 corrupt words; FreeMem recovers; pool blocks cleared/aligned/released |
 | CST-13 | Services | File system | 1 MiB file vs. RAM shadow; 200 random 512 B rewrites; full read-back; `SetEOF` truncate; read across EOF; 100-file create/write/delete churn | 0 mismatched bytes; EOF semantics exact (`eofErr`, short count); 0 churn errors |
 | CST-14 | Blue Box | 68K emulation and Mixed Mode | 2000 PPC→68K calls; 68K loop (~1 M emulated iterations); 500 PPC→68K→PPC round trips via a routine descriptor; 100 `_TickCount` A-traps from 68K | all results exact; A-trap ticks bracketed by native `TickCount` |
-| CST-15 | Blue Box | 68K access to protected memory | 68K stores/loads to own RW area (coherence with native view); 68K store to user-RO area; 68K load/store to user-excluded area; 68K value-preserving write to system code; 68K load from supervisor-only area; Mixed Mode sanity after each recovered fault | baseline coherent; every protected access faults; protected data unchanged; 68K calls still exact afterwards |
+| CST-15 | Blue Box | 68K access to protected memory (**revised 2026-12-01**, owner-approved F-24 re-scope §4) | **(i)** each 68K access runs in a 68K routine that installs its own bus-error handler at vector `0x8` for that access, as a native System 7.5.5 program does (no native handler armed): 68K store/load to own RW area (coherence with native view); load and store on a user-RO area; load/store to a user-excluded area; value-preserving write to system code; load from a supervisor-only area; Mixed Mode sanity after the faults. **(ii)** "CST Fault Helper" (68K `APPL`/`CSTF`) is installed in Startup Items, so the Finder launches it; it idles in `WaitNextEvent` until CST Runner creates `Startup Items:CST Go`, then takes **one unhandled** 68K bus error with the system's vector `0x8`; the host harness checks the screen at the `CST-15 ALERT-CHECK` marker and clicks OK | (i) baseline coherent; every protected access reaches the program's handler as exactly one bus error with a format-`$B` frame, vector offset 8, and the accessed address as fault address; vector `0x8` restored; protected data unchanged; 68K calls still exact. (ii) the helper is launched by the Finder, then ends alone; the Finder shows "…has unexpectedly quit, because an error of type 1 occurred" (stop icon + "type 1" text line matched against `tests/b3_stress_suite/reference/`), the alert dismisses, the Finder and CST Runner keep running, final 68K/memory sanity exact |
 
 Order is part of the standard: kernel → protection → services → Blue Box, so the riskiest probes
 (exceptions taken inside 68K emulation) run last.
+
+**CST-15 revision (2026-12-01).** Until then CST-15 expected CST Runner's *native* task exception
+handler to recover a 68K fault. Under the B3 compatibility definition (7.5.5 programs must behave as
+on a native machine), a 68K fault belongs to the 68K world: a 68K program sees it at its own vector
+`0x8`, and an unhandled one ends that program with the Finder's "unexpectedly quit" alert. The
+revision was approved by the owner with the F-24 re-scope
+(`research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md` §4, §6). Part (ii) needs the
+host harness: `run_cst.py` installs the helper in Startup Items (a Finder `odoc` Apple event from CST
+Runner was tried first: the D11E4 Finder replies `errn` 0 for an alias or FSSpec direct object but
+launches nothing, runs `20261201_163235`, `20261201_163557`) (`tests/b3_stress_suite/guest68k/`, built with
+`build.sh` in the `m68k-binutils` podman image) and turns CST-15 into FAIL if the alert check fails.
 
 ## 3. Reproducible execution
 
@@ -141,6 +152,8 @@ Results are recorded only from completed runs; nothing in this document is proje
 | `pmg3dt` (OF 2.0f1) | `copland_b3_piedmont_256mb_gossamer.img` (scratch copy) | `20261130_165054` | PASS | FAIL (F-24) | 132 (132) | 1: `kIllegalInstructionException` @ `0x7B2BCE44` = `Emulator:RunEmulator+0x43C` |
 | `pm7500` | B3 + F-23 (`43795141…`), **op 105 `W` = 1** | `20261130_182806` | PASS | FAIL (F-24) | 132 (132 propagated) | 1: `kIllegalInstructionException` @ `0x6F312E44` = `Emulator:RunEmulator+0x43C` |
 | `pmg3dt` | B3 + F-23 (`178327e8…`), **op 105 `W` = 1** | `20261130_184951` | PASS | FAIL (F-24) | 132 (132 propagated) | 1: `kIllegalInstructionException` @ `0x7B2BCE44`; report rebuilt from saved run data after the final screenshot hung (see F-23 deep dive §4) |
+| `pm7500` | B3 + F-24 promoted (`d9f05ca3…`), **CST-15 revised** | `20261201_164300` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pmg3dt` | B3 + F-24 promoted (`6d8c77ce…`), **CST-15 revised** | `20261201_164506` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
 
 Reports: `build/b2s_stress_env/runs/<run>/cst_report.json`. Earlier bring-up runs are listed in
 `documentation/progress/development-log.md` (2026-11-30).

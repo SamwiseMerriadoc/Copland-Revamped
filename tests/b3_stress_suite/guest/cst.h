@@ -264,12 +264,46 @@ extern OSErr SetEOF(int16_t refNum, int32_t logEOF);
 extern OSErr FSClose(int16_t refNum);
 extern OSErr FlushVol(const uint8_t *volName, int16_t vRefNum);
 
-/* Mixed Mode [TB]: ProcInfo for C-convention routines with 0..2 four-byte arguments. */
+/* Process Manager (InterfaceLib), for CST-15's helper application.
+ * Records use 68K alignment like FSSpec. */
+typedef struct { uint32_t highLongOfPSN, lowLongOfPSN; } ProcessSerialNumber;
+typedef struct __attribute__((packed, aligned(2))) {
+    uint32_t processInfoLength;
+    uint8_t *processName;
+    ProcessSerialNumber processNumber;
+    uint32_t processType;
+    OSType processSignature;
+    uint32_t processMode;
+    Ptr processLocation;
+    uint32_t processSize;
+    uint32_t processFreeMem;
+    ProcessSerialNumber processLauncher;
+    uint32_t processLaunchDate;
+    uint32_t processActiveTime;
+    FSSpec *processAppSpec;
+} ProcessInfoRec;
+_Static_assert(sizeof(ProcessInfoRec) == 60, "ProcessInfoRec must be 60 bytes");
+enum { kNoProcess = 0 };
+extern OSErr GetNextProcess(ProcessSerialNumber *psn);
+extern OSErr GetCurrentProcess(ProcessSerialNumber *psn);
+extern OSErr GetProcessInformation(const ProcessSerialNumber *psn, ProcessInfoRec *info);
+/* Event Manager: CST-15 (ii) yields the cooperative Blue Box with null-event-only WaitNextEvent calls. */
+typedef struct __attribute__((packed, aligned(2))) {
+    uint16_t what;
+    uint32_t message, when;
+    int16_t whereV, whereH;
+    uint16_t modifiers;
+} EventRecord;
+_Static_assert(sizeof(EventRecord) == 16, "EventRecord must be 16 bytes");
+extern uint8_t WaitNextEvent(uint16_t eventMask, EventRecord *theEvent, uint32_t sleep, void *mouseRgn);
+
+/* Mixed Mode [TB]: ProcInfo for C-convention routines with 0..4 four-byte arguments. */
 typedef void *UniversalProcPtr;
 typedef uint32_t ProcInfoType;
 enum { kPascalStackBased = 0, kCStackBased = 1, kM68kISA = 0, kPowerPCISA = 1, kFourByteCode = 3 };
 #define CST_PROCINFO_C(nargs) (kCStackBased | (kFourByteCode << 4) | \
-    ((nargs) >= 1 ? kFourByteCode << 6 : 0) | ((nargs) >= 2 ? kFourByteCode << 8 : 0))
+    ((nargs) >= 1 ? kFourByteCode << 6 : 0) | ((nargs) >= 2 ? kFourByteCode << 8 : 0) | \
+    ((nargs) >= 3 ? kFourByteCode << 10 : 0) | ((nargs) >= 4 ? kFourByteCode << 12 : 0))
 extern UniversalProcPtr NewRoutineDescriptor(void *theProc, ProcInfoType theProcInfo, uint8_t theISA);
 extern void DisposeRoutineDescriptor(UniversalProcPtr theUPP);
 extern int32_t CallUniversalProc(UniversalProcPtr theProcPtr, ProcInfoType procInfo, ...);

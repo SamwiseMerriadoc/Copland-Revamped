@@ -230,8 +230,19 @@ uint32_t cst_elapsed_us(AbsoluteTime since) {
     AbsoluteTime now = UpTime();
     uint32_t lo = now.lo - since.lo;
     uint32_t hi = now.hi - since.hi - (now.lo < since.lo ? 1u : 0u);
-    if (hi) return 0xFFFFFFFFu;
-    return (lo / g_ticks_per_ms) * 1000u + ((lo % g_ticks_per_ms) * 1000u) / g_ticks_per_ms;
+    if (!hi) return (lo / g_ticks_per_ms) * 1000u + ((lo % g_ticks_per_ms) * 1000u) / g_ticks_per_ms;
+    /* Beyond 2^32 time-base units (4.29 s if the unit is 1 ns): 64/32 shift-subtract division, no libgcc. */
+    uint32_t per_us = g_ticks_per_ms / 1000u ? g_ticks_per_ms / 1000u : 1u, q = 0, r = 0;
+    for (int i = 63; i >= 0; i--) {
+        uint32_t carry = r >> 31;
+        r = (r << 1) | ((i >= 32 ? hi >> (i - 32) : lo >> i) & 1u);
+        if (carry || r >= per_us) {
+            r -= per_us;
+            if (i >= 32) return 0xFFFFFFFFu;   /* quotient >= 2^32 us */
+            q |= 1u << i;
+        }
+    }
+    return q;
 }
 
 AbsoluteTime cst_deadline_ms(uint32_t ms) {

@@ -6,7 +6,7 @@ Synthesizes a valid APM + classic HFS disk image containing minimal Catalog/Exte
 synthetic files carrying the target PPC/PEF byte sequences, then verifies:
   1. Rule 15 non-destructive guard (src == dst without --in-place raises ValueError).
   2. HFS volume expansion (alloc-block repack, DDM/APM/MDB/AltMDB/VBM invariants, Catalog file fidelity).
-  3. All B2-S baseline + F-01/F-02/F-04/F-05/F-06/F-23 pattern patches via HFS Catalog resolution.
+  3. All B2-S baseline + F-01/F-02/F-04/F-05/F-06/F-23/F-24q pattern patches via HFS Catalog resolution.
   4. Duplicate-match safety guard and idempotent verify failure when already patched.
 """
 from __future__ import annotations
@@ -31,6 +31,10 @@ import patch_finder_fsobj_save as fsobj_patches
 import patch_finder_list_loops as list_patches
 
 
+
+# F-24q: QuickDraw InitializeCursors NULL stores onto 68K vectors 2/3 (two stw -> nop)
+F24Q_BEFORE = bytes.fromhex("8061005c8083000438a0000a54a6801e90c4000880e1005c8107000454a5801e90a8000c")
+F24Q_AFTER = bytes.fromhex("8061005c8083000438a0000a54a6801e6000000080e1005c8107000454a5801e60000000")
 
 # F-23: Windows code+0x12bb4..0x12beb before/after (see b2s_golden_patcher.apply_b2s_patches)
 F23_BEFORE = bytes.fromhex(
@@ -206,7 +210,7 @@ def _build_synthetic_copland_disk() -> bytes:
         ),
         (20, "MemAllocatorGlobals", 102, _make_synthetic_mem_allocator_globals()),
         (20, "MemAllocators", 103, _make_synthetic_mem_allocators()),
-        (20, "Quickdraw", 104, bytes.fromhex("80610068280300004182000848000034")),
+        (20, "Quickdraw", 104, bytes.fromhex("80610068280300004182000848000034") + b"\x00" * 8 + F24Q_BEFORE),
         (
             10,
             "Finder",
@@ -378,6 +382,9 @@ class B2SGoldenPatcherTests(unittest.TestCase):
             qd = patcher.read_fork(out_img, vol, by_name["Quickdraw"].d_exts, by_name["Quickdraw"].d_lg_len)
             self.assertIn(bytes.fromhex("418202fc"), qd)
 
+            # Verify F-24q (QuickDraw InitializeCursors stores no longer hit the 68K vectors)
+            self.assertIn(F24Q_AFTER, qd)
+            self.assertNotIn(F24Q_BEFORE, qd)
             # Verify F-23 (DefaultNudgeWindowHandler ProcessInfoRec initialisation)
             win = patcher.read_fork(out_img, vol, by_name["Windows"].d_exts, by_name["Windows"].d_lg_len)
             self.assertIn(F23_AFTER, win)

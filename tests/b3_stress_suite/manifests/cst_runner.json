@@ -81,7 +81,11 @@
     "GetSharedLibrary": "InterfaceLib",
     "FindSymbol": "InterfaceLib",
     "CountSymbols": "InterfaceLib",
-    "GetIndSymbol": "InterfaceLib"
+    "GetIndSymbol": "InterfaceLib",
+    "GetNextProcess": "InterfaceLib",
+    "GetCurrentProcess": "InterfaceLib",
+    "GetProcessInformation": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib"
   },
   "import_stack_words": {
     "CreateArea": 2,

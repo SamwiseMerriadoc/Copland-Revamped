@@ -547,6 +547,7 @@ class StressEnvConfig:
     capture_halts_max: int = 6
     # Extra (address, length) reads added to every capture, e.g. the 68K vector table.
     capture_reads: tuple[tuple[int, int], ...] = ()
+    capture_resource_chain: bool = False    # walk the halted context's Resource Manager map chain (F-24)
     # Optional callable(session) run at the Open Firmware "0 >" prompt, before any boot words are
     # sent (B3 CST firmware tests). It must leave the firmware at the "0 >" prompt.
     pre_boot_hook: Any = None
@@ -808,9 +809,58 @@ class CoplandStressSession:
                 data = ins.read_memory(pid, addr, n)
                 reads[f"0x{addr:08x}"] = data.hex() if data is not None else None
             bt["reads"] = reads
+        if self.cfg.capture_resource_chain and "process_id" in bt and "error" not in bt:
+            bt["resource_chain"] = self._walk_resource_chain(ins, bytes.fromhex(bt["process_id"]))
         bt["hdr_hex"] = hdr.get("hdr_hex")
         bt["nub_log"] = ins.log[:60]
         return bt
+
+    @staticmethod
+    def _walk_resource_chain(ins: Any, pid: bytes, want: tuple[bytes, int] = (b"txt#", 4000)) -> dict[str, Any]:
+        """Walk TopMapHndl -> map -> next map (classic Resource Manager layout) in the halted context and
+        report each map's refnum, attributes, type count and whether it holds resource `want`."""
+        def rd(addr: int, n: int) -> bytes | None:
+            return ins.read_memory(pid, addr, n)
+
+        def u32(addr: int) -> int | None:
+            b = rd(addr, 4)
+            return struct.unpack(">I", b)[0] if b and len(b) == 4 else None
+
+        def u16(addr: int) -> int | None:
+            b = rd(addr, 2)
+            return struct.unpack(">H", b)[0] if b and len(b) == 2 else None
+
+        out: dict[str, Any] = {"TopMapHndl": u32(0xA50), "SysMapHndl": u32(0xA54), "SysMap": u16(0xA58),
+                               "CurMap": u16(0xA5A), "maps": []}
+        h = out["TopMapHndl"]
+        for _ in range(48):
+            if not h:
+                break
+            mp = u32(h)
+            if not mp:
+                out["maps"].append({"handle": f"0x{h:08x}", "error": "unreadable master pointer"})
+                break
+            head = rd(mp, 64)
+            if not head or len(head) < 30:
+                out["maps"].append({"handle": f"0x{h:08x}", "map": f"0x{mp:08x}", "error": "unreadable map"})
+                break
+            nxt, refnum, attrs, tlo = struct.unpack(">IhHH", head[16:26])
+            ntypes = (u16(mp + tlo) or 0) + 1 if tlo else 0
+            tl = rd(mp + tlo + 2, 8 * ntypes) if ntypes else b""
+            has = False
+            types = []
+            for k in range(len(tl or b"") // 8):
+                ty, cnt, roff = struct.unpack(">4sHH", tl[8 * k : 8 * k + 8])
+                types.append(ty.decode("mac_roman", "replace"))
+                if ty == want[0]:
+                    refs = rd(mp + tlo + roff, 12 * (cnt + 1)) or b""
+                    ids = [struct.unpack(">h", refs[12 * j : 12 * j + 2])[0] for j in range(len(refs) // 12)]
+                    has = want[1] in ids
+            out["maps"].append({"handle": f"0x{h:08x}", "map": f"0x{mp:08x}", "refnum": refnum,
+                                "attrs": f"0x{attrs:04x}", "types": ntypes, "has_want": has,
+                                "first_types": types[:12], "head_hex": head.hex()})
+            h = nxt
+        return out
 
     def drain(self, sec: float = 0.5, stop_pat: bytes | None = None, handle_llnub: bool = True) -> bytes:
         assert self.sock is not None

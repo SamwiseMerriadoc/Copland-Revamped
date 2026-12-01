@@ -19,6 +19,8 @@ refuses src == dst unless --in-place is explicitly specified) by:
        - F-05 VolumeCache::Synchronize (System Libraries:IconServer & Navigation)
        - F-06 DialogsAuxInfo.c:372 GetDialogItemPtr (System Libraries:Dialogs)
        - F-23a/b WindowNudging.c:685 ProcessInfoRec init + :708 nudge AE param type (System Libraries:Windows:Windows)
+       - F-24q QuickDraw InitializeCursors NULL store onto 68K vectors 2/3 (System Libraries:Quickdraw)
+       - F-24f (with --blue-box-68k-vectors) ProcessServer 'obit' gets interaction level 'alwi' -> Finder alert
 """
 from __future__ import annotations
 
@@ -26,8 +28,10 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -570,6 +574,21 @@ def apply_b2s_patches(img: bytearray, perm_pool_2mb: bool = True) -> list[dict]:
         )],
     )
 
+    # F-24q: QuickDraw InitializeCursors (code+0x5f21c) stores Fixed 10.0 to CG[1]+8 and CG[1]+0xC
+    # (CG = cursor globals at ExpandMem+0x1E0) one call before AllocCursor/vAllocCrsr allocates CG[1]
+    # (NewPtrClear(0x46)). CG[1] is still NULL, so both stores land on 68K vectors 2/3 (bus/address
+    # error) as 0x000A0000 -- the corrupt vectors behind F-24. The real record is allocated zero-filled
+    # afterwards, so removing the two stores keeps the cursor record exactly as it has always been and
+    # leaves the vectors alone. `stw r6,8(r4)` / `stw r5,12(r8)` -> nop (code+0x5f5bc / +0x5f5cc).
+    patch_file(
+        ":System Libraries:Quickdraw",
+        [(
+            "F-24q-InitializeCursors-NULL-store",
+            bytes.fromhex("8061005c8083000438a0000a54a6801e90c4000880e1005c8107000454a5801e90a8000c"),
+            bytes.fromhex("8061005c8083000438a0000a54a6801e6000000080e1005c8107000454a5801e60000000"),
+        )],
+    )
+
     # F-02 + B2 Finder debug-assert guards (7x List.cp, 3x FSObject.cp, Copy.cp:1463)
     if str(TOOLS_RE_DIR) not in sys.path:
         sys.path.insert(0, str(TOOLS_RE_DIR))
@@ -717,6 +736,339 @@ def _current_finder_menu_title(img: bytearray, pfm) -> str:
     return pfm.read_finder_title(read_fork(img, vol, finder.r_exts, finder.r_lg_len))
 
 
+# ---------------------------------------------------------------------------------------------------
+# F-24 R1: Blue Box 68K exception vectors (owner-approved 2026-12-01, "new library" approach).
+# The project-built library 68kExceptionVectors (source/copland/system/blue_box_68k_exception_vectors.c)
+# installs handlers for 68K vectors 2-9 from its CFM init routine. It is loaded because 68kEnvironment
+# gains one *weak* import-library entry with no imported symbols; CFM prepares (and initializes)
+# every listed library before the importer's own init. Apple's code is otherwise unchanged.
+# ---------------------------------------------------------------------------------------------------
+BLUE_BOX_VECTORS_LIB = "68kExceptionVectors"
+SIXTYEIGHTK_ENV_PATH = ":System Libraries:68kEnvironment:68kEnvironment"
+PEF_WEAK_IMPORT_LIB = 0x40          # kPEFWeakImportLibMask
+
+
+def pef_add_weak_import_library(pef: bytes, lib_name: str) -> bytes:
+    """Append a weak import-library entry (no symbols) to a PEF container's loader section.
+
+    The loader section must be the last section in the container. Imported-symbol indices, relocations
+    and existing string offsets are unchanged; the relocation, string and export-hash offsets move by
+    the 24-byte library entry, and the library name is appended to the loader string table.
+    """
+    if pef[:8] != b"Joy!peff" or pef[8:12] != b"pwpc":
+        raise ValueError("not a PowerPC PEF container")
+    nsec = struct.unpack(">H", pef[32:34])[0]
+    loader_idx = None
+    for i in range(nsec):
+        h = pef[40 + 28 * i : 68 + 28 * i]
+        if h[24] == 4:
+            loader_idx = i
+    if loader_idx is None:
+        raise ValueError("PEF has no loader section")
+    lh_off = 40 + 28 * loader_idx
+    total, unpacked, packed, coff = struct.unpack(">IIII", pef[lh_off + 8 : lh_off + 24])
+    if coff + packed != len(pef):
+        raise ValueError("loader section is not the last section in the container")
+    ld = bytearray(pef[coff : coff + packed])
+    (main_s, main_o, init_s, init_o, term_s, term_o, nlibs, nsyms, nrelsec, reloc_off, str_off, hash_off,
+     hash_pow, nexp) = struct.unpack(">iIiIiIIIIIIIII", ld[:56])
+    for k in range(nlibs):
+        name_off = struct.unpack(">I", ld[56 + 24 * k : 60 + 24 * k])[0]
+        end = ld.index(0, str_off + name_off)
+        if ld[str_off + name_off : end].decode("mac_roman") == lib_name:
+            raise ValueError(f"{lib_name} is already an import library")
+    name = lib_name.encode("mac_roman") + b"\0"
+    name += b"\0" * ((-len(name)) % 4)
+    new_name_off = hash_off - str_off
+    entry = struct.pack(">IIIIIBBH", new_name_off, 0, 0, 0, nsyms, PEF_WEAK_IMPORT_LIB, 0, 0)
+    libs_end = 56 + 24 * nlibs
+    new = bytearray()
+    new += struct.pack(">iIiIiIIIIIIIII", main_s, main_o, init_s, init_o, term_s, term_o, nlibs + 1, nsyms,
+                       nrelsec, reloc_off + 24, str_off + 24, hash_off + 24 + len(name), hash_pow, nexp)
+    new += ld[56:libs_end] + entry + ld[libs_end:hash_off] + name + ld[hash_off:]
+    out = bytearray(pef[:coff]) + new
+    struct.pack_into(">III", out, lh_off + 8, len(new), len(new), len(new))
+    return bytes(out)
+
+
+def library_cfrg(template_cfrg: bytes, lib_name: str) -> bytes:
+    """Clone a single-member import-library 'cfrg' 0 (e.g. 68kEnvironment's) under a new member name."""
+    if len(template_cfrg) < 32 + 43 or struct.unpack(">I", template_cfrg[28:32])[0] != 1:
+        raise ValueError("expected a one-member cfrg resource")
+    member = bytearray(template_cfrg[32 : 32 + 42])
+    name = lib_name.encode("mac_roman")
+    size = 42 + 1 + len(name)
+    size += (-size) % 4
+    struct.pack_into(">H", member, 40, size)
+    body = bytes(member) + bytes([len(name)]) + name
+    return template_cfrg[:32] + body + b"\0" * (size - len(body))
+
+
+def _resource_fork_single(rtype: bytes, rid: int, body: bytes) -> bytes:
+    """Minimal resource fork holding one resource (same layout tools/packaging/make_cfm_app.py writes)."""
+    data = struct.pack(">I", len(body)) + body
+    map_ = bytearray(16 + 4 + 2 + 2 + 2 + 2)
+    tlist = struct.pack(">H4sHH", 0, rtype, 0, 2 + 8)
+    ref = struct.pack(">hHI4x", rid, 0xFFFF, 0)
+    map_ += tlist + ref
+    struct.pack_into(">HH", map_, 24, 28, len(map_))
+    hdr = struct.pack(">IIII", 256, 256 + len(data), len(data), len(map_))
+    map_[:16] = hdr
+    return hdr + bytes(240) + data + bytes(map_)
+
+
+def _macbinary(name: str, ftype: bytes, creator: bytes, data: bytes, rsrc: bytes, crdat: int, mddat: int) -> bytes:
+    h = bytearray(128)
+    nb = name.encode("mac_roman")
+    h[1] = len(nb)
+    h[2 : 2 + len(nb)] = nb
+    h[65:69] = ftype
+    h[69:73] = creator
+    struct.pack_into(">IIII", h, 83, len(data), len(rsrc), crdat, mddat)
+    h[122] = h[123] = 129
+    crc = 0
+    for b in h[:124]:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    struct.pack_into(">H", h, 124, crc)
+    pad = lambda b: b + bytes((-len(b)) % 128)  # noqa: E731
+    return bytes(h) + pad(data) + pad(rsrc)
+
+
+def install_blue_box_68k_vectors(img: bytearray, vectors_pef: bytes) -> dict:
+    """Part 1 (in the image buffer): add the weak import to 68kEnvironment's data fork, in place."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    env = _find_catalog_file(files, SIXTYEIGHTK_ENV_PATH)
+    old = read_fork(img, vol, env.d_exts, env.d_lg_len)
+    new = pef_add_weak_import_library(bytes(old), BLUE_BOX_VECTORS_LIB)
+    if len(new) > env.d_py_len:
+        raise ValueError(f"68kEnvironment grows to {len(new)} B, beyond its {env.d_py_len} B allocation")
+    write_fork(img, vol, env.d_exts, new + bytes(env.d_py_len - len(new)))
+    rec = env.leaf_node * 512 + env.data_off
+    struct.pack_into(">I", ct, rec + 26, len(new))          # filLgLen (data fork)
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "F-24-R1-68kEnvironment-weak-import", "file": env.path, "old_size": len(old),
+            "new_size": len(new), "lib": BLUE_BOX_VECTORS_LIB,
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
+    """Part 2 (on the written output image, never the source): add the 68kExceptionVectors file to the
+    68kEnvironment folder with hfsutils, then restore the timestamps hfsutils sets from the clock (MDB
+    drLsMod in the primary and alternate MDB, and the folder's dirMdDat) so builds stay bit-reproducible."""
+    img = bytearray(image.read_bytes())
+    vol = parse_hfs_volume(img)
+    ct = read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz)
+    dirs, files = _parse_catalog_raw(ct)
+    env = _find_catalog_file(files, SIXTYEIGHTK_ENV_PATH)
+    rsrc = read_fork(img, vol, env.r_exts, env.r_lg_len)
+    do, mo = struct.unpack(">II", rsrc[0:8])
+    m = rsrc[mo:]
+    tl = struct.unpack(">H", m[24:26])[0]
+    t = m[tl:]
+    cfrg_tmpl = None
+    for i in range(struct.unpack(">H", t[0:2])[0] + 1):
+        ty, cnt, ro = struct.unpack(">4sHH", t[2 + 8 * i : 10 + 8 * i])
+        if ty == b"cfrg":
+            rid, _, ao = struct.unpack(">hHI", t[ro : ro + 8])
+            doff = ao & 0xFFFFFF
+            ln = struct.unpack(">I", rsrc[do + doff : do + doff + 4])[0]
+            cfrg_tmpl = rsrc[do + doff + 4 : do + doff + 4 + ln]
+    if cfrg_tmpl is None:
+        raise ValueError("68kEnvironment has no cfrg resource")
+    rec = env.leaf_node * 512 + env.data_off
+    cr_dat, md_dat = struct.unpack(">II", ct[rec + 44 : rec + 52])   # filCrDat / filMdDat
+    folder_id = env.par_id
+    mb = _macbinary(BLUE_BOX_VECTORS_LIB, b"shlb", b"maxx", vectors_pef,
+                    _resource_fork_single(b"cfrg", 0, library_cfrg(cfrg_tmpl, BLUE_BOX_VECTORS_LIB)), cr_dat, md_dat)
+    folder_rec = None
+    for node_idx in range(len(ct) // 512):
+        node = ct[node_idx * 512 : (node_idx + 1) * 512]
+        if node[8] != 0xFF:
+            continue
+        for ri in range(struct.unpack(">H", node[10:12])[0]):
+            ro = struct.unpack(">H", node[512 - 2 * (ri + 1) : 512 - 2 * ri])[0]
+            klen = node[ro]
+            if klen == 0:
+                continue
+            doff = ro + 1 + klen + ((1 + klen) % 2)
+            if node[doff] == 1 and struct.unpack(">I", node[doff + 6 : doff + 10])[0] == folder_id:
+                folder_rec = (node_idx, doff)
+    if folder_rec is None:
+        raise ValueError("68kEnvironment folder record not found")
+    folder_md = struct.unpack(">I", ct[folder_rec[0] * 512 + folder_rec[1] + 14 : folder_rec[0] * 512 + folder_rec[1] + 18])[0]
+    mdb_off = vol.hfs_base + 1024
+    alt_off = vol.hfs_base + vol.hfs_part_secs * 512 - 1024
+    ls_mod = img[mdb_off + 6 : mdb_off + 10]
+    with tempfile.TemporaryDirectory(prefix="bbvec_") as home:
+        env_vars = dict(os.environ, HOME=home)
+        mbp = Path(home) / "vec.bin"
+        mbp.write_bytes(mb)
+        folder = env.path.rsplit(":", 1)[0] + ":"        # absolute HFS path ("Volume:...:68kEnvironment:")
+        for cmd in (["hmount", str(image), "1"], ["hcopy", "-m", str(mbp), folder], ["humount"]):
+            r = subprocess.run(cmd, env=env_vars, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError(f"{' '.join(cmd)}: {r.stderr.strip()}")
+    img = bytearray(image.read_bytes())
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    dirs2, files2 = _parse_catalog_raw(ct)
+    new_entry = _find_catalog_file(files2, SIXTYEIGHTK_ENV_PATH.rsplit(":", 1)[0] + ":" + BLUE_BOX_VECTORS_LIB)
+    for node_idx in range(len(ct) // 512):
+        node = ct[node_idx * 512 : (node_idx + 1) * 512]
+        if node[8] != 0xFF:
+            continue
+        for ri in range(struct.unpack(">H", node[10:12])[0]):
+            ro = struct.unpack(">H", node[512 - 2 * (ri + 1) : 512 - 2 * ri])[0]
+            klen = node[ro]
+            if klen == 0:
+                continue
+            doff = ro + 1 + klen + ((1 + klen) % 2)
+            if node[doff] == 1 and struct.unpack(">I", node[doff + 6 : doff + 10])[0] == folder_id:
+                struct.pack_into(">I", ct, node_idx * 512 + doff + 14, folder_md)
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    img[mdb_off + 6 : mdb_off + 10] = ls_mod
+    if img[alt_off : alt_off + 2] == b"BD":
+        img[alt_off + 6 : alt_off + 10] = ls_mod
+    image.write_bytes(bytes(img))
+    return {"id": "F-24-R1-68kExceptionVectors-file", "file": new_entry.path, "cnid": new_entry.cnid,
+            "data_size": new_entry.d_lg_len, "rsrc_size": new_entry.r_lg_len,
+            "pef_sha256": hashlib.sha256(vectors_pef).hexdigest()}
+
+
+PROCESS_SERVER_PATH = ":Server Libraries:ProcessServer"
+PROCESS_SERVER_SHA256 = "66e3175dbd5dc39aff399430f2b342a79d7dcc80fdaa8fea3ab1c1dd133dcda1"   # D11E4 original
+
+
+def pef_append_import(pef: bytes, lib_name: str, sym_name: str, sym_class: int = 2) -> tuple[bytes, int, int]:
+    """Append-only import of `sym_name` from `lib_name` into a PEF container.
+
+    Adds a new import-library entry (one symbol, index = old symbol count, so existing imported-symbol
+    indices and relocations are untouched), grows the data section's zero-filled tail by 4 bytes for a
+    new TOC slot, and appends relocations RelocSetPosition(slot) + RelocSmByImport(index) to the data
+    section's relocation block so CFM binds the slot to the symbol's transition vector.
+    Returns (new_pef, slot_offset_in_data_section, data_section_index). The loader section must be the
+    last section, and the data section's relocation block must be the last block.
+    """
+    nsec = struct.unpack(">H", pef[32:34])[0]
+    hdrs = [bytearray(pef[40 + 28 * i : 68 + 28 * i]) for i in range(nsec)]
+    li = [i for i, h in enumerate(hdrs) if h[24] == 4][0]
+    di = [i for i, h in enumerate(hdrs) if h[24] in (1, 2)][0]
+    _, _, total_l, _, packed_l, off_l = struct.unpack(">iIIIII", hdrs[li][:24])
+    if off_l + packed_l != len(pef):
+        raise ValueError("loader section is not the last section")
+    ld = bytes(pef[off_l : off_l + packed_l])
+    h = list(struct.unpack(">iIiIiIIIIIIIII", ld[:56]))
+    nlibs, nsyms, nrel, rel_off, str_off, hash_off = h[6], h[7], h[8], h[9], h[10], h[11]
+    sym_tab = 56 + 24 * nlibs
+    rh_tab = sym_tab + 4 * nsyms
+    rhs = [list(struct.unpack(">HHII", ld[rh_tab + 12 * k : rh_tab + 12 * k + 12])) for k in range(nrel)]
+    blk = [k for k, r in enumerate(rhs) if r[0] == di]
+    if not blk:
+        raise ValueError("data section has no relocation block")
+    k = blk[0]
+    blk_end = rel_off + rhs[k][3] + 2 * rhs[k][2]
+    if blk_end != str_off:
+        raise ValueError("data relocation block is not the last block")
+    data_total = struct.unpack(">I", hdrs[di][8:12])[0]
+    slot = (data_total + 3) & ~3
+    struct.pack_into(">I", hdrs[di], 8, slot + 4)                       # totalSize: one more zero-filled word
+    new_strings = ld[str_off:hash_off]
+    lib_noff = len(new_strings)
+    new_strings += lib_name.encode("mac_roman") + b"\0"
+    sym_noff = len(new_strings)
+    new_strings += sym_name.encode("mac_roman") + b"\0"
+    new_strings += b"\0" * ((-(str_off + 28 + 6 + len(new_strings))) % 4)
+    relocs = struct.pack(">HHH", 0xA000 | ((slot >> 16) & 0x3FF), slot & 0xFFFF, 0x6000 | nsyms)
+    rhs[k][2] += 3
+    out = bytearray()
+    h[6], h[7] = nlibs + 1, nsyms + 1
+    h[9] = rel_off + 28
+    h[10] = str_off + 28 + 6
+    h[11] = h[10] + len(new_strings)
+    out += struct.pack(">iIiIiIIIIIIIII", *h)
+    out += ld[56:sym_tab] + struct.pack(">IIIIIBBH", lib_noff, 0, 0, 1, nsyms, 0, 0, 0)
+    out += ld[sym_tab:rh_tab] + struct.pack(">I", (sym_class << 24) | sym_noff)
+    out += b"".join(struct.pack(">HHII", *r) for r in rhs)
+    out += ld[rel_off:str_off] + relocs + new_strings + ld[hash_off:]
+    container = bytearray(pef[:off_l])
+    for i, hh in enumerate(hdrs):
+        container[40 + 28 * i : 68 + 28 * i] = hh
+    struct.pack_into(">III", container, 40 + 28 * li + 8, len(out), len(out), len(out))
+    return bytes(container) + bytes(out), slot, di
+
+
+def _obit_region_code(start: int, toc_disp: int) -> bytes:
+    """sendAppDiedMessage code+0x631c..0x6417 (63 instructions), rewritten to add
+    AEPutAttributePtr(&event, keyInteractLevelAttr 'inte', typeEnumerated 'enum', &'alwi', 4)
+    through a new TOC slot at r2+toc_disp. Status checks after the 'errn'/'psn ' AEPutParamPtr calls are
+    dropped for room; every other status is still stored at 0x40(r1) for the unchanged epilogue."""
+    end = start + 63 * 4
+    l_ret, l_check = start + 0x134, start + 0xFC          # code+0x6450 epilogue, code+0x6418 error path
+    create_ae, put_param, send_ev = start + 0x1148, start + 0x1160, start + 0x1178   # glue stubs
+    out: list[int] = []
+    pc = lambda: start + 4 * len(out)  # noqa: E731
+    def bl(t): out.append(0x48000001 | ((t - pc()) & 0x03FFFFFC))
+    def bne(t): out.append(0x40820000 | ((t - pc()) & 0xFFFC))
+    out += [0x90610040, 0x2C030000]; bne(l_ret)                                    # AECreateDesc status
+    out += [0x38A10038, 0x38C0FFFF, 0x39010044, 0x38607674, 0x3C636165, 0x38806974, 0x3C846F62, 0x38E00000]
+    bl(create_ae); out += [0x80410014, 0x90610040, 0x2C030000]; bne(l_check)        # AECreateAppleEvent
+    out += [0x38610044, 0x38C10070, 0x3880726E, 0x3C846572, 0x38A06E67, 0x3CA56C6F, 0x38E00004]
+    bl(put_param); out += [0x80410014]                                              # 'errn' 'long'
+    out += [0x38610044, 0x38C10068, 0x38806E20, 0x3C847073, 0x38A06E20, 0x3CA57073, 0x38E00008]
+    bl(put_param); out += [0x80410014]                                              # 'psn ' 'psn '
+    out += [0x3C00616C, 0x60007769, 0x9001004C]                                     # 'alwi' -> 0x4c(r1)
+    out += [0x38610044, 0x38807465, 0x3C84696E, 0x38A0756D, 0x3CA5656E, 0x38C1004C, 0x38E00004]
+    out += [0x81820000 | (toc_disp & 0xFFFF), 0x800C0000, 0x90410014, 0x7C0903A6, 0x804C0004, 0x4E800421,
+            0x80410014]                                                             # AEPutAttributePtr
+    out += [0x90610040, 0x2C030000]; bne(l_check)
+    out += [0x38610044, 0x38800000, 0x38C00000, 0x38A01000, 0x38E0003C]
+    bl(send_ev); out += [0x80410014, 0x90610040]                                    # AESendEvent
+    if len(out) > (end - start) // 4:
+        raise AssertionError("obit rewrite does not fit")
+    out += [0x60000000] * ((end - start) // 4 - len(out))
+    return b"".join(struct.pack(">I", w) for w in out)
+
+
+def install_obit_interaction(img: bytearray) -> dict:
+    """F-24f: make ProcessServer's 'obit' event carry interaction level 'alwi', so the Finder's
+    PresentAlert (gated by TAEvent::CanInteractWithUser on keyInteractLevelAttr) shows the native
+    "...has unexpectedly quit, because an error of type N occurred" alert. Copland's AESendEventCore
+    ignores send-mode interaction bits, so the attribute must be put on the event explicitly."""
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, PROCESS_SERVER_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    if hashlib.sha256(old).hexdigest() != PROCESS_SERVER_SHA256:
+        raise ValueError("ProcessServer is not the known D11E4 original; refusing F-24f")
+    new, slot, di = pef_append_import(old, "AppleEventsPreemptive", "AEPutAttributePtr")
+    loader = pef_dump.parse_pef(old)
+    main_sec, main_off = loader["entry_points"]["main"]
+    toc = struct.unpack(">I", pef_dump.section_image(old, main_sec)[main_off + 4 : main_off + 8])[0]
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]            # section 0 containerOffset
+    start, before_len = 0x631C, 63 * 4
+    new = bytearray(new)
+    seg = bytes(new[code_off + start : code_off + start + before_len])
+    if seg[:8] != bytes.fromhex("90610040808100402c040000"[:16]):
+        raise ValueError("unexpected sendAppDiedMessage bytes")
+    new[code_off + start : code_off + start + before_len] = _obit_region_code(start, slot - toc)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"ProcessServer grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "F-24f-ProcessServer-obit-interact-alwi", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "toc_slot": f"data+0x{slot:x} (r2{slot - toc:+#x})",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
 def build_golden_image(
     src: Path,
     dst: Path | None,
@@ -725,6 +1077,7 @@ def build_golden_image(
     gossamer: bool = False,
     perm_pool_2mb: bool | None = None,
     finder_menu_title: str | None = None,
+    blue_box_vectors_pef: Path | None = None,
 ) -> dict:
     """Non-destructively construct a B2-S (or Gossamer B2-S) Copland golden disk image."""
     src_res = src.resolve()
@@ -766,8 +1119,17 @@ def build_golden_image(
         rsrc_title = _current_finder_menu_title(img, pfm)
         menu_title_note = pfm.rename_in_image(img, rsrc_title, finder_menu_title)
 
+    vectors_notes: list[dict] = []
+    vectors_pef = blue_box_vectors_pef.read_bytes() if blue_box_vectors_pef is not None else None
+    if vectors_pef is not None:
+        vectors_notes.append(install_blue_box_68k_vectors(img, vectors_pef))
+        vectors_notes.append(install_obit_interaction(img))
+
     dst_res.parent.mkdir(parents=True, exist_ok=True)
     dst_res.write_bytes(bytes(img))
+    if vectors_pef is not None:
+        vectors_notes.append(add_blue_box_68k_vectors_file(dst_res, vectors_pef))
+        img = bytearray(dst_res.read_bytes())
     dst_sha256 = hashlib.sha256(img).hexdigest()
 
     return {
@@ -781,6 +1143,7 @@ def build_golden_image(
         "expand": expand_info,
         "b2s_patches": b2s_notes,
         "finder_menu_title": menu_title_note,
+        "blue_box_68k_vectors": vectors_notes,
     }
 
 
@@ -809,6 +1172,14 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Rename the Finder milestone menu title (fmnu 512/518), e.g. 'Piedmont' for Beta B3",
     )
+    parser.add_argument(
+        "--blue-box-68k-vectors",
+        type=Path,
+        default=None,
+        metavar="PEF",
+        help="F-24 R1: install the 68kExceptionVectors library (build/pef/68kExceptionVectors.pef) and make "
+        "68kEnvironment import it (weak)",
+    )
     parser.add_argument("--json-report", type=Path, default=None, help="Optional path to write JSON build report")
     args = parser.parse_args(argv)
 
@@ -820,6 +1191,7 @@ def main(argv: list[str] | None = None) -> int:
         gossamer=args.gossamer,
         perm_pool_2mb=args.perm_pool_2mb,
         finder_menu_title=args.finder_menu_title,
+        blue_box_vectors_pef=args.blue_box_68k_vectors,
     )
     if args.json_report is not None:
         args.json_report.parent.mkdir(parents=True, exist_ok=True)

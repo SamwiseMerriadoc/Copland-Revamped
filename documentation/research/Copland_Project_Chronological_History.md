@@ -1417,3 +1417,25 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
   - Python register entries #52–#62;
   - 423 reference screenshots archived in `screenshots/`.
 - **Owner decisions (2026-12-01):** all approved (comparison scenarios and pass rules, F-24 re-scope, CST-15 revision, report System 7.5.5 to 68K programs, 256 colours on all three machines for 68K comparisons). **Next:** F-24 RE (who should populate the 68K vectors) and the fix.
+
+## Stage 33: Failure F-24 Dissected & Cleared Live — 68K Exception Vectors Restored, Finder "Unexpectedly Quit" Alert Enabled, CST-15 Revised (2026-12-01)
+
+- **Root cause (`VERIFIED`):** D11E4 never installs system handlers for 68K exception vectors 2–9. A statement-order bug in QuickDraw `InitializeCursors` also writes Fixed `10.0` through a NULL pointer onto vectors 2/3, which is where `0x000A0000` came from (found with a temporary DingusPPC store watch). An unhandled 68K bus error therefore faulted again on the handler fetch, and the `Emulator`'s deliberate double-fault trap (`RunEmulator+0x43C`) recursed until the application died.
+- **F-24q:** the two QuickDraw stores became `nop` (owner-approved option Q2). The cursor record is allocated zero-filled afterwards, so behaviour is unchanged.
+- **R1 — new library (owner decision "the new library approach"):** the project C99 library `68kExceptionVectors` is loaded through a weak import added to `68kEnvironment`. Its CFM init points vectors 2–9 at Mixed Mode descriptors. Each native handler stores the 7.5.5 error number in `DSErrCode` and ends the application with `ExitTask(0, n)`. Result: no double fault; the application ends with status 1 (`VERIFIED`).
+- **F-24f — the Finder alert (`VERIFIED` by PC trace):** Copland already turns an application's exit status into ProcessServer's `'obit'` and the Finder's `AlertErr(4000)`. But `PresentAlert` skips `Alert` unless the event's interaction level allows it. ProcessServer never set one, and Copland's `AESendEventCore` ignores send-mode interaction bits.
+  - The fix appends one import (`AEPutAttributePtr`) and a TOC slot to ProcessServer, and rewrites its send routine to set `'inte'` = `'alwi'`.
+  - Two earlier variants (send-mode bits; an `'auto'` parameter) and the "resource chain" theory were `DISPROVEN`.
+  - BusErrProbe now ends with **"The application "BusErrProbe" has unexpectedly quit, because an error of type 1 occurred."** on both machines, as on native 7.5.5.
+- **CST-15 revised (owner-approved):**
+  - (i) 68K code handles its own bus errors: one format-$B frame with the accessed address, data unchanged, Mixed Mode exact;
+  - (ii) "CST Fault Helper", launched by the Finder from Startup Items, takes an unhandled bus error; the harness matches the alert on screen and dismisses it.
+  - Two D11E4 facts surfaced along the way: the Finder accepts `'odoc'` for an application without launching it; and a kernel `DelayFor` wait starves cooperative Blue Box applications, so CST Runner now waits with `WaitNextEvent`.
+- **Verification (`VERIFIED`):**
+  - full CST PASS with 0 UNEXPECTED on `pm7500` (`20261201_164300`) and `pmg3dt` (`20261201_164506`);
+  - STRESS-07 `SURVIVED (0)` on both;
+  - CST-08..11 halt counts unchanged;
+  - images promoted (`d9f05ca3…` / `6d8c77ce…`, bit-reproducible; previous images kept as `*.pre_f24.img`).
+
+  Report: [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md).
+- **Next:** R3 (report System 7.5.5 to 68K programs); the comparison runner (scenarios A-01..A-10 at 256 colours); owner decision on pinning the `68kExceptionVectors.pef` build (GCC 13.3 and 16.2 produce different bytes), which the Beta B3 Windows Setup Guide depends on.

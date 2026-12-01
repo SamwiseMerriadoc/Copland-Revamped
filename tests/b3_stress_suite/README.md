@@ -8,7 +8,9 @@ Standardized, reproducible 15-test stability suite for Copland D11E4. The normat
 | --- | --- |
 | `firmware/cst_firmware.fs` | CST-01/02 — IEEE 1275 Forth run by Open Firmware at the `0 >` prompt |
 | `guest/*.c`, `guest/cst.h` | CST-03..15 — C99 + PowerPC + 68K machine code, built into the "CST Runner" PowerPC application |
-| `manifests/cst_runner.json` | elf2pef manifest: 77 D11E4 imports (each verified present in D11E4's export tables), stack-argument forwarding, exported kernel callbacks |
+| `guest68k/` | CST-15 (revised 2026-12-01) 68K sources: `cst15_guarded.s` (own bus-error handler; words embedded in `guest/cst_bluebox.c`) and `cst15_fault_helper.s` ("CST Fault Helper", unhandled bus error); `build.sh` assembles them in the `m68k-binutils` podman image |
+| `reference/` | CST-15 (ii) screen references cropped from the verified BusErrProbe alert (run `20261201_162200`): stop icon and the "…error of type 1" line |
+| `manifests/cst_runner.json` | elf2pef manifest: 83 D11E4 imports (each verified present in D11E4's export tables), stack-argument forwarding, exported kernel callbacks |
 | `build_guest.sh` | cross-compile → `ld -r` → `elf2pef` (v3.3) → `make_cfm_app` → `build/cst/CSTRunner.bin` (MacBinary II) |
 | `run_cst.py` | host driver: scratch image, firmware phase, boot, live telemetry, Rule-14 classification, `cst_report.json` |
 

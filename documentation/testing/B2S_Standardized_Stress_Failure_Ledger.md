@@ -292,8 +292,9 @@
 * **Golden images promoted (owner approval):** `copland_b3_piedmont_256mb_pm7500.img` `43795141…` and `copland_b3_piedmont_256mb_gossamer.img` `178327e8…`; the previous images are kept locally as `*.pre_f23.img`.
 * **Harness (owner decision):** first-chance task exceptions now go to the task's handler with ACK + op 105 `W = 1` ("Propagate Exception"; KernelCore `LLNubMain` returns "not handled", `VERIFIED` by disassembly); legacy type-0 reply via `--task-exception-reply decline`.
 
-#### Failure F-24 (Candidate) — 68K (Blue Box) Access Fault Kills the Cooperative Application
-* **Status:** **ISOLATED by CST-15 (`VERIFIED` reproduction, `pm7500` 128 MB `601`, 3/3 runs, 2026-11-30); NOT YET DISSECTED.** Number **F-24 confirmed by the owner (2026-11-30)**: the first failure isolated in the Beta B3 era, continuing the Beta-stage F-Series; evidence: [F24_candidate_2026-11-30.json](evidence/F24_candidate_2026-11-30.json).
+#### Failure F-24 — 68K (Blue Box) Access Fault Kills the Cooperative Application
+* **Status (2026-12-01): DISSECTED & CLEARED LIVE on `pm7500` and `pmg3dt` (`VERIFIED`)** — see "F-24 Cleared" below and the [F-24 Deep Dive](../research/findings/Copland_B3_Failure_F24_Deep_Dive.md).
+* **Original status:** **ISOLATED by CST-15 (`VERIFIED` reproduction, `pm7500` 128 MB `601`, 3/3 runs, 2026-11-30); NOT YET DISSECTED.** Number **F-24 confirmed by the owner (2026-11-30)**: the first failure isolated in the Beta B3 era, continuing the Beta-stage F-Series; evidence: [F24_candidate_2026-11-30.json](evidence/F24_candidate_2026-11-30.json).
 * **Trigger:** CST-15 — a 68K routine (`move.l 8(sp),(a0)`, via `CallUniversalProc`) stores into an application-owned area set to user read-only.
 * **Signals:** DSI (`0x044d`, vector `0x0300`) at `0x68061034` in the 68K emulator core → second DSI at `0x6806D700` → recursive `kIllegalInstructionException` (`0x0700`) at `0x6F306E44`, stack pointer falling `~0x3F0` per recursion → "Unhandled task exception at `0x6F306E44`, task `'CSTS'`, type `kIllegalInstructionException`". The application dies; the system survives (Finder desktop). Baseline 68K accesses (RW store/load, RO load) are correct.
 * **Verified facts:** `0x6F306E44` is in the `Emulator` fragment (`RunEmulator+0x43C`), the word after a function's `blr` at the start of an OSType constant table (`'Dbl '`, `'Flt '`): control is transferred into data. The installed task exception handler is not changed by Mixed Mode (NULL / the CST handler) and is never invoked for this fault.
@@ -330,3 +331,52 @@
   * T4: recursive `kIllegalInstructionException` at `0x6F312E44` (`RunEmulator+0x43C`) and "Unhandled task exception … task 'BEPr'". No alert; the system survives.
 * **Conclusion:** the Blue Box's fault-delivery path works. F-24 is the **absence of system 68K exception handlers** (vectors 2–3 → `0x000A0000`, 4–9 → `0xFFFFFFFF`).
 * **Fix direction (re-scoped; APPROVED by the owner 2026-12-01, with R3 = report System 7.5.5 to 68K programs):** restore native-equivalent handlers. No kernel routing; the 2026-11-30 "full routing" direction is withdrawn in the proposal. CST-15 is revised so the 68K side installs its own handler. See [F-24 Re-Scope](../research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md).
+
+#### F-24 Root-Cause RE (2026-12-01, R1 groundwork)
+* **Method:** temporary, environment-gated DingusPPC store watch on guest effective addresses `0x8`–`0x2F`. It logs PC, LR, registers and the code words around the store. Runs `20261201_134935` to `…_140148` on `pm7500`. The diagnostic was removed afterwards, the tree was verified against `dingusppc_copland.patch`, and the diff is kept in `build/ghidra/f24/`.
+* **Who writes `0x000A0000` (`VERIFIED`):** D11E4 **`System Libraries:Quickdraw` → `InitializeCursors`** (SHA-256 `8f2f2dae…`, Ghidra `0x1005F21C`, code offset `0x5F5B4`):
+  * it allocates the cursor-globals record `CG` (`NewPtrSysClear(0x16)`) and stores it at `ExpandMem+0x1E0`;
+  * it then writes Fixed `10.0` (`10 << 16`) to `CG[1]+8` and `CG[1]+0xC`;
+  * `CG[1]` is only allocated afterwards, by `AllocCursor` → `vAllocCrsr` (`CG[1] = NewPtrClear(0x46)`), so the two stores go through NULL onto 68K vectors 2 and 3.
+
+  This is a **statement-order bug in D11E4 QuickDraw**, and `0x000A0000` was never a handler address. The re-scope's option (a), "an intended page at `0xA0000`", is **`DISPROVEN`**. No QuickDraw cursor function was found reading `CG[1]+8`/`+0xC` (heuristic search over 15 functions).
+* **Earlier vector writes (`VERIFIED`):** LowMem's fill writes `0xFFFFFFFF` to every vector. Then `System Libraries:68kEnvironment:68kEnvironment` → `Initialize68KEnvironment` (SHA-256 `a8ceeeb1…`) installs **only** the interrupt autovectors (`LMSetAutoInt1..7`), `LMSetUnassigned2` and Line-A (`LMSetLine1010` → a 68K stub in the same fragment that escapes to native code with an `FE04` opcode). **D11E4 never installs 68K handlers for vectors 2–9.**
+* **D11E4 68K error paths (`VERIFIED`, tiny probe applications):**
+  * `_SysError(1)` from a Blue Box application prints **"SysError (1) not yet implemented"** in a loop (run `20261201_140402`);
+  * setting `DSErrCode` + `_ExitToShell` quits silently with no Finder alert (run `20261201_140554`);
+  * Copland's Finder does contain the native alert text ("The application “^2” has unexpectedly quit, ^1." / "because an error of type ^0 occurred"); how it is triggered is `UNKNOWN`.
+
+#### F-24 R1 Implemented (2026-12-01, staged, not promoted)
+* **F-24q:** QuickDraw `InitializeCursors` NULL stores become `nop` (patcher). On `pm7500` the vectors read `0xFFFFFFFF`; CST is identical to baseline (`20261201_141718`).
+* **R1:** the new C99 library **`68kExceptionVectors`** is imported weakly by `68kEnvironment` (patcher `--blue-box-68k-vectors`) and installs vectors 2–9 → Mixed Mode descriptors → `ExitTask(0, 7.5.5 error number)`. On the staged `pm7500` image (`206e8257…`, bit-reproducible), BusErrProbe T4 ends the application with status 1, and **the F-24 double-fault recursion no longer occurs**. `'obit'` reaches the Finder with `errn` 1.
+* **Still open:** the Finder cannot load its alert text (`txt#` 4000 not in the current resource chain; asserts `TextObjectUtilitiesBlue.c:172`, `MoreTypes.cp:1704`), so the "unexpectedly quit" alert is not drawn. CST-15 needs its approved revision. The `pmg3dt` runs are pending. See [F-24 Re-Scope §9](../research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md).
+  * *Superseded 2026-12-01:* the resource-chain explanation is **`DISPROVEN`** as the cause. The two asserts are debug-build error-text noise and also occur on the final image, where the alert is drawn (run `20261201_162200`). The real gate is below.
+
+#### F-24 Cleared (2026-12-01) — `F-24f` + CST-15 revision; images promoted
+* **Alert gate (`VERIFIED`, PC trace run `20261201_161400`):**
+  * the Finder's `PresentAlert` (`0x100A79D0`) calls `Alert` only if `TThread::CanInteractWithUser` is true;
+  * that reads the event's `'inte'` attribute (`'alwi'` → true, default `'cans'` → false for the Finder);
+  * ProcessServer's `'obit'` carries no `'inte'`, and Copland's `AESendEventCore` ignores send-mode interaction bits. So `CanInteractWithUser` returned 0 and `Alert` was skipped.
+  * Ineffective variants, both `DISPROVEN`: v1 (send mode `0x1030`) and v2 (an `'auto'` parameter, read from a `'null'` descriptor).
+* **`F-24f` (patcher, applied with `--blue-box-68k-vectors`):** ProcessServer (`66e3175d…` → `413f8db2…`, 45,840 → 45,916 B) gets:
+  * one appended import, `AppleEventsPreemptive:AEPutAttributePtr` (index 55);
+  * a new TOC slot (data `+0x3D00`, `r2+0x3B94`) with relocations `A000 3D00 6037`;
+  * a 63-instruction rewrite of `sendAppDiedMessage` that puts `'inte'` = `'alwi'` on the `'obit'`.
+* **CST-15 revised (owner-approved):**
+  * (i) every protected 68K access runs with the 68K code's own bus-error handler, and must arrive as one format-$B frame with the accessed address;
+  * (ii) "CST Fault Helper" (68K, launched by the Finder from Startup Items) takes one unhandled bus error after CST Runner creates "CST Go", and the harness checks the alert on screen and clicks OK.
+  * Design findings along the way: the D11E4 Finder accepts `'odoc'` for an application without launching it, and a `DelayFor` wait starves cooperative Blue Box applications (`WaitNextEvent` is used instead).
+* **Verification:**
+
+  | Run | Machine | Result |
+  | --- | --- | --- |
+  | `20261201_164300` | `pm7500` | CST-01..15 PASS, UNEXPECTED 0 |
+  | `20261201_164506` | `pmg3dt` | CST-01..15 PASS, UNEXPECTED 0 |
+  | `20261201_162200` | `pm7500` | BusErrProbe: "…unexpectedly quit, because an error of type 1 occurred" |
+  | `20261201_164655` | `pmg3dt` | BusErrProbe: same alert |
+  | `20261201_165139` | `pm7500` | STRESS-07 `SURVIVED (0)` |
+  | `20261201_164846` | `pmg3dt` | STRESS-07 `SURVIVED (0)` |
+
+  CST-08..11 halt counts are unchanged; CST-15 dropped from 65 halts (recursion) to 5.
+* **Promoted:** `copland_b3_piedmont_256mb_pm7500.img` `d9f05ca3…` and `copland_b3_piedmont_256mb_gossamer.img` `6d8c77ce…`, both bit-reproducible from `04057473…`. The previous images are kept as `*.pre_f24.img` (`43795141…` / `178327e8…`).
+* **Carried forward (not failures):** R3 (report 7.5.5 to 68K programs); comparison runner / A-10; the `68kExceptionVectors.pef` hash differs between GCC 13.3 (Ubuntu) and GCC 16.2 (owner decision pending).

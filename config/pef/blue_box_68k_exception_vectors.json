@@ -1,0 +1,20 @@
+{
+  "elf": "build/pef/blue_box_68k_exception_vectors.ppc.o",
+  "out_pef": "build/pef/68kExceptionVectors.pef",
+  "imports": {
+    "ExitTask": "Kernel"
+  },
+  "exports": [
+    "BlueBox68K_InitializeVectors",
+    "BlueBox68K_GetVectorDescriptors",
+    "BlueBox68K_BusError",
+    "BlueBox68K_AddressError",
+    "BlueBox68K_IllegalInstruction",
+    "BlueBox68K_ZeroDivide",
+    "BlueBox68K_CheckTrap",
+    "BlueBox68K_TrapV",
+    "BlueBox68K_PrivilegeViolation",
+    "BlueBox68K_Trace"
+  ],
+  "init": "BlueBox68K_InitializeVectors"
+}

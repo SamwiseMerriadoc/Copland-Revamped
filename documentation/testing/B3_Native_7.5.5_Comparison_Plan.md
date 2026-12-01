@@ -29,7 +29,7 @@ This plan makes the definition testable:
 | OS | System 7.5.5, from Apple's Power Mac CD | System 7.5.3 universal + System 7.5.5 Update | Copland D11E4, Beta B3 golden |
 | CPU seen by 68K code | 68020 (Apple 68K emulator; CPUFlag 2) | 68040 (CPUFlag 4) | Copland 68K emulator |
 | Fat applications run | PowerPC code | 68K code | PowerPC code |
-| Display | 640×480, Millions of colours | 640×480, 256 colours (`-g 640x480x8`) | (as configured by the B3 golden) |
+| Display | 640×480, **256 colours** since 2026-12-01 (was Millions; Monitors & Sound) | 640×480, 256 colours (`-g 640x480x8`) | **256 colours for 68K comparison runs** (owner decision 2026-12-01; set per run, see §6.4) |
 | Images (local only) | `s755_reference_programs_v1.img` → `…_firstlaunch_v1.img` | `s755_ref68k_programs_v1.img` (+ `pram_programs_v1.img`) → `…_firstlaunch_v1.img` | `copland_b3_piedmont_256mb_{pm7500,gossamer}.img` |
 | Tools | `tools/s755-reference/ppc/` | `tools/s755-reference/m68k/` | `tests/b2s_stress_env/`, `tests/b3_stress_suite/` |
 
@@ -48,9 +48,9 @@ Screenshots are in `build/s755_ref68k/shots/2xx_*` and `build/s755_reference/sho
 | 5 | TattleTech 2.84 | Launch (General Hardware) → Quit | PASS: "Mac Quadra 800 (35)", 32-bit | PASS: "Power Mac [7500\|7600] (68)" | machine identity (expected) |
 | 6 | ResEdit 2.1.3 | Splash → Open dialog → Cancel → Quit | PASS | PASS | — |
 | 7 | SoundMaster 1.8.5 (cdev) | Open panel → close | PASS | PASS | The file list shows "Temporary Items" only on the 68K disk (installer residue): environment |
-| 8 | Lemmings 1.5.2 | Title → Let's Go → level 1 plays → Quit → OK | PASS | **refuses**: "Lemmings only runs in 256 color mode, or Black and White." | **environment**: the PPC reference runs at Millions of colours (`VERIFIED`, Monitors & Sound). Native behaviour for that depth |
+| 8 | Lemmings 1.5.2 | Title → Let's Go → level 1 plays → Quit → OK | PASS | **refuses**: "Lemmings only runs in 256 color mode, or Black and White." | **environment** (`VERIFIED`): the PPC reference ran at Millions of colours. After the switch to 256 colours (2026-12-01), Lemmings runs on the PPC reference too |
 | 9 | Glider PRO | Title → New Game → Esc → Quit → Don't Save | PASS | **asks for the original key disk** ("Insert your original Glider PRO disk"), then exits on Cancel | **architecture**: same bytes on both disks. The fat application runs different code on PowerPC (`HYPOTHESIS`: the key-disk check is in the PowerPC code path) |
-| 10 | After Dark 3.0 (cdev) | Open panel → Demo (Flying Toasters Pro) → wake → close | PASS (demo runs) | panel PASS; **Demo did not start** (3 attempts) | `UNKNOWN`: colour depth or pointer jitter from DingusPPC (`HYPOTHESIS`) |
+| 10 | After Dark 3.0 (cdev) | Open panel → Demo (Flying Toasters Pro) → wake → close | PASS (demo runs) | panel PASS; **Demo did not start** (3 attempts) | colour depth **`DISPROVEN`** (the Demo still does not start at 256 colours, 2026-12-01). Remaining `HYPOTHESIS`: DingusPPC pointer jitter cancels the demo |
 | — | MacsBug 6.5.4a1 | staged only, not installed (System Folder) | — | — | not a launch test |
 
 **Other differences that are not test results:**
@@ -124,7 +124,11 @@ Every scenario is run on all three machines from the same starting images. Scree
 1. **Pass:** Copland matches both native references, or matches the reference of the same architecture where they differ for a classified reason (§1).
 2. **Defect:** any other observable difference. It is logged in the B2-S/B3 ledger. Under the owner's scope rule it becomes an F-Series number only when it is a failure: crash, hang, data loss, or wrong result.
 3. **Timing** is never pass/fail for games or animations. The 68K reference runs about 1.45× a real Quadra 800 on simple loops (`tools/qemu-m68k/README.md`). DingusPPC timing is not calibrated.
-4. **Environment alignment (approved 2026-12-01):** all three machines run at 256 colours for 68K comparisons. The original options were: either set both references and Copland to 256 colours, or record each at its own depth. Changing the PPC reference's depth is a settings change and needs the owner's approval.
+4. **Environment alignment (approved 2026-12-01):** all three machines run at 256 colours for 68K comparisons.
+   * **PPC reference:** switched with Monitors & Sound. Saved as `s755_reference_256c_v1.img` (`f2c9baf2…`) plus `nvram_256c_v1.bin` / `pram_256c_v1.bin` (DingusPPC keeps the depth in its NVRAM/PRAM files). This is now the starting state for comparison runs.
+   * **Copland:** the B3 golden images are not modified (Rule 15). Each 68K comparison run first sets 256 colours in the Monitors control panel, using the STRESS-07 Monitors-CP automation, before the scenario starts. (To be built with the comparison runner.)
+
+   The original options were: either set both references and Copland to 256 colours, or record each at its own depth. Changing the PPC reference's depth is a settings change and needs the owner's approval.
 
 ## 7. Open items
 

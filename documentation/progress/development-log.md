@@ -1,5 +1,34 @@
 # Development Log
 
+- **2026-12-01 (Failure F-24 Dissected & Cleared Live; `F-24f`; CST-15 revised; B3 images promoted):**
+  - **Finder alert gate found (PC trace, run `20261201_161400`):** `PresentAlert` skips `Alert` because `TThread::CanInteractWithUser` = 0. It reads the `'obit'`'s `'inte'` attribute, which ProcessServer never sets; Copland's `AESendEventCore` ignores send-mode interaction bits.
+    - The R1 entry's `txt#` 4000 resource-chain explanation is **DISPROVEN**: those asserts are debug-build noise and also occur when the alert is drawn.
+    - `F-24f` v1 (send mode) and v2 (`'auto'` parameter) were ineffective and are removed.
+  - **`F-24f` v3** (`install_obit_interaction` in `b2s_golden_patcher.py`, applied with `--blue-box-68k-vectors`): ProcessServer gets an appended `AEPutAttributePtr` import, a TOC slot, and a 63-instruction rewrite that sets `'inte'` = `'alwi'`. BusErrProbe now ends with the native "…unexpectedly quit, because an error of type 1 occurred" alert on `pm7500` (`20261201_162200`) and `pmg3dt` (`20261201_164655`).
+  - **CST-15 revised** (owner-approved):
+    - (i) a 68K routine with its own vector-`0x8` handler (`guest68k/cst15_guarded.s`);
+    - (ii) "CST Fault Helper" in Startup Items, triggered by "CST Go"; `run_cst.py` matches the alert against `reference/` crops and clicks OK;
+    - the Finder `'odoc'` launch and `DelayFor` waits did not work (D11E4 facts; see the deep dive §2.1);
+    - `cst_elapsed_us` handles more than 2³² time-base units.
+  - **Results:** full CST PASS with 0 UNEXPECTED on `pm7500` (`20261201_164300`) and `pmg3dt` (`20261201_164506`); STRESS-07 `SURVIVED (0)` on both (`20261201_165139`, `20261201_164846`); `make check` PASS (`test_pef_weak_import.py` 5 tests).
+  - **Promoted:** `d9f05ca3…` / `6d8c77ce…` (bit-reproducible); previous images kept as `*.pre_f24.img`. Temporary DingusPPC PC/store watches removed.
+  - **Found:** `68kExceptionVectors.pef` differs between Ubuntu GCC 13.3 (`8ca9eff7…`) and Fedora GCC 16.2 (`00148f22…`). Owner decision needed for the Windows guide.
+  - Report: [F-24 Deep Dive](../research/findings/Copland_B3_Failure_F24_Deep_Dive.md).
+- **2026-12-01 (F-24 R1: `68kExceptionVectors` library; double fault gone; Finder alert text defect found):**
+  - Built the project C99 library `68kExceptionVectors`. Its CFM init installs 68K vectors 2–9 → Mixed Mode descriptors → `ExitTask(0, error number)`.
+  - Made `68kEnvironment` import it weakly. That is one loader-section entry, added by `b2s_golden_patcher.py --blue-box-68k-vectors`, with a bit-reproducible build.
+  - **On `pm7500`:** BusErrProbe's unhandled bus error now ends the application with status 1 and **no double fault**. ProcessServer's `'obit'` (`errn` 1) reaches the Finder.
+  - **New finding:** the Finder's alert cannot load `txt#` 4000 (`GetResource` through the current resource chain), so the alert is not drawn. This is the next item.
+  - Added `tests/unit/test_pef_weak_import.py` (3 tests, in `make check`) and `run_busprobe_copland.py --capture-assert-context`.
+- **2026-12-01 (F-24 RE: QuickDraw NULL store found and fixed as F-24q; Copland's application-death path traced):**
+  - **Root cause of `0x000A0000`:** a temporary, environment-gated DingusPPC store watch (now removed) found D11E4 QuickDraw `InitializeCursors` writing Fixed `10.0` through a not-yet-allocated cursor-record pointer onto 68K vectors 2/3. It is a statement-order bug, `VERIFIED` by decompilation.
+  - **Fix F-24q** (two `stw` → `nop`; owner-approved) is in `b2s_golden_patcher.py`. Staged B3 images: `pm7500` `01edea63…`, Gossamer `3dbdf023…`, each 6 bytes from the current goldens.
+  - **Verification on `pm7500`:** BusErrProbe shows vectors at `0xFFFFFFFF`, with fault delivery unchanged. CST (`20261201_141718`) is identical to baseline: CST-01..14 PASS, 132/132 propagated, CST-15 = F-24.
+  - **Also `VERIFIED`:**
+    - `68kEnvironment` installs only autovectors and Line-A;
+    - D11E4 `_SysError` is "not yet implemented";
+    - an application's exit status travels kernel termination notification → ProcessServer `'dead'` → `'obit'` `errn` → Finder "unexpectedly quit" alert.
+  - Details: [F-24 Re-Scope §7–8](../research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md). Not yet promoted or committed.
 - **2026-12-01 (Native System 7.5.5 References; First Launches; BusErrProbe A/B on Three Machines; F-24 Re-Scoped):**
   - **68K reference completed and calibrated:**
     - QEMU `q800` 68040 in podman;

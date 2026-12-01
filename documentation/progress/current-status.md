@@ -3,6 +3,17 @@
 - **Date:** 2026-12-01
 - **Active Stage:** **Beta Milestone B2 ("Outer Banks") — COMPLETE & CLOSED** | **Beta Milestone B2-S (`M3-S`) — CLOSED (2026-11-30, by decision — [ADR-0008](../decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md))** | **Active: Beta Milestone B3 ("Piedmont") (`M4`, 68k Compatibility & System 7.5.5 Apps) — OPEN; first deliverable: standardized 15-stage stress test suite; closure gates in [blockers.md](blockers.md)**
 - **Latest Verified State:**
+  - **Failure F-24 Dissected & Cleared Live (2026-12-01):** an unhandled 68K bus error now ends only the faulting application, and the Finder shows the native **"…has unexpectedly quit, because an error of type 1 occurred"** alert, as on System 7.5.5. Three causes were fixed:
+    - D11E4 installs no 68K handlers for vectors 2–9. Fixed by **R1**: the new library `68kExceptionVectors`, loaded through a weak import of `68kEnvironment`.
+    - QuickDraw writes `0x000A0000` onto vectors 2/3 through a NULL pointer. Fixed by **`F-24q`**.
+    - ProcessServer's `'obit'` carries no interaction level, so the Finder suppresses the alert. Fixed by **`F-24f`**.
+
+    CST-15 was revised as approved. **Full CST PASS on `pm7500` (`20261201_164300`) and `pmg3dt` (`20261201_164506`), 0 UNEXPECTED; STRESS-07 `SURVIVED (0)` on both.** Promoted B3 images: `d9f05ca3…` (`pm7500`) / `6d8c77ce…` (Gossamer); previous ones kept as `*.pre_f24.img`. [F-24 Deep Dive](../research/findings/Copland_B3_Failure_F24_Deep_Dive.md).
+
+    **Next:**
+    - R3 (report System 7.5.5 to 68K programs);
+    - the comparison runner (A-01..A-10);
+    - an owner decision on pinning the `68kExceptionVectors.pef` build: GCC 13.3 and 16.2 produce different bytes, which affects the Windows setup guide's fingerprints.
   - **Native System 7.5.5 References & F-24 Re-Scope (2026-12-01):** Two native 7.5.5 machines now run next to Copland:
     - **PPC reference:** DingusPPC Power Mac 7500;
     - **68K reference:** QEMU Quadra 800 / 68040 (universal 7.5.3 + 7.5.5 Update; PRAM persisted; speed calibrated with a patched QEMU).

@@ -66,18 +66,30 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ram-mb", type=int, default=128)
     ap.add_argument("--seconds", type=float, default=240.0, help="observation time after the desktop")
     ap.add_argument("--shot-every", type=float, default=20.0)
+    ap.add_argument("--capture-assert-context", metavar="REGEX", default=None,
+                    help="capture registers/back chain/symbols of PrintfMsg halts matching REGEX (llnub_inspect)")
+    ap.add_argument("--capture-reads", default="", metavar="ADDR:LEN,...",
+                    help="extra memory reads (hex) added to each assert capture, e.g. 0xa50:0x10")
+    ap.add_argument("--capture-resource-chain", action="store_true",
+                    help="with --capture-assert-context: walk the halted context's resource map chain")
+    ap.add_argument("--post-action", choices=["none", "getinfo", "about"], default="none",
+                    help="after the observation window: 'getinfo' = select Copland HD and press Command-I")
+    ap.add_argument("--probe", type=Path, default=PROBE, help="MacBinary 68K application to install (default BusErrProbe)")
     args = ap.parse_args(argv)
     golden = (args.image or DEFAULT_IMAGES[args.machine]).resolve()
-    if not golden.exists() or not PROBE.exists():
-        ap.error(f"missing {golden if not golden.exists() else PROBE}")
+    if not golden.exists() or not args.probe.exists():
+        ap.error(f"missing {golden if not golden.exists() else args.probe}")
     E.RUNTIME_OVERRIDES.clear()
     E.RUNTIME_OVERRIDES.update({"machine": args.machine, "auto_continue_llnub": True,
                                 "decline_task_exceptions": True, "task_exception_reply": "propagate",
-                                "keep_scratch": True})
-    s = CoplandStressSession(StressEnvConfig(run_name=f"busprobe_{args.machine}", ram_mb=args.ram_mb))
+                                "keep_scratch": True, "capture_assert_context": args.capture_assert_context,
+                                "capture_resource_chain": args.capture_resource_chain,
+                                "capture_reads": tuple((int(a, 16), int(n, 16)) for a, n in
+                                                       (x.split(":") for x in args.capture_reads.split(",") if x))})
+    s = CoplandStressSession(StressEnvConfig(run_name=f"{args.probe.stem.lower()}_{args.machine}", ram_mb=args.ram_mb))
     prepared = s.run_dir / "busprobe_source.img"
     prepared.parent.mkdir(parents=True, exist_ok=True)
-    hfs_install_app.install(golden, prepared, False, STARTUP_ITEMS, [PROBE])
+    hfs_install_app.install(golden, prepared, False, STARTUP_ITEMS, [args.probe])
     s.cfg.golden_img = prepared
     log(f"run dir {s.run_dir}; machine {args.machine}; source {golden.name}")
     messages: list[str] = []
@@ -95,6 +107,18 @@ def main(argv: list[str] | None = None) -> int:
             if time.time() - t0 >= nshot * args.shot_every:
                 s.snapshot(f"busprobe_t{int(time.time() - t0):03d}")
                 nshot += 1
+        if args.post_action in ("getinfo", "about"):   # does the Finder still load its own resources?
+            if args.post_action == "getinfo":
+                s.seek_click(598, 105, wait=1.0)
+                s.cmd_key("i")
+            else:                                       # Apple menu > About This Computer (txt# 4000 items)
+                s.menu_select(20, 30)
+            s.drain(10.0, handle_llnub=True)
+            for e in s.events[seen:]:
+                if e.get("type_hex") == "0x0451" and not e.get("duplicate"):
+                    messages.append(e.get("msg") or "")
+                    log(f"OS  {e.get('msg')}")
+            s.snapshot("busprobe_post_getinfo")
         s.snapshot("busprobe_final")
     finally:
         s.save_report({"probe": "busprobe"})

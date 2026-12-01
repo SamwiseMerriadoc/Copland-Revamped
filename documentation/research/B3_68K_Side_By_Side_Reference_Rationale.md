@@ -243,13 +243,31 @@ The three-machine measurement shows that it is also the wrong target:
 3. Revise CST-15 so that its 68K code installs its own 68K handler, as native programs do, with a separate probe for the unhandled case.
 4. Report System 7.5.5 rather than 8.0 to 68K programs (owner: yes).
 
+### 5.1 Outcome: F-24 cleared against the native measurement (2026-12-01)
+
+The side-by-side references were the yardstick for the fix, and the fix was checked against them, not against a Copland-specific expectation:
+
+* **(a) was `DISPROVEN`.** `0x000A0000` is Fixed 10.0, written through a NULL pointer by D11E4 QuickDraw (fixed as `F-24q`).
+* **(b) was ruled out.** D11E4's 68K `_SysError` is unimplemented.
+* **(c) was built, in native code.** The project library `68kExceptionVectors` gives vectors 2–9 the native dispatcher's two effects: it records `DSErrCode` and ends just the faulting application with the 7.5.5 error number.
+* **One more Copland defect surfaced.** The Finder already had the native alert but suppressed it, because ProcessServer's "application died" event carried no interaction level (fixed as `F-24f`).
+* **Result: BusErrProbe now behaves the same on all three machines.**
+  * T2/T3 are delivered and resumed.
+  * T4 shows "The application "BusErrProbe" has unexpectedly quit, because an error of type 1 occurred." and the system continues, on Copland `pm7500` and `pmg3dt` as on both 7.5.5 references.
+* **The revised CST-15 tests exactly that contract.**
+  * 68K code handles its own bus errors.
+  * An unhandled fault ends a separate application with the native alert, and the Finder and CST Runner keep running.
+* **Still different from native:** Copland reports `SysVersion = 0x0800` (R3, approved, not yet done). Comparison scenario A-10 waits for the comparison runner.
+
+Details: [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md).
+
 ## 6. Housekeeping (Step 4) and why
 
 * **Scripts moved out of `build/` into `tools/s755-reference/`** and made location-independent, with no absolute paths from the development computer. `build/` is git-ignored, so the reference machines could not otherwise be rebuilt by anyone else. The work directories keep links to the scripts, so existing commands still work.
 * **The QEMU build is in `tools/qemu-m68k/`:** Containerfile, patch, and README with the verification table. Source tarballs, ROMs, disk images and Apple software stay local, under the standing rule never to commit them.
 * **New Python files are registered** in the Python Code Register (#52–#62), with dispositions under ADR-0009. The new packager was written in C99 from the start.
 * **All 423 reference-machine screenshots are archived** in `screenshots/`, under the owner's directive that the repository holds every capture.
-* **The progress documents are synchronized** (CHANGELOG, development log, current status, blockers, F-24 ledger section, chronological history Stage 32). This follows AGENTS.md. The full F-19-calibre F-24 Deep Dive will follow when F-24 is cleared, as the rule requires.
+* **The progress documents are synchronized** (CHANGELOG, development log, current status, blockers, F-24 ledger section, chronological history Stage 32). This follows AGENTS.md. The F-19-calibre [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md) followed when F-24 was cleared (2026-12-01), as the rule requires.
 
 ## 7. Limits and open questions
 

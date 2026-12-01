@@ -112,6 +112,22 @@ def build_guest() -> None:
     subprocess.run(["bash", str(HERE / "build_guest.sh")], check=True)
 
 
+HELPER_BIN = REPO / "build/cst68k/CSTFaultHelper.bin"
+ALERT_REFS = {"stop_icon": HERE / "reference/cst15_alert_stop_icon.png",
+              "type1_line": HERE / "reference/cst15_alert_type1_line.png"}
+ALERT_MARKER = "[CST] CST-15 ALERT-CHECK"
+OK_FROM_ICON = (311, 69)   # centre of the alert's OK button relative to the stop icon crop's top-left
+
+
+def build_helper() -> None:
+    """CST-15 (ii) helper app (68K). Needs the m68k-binutils podman image; skipped when already built."""
+    src = HERE / "guest68k"
+    newest = max(f.stat().st_mtime for f in src.iterdir())
+    if not HELPER_BIN.exists() or HELPER_BIN.stat().st_mtime < newest:
+        log("building CST-15 68K helper (tests/b3_stress_suite/guest68k/build.sh)")
+        subprocess.run(["bash", str(src / "build.sh")], check=True)
+
+
 def prepare_image(golden: Path, out: Path, plan: list[int] | None) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     files = [REPO / "build/cst/CSTRunner.bin"]
@@ -120,7 +136,57 @@ def prepare_image(golden: Path, out: Path, plan: list[int] | None) -> None:
         plan_bin = out.parent / "CST_Plan.bin"
         plan_bin.write_bytes(make_cfm_app.macbinary2("CST Plan", b"TEXT", b"CSTS", text, b""))
         files.append(plan_bin)
+    if not plan or 15 in plan:   # CST-15 (ii): the Finder launches the helper as a startup item
+        files.append(HELPER_BIN)
     hfs_install_app.install(golden, out, False, STARTUP_ITEMS, files)
+
+
+def _find_template(frame, tmpl) -> tuple[int, int] | None:
+    """Exact match of a binarized (dark < 128) template anywhere in a binarized frame (screen depth-agnostic).
+    Candidates are filtered pixel by pixel, so the search stays fast."""
+    import numpy as np
+
+    f = np.asarray(frame.convert("L")) < 128
+    t = np.asarray(tmpl.convert("L")) < 128
+    th, tw = t.shape
+    oy, ox = np.mgrid[0 : f.shape[0] - th + 1, 0 : f.shape[1] - tw + 1]
+    oy, ox = oy.ravel(), ox.ravel()
+    for ty, tx in sorted(np.ndindex(th, tw), key=lambda p: not t[p]):   # dark template pixels first
+        keep = f[oy + ty, ox + tx] == t[ty, tx]
+        oy, ox = oy[keep], ox[keep]
+        if not len(oy):
+            return None
+    return int(ox[0]), int(oy[0])
+
+
+def check_cst15_alert(s: CoplandStressSession) -> dict:
+    """CST-15 (ii) host check: the Finder's "unexpectedly quit ... error of type 1" alert is on screen;
+    then dismiss it with its OK button and confirm it is gone (the Finder still responds)."""
+    from PIL import Image
+
+    refs = {k: Image.open(p) for k, p in ALERT_REFS.items()}
+    out: dict = {"refs": {k: str(p.relative_to(REPO)) for k, p in ALERT_REFS.items()}}
+    found: dict = {}
+    for i in range(6):
+        shot = s.snapshot(f"cst15_alert_{i}")
+        frame = Image.open(shot).convert("RGB")
+        found = {k: _find_template(frame, r) for k, r in refs.items()}
+        out["snapshot"] = shot.name
+        if all(found.values()):
+            break
+        time.sleep(2.0)
+    out["found"] = found
+    out["alert_shown"] = all(found.values())
+    out["dismissed"] = False
+    if found.get("stop_icon"):
+        ix, iy = found["stop_icon"]
+        s.seek_click(ix + OK_FROM_ICON[0], iy + OK_FROM_ICON[1], wait=2.0)
+        after = s.snapshot("cst15_alert_dismissed")
+        out["dismissed"] = _find_template(Image.open(after).convert("RGB"), refs["stop_icon"]) is None
+        out["snapshot_after"] = after.name
+    out["verdict"] = "PASS" if out["alert_shown"] and out["dismissed"] else "FAIL"
+    log(f"CST-15 alert check: shown={out['alert_shown']} {found} dismissed={out['dismissed']} -> {out['verdict']}")
+    return out
 
 
 def read_results_file(image: Path) -> str | None:
@@ -193,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"golden image not found: {golden}")
     if not args.no_build:
         build_guest()
+    if not args.only or 15 in args.only:
+        build_helper()
     fw = FirmwarePhase(args.ram_mb, not args.no_firmware)
     E.RUNTIME_OVERRIDES.clear()
     E.RUNTIME_OVERRIDES.update({"machine": args.machine, "auto_continue_llnub": True,
@@ -212,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
                     "ram_mb": args.ram_mb, "golden_image": str(golden), "plan": args.only, "run_dir": str(s.run_dir),
                     "task_exception_reply": args.task_exception_reply}
     suite_end = False
+    alert_check: dict | None = None
     try:
         booted = s.start_and_boot_desktop()
         log(f"boot sequence sent: {booted}")
@@ -222,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
             for e in s.events[seen:]:
                 if e.get("type_hex") == "0x0451" and not e.get("duplicate"):
                     log(f"OS  {e.get('msg')}")
+                    if (e.get("msg") or "").startswith(ALERT_MARKER) and alert_check is None:
+                        alert_check = check_cst15_alert(s)
                     if (e.get("msg") or "").startswith("[CST] SUITE END"):
                         suite_end = True
             seen = len(s.events)
@@ -241,6 +312,12 @@ def main(argv: list[str] | None = None) -> int:
         m = RESULT_RE.match(line)
         if m:
             results[m.group(1)] = {"verdict": m.group(2), "detail": m.group(3).strip()}
+    if "CST-15" in results:   # revised CST-15 (2026-12-01): part (ii) is completed by the host alert check
+        report["cst15_alert_check"] = alert_check
+        if not alert_check or alert_check["verdict"] != "PASS":
+            results["CST-15"]["verdict"] = "FAIL"
+            results["CST-15"]["detail"] += " [host alert check: " + (alert_check["verdict"] if alert_check
+                                                                     else "marker not seen") + "]"
     report["results"] = dict(sorted(results.items()))
     report["suite_end_seen"] = suite_end
     report["results_file"] = read_results_file(s.scratch_img)
