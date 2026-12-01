@@ -1,5 +1,7 @@
 # Windows 11 Build & Emulation Guide
 
+> **To set up and run the Beta B3 emulated Macs on Windows, follow the beginner's [Beta B3 Windows Setup Guide](Beta_B3_Windows_Setup_Guide.md)** (Ubuntu 24.04 under WSL 2). This page only covers a native MSVC build of the host library.
+
 **Status:** **HOST BUILD DOCUMENTED — NOT YET EXECUTED ON WINDOWS 11 HOST IN THIS ENVIRONMENT.**
 
 ## 1. Prerequisites

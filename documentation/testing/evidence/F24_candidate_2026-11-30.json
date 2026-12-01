@@ -1,19 +1,34 @@
 {
   "failure": "F-24 (candidate) — 68K (Blue Box) access fault kills the cooperative application",
   "status": "ISOLATED by CST-15 (B3 \"Piedmont\" stress suite), not dissected; number F-24 confirmed by the owner 2026-11-30 (first B3-era failure in the Beta-stage F-Series)",
-  "classification": "VERIFIED reproduction (pm7500, 3/3 runs); mechanism HYPOTHESIS; DingusPPC contribution UNKNOWN",
+  "classification": "VERIFIED reproduction (pm7500 and pmg3dt); mechanism VERIFIED; root cause STRONGLY SUPPORTED; fix direction pending owner decision",
   "trigger": "CST-15 (tests/b3_stress_suite/guest/cst_bluebox.c): 68K routine 'move.l 8(sp),(a0)' (CallUniversalProc, C stack procInfo) stores into a 16 KiB area the application created with CreateArea and then set to user read-only (SetAreaAccess(area, kMemoryReadOnly, kMemoryReadWrite))",
   "golden_image_sha256": {
     "copland_b3_piedmont_256mb_pm7500.img": "72ed9f3880f1b380351b3243de51c783b2c2daa72813ea64fc5298dbe0137655"
   },
   "note": "Disk images and screenshots are not committed (Apple-derived content); run directories are local under build/b2s_stress_env/runs/.",
   "runs": [
-    {"run_dir": "20261130_125336_cst_pm7500_all", "machine": "pm7500", "ram_mb": 128, "cpu": "601",
-     "result": "CST-01..CST-14 PASS; CST-15 did not complete; 132 task halts reported to the LL nub, all declined; 1 unexpected unhandled exception"},
-    {"run_dir": "20261130_131320_cst_pm7500_only_15", "machine": "pm7500", "ram_mb": 128, "cpu": "601",
-     "result": "CST-15 isolated (CST Plan '15'): identical failure; 65 task halts"},
-    {"run_dir": "20261130_131850_cst_pm7500_only_15", "machine": "pm7500", "ram_mb": 128, "cpu": "601",
-     "result": "CST-15 isolated with code/handler diagnostics: identical failure"}
+    {
+      "run_dir": "20261130_125336_cst_pm7500_all",
+      "machine": "pm7500",
+      "ram_mb": 128,
+      "cpu": "601",
+      "result": "CST-01..CST-14 PASS; CST-15 did not complete; 132 task halts reported to the LL nub, all declined; 1 unexpected unhandled exception"
+    },
+    {
+      "run_dir": "20261130_131320_cst_pm7500_only_15",
+      "machine": "pm7500",
+      "ram_mb": 128,
+      "cpu": "601",
+      "result": "CST-15 isolated (CST Plan '15'): identical failure; 65 task halts"
+    },
+    {
+      "run_dir": "20261130_131850_cst_pm7500_only_15",
+      "machine": "pm7500",
+      "ram_mb": 128,
+      "cpu": "601",
+      "result": "CST-15 isolated with code/handler diagnostics: identical failure"
+    }
   ],
   "verified_facts": [
     "Baseline 68K accesses are correct: 68K store into a user-RW area is visible natively (0x6800CAFE); 68K load of a native store returns it; 68K load from the user-RO area returns the stored value without an exception.",
@@ -30,5 +45,28 @@
   "next_steps": [
     "Dissect after F-23 (owner's stated order): disassemble the Emulator fragment around RunEmulator+0x43C and its registration with the microkernel; identify the table at KernelCore r2+4944 and the index for emulator access faults; capture DSISR/DAR for both DSIs from the 0x044d frames.",
     "Repeat on pmg3dt to separate emulator (DingusPPC) effects from Copland behaviour."
-  ]
+  ],
+  "dissection_2026-11-30": {
+    "runs": [
+      "20261130_194728_cst_pm7500_only_15",
+      "20261130_195257_cst_pm7500_only_15",
+      "20261130_200003_cst_pmg3dt_only_15"
+    ],
+    "verified": [
+      "DSI1 PC 0x68061034 stw r4,0(r16): r16=0x04491010 (RO area), r4=0xDEADDEAD",
+      "Emulator special-context handler (code+0xadc, Emulator SHA-256 6e0541ab34b5c511...) sets flag 0x800 at 204(ctx), records kind 9 + fault address, redirects to the 68K exception entry, returns handled; if the flag is already set it branches to code+0xb74 (RunEmulator+0x43C) = 0x00000000 'Dbl ' double-fault trap",
+      "68K vector table: 0x00=00001A78 0x04=00000000 0x08=000A0000 (bus error) 0x0C=000A0000 (address error) 0x10..0x24=FFFFFFFF 0x28=Line-A dispatcher",
+      "DSI2 lha r27,0(r24) with r24=0x000A0000 (PC 0x6806D700 pm7500 / 0x6806D740 pmg3dt); 0x000A0000 is unmapped (nub ReadMemory returns 0xEE)",
+      "recursion: kIllegalInstructionException at RunEmulator+0x43C, r1 falls 0x3F0 per level"
+    ],
+    "disproven": [
+      "control transferred into data by a bad TVect: RunEmulator+0x43C is a deliberate double-fault trap"
+    ],
+    "strongly_supported": [
+      "root cause: D11E4 Blue Box 68K bus/address-error vectors point to unmapped 0x000A0000, so no 68K access fault can be delivered; Copland data, not DingusPPC"
+    ],
+    "unknown": [
+      "which component writes 0x000A0000 into vectors 2/3 (not LowMem InitLowMemForSys, which fills 0xFF)"
+    ]
+  }
 }

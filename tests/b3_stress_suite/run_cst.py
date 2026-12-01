@@ -179,6 +179,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-firmware", action="store_true", help="skip CST-01/02 (Open Firmware layer)")
     ap.add_argument("--no-build", action="store_true", help="use the existing build/cst/CSTRunner.bin")
     ap.add_argument("--timeout", type=float, default=1200.0, help="seconds to wait for SUITE END after boot")
+    ap.add_argument("--capture-halts-after", metavar="REGEX", default=None,
+                    help="after a guest message matching REGEX, capture registers/back chain/symbols of the "
+                         "next 6 TaskHalted (0x044d) halts before propagating them (F-24 dissection)")
+    ap.add_argument("--capture-reads", default="", metavar="ADDR:LEN,...",
+                    help="extra memory reads (hex) added to each capture, e.g. 0x0:0x40,0xa0000:0x20")
     ap.add_argument("--task-exception-reply", choices=["propagate", "decline"], default="propagate",
                     help="how first-chance task exceptions are passed to the test's handler (see module doc)")
     args = ap.parse_args(argv)
@@ -192,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     E.RUNTIME_OVERRIDES.clear()
     E.RUNTIME_OVERRIDES.update({"machine": args.machine, "auto_continue_llnub": True,
                                 "decline_task_exceptions": True, "task_exception_reply": args.task_exception_reply,
+                                "capture_halts_after": args.capture_halts_after,
+                                "capture_reads": tuple((int(a, 16), int(n, 16)) for a, n in
+                                                       (x.split(":") for x in args.capture_reads.split(",") if x)),
                                 "keep_scratch": True, "pre_boot_hook": fw})
     tag = "all" if not args.only else "only_" + "_".join(str(n) for n in args.only)
     s = CoplandStressSession(StressEnvConfig(run_name=f"cst_{args.machine}_{tag}", ram_mb=args.ram_mb))

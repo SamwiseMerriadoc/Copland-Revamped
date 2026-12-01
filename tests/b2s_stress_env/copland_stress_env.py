@@ -541,6 +541,12 @@ class StressEnvConfig:
     # behaviour). Default: record them, continue them, and leave them out of the verdict.
     count_known_benign_asserts: bool = False
     capture_assert_max: int = 8
+    # Regex on 0x0451 text that arms capture of the next capture_halts_max 0x044d TaskHalted
+    # contexts (registers, back chain, symbols) before they are answered. None = off.
+    capture_halts_after: str | None = None
+    capture_halts_max: int = 6
+    # Extra (address, length) reads added to every capture, e.g. the 68K vector table.
+    capture_reads: tuple[tuple[int, int], ...] = ()
     # Optional callable(session) run at the Open Firmware "0 >" prompt, before any boot words are
     # sent (B3 CST firmware tests). It must leave the firmware at the "0 >" prompt.
     pre_boot_hook: Any = None
@@ -582,6 +588,8 @@ class CoplandStressSession:
         self.llnub_buf = bytearray()
         self._last_llnub_seq: int | None = None
         self._assert_captures = 0
+        self._halt_capture_armed = False
+        self._halt_captures = 0
         self._last_llnub_type: int | None = None
         self.events: list[dict[str, Any]] = []
         self.snapshots: list[dict[str, Any]] = []
@@ -793,6 +801,13 @@ class CoplandStressSession:
             bt = ins.backtrace(hdr.get("process_id") or bytes(16))
         except Exception as exc:  # never let triage break a run
             bt = {"error": f"{type(exc).__name__}: {exc}"}
+        if self.cfg.capture_reads and "process_id" in bt and "error" not in bt:
+            pid = bytes.fromhex(bt["process_id"])
+            reads = {}
+            for addr, n in self.cfg.capture_reads:
+                data = ins.read_memory(pid, addr, n)
+                reads[f"0x{addr:08x}"] = data.hex() if data is not None else None
+            bt["reads"] = reads
         bt["hdr_hex"] = hdr.get("hdr_hex")
         bt["nub_log"] = ins.log[:60]
         return bt
@@ -842,6 +857,19 @@ class CoplandStressSession:
                             ev["duplicate"] = True
                         self.events.append(ev)
                         if duplicate:
+                            continue
+                        if (ptype == 0x0451 and self.cfg.capture_halts_after
+                                and re.search(self.cfg.capture_halts_after, ev.get("msg") or "")):
+                            self._halt_capture_armed = True
+                        if (ptype == 0x044d and self._halt_capture_armed
+                                and self._halt_captures < self.cfg.capture_halts_max):
+                            self._halt_captures += 1
+                            self.send_bytes(llnub_frame(seq, 0x0002))   # ACK first: the nub serves requests after it
+                            ev["halt_context"] = self._capture_assert_context(pay)
+                            if self.cfg.decline_task_exceptions:
+                                ev["declined_to_task_handler"] = True
+                                ev["task_exception_reply"] = "propagate"
+                                self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_PROPAGATE))
                             continue
                         if ptype == 0x044d and self.cfg.decline_task_exceptions:
                             ev["declined_to_task_handler"] = True
