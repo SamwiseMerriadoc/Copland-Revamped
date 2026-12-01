@@ -939,6 +939,9 @@ def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
             "pef_sha256": hashlib.sha256(vectors_pef).hexdigest()}
 
 
+CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
+CANONICAL_68K_VECTORS_SHA256 = "00148f22632e6f74877f95c8fc66273b73a40f6f6b34b34eb7277663b5d73b4a"   # tracked build input
+
 PROCESS_SERVER_PATH = ":Server Libraries:ProcessServer"
 PROCESS_SERVER_SHA256 = "66e3175dbd5dc39aff399430f2b342a79d7dcc80fdaa8fea3ab1c1dd133dcda1"   # D11E4 original
 
@@ -1121,6 +1124,10 @@ def build_golden_image(
 
     vectors_notes: list[dict] = []
     vectors_pef = blue_box_vectors_pef.read_bytes() if blue_box_vectors_pef is not None else None
+    if vectors_pef is not None and hashlib.sha256(vectors_pef).hexdigest() != CANONICAL_68K_VECTORS_SHA256:
+        print(f"WARNING: {blue_box_vectors_pef} is not the canonical 68kExceptionVectors.pef "
+              f"({CANONICAL_68K_VECTORS_SHA256[:16]}...). The image will work but will not match the project's "
+              f"fingerprints; use {CANONICAL_68K_VECTORS_PEF.relative_to(REPO_ROOT)}.", file=sys.stderr)
     if vectors_pef is not None:
         vectors_notes.append(install_blue_box_68k_vectors(img, vectors_pef))
         vectors_notes.append(install_obit_interaction(img))
@@ -1177,8 +1184,9 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=None,
         metavar="PEF",
-        help="F-24 R1: install the 68kExceptionVectors library (build/pef/68kExceptionVectors.pef) and make "
-        "68kEnvironment import it (weak)",
+        help="F-24 R1 + F-24f: install the 68kExceptionVectors library (canonical, tracked: "
+        "config/pef/canonical/68kExceptionVectors.pef), make 68kEnvironment import it (weak), and set the "
+        "ProcessServer 'obit' interaction level",
     )
     parser.add_argument("--json-report", type=Path, default=None, help="Optional path to write JSON build report")
     args = parser.parse_args(argv)

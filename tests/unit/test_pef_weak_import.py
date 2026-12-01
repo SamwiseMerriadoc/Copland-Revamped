@@ -103,6 +103,15 @@ class AppendImportTests(unittest.TestCase):
         self.assertEqual(words[0], 0x90610040)                           # region starts like the original
 
 
+class CanonicalVectorsPefTests(unittest.TestCase):
+    def test_tracked_pef_is_canonical(self) -> None:
+        import hashlib
+
+        data = gp.CANONICAL_68K_VECTORS_PEF.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), gp.CANONICAL_68K_VECTORS_SHA256)
+        self.assertEqual(data[:12], b"Joy!peffpwpc")
+
+
 class WeakImportTests(unittest.TestCase):
     def test_adds_weak_library_without_symbols(self) -> None:
         old = _synthetic_pef()

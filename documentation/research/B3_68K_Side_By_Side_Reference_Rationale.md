@@ -257,7 +257,7 @@ The side-by-side references were the yardstick for the fix, and the fix was chec
 * **The revised CST-15 tests exactly that contract.**
   * 68K code handles its own bus errors.
   * An unhandled fault ends a separate application with the native alert, and the Finder and CST Runner keep running.
-* **Still different from native:** Copland reports `SysVersion = 0x0800` (R3, approved, not yet done). Comparison scenario A-10 waits for the comparison runner.
+* **Still different from native:** Copland reports `SysVersion = 0x0800`. R3 was dropped by the owner on 2026-12-01 unless a program's behaviour depends on it; the comparison runs check this. Comparison scenario A-10 waits for the comparison runner.
 
 Details: [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md).
 

@@ -46,7 +46,7 @@ The application died and the system survived. On 2026-12-01 a native 68K probe a
 - STRESS-07 is `SURVIVED (0)` (`20261201_165139`, `20261201_164846`).
 
 **Still open (not part of F-24):**
-- R3: report System 7.5.5 to 68K programs. Copland still reports `SysVersion = 0x0800`.
+- R3 (report System 7.5.5 to 68K programs): **dropped by the owner (2026-12-01)** unless a program's behaviour depends on it. Copland still reports `SysVersion = 0x0800`.
 - Comparison-plan scenario A-10, which needs the comparison runner.
 - Toolchain reproducibility of `68kExceptionVectors.pef` across GCC versions (§5).
 
@@ -255,9 +255,9 @@ Protected words stayed `6800CAFE`. 200 + 200 + 200 Mixed Mode calls were exact.
 - [stress environment README](../../../tests/b2s_stress_env/README.md) (new golden hashes).
 
 **Open items carried forward (not failures):**
-1. **R3, owner-approved:** the Blue Box reports `SysVersion = 0x0800` to 68K programs, where native machines report 7.5.5 (BusErrProbe T1, every run). Next B3 work item.
+1. **R3:** the Blue Box reports `SysVersion = 0x0800` to 68K programs, where native machines report 7.5.5 (BusErrProbe T1, every run). **Dropped by the owner (2026-12-01)** unless the comparison runs show a program behaving differently because of it.
 2. **Comparison runner and scenario A-10** (another program works after an unexpected quit). CST-15 (ii) covers the system side: after the alert, the Finder and CST Runner keep running.
-3. **Toolchain reproducibility of `68kExceptionVectors.pef` (`VERIFIED` difference).** Built with Ubuntu 24.04 `powerpc-linux-gnu-gcc` 13.3 (clean container), the PEF is `8ca9eff7…`; with this machine's Fedora GCC 16.2 it is `00148f22…`. A reader following the Beta B3 Windows Setup Guide would get a functionally equivalent but not byte-identical image. Owner decision pending: check in the canonical PEF, or pin a compiler.
+3. **Toolchain reproducibility of `68kExceptionVectors.pef` (`VERIFIED` difference).** Built with Ubuntu 24.04 `powerpc-linux-gnu-gcc` 13.3 (clean container), the PEF is `8ca9eff7…`; with this machine's Fedora GCC 16.2 it is `00148f22…`. A reader following the Beta B3 Windows Setup Guide would get a functionally equivalent but not byte-identical image. **Resolved (owner decision 2026-12-01):** the canonical PEF is tracked at `config/pef/canonical/68kExceptionVectors.pef`, and the patcher warns about any other copy. In a fresh Ubuntu 24.04 container, the guide's Part 9 commands now reproduce `d9f05ca3…` / `6d8c77ce…`.
 4. Copland's Finder accepts `'odoc'` for an application without launching it (§2.1). It is recorded as a D11E4 behaviour difference from System 7.5 (`VERIFIED` reply; mechanism `STRONGLY SUPPORTED`). It was not pursued further, because no B3 test depends on it.
 
 **Next failure isolation:** none isolated by this work. Every CST-01..15 and STRESS-07 run on the final images ended with 0 UNEXPECTED events.

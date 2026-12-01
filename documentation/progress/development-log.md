@@ -1,5 +1,16 @@
 # Development Log
 
+- **2026-12-01 (F-24 follow-ups: canonical `68kExceptionVectors.pef` tracked; Windows guide updated and re-checked; R3 dropped):**
+  - F-24 work pushed as `e813f3e`.
+  - **Canonical PEF (owner decision):** `config/pef/canonical/68kExceptionVectors.pef` (`00148f22…`) is now tracked (`.gitignore` exception, README). The patcher warns if `--blue-box-68k-vectors` gets any other copy, and a unit test checks the tracked file's SHA-256.
+  - **68K test helpers:** `guest68k/build.sh` now uses the host's `m68k-linux-gnu` binutils when present. Ubuntu 24.04 `binutils-m68k-linux-gnu` 2.42 gives byte-identical CST-15 code and helper (`94accc98…`, `2258aa03…`), so the podman image is no longer required.
+  - **Beta B3 Windows Setup Guide:**
+    - Part 5 adds `binutils-m68k-linux-gnu`;
+    - Part 9 passes the canonical PEF, with fingerprints `d9f05ca3…` / `6d8c77ce…`;
+    - Part 12 now expects CST-01..15 PASS, with the alert explained;
+    - Parts 13 and 15 are updated.
+  - **Guide re-check:** in a fresh Ubuntu 24.04 container, both Part 9 commands run as written reproduced the promoted images byte for byte.
+  - **R3 dropped (owner decision):** Copland keeps reporting `SysVersion = 0x0800` unless a program's behaviour depends on it. The comparison plan now says to check for that in any scenario difference.
 - **2026-12-01 (Failure F-24 Dissected & Cleared Live; `F-24f`; CST-15 revised; B3 images promoted):**
   - **Finder alert gate found (PC trace, run `20261201_161400`):** `PresentAlert` skips `Alert` because `TThread::CanInteractWithUser` = 0. It reads the `'obit'`'s `'inte'` attribute, which ProcessServer never sets; Copland's `AESendEventCore` ignores send-mode interaction bits.
     - The R1 entry's `txt#` 4000 resource-chain explanation is **DISPROVEN**: those asserts are debug-build noise and also occur when the alert is drawn.

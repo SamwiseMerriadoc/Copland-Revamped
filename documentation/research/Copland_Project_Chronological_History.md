@@ -1438,4 +1438,8 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
   - images promoted (`d9f05ca3…` / `6d8c77ce…`, bit-reproducible; previous images kept as `*.pre_f24.img`).
 
   Report: [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md).
-- **Next:** R3 (report System 7.5.5 to 68K programs); the comparison runner (scenarios A-01..A-10 at 256 colours); owner decision on pinning the `68kExceptionVectors.pef` build (GCC 13.3 and 16.2 produce different bytes), which the Beta B3 Windows Setup Guide depends on.
+- **Owner decisions after clearing (2026-12-01):**
+  - The canonical `68kExceptionVectors.pef` is tracked in `config/pef/canonical/`. GCC 13.3 and 16.2 build different bytes, and the guide's fingerprints depend on this file.
+  - The Windows guide was updated and its Part 9 re-checked in a fresh Ubuntu 24.04 container: byte-identical images (`VERIFIED`).
+  - R3 (report System 7.5.5 to 68K programs) is dropped unless a program's behaviour depends on the reported version.
+- **Next:** the comparison runner (scenarios A-01..A-10 at 256 colours), which also watches for version-dependent behaviour; the remaining B3 closure gates (`blockers.md` items 1–3).

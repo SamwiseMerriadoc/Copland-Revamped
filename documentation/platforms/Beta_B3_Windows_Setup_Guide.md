@@ -2,7 +2,7 @@
 
 > **This guide is ONLY for Beta B3 "Piedmont".**
 > It sets up the two emulated Macs exactly as the project ran them for Beta B3 (repository state of
-> 30 November 2026, commit `36959b5` or later on `main` while Beta B3 is the current milestone).
+> 1 December 2026, with Failure F-24 cleared, or later on `main` while Beta B3 is the current milestone).
 > When the project moves to a later milestone, this guide will be out of date. Do not use it for
 > Beta B2, Beta B2-S, any Alpha stage or any later stage.
 
@@ -177,7 +177,7 @@ sudo apt update
 ```
 
 ```bash
-sudo apt install -y git gh build-essential cmake pkg-config libsdl2-dev libasound2-dev python3 python3-pil xvfb xdotool imagemagick hfsutils gcc-powerpc-linux-gnu binutils-powerpc-linux-gnu
+sudo apt install -y git gh build-essential cmake pkg-config libsdl2-dev libasound2-dev python3 python3-pil xvfb xdotool imagemagick hfsutils gcc-powerpc-linux-gnu binutils-powerpc-linux-gnu binutils-m68k-linux-gnu
 ```
 
 This downloads and installs about 1 GB and can take 5 to 15 minutes.
@@ -186,7 +186,8 @@ What these are, in case you are curious: `git` and `gh` download code from GitHu
 `cmake`, `pkg-config`, `libsdl2-dev` and `libasound2-dev` build the emulator (the last one is its sound support); `python3` and `python3-pil` run the
 project's scripts; `xvfb`, `xdotool` and `imagemagick` give the emulator an invisible screen, move
 its mouse and take its screenshots; `hfsutils` reads Macintosh disks; the two `powerpc` packages
-build the small test program that runs inside the emulated Mac.
+build the small test program that runs inside the emulated Mac; `binutils-m68k-linux-gnu` builds the
+small 68K (older Mac) test program used by the last stress test in Part 12.
 
 ---
 
@@ -347,7 +348,12 @@ a fresh copy of that file.
 
 The project never edits Apple's original disk image. Instead, a script makes **new** disk images
 from it, with all of the project's fixes applied (for Beta B3 this includes the Finder menu named
-**"Piedmont"** and the fixes for Failure F-23). There is one image for each Mac.
+**"Piedmont"** and the fixes for Failures F-23 and F-24). There is one image for each Mac.
+
+The F-24 fix adds a small library made by the project, `68kExceptionVectors`. The exact copy that
+the project uses is stored in the repository (`config/pef/canonical/68kExceptionVectors.pef`), and
+the commands below use it. Do not build your own copy for this step: a different compiler version
+makes a working library with different bytes, and then the fingerprints below cannot match.
 
 ```bash
 cd ~/Copland-Restore
@@ -356,13 +362,13 @@ cd ~/Copland-Restore
 Image for the Power Mac 7500 (takes about a minute):
 
 ```bash
-python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --finder-menu-title Piedmont --out assets/disk-images/copland_b3_piedmont_256mb_pm7500.img > /dev/null
+python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --finder-menu-title Piedmont --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --out assets/disk-images/copland_b3_piedmont_256mb_pm7500.img > /dev/null
 ```
 
 Image for the Beige G3 (note the extra word `--gossamer`):
 
 ```bash
-python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --gossamer --finder-menu-title Piedmont --out assets/disk-images/copland_b3_piedmont_256mb_gossamer.img > /dev/null
+python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --gossamer --finder-menu-title Piedmont --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --out assets/disk-images/copland_b3_piedmont_256mb_gossamer.img > /dev/null
 ```
 
 Check that both images came out exactly right:
@@ -373,8 +379,8 @@ sha256sum assets/disk-images/*.img
 
 | File | Fingerprint must start with |
 | --- | --- |
-| `copland_b3_piedmont_256mb_gossamer.img` | `178327e838581bc2` |
-| `copland_b3_piedmont_256mb_pm7500.img` | `437951418b28c226` |
+| `copland_b3_piedmont_256mb_gossamer.img` | `6d8c77ce5253765e` |
+| `copland_b3_piedmont_256mb_pm7500.img` | `d9f05ca3fd2b30d1` |
 
 If both match, your disk images are **byte-for-byte identical** to the project's Beta B3 images.
 If they do not match, see Part 13.
@@ -469,12 +475,13 @@ python3 tests/b3_stress_suite/run_cst.py --machine pmg3dt
 
 **Expected result for Beta B3** (this is what the project itself gets):
 
-- `CST-01` to `CST-14`: **PASS**.
-- `CST-15`: **missing**, and the last line says `VERDICT FAIL`, with one line like
-  `UNEXPECTED: Unhandled task exception at 0x6F......, task 'CSTS', type kIllegalInstructionException`.
-  This is the known, still-open Failure **F-24** (a 68K program touching protected memory). It is
-  **expected** for Beta B3, not a problem with your setup.
-- The run waits about 20 minutes at CST-15 before it gives up. That is also expected.
+- `CST-01` to `CST-15`: **PASS**, and the last line says `VERDICT PASS`.
+- During `CST-15` (the last test) an alert briefly appears on the emulated Mac: **"The application
+  "CST Fault Helper" has unexpectedly quit, because an error of type 1 occurred."** That is the test
+  working: a small 68K program crashes on purpose, exactly as it would on a real Mac with System 7.5.5.
+  The script checks the alert and clicks **OK** by itself. Do not touch the emulated Mac while it runs.
+- Each machine takes a few minutes (about 2 minutes on the project's computer, after the Mac has
+  started).
 
 ---
 
@@ -493,6 +500,7 @@ python3 tests/b3_stress_suite/run_cst.py --machine pmg3dt
 | `cp: cannot stat '/mnt/c/CoplandFiles/...'` | The file is not in `C:\CoplandFiles`, or its name is not exact. Compare with Part 1.3. |
 | A fingerprint in Part 8 does not match | That file is the wrong version or damaged. Get a fresh copy from the owner. |
 | A fingerprint in Part 9 does not match | First make sure every Part 8 fingerprint matched. Then make sure your project copy is up to date: `cd ~/Copland-Restore && git pull`, and repeat Part 9. If it still does not match, tell the owner the fingerprint you got. |
+| Part 9 prints `WARNING: ... is not the canonical 68kExceptionVectors.pef` | The command did not use the project's stored copy of the library. Copy the Part 9 commands again exactly (they name `config/pef/canonical/68kExceptionVectors.pef`). |
 | `golden image not found` or `ROM missing` | A file is in the wrong folder. Repeat Part 8 and Part 9. |
 | The run prints `verdict=BOOT_FAILED` | Check that `~/Copland-Restore/build/b2s_stress_env/golden/nvram.bin` and `pram.bin` exist (Part 8). Make sure no other run is going at the same time, then try again. |
 | A run seems stuck for more than 30 minutes | Press **Ctrl+C** in the Ubuntu window to stop it. Then run `pkill -f dingusppc` and `pkill Xvfb`, and start again. |
@@ -539,7 +547,7 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Item | Exact value |
 | --- | --- |
 | Milestone | Beta B3 "Piedmont" (opened 2026-11-30) |
-| Project repository | `https://github.com/jrpflight/Copland-Restore`, branch `main`, commit `36959b5` or later during Beta B3 |
+| Project repository | `https://github.com/jrpflight/Copland-Restore`, branch `main`, at the F-24 update (1 December 2026) or later during Beta B3 |
 | Linux | Ubuntu 24.04 LTS under WSL 2 |
 | Emulator source | `https://github.com/mist64/dingusppc.git`, commit `8dcac6fb160adfd8860c2252fba321d412b2c8a6` (branch `copland-boot`) |
 | Emulator patch | `tools/scripts/dingusppc_copland.patch`, SHA-256 `0315fc51569502edb5080a5d4b306a81554b29faf601daa8d5472f6d4d7e66b8` |
@@ -550,8 +558,9 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Source disk image `copland_b2_outer_banks.img` | SHA-256 `0405747399943ade7c786b0933dc106cef3345d274137726bd6432c93cef4c78` |
 | `nvram.bin` (Power Mac 7500 firmware settings) | SHA-256 `894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678` |
 | `pram.bin` | SHA-256 `9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f` |
-| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `437951418b28c226857a4955d4dca0c96bbb4d7ca5691ea0d6990893b6e90e2e` |
-| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `178327e838581bc2d1714fcab6acf21c8a89acf36a0c52b93406d463d63a65a7` |
+| F-24 library (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef`, SHA-256 `00148f22632e6f74877f95c8fc66273b73a40f6f6b34b34eb7277663b5d73b4a` |
+| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `d9f05ca3fd2b30d123be6caf3c03f4eb3845f58acb1d9da1d405415a2a6a1d6f` |
+| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `6d8c77ce5253765e25b61517a5d78dadeeac8b74917d23147d290359e7d4cdb4` |
 | Emulated memory | 128 MB (the scripts' default) |
 
 **What "exact" means here.** The disk images, ROMs, firmware settings, emulator source code and test
@@ -570,9 +579,14 @@ Results:
 - a short run of the Part 12 suite (`--only 14`) passed, which confirms the PowerPC test program
   builds.
 
-See the note in [`development-log.md`](../progress/development-log.md). The full Part 12 suite was
-not repeated in that test; its expected result is the project's own (runs `20261130_182806` and
-`20261130_184951`). Parts 3, 4 and 11 use standard Windows features and were written from
+**Re-checked on 1 December 2026 for the F-24 update** (fresh Ubuntu 24.04 containers, with Ubuntu's
+own `hfsutils` and `binutils-m68k-linux-gnu` 2.42): both Part 9 commands, run exactly as
+written, gave the two fingerprints above; and the 68K test program for Part 12 came out byte-identical
+to the project's. Parts 7 and 10 did not change in this update and were not repeated.
+
+See the notes in [`development-log.md`](../progress/development-log.md). The full Part 12 suite was
+not run inside the test container; its expected result is the project's own (runs `20261201_164300`
+and `20261201_164506`). Parts 3, 4 and 11 use standard Windows features and were written from
 Microsoft's documented procedure; they have not been carried out on a Windows PC by the project.
 
 Related technical documents (not needed to follow this guide): the

@@ -67,8 +67,7 @@ revision was approved by the owner with the F-24 re-scope
 (`research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md` §4, §6). Part (ii) needs the
 host harness: `run_cst.py` installs the helper in Startup Items (a Finder `odoc` Apple event from CST
 Runner was tried first: the D11E4 Finder replies `errn` 0 for an alias or FSSpec direct object but
-launches nothing, runs `20261201_163235`, `20261201_163557`) (`tests/b3_stress_suite/guest68k/`, built with
-`build.sh` in the `m68k-binutils` podman image) and turns CST-15 into FAIL if the alert check fails.
+launches nothing, runs `20261201_163235`, `20261201_163557`) (`tests/b3_stress_suite/guest68k/`, built by `build.sh` with GNU binutils for m68k) and turns CST-15 into FAIL if the alert check fails.
 
 ## 3. Reproducible execution
 

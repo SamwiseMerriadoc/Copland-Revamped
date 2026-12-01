@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased] - 2026-12-01 — Beta B3 "Piedmont": Canonical F-24 Library Tracked; Windows Guide Updated; R3 Dropped
+### Added
+- `config/pef/canonical/68kExceptionVectors.pef` (tracked, SHA-256 `00148f22…`) and its README. GCC versions build different bytes, and the golden fingerprints depend on this file (owner decision).
+- Patcher warning for a non-canonical `--blue-box-68k-vectors` file; unit test `CanonicalVectorsPefTests`.
+### Changed
+- `tests/b3_stress_suite/guest68k/build.sh` uses the host's m68k binutils when installed (identical bytes on Ubuntu 24.04), and falls back to the podman image otherwise.
+- `documentation/platforms/Beta_B3_Windows_Setup_Guide.md` updated for F-24:
+  - `binutils-m68k-linux-gnu`;
+  - the canonical PEF in Part 9;
+  - new fingerprints, re-checked in Ubuntu 24.04;
+  - CST-15 now expected to PASS.
+- R3 (report System 7.5.5 to 68K programs) dropped by the owner unless a program's behaviour depends on it. Comparison plan updated.
+
 ## [Unreleased] - 2026-12-01 — Beta B3 "Piedmont": Failure F-24 Cleared; CST-15 Revised; B3 Images Promoted
 ### Added
 - **`68kExceptionVectors`** (`source/copland/system/blue_box_68k_exception_vectors.c`, `config/pef/blue_box_68k_exception_vectors.json`, `make pef`): a C99 library whose CFM init installs 68K vectors 2–9 → Mixed Mode descriptors → `DSErrCode` + `ExitTask(0, 7.5.5 error number)` (F-24 R1).

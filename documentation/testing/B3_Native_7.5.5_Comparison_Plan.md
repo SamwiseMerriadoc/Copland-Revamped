@@ -99,7 +99,7 @@ That is the whole of F-24 as seen by a 7.5.5 program. The re-scoped fix is in [F
 
 Two more observable differences:
 
-* `SysVersion` is `0x0800` on Copland. This is an owner decision (re-scope R3).
+* `SysVersion` is `0x0800` on Copland. **Owner decision 2026-12-01: tolerated** unless it changes a program's behaviour. When a scenario differs between Copland and the references, check whether the program reads the system version (`SysVersion`, Gestalt `'sysv'`) and whether its behaviour depends on it. If it does, record the finding and reopen R3 (re-scope R3).
 * SR `2000` (supervisor) in the frame. This matches the 68K reference; the PPC reference shows user mode (`0004`). It is an emulator/architecture difference, not a defect under §1.
 
 ## 5. Proposed comparison scenarios (for approval)

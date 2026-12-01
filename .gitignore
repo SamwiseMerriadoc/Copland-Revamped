@@ -10,6 +10,8 @@ dist/*
 *.dll
 *.exe
 *.pef
+# Canonical, byte-exact project PEF build inputs (owner decision 2026-12-01; see config/pef/canonical/README.md)
+!config/pef/canonical/*.pef
 
 # Python caches
 __pycache__/

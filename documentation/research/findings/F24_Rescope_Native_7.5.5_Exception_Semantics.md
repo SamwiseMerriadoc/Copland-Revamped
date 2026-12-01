@@ -3,7 +3,7 @@
 * **Document ID:** `F24-RESCOPE-01`
 * **Date:** 2026-12-01
 * **Target platform:** Copland D11E4 Beta B3 (`pm7500` 601, `pmg3dt` G3), compared with two native System 7.5.5 references.
-* **Status:** **APPROVED by the owner (2026-12-01): re-scope (R1/R2), CST-15 revision (§4), and R3 = yes (the Blue Box reports System 7.5.5 to 68K programs).** **Implemented and verified 2026-12-01: F-24 is CLEARED (§10, [F-24 Deep Dive](Copland_B3_Failure_F24_Deep_Dive.md)); R3 is still open.** It replaces the "full routing (kernel + Emulator)" direction chosen on 2026-11-30, as the owner asked on 2026-11-30: "if we need to change direction on the fix for F-24 in order to meet the agnostic criteria then that needs to be scoped out."
+* **Status:** **APPROVED by the owner (2026-12-01): re-scope (R1/R2), CST-15 revision (§4), and R3 = yes (the Blue Box reports System 7.5.5 to 68K programs).** **Implemented and verified 2026-12-01: F-24 is CLEARED (§10, [F-24 Deep Dive](Copland_B3_Failure_F24_Deep_Dive.md)). R3 was later dropped by the owner (2026-12-01), unless a program's behaviour depends on it (§6).** It replaces the "full routing (kernel + Emulator)" direction chosen on 2026-11-30, as the owner asked on 2026-11-30: "if we need to change direction on the fix for F-24 in order to meet the agnostic criteria then that needs to be scoped out."
 * **Related:**
   * F-24 dissection: [ledger](../../testing/B2S_Standardized_Stress_Failure_Ledger.md), § "F-24 Dissection".
   * Measurements: [comparison plan §4](../../testing/B3_Native_7.5.5_Comparison_Plan.md).
@@ -101,7 +101,7 @@ Evidence that (i) already passes on Copland is BusErrProbe T2/T3: delivery works
 
 1. Approve the re-scope: R1/R2 replace "full routing (kernel + Emulator)".
 2. Approve the CST-15 revision (§4). It changes the standardized suite.
-3. R3: should the Blue Box report System 7.5.5 (`SysVersion`/Gestalt) to 68K programs? **Yes**: added to the B3 work alongside R1.
+3. R3: should the Blue Box report System 7.5.5 (`SysVersion`/Gestalt) to 68K programs? **Yes**: added to the B3 work alongside R1. **Revised by the owner 2026-12-01 (after F-24 cleared):** dropped, as long as the reported version does not affect a program's actual behaviour. The comparison runs watch for this, and R3 reopens if one does.
 
 ## 7. RE results for R1 (2026-12-01)
 
@@ -184,5 +184,5 @@ Evidence that (i) already passes on Copland is BusErrProbe T2/T3: delivery works
   | 4 — documentation | [F-24 Deep Dive](Copland_B3_Failure_F24_Deep_Dive.md) |
 * **Promoted images:** `d9f05ca3…` (`pm7500`) / `6d8c77ce…` (Gossamer).
 * **Open:**
-  * **R3**;
+  * R3: **dropped** (owner 2026-12-01) unless a program's behaviour depends on the reported version;
   * pinning the `68kExceptionVectors.pef` build (GCC 13.3 and 16.2 give different bytes).

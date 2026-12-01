@@ -379,4 +379,7 @@
 
   CST-08..11 halt counts are unchanged; CST-15 dropped from 65 halts (recursion) to 5.
 * **Promoted:** `copland_b3_piedmont_256mb_pm7500.img` `d9f05ca3…` and `copland_b3_piedmont_256mb_gossamer.img` `6d8c77ce…`, both bit-reproducible from `04057473…`. The previous images are kept as `*.pre_f24.img` (`43795141…` / `178327e8…`).
-* **Carried forward (not failures):** R3 (report 7.5.5 to 68K programs); comparison runner / A-10; the `68kExceptionVectors.pef` hash differs between GCC 13.3 (Ubuntu) and GCC 16.2 (owner decision pending).
+* **Carried forward (not failures):** comparison runner / A-10.
+* **Owner decisions after clearing (2026-12-01):**
+  * R3 is dropped unless a program's behaviour depends on the reported version.
+  * The canonical `68kExceptionVectors.pef` is tracked (`config/pef/canonical/`), because GCC 13.3 and 16.2 build different bytes.

@@ -11,9 +11,11 @@
     CST-15 was revised as approved. **Full CST PASS on `pm7500` (`20261201_164300`) and `pmg3dt` (`20261201_164506`), 0 UNEXPECTED; STRESS-07 `SURVIVED (0)` on both.** Promoted B3 images: `d9f05ca3…` (`pm7500`) / `6d8c77ce…` (Gossamer); previous ones kept as `*.pre_f24.img`. [F-24 Deep Dive](../research/findings/Copland_B3_Failure_F24_Deep_Dive.md).
 
     **Next:**
-    - R3 (report System 7.5.5 to 68K programs);
-    - the comparison runner (A-01..A-10);
-    - an owner decision on pinning the `68kExceptionVectors.pef` build: GCC 13.3 and 16.2 produce different bytes, which affects the Windows setup guide's fingerprints.
+    - the comparison runner (A-01..A-10).
+
+    **Owner decisions (2026-12-01):**
+    - the canonical `68kExceptionVectors.pef` is now tracked (`config/pef/canonical/`), and the Windows guide is updated and re-checked on Ubuntu 24.04;
+    - R3 (report System 7.5.5) is dropped unless a program's behaviour depends on it.
   - **Native System 7.5.5 References & F-24 Re-Scope (2026-12-01):** Two native 7.5.5 machines now run next to Copland:
     - **PPC reference:** DingusPPC Power Mac 7500;
     - **68K reference:** QEMU Quadra 800 / 68040 (universal 7.5.3 + 7.5.5 Update; PRAM persisted; speed calibrated with a patched QEMU).
