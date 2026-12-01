@@ -1,5 +1,18 @@
 # Development Log
 
+- **2026-12-01 (Native System 7.5.5 References; First Launches; BusErrProbe A/B on Three Machines; F-24 Re-Scoped):**
+  - **68K reference completed and calibrated:**
+    - QEMU `q800` 68040 in podman;
+    - universal 7.5.3 (Apple's free release, owner-approved) plus the owner's 7.5.5 Update, installed through a disk-named folder volume because the floppy-partition layout makes the Installer quit silently;
+    - the 7.5.5 Update Installer leaves 2 orphan catalog threads, repaired with Disk First Aid on the working copy;
+    - PRAM persisted, 32-bit addressing on;
+    - `-icount shift=6` plus a patched QEMU 8.2.9 (`tools/qemu-m68k/`) so the ROM measures its own TimeDBRA (15,558, against 10,752 on a real Q800);
+    - the same test programs installed as on the PPC reference (installers chose 68K-only builds).
+  - **First launch on both references:** 10 programs; three PPC-only differences classified (Lemmings colour depth, Glider PRO key-disk check, After Dark Demo `UNKNOWN`). Addmotion II dropped by the owner.
+  - **BusErrProbe** (`tests/b3_native_reference/busprobe/`, GNU as + C99 `tools/mac68k/mk68kapp.c`) shows the same native contract on both references: valid vectors, handler delivery, and "unexpectedly quit… type 1". On Copland `pm7500` (`20261201_131409`) delivery works but vectors 2/3 are `0x000A0000`, so an unhandled fault takes the F-24 double-fault path with no alert.
+  - **Documents:** the [F-24 re-scope proposal](../research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md) and the [comparison plan draft](../testing/B3_Native_7.5.5_Comparison_Plan.md), both awaiting approval.
+  - **Tooling:** scripts moved to `tools/s755-reference/`; Python register #52–#62.
+  - `make check` PASS. Nothing committed.
 - **2026-11-30 (Beta B3 Windows Setup Guide):** Added the beginner's [Beta B3 Windows Setup Guide](../platforms/Beta_B3_Windows_Setup_Guide.md) (Ubuntu 24.04 under WSL 2; private files supplied by the owner; emulator rebuilt from `mist64/dingusppc` `8dcac6fb` + submodules + `dingusppc_copland.patch`). **Verification (`VERIFIED`):**
   - The committed patch reproduces the project's local emulator source byte-for-byte (15 files plus `devices/common/usb/`).
   - Every command box in Parts 5–10 was extracted from the guide and run unchanged in a clean `ubuntu:24.04` container against a fresh clone of `36959b5`. All 7 fingerprints matched, including both B3 images (`43795141…`, `178327e8…`). STRESS-07 gave `SURVIVED (0)` on `pm7500` and `pmg3dt`, and CST-14 PASS. The test found that the emulator's submodules (cubeb, capstone) and ALSA headers were missing from the first draft; both are now in the guide.

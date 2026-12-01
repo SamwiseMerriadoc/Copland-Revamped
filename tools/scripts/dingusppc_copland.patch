@@ -1,7 +1,8 @@
-# DingusPPC Copland D11E4 & Beta B2-S Patchset
+# DingusPPC Copland D11E4 & Beta B2-S/B3 Patchset
 # License: GNU General Public License v3.0 (GPL-3.0), derived from DingusPPC
 # Base commit: 8dcac6fb160adfd8860c2252fba321d412b2c8a6 (mist64/dingusppc branch copland-boot)
 # Includes: Copland instrumentation, Beige G3 SCSI/MESH/Reset fixes, and PciOhci (--pci_A1=OhciUsb, --usb_msc_img)
+# B3 (2026-12-01): 53C94 DMA-mode SELECT buffers command bytes from DMA (Drive Setup bus scan no longer hangs)
 
 diff --git a/cpu/ppc/ppcexec.cpp b/cpu/ppc/ppcexec.cpp
 index e089312d..9c70aa53 100644
@@ -135,7 +136,7 @@ index fd8356ca..688d8534 100644
          this->check_parity = true;
          break;
 diff --git a/devices/common/scsi/sc53c94.cpp b/devices/common/scsi/sc53c94.cpp
-index 1f9cefa5..d75f64f9 100644
+index 1f9cefa5..ccde5088 100644
 --- a/devices/common/scsi/sc53c94.cpp
 +++ b/devices/common/scsi/sc53c94.cpp
 @@ -281,6 +281,7 @@ void Sc53C94::update_command_reg(uint8_t cmd)
@@ -146,6 +147,35 @@ index 1f9cefa5..d75f64f9 100644
  
      this->is_dma_cmd = !!(this->cmd_fifo[0] & CMD_ISDMA);
  
+@@ -836,6 +837,28 @@ int Sc53C94::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
+ int Sc53C94::xfer_to(DmaChannel *ch_obj, uint8_t *buf, int len) {
+     int bytes_moved = 0;
+ 
++    // DMA selection (SELECT [WITH ATN [AND STOP]] with the DMA bit): the real chip loads the
++    // message/command bytes into its FIFO through DMA as soon as the command starts, before and
++    // independently of the selection outcome. Mac OS's Curio SCSI driver (e.g. Drive Setup's bus
++    // scan) waits for the DBDMA program to finish before checking the 53C94, so if the target is
++    // absent and the bytes are never taken the driver waits forever. Buffer them here; the
++    // SEND_MSG/SEND_CMD steps already take bytes from a non-empty FIFO. Do not run the sequencer
++    // from here: selection timing is unchanged.
++    if (this->is_dma_cmd && !this->is_dma_xfer && this->xfer_count &&
++        (this->cur_cmd == CMD_SELECT_NO_ATN || this->cur_cmd == CMD_SELECT_WITH_ATN ||
++         this->cur_cmd == CMD_SELECT_WITH_ATN_AND_STOP)) {
++        int n = std::min(len, (int)this->xfer_count);
++        n = std::min(n, DATA_FIFO_MAX - this->data_fifo_pos);
++        if (n <= 0)
++            return 0;
++        std::memcpy(&this->data_fifo[this->data_fifo_pos], buf, n);
++        this->data_fifo_pos += n;
++        this->xfer_count -= n;
++        if (!this->xfer_count)
++            this->status |= STAT_TC;
++        return n;
++    }
++
+     if (!this->xfer_count || !this->is_dma_xfer) {
+         LOG_F(9, "%s: ignoring DMA data transfer request", this->name.c_str());
+         return 0;
 diff --git a/devices/common/scsi/scsibus.cpp b/devices/common/scsi/scsibus.cpp
 index 4e341fa0..a6d6bfee 100644
 --- a/devices/common/scsi/scsibus.cpp

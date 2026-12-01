@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""run_busprobe_copland.py -- run the BusErrProbe 68K application (tests/b3_native_reference/busprobe) on
+Copland D11E4 Beta B3, as the Copland leg of the native-7.5.5 A/B comparison for F-24.
+
+1. copy the B3 golden image to a scratch image in the run directory (Rule 15: never in place) and install
+   BusErrProbe into ":Mac OS Folder:Startup Items:" (hfs_install_app);
+2. boot with the B2-S/B3 stress environment (DingusPPC + TLLNub host), passing first-chance task exceptions
+   on with op 105 W=1 exactly as run_cst.py does;
+3. record LLNub messages for --seconds after the desktop, with screenshots every --shot-every seconds;
+4. read "BusErrProbe Log" back from the scratch image and write busprobe_report.json.
+
+Usage: python3 tests/b3_native_reference/run_busprobe_copland.py --machine pm7500 [--seconds 240]
+Requires build/busprobe/BusErrProbe.bin (tests/b3_native_reference/busprobe/build.sh).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+sys.path.insert(0, str(REPO / "tools/image-analysis"))
+import copland_stress_env as E  # noqa: E402
+from copland_stress_env import CoplandStressSession, StressEnvConfig  # noqa: E402
+import hfs_install_app  # noqa: E402
+
+DEFAULT_IMAGES = {
+    "pm7500": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
+    "pmg3dt": REPO / "assets/disk-images/copland_b3_piedmont_256mb_gossamer.img",
+}
+STARTUP_ITEMS = ":Mac OS Folder:Startup Items:"
+PROBE = REPO / "build/busprobe/BusErrProbe.bin"
+LOG_CANDIDATES = (":Mac OS Folder:Startup Items:BusErrProbe Log", ":BusErrProbe Log",
+                  ":Mac OS Folder:BusErrProbe Log")
+
+
+def log(msg: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def read_probe_log(image: Path) -> tuple[str | None, str | None]:
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(os.environ, HOME=home)
+        subprocess.run(["hmount", str(image), "1"], env=env, check=True, capture_output=True)
+        try:
+            for path in LOG_CANDIDATES:
+                r = subprocess.run(["hcopy", "-r", path, "-"], env=env, capture_output=True)
+                if r.returncode == 0:
+                    return path, r.stdout.decode("mac_roman").replace("\r", "\n")
+            return None, None
+        finally:
+            subprocess.run(["humount"], env=env, capture_output=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Run BusErrProbe on Copland D11E4 Beta B3 (F-24 A/B leg)")
+    ap.add_argument("--machine", choices=sorted(DEFAULT_IMAGES), default="pm7500")
+    ap.add_argument("--image", type=Path)
+    ap.add_argument("--ram-mb", type=int, default=128)
+    ap.add_argument("--seconds", type=float, default=240.0, help="observation time after the desktop")
+    ap.add_argument("--shot-every", type=float, default=20.0)
+    args = ap.parse_args(argv)
+    golden = (args.image or DEFAULT_IMAGES[args.machine]).resolve()
+    if not golden.exists() or not PROBE.exists():
+        ap.error(f"missing {golden if not golden.exists() else PROBE}")
+    E.RUNTIME_OVERRIDES.clear()
+    E.RUNTIME_OVERRIDES.update({"machine": args.machine, "auto_continue_llnub": True,
+                                "decline_task_exceptions": True, "task_exception_reply": "propagate",
+                                "keep_scratch": True})
+    s = CoplandStressSession(StressEnvConfig(run_name=f"busprobe_{args.machine}", ram_mb=args.ram_mb))
+    prepared = s.run_dir / "busprobe_source.img"
+    prepared.parent.mkdir(parents=True, exist_ok=True)
+    hfs_install_app.install(golden, prepared, False, STARTUP_ITEMS, [PROBE])
+    s.cfg.golden_img = prepared
+    log(f"run dir {s.run_dir}; machine {args.machine}; source {golden.name}")
+    messages: list[str] = []
+    try:
+        log(f"boot sequence sent: {s.start_and_boot_desktop()}")
+        seen, t0, nshot = 0, time.time(), 0
+        while time.time() - t0 < args.seconds:
+            s.drain(2.0, handle_llnub=True)
+            for e in s.events[seen:]:
+                if e.get("type_hex") in ("0x0451", "0x044d") and not e.get("duplicate"):
+                    m = e.get("msg") or e.get("type_hex")
+                    messages.append(m)
+                    log(f"OS  {m}")
+            seen = len(s.events)
+            if time.time() - t0 >= nshot * args.shot_every:
+                s.snapshot(f"busprobe_t{int(time.time() - t0):03d}")
+                nshot += 1
+        s.snapshot("busprobe_final")
+    finally:
+        s.save_report({"probe": "busprobe"})
+        s.close()
+    where, text = read_probe_log(s.scratch_img)
+    report = {"probe": "BusErrProbe", "machine": args.machine, "golden_image": str(golden),
+              "run_dir": str(s.run_dir), "nub_messages": messages, "log_path": where, "log": text}
+    (s.run_dir / "busprobe_report.json").write_text(json.dumps(report, indent=2) + "\n")
+    if s.scratch_img.exists():
+        s.scratch_img.unlink()
+    log(f"BusErrProbe Log ({where}):\n{text}")
+    log(f"report: {s.run_dir / 'busprobe_report.json'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

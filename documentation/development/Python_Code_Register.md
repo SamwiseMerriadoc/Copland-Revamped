@@ -204,6 +204,24 @@ Columns: *Functions / classes defined* lists every top-level definition (methods
 | 50 | `tools/screenshots/screenshot_archive.py` | 116 | new | Copies every captured screenshot into `screenshots/` and appends `index.csv` (owner directive 2026-11-30) | `archive_root`, `_sha256`, `_run_id_for`, `archive_screenshot` | — | **PORT** | folds into the C99 harness port with the capture code (`copland_stress_env.py`) | 4 |
 | 51 | `tests/unit/test_screenshot_archive.py` | 77 | new | Asset-free unit tests for #50 (temporary root) | `ArchiveTests` {5 tests} | #50 | **PORT** | with #50 | 4 |
 
+### Added 2026-12-01: System 7.5.5 reference machines (B3 native comparison)
+
+These are small automation and packaging helpers for the two native System 7.5.5 reference machines (`tools/s755-reference/`) and the Copland leg of the bus-error probe. Under ADR-0009, the new 68K application packager (`tools/mac68k/mk68kapp.c`) was written in C99, not Python.
+
+| # | File | Lines | Git | Purpose | Functions / classes defined | Project deps | Disposition | Target | Phase |
+| --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| 52 | `tools/s755-reference/ppc/import_programs.py` | 230 | new | Host-side copy of the owner's 68K test programs into `:Test Programs:` (AppleDouble, MacBinary, Disk Copy 4.2, raw HFS) | `hfs`, `crc16_xmodem`, `macbinary`, `parse_appledouble`, `mac_name`, `put`, `ensure_dir`, `import_host_tree`, `copy_hfs_volume`, `diskcopy_to_raw`, `main` | — | **PORT** | C99 (shares MacBinary code with `tools/mac68k/mk68kapp.c`) | 4 |
+| 53 | `tools/s755-reference/ppc/make_floppy_set.py` | 58 | new | Several floppy volumes as partitions of one SCSI disk (old installers) | `main` | — | **PORT** | C99 | 4 |
+| 54 | `tools/s755-reference/ppc/copy_hfs_tree.py` | 32 | new | Copy an HFS folder tree between images (MacBinary via hfsutils) | `hfs`, `walk` | — | **PORT** | POSIX shell + hfsutils | 4 |
+| 55 | `tools/s755-reference/ppc/macpoint.py` | 92 | new | Closed-loop pointer for the DingusPPC reference (template + motion disambiguation) | `sh`, `frame`, `cands`, `locate`, `sweep`, `move` | — | **KEEP** | GUI automation of a guest, like the B2-S GUI suites (ADR-0009 keeps those) | - |
+| 56 | `tools/s755-reference/ppc/menu.py` | 20 | new | Menu selection on the DingusPPC reference | `sh` | #55 | **KEEP** | with #55 | - |
+| 57 | `tools/s755-reference/m68k/qmon.py` | 24 | new | QEMU HMP monitor client (`mon.sock`) | `hmp` | — | **KEEP** | GUI automation | - |
+| 58 | `tools/s755-reference/m68k/mp68.py` | 76 | new | Exact pointer control for the QEMU 68K reference | `frame`, `cands`, `locate`, `move`, `main` | #57 | **KEEP** | GUI automation | - |
+| 59 | `tools/s755-reference/m68k/type68.py` | 18 | new | Typing via QEMU `sendkey` | — | #57 | **KEEP** | GUI automation | - |
+| 60 | `tools/s755-reference/m68k/make_update_folder_vol.py` | 41 | new | One HFS volume in Apple's CD/network install layout (disk-named folders) | `hfs`, `export` | #53 | **PORT** | C99 | 4 |
+| 61 | `tools/s755-reference/m68k/hfs_thread_check.py` | 37 | new | Read-only HFS catalog check for orphan thread records | `rd`, `cat` | — | **PORT** | C99 (with the other HFS readers) | 4 |
+| 62 | `tests/b3_native_reference/run_busprobe_copland.py` | 114 | new | Runs BusErrProbe on Copland B3 through the stress environment (scratch image, Startup Items, log read-back) | `log`, `read_probe_log`, `main` | `copland_stress_env`, `hfs_install_app` | **PORT** | with the harness port (`copland_stress_env.py`) | 4 |
+
 ## 7. Notes on specific files
 
 * `tests/b2s_stress_env/copland_stress_env.py` imports helpers from `copland_a2_harness.py` and

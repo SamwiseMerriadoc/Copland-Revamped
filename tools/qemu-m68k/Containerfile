@@ -1,0 +1,25 @@
+# QEMU 8.2.9 (m68k only) for the 68K System 7.5.5 reference machine (Quadra 800 / q800).
+# Upstream 8.2.9 + qemu-8.2.9-q800-icount-no-calibration-hack.patch: when -icount is active, the
+# q800 VIA1 no longer overwrites the ROM's TimeDBRA/TimeSCCDB calibration with fixed values.
+#
+# Build context = a directory holding qemu-8.2.9.tar.xz (download.qemu.org; GPG-verified, see README.md)
+# and the patch:
+#   podman build -t localhost/s755-qemu68k:8.2.9-cal -f tools/qemu-m68k/Containerfile <context-dir>
+FROM registry.fedoraproject.org/fedora:40 AS build
+RUN dnf -y install gcc make ninja-build python3 glib2-devel pixman-devel SDL2-devel zlib-devel \
+        flex bison bzip2 xz tar diffutils patch findutils && dnf clean all
+COPY qemu-8.2.9.tar.xz qemu-8.2.9-q800-icount-no-calibration-hack.patch /src/
+RUN cd /src \
+ && echo "ab52db09c34feea88b15c704ddd5f01dded35b959d65f0aeb97031e1ba165e69  qemu-8.2.9.tar.xz" | sha256sum -c \
+ && tar -xJf qemu-8.2.9.tar.xz && cd qemu-8.2.9 \
+ && patch -p1 < ../qemu-8.2.9-q800-icount-no-calibration-hack.patch \
+ && ./configure --prefix=/opt/qemu-copland --target-list=m68k-softmmu --enable-sdl \
+        --disable-docs --disable-tools --disable-guest-agent --disable-werror \
+ && make -j"$(nproc)" && make install
+
+FROM registry.fedoraproject.org/fedora:40
+# SDL2 loads its X11 backend libraries at runtime (dlopen), so they must be installed explicitly
+RUN dnf -y install glib2 pixman SDL2 zlib libX11 libXext libXcursor libXi libXrandr libXfixes \
+        libXrender libXScrnSaver libXinerama libxkbcommon && dnf clean all
+COPY --from=build /opt/qemu-copland /opt/qemu-copland
+ENV PATH=/opt/qemu-copland/bin:$PATH

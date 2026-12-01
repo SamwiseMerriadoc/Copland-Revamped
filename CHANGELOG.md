@@ -1,5 +1,30 @@
 # Changelog
 
+## [Unreleased] - 2026-12-01 — Beta B3 "Piedmont": Native System 7.5.5 Reference Machines; F-24 Re-Scoped
+### Added
+- **Two native System 7.5.5 reference machines** for the B3 "agnostic" 68K criterion:
+  - **PPC reference:** DingusPPC Power Mac 7500.
+  - **68K reference:** QEMU 8.2.9 Quadra 800, MC68040.
+
+  Scripts are in `tools/s755-reference/{ppc,m68k}/` (README; location-independent; the work directories under `build/` link to them).
+- `tools/qemu-m68k/` (Containerfile + `qemu-8.2.9-q800-icount-no-calibration-hack.patch` + README). With `-icount`, the q800 VIA no longer overwrites the ROM's TimeDBRA/TimeSCCDB; it builds from GPG-verified upstream 8.2.9. The 68K reference runs at `-icount shift=6` (about 15.6 M instr/s, real-time locked; TimeDBRA 15,558 against 10,752 on a real Q800).
+- **BusErrProbe** (`tests/b3_native_reference/busprobe/`), a hand-written 68K application:
+  - T1 reads vectors `0x8`/`0xC`;
+  - T2/T3 perform handled bus errors;
+  - T4 performs an unhandled one.
+
+  Also added: `tools/mac68k/mk68kapp.c`, a C99 packager for classic 68K applications (CODE 0/1, SIZE, MacBinary II), and `tests/b3_native_reference/run_busprobe_copland.py`, which runs the probe on Copland through the stress environment.
+- `documentation/testing/B3_Native_7.5.5_Comparison_Plan.md` (draft for approval: first-launch baseline, three-machine probe results, proposed scenarios and pass rules).
+- `documentation/research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md` (proposal for approval).
+- `documentation/research/B3_68K_Side_By_Side_Reference_Rationale.md`.
+- Python register entries #52–#62.
+- 423 reference-machine screenshots archived under `screenshots/2026-12-01/`.
+### Changed
+- **F-24 fix direction (approved by the owner 2026-12-01):** restore native-equivalent 68K system exception handlers (vectors 2–9) instead of routing 68K faults to native task handlers. BusErrProbe shows that Copland already delivers bus errors to a 68K program's handler (`VERIFIED`).
+- `blockers.md` items 6 and 7, and the F-24 ledger entry (new "Native A/B" section).
+### Fixed
+- `tools/scripts/dingusppc_copland.patch`: 53C94 DMA-mode SELECT buffers the DBDMA command bytes into the FIFO. Apple Drive Setup no longer hangs at "Searching for drives". The Copland regression is identical to baseline.
+
 ## [Unreleased] - 2026-11-30 — Beta B3 "Piedmont": Failure F-23 Cleared; Apple-Style Exception Propagation; Assert Triage
 ### Fixed
 - **F-23a** (`b2s_golden_patcher.py`): `DefaultNudgeWindowHandler` (`System Libraries:Windows:Windows` code+0x12b94) now initialises its `ProcessInfoRec` (`processInfoLength = 0x3c`, `processName`/`processAppSpec` = nil) before `GetProcessInformation`. A 56-byte in-place rewrite; all asserts kept (`WindowNudging.c:685`).

@@ -1388,3 +1388,32 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
 - **Report:** [F-23 Deep Dive](findings/Copland_B3_Failure_F23_Deep_Dive.md).
 - **Next:** F-24 dissection (CST-15, `Emulator:RunEmulator+0x43C`).
 
+
+## Stage 32: Native System 7.5.5 Reference Machines (PowerPC + 68K) and the F-24 Re-Scope (2026-11-30/12-01)
+
+- **Why (owner decisions 2026-11-30):** B3's 68K compatibility is "done" when 7.5.5 programs run "as though they were doing so on a native machine… completely agnostic to the true operating system", and F-24 must pass for B3 to close. "Agnostic" needs a measured native baseline, so the project built two native 7.5.5 machines to run next to Copland. Full reasoning: [B3 68K Side-by-Side Reference Rationale](B3_68K_Side_By_Side_Reference_Rationale.md).
+- **PPC reference (`VERIFIED`):** System 7.5.5 is installed by Apple's Installer on DingusPPC `pm7500` (128 MB, 1.5 GB disk). Getting Drive Setup to work required a DingusPPC 53C94 fix: DMA-mode SELECT now buffers the command bytes. It is in `dingusppc_copland.patch`, and the Copland regression is unchanged. The owner's test programs were installed.
+- **68K reference (`VERIFIED`):** the owner asked whether the 7.5.5 machine really ran 68K code; it was PowerPC (a 601 with Apple's 68K emulator), so a dedicated 68K machine was added.
+  - Machine: QEMU 8.2.9 `q800` (Quadra 800, MC68040) in rootless podman.
+  - Software: the owner's 7.5.5 CD is Power-Mac-only (`gbly` lists PowerPC machines; its Installer rejects the Quadra), so Apple's free universal System 7.5.3 was downloaded with owner approval and then updated with the owner's System 7.5.5 Update.
+  - Settings: PRAM is persisted and the Memory control panel defaults restored (32-bit addressing on), with owner approval.
+  - Speed: the CPU speed was calibrated to `-icount shift=6` (owner request). A patched QEMU lets the ROM measure its own timing (TimeDBRA 15,558, against 10,752 on a real Q800).
+- **Step 1, first launch (2026-12-01):** 10 programs on both references. All pass on the 68K reference. On the PPC reference:
+  - Lemmings refuses because the display is at Millions of colours (environment);
+  - Glider PRO asks for its key disk; it is a fat application, so different code runs (architecture, `HYPOTHESIS`);
+  - After Dark's Demo did not start (`UNKNOWN`).
+  - Addmotion II was dropped from the test installs (owner decision).
+- **Step 2, bus-error probe (`VERIFIED`, all three machines):** BusErrProbe, a new hand-written 68K application packaged by the C99 tool `mk68kapp`, shows the native contract on both references:
+  1. vectors `0x8`/`0xC` hold valid system handlers;
+  2. the program's own handler receives faults and can resume;
+  3. an unhandled fault produces "unexpectedly quit… error of type 1".
+
+  Copland **delivers faults correctly** (format $B frames, resume works), but its vectors are `0x000A0000`, so an unhandled fault takes the double-fault path and the program dies without an alert. Copland also reports `SysVersion` 8.0.
+- **Step 3, F-24 re-scope (proposal, owner approval pending):** restore valid 68K system exception handlers, with the native dispatcher behaviour disassembled from 7.5.5. Drop the "full routing (kernel + Emulator)" direction, because it would be new kernel behaviour. Revise CST-15 so that the 68K side handles its own faults. [F-24 Re-Scope](findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md).
+- **Step 4, tooling and documentation:**
+  - reference-machine scripts moved to `tools/s755-reference/`;
+  - QEMU build in `tools/qemu-m68k/`;
+  - [comparison plan](../testing/B3_Native_7.5.5_Comparison_Plan.md);
+  - Python register entries #52–#62;
+  - 423 reference screenshots archived in `screenshots/`.
+- **Owner decisions (2026-12-01):** all approved (comparison scenarios and pass rules, F-24 re-scope, CST-15 revision, report System 7.5.5 to 68K programs, 256 colours on all three machines for 68K comparisons). **Next:** F-24 RE (who should populate the 68K vectors) and the fix.

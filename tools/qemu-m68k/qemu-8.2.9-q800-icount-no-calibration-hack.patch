@@ -1,0 +1,27 @@
+--- a/hw/misc/mac_via.c	2026-12-01 11:36:14.978764932 -0500
++++ b/hw/misc/mac_via.c	2026-12-01 11:36:14.988371313 -0500
+@@ -31,6 +31,7 @@
+ #include "hw/qdev-properties-system.h"
+ #include "sysemu/block-backend.h"
+ #include "sysemu/rtc.h"
++#include "sysemu/cpu-timers.h"
+ #include "trace.h"
+ #include "qemu/log.h"
+ 
+@@ -923,6 +924,16 @@
+      */
+     int old_timer_hack_state = v1s->timer_hack_state;
+ 
++    /*
++     * Copland Reconstruction Project: with -icount the guest's instruction rate
++     * is fixed and locked to the VIA timers, so the ROM's own SETUPTIMEK and
++     * A/UX calibrations measure genuine values. Leave them alone (no faked
++     * TimeDBRA/TimeSCCDB, no T2 jitter).
++     */
++    if (icount_enabled()) {
++        return;
++    }
++
+     switch (v1s->timer_hack_state) {
+     case 0:
+         if (addr == VIA_REG_PCR && val == 0x22) {

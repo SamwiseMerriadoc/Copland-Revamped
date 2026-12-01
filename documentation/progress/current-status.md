@@ -1,8 +1,20 @@
 # Current Project Status
 
-- **Date:** 2026-11-30
+- **Date:** 2026-12-01
 - **Active Stage:** **Beta Milestone B2 ("Outer Banks") — COMPLETE & CLOSED** | **Beta Milestone B2-S (`M3-S`) — CLOSED (2026-11-30, by decision — [ADR-0008](../decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md))** | **Active: Beta Milestone B3 ("Piedmont") (`M4`, 68k Compatibility & System 7.5.5 Apps) — OPEN; first deliverable: standardized 15-stage stress test suite; closure gates in [blockers.md](blockers.md)**
 - **Latest Verified State:**
+  - **Native System 7.5.5 References & F-24 Re-Scope (2026-12-01):** Two native 7.5.5 machines now run next to Copland:
+    - **PPC reference:** DingusPPC Power Mac 7500;
+    - **68K reference:** QEMU Quadra 800 / 68040 (universal 7.5.3 + 7.5.5 Update; PRAM persisted; speed calibrated with a patched QEMU).
+
+    Both have the owner's test programs installed; first launches are recorded. BusErrProbe (a new 68K probe) gives the same native contract on both references: valid exception vectors, delivery to the program's handler, and "unexpectedly quit… error of type 1" when unhandled. On Copland, delivery works but vectors 2/3 are unmapped (`0x000A0000`), which is all of F-24 as a 7.5.5 program sees it.
+
+    **Approved by the owner (2026-12-01):**
+    - the re-scoped fix: restore the 68K system exception handlers, with no kernel routing;
+    - the CST-15 revision;
+    - the [comparison plan](../testing/B3_Native_7.5.5_Comparison_Plan.md).
+
+    See the [F-24 Re-Scope](../research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md) and the [rationale](../research/B3_68K_Side_By_Side_Reference_Rationale.md).
   - **Failure F-23 Dissected & Cleared Live (2026-11-30):** the Monitors CP colour-depth failure was two defects in `System Libraries:Windows:Windows`: an uninitialised `ProcessInfoRec` (`WindowNudging.c:685`) and a `'type'`/`'rgnc'` Apple-event parameter mismatch (`:708`). Both are fixed by `F-23a`/`F-23b` in the golden patcher; promoted B3 images `43795141…` (`pm7500`) / `178327e8…` (Gossamer). The trap loop was a harness defect. The remaining debug output ("about to adjust", `WindowEvents.c:976`, `CoreClassicButtons.c:590`) was traced live and triaged as benign, so **STRESS-07 is `SURVIVED (0)` on both machines**. The harness now passes first-chance exceptions with Apple's op 105 `W = 1`; CST is unchanged on both machines (CST-01..14 PASS, CST-15 = F-24). The F-Series is the Beta-stage series and F-24 is confirmed. [F-23 Deep Dive](../research/findings/Copland_B3_Failure_F23_Deep_Dive.md). **Next:** dissect F-24.
   - **B3 Copland Stress Suite (CST) Verified on Both Machines (2026-11-30):** runs `20261130_163914` (`pm7500`) and `20261130_165054` (`pmg3dt`) on the B3 golden images — **CST-01..CST-14 PASS**, **CST-15 FAIL** at `Emulator:RunEmulator+0x43C` (provisional **F-24**, not yet dissected). Power Mac Debugger 2.1d13 (D11E4 CD) now documents the host side of the nub protocol ([findings](../research/findings/Power_Mac_Debugger_2.1d13_Host_Protocol.md)); B2-S harness fixed to treat `0x044c` (TaskCreated) as non-fatal. **Next:** dissect F-23 (includes moving the harness to Apple's Continue `W` = 1 fault propagation, per owner decision), then F-24.
   - **Beta B3 "Piedmont" Inaugurated (2026-11-30):** the Finder milestone menu now reads **"Piedmont"** in the B3 golden images (`copland_b3_piedmont_256mb_pm7500.img`, `copland_b3_piedmont_256mb_gossamer.img`), built by `b2s_golden_patcher.py --finder-menu-title Piedmont` via the new [patch_finder_menu_title.py](../../tools/reverse-engineering/patch_finder_menu_title.py); verified live on `pm7500` and `pmg3dt` (menu bar + opened menu, `0` faults).

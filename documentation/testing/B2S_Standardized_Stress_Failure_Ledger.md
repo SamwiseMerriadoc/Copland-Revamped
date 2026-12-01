@@ -316,3 +316,17 @@
   * This matches the D11E4 *Microkernel and Core System Services* reference (p. 8-13): a handler's non-`noErr` result terminates the task and, for a main task, the process. 68K code is not expected to install native handlers.
   * Routing a 68K fault to the task's native handler would therefore be **new kernel behaviour**, not a D11E4 bug fix.
 * **Fix direction:** the owner chose "route to the task handler, else terminate cleanly" (2026-11-30). Re-confirmation is pending, given the kernel contract above.
+
+#### F-24 Native A/B (2026-12-01): BusErrProbe on both native 7.5.5 references and on Copland (`VERIFIED`)
+* **Probe:** BusErrProbe (`tests/b3_native_reference/busprobe/`), a 68K application. It runs these tests:
+  * T1 reads vectors `0x8`/`0xC`;
+  * T2/T3 perform loads and stores to unmapped addresses with the program's own handler at `0x8`;
+  * T4 performs an unhandled load.
+* **Native (68K reference: Quadra 800; PPC reference: Power Mac 7500):** vectors are valid (`000304D6`/`000304D8`; `0006FA76`/`0006FA78`). Faults are delivered to the program's handler (frame format 7 and $B respectively) and resume. An unhandled fault gives "…unexpectedly quit, because an error of type 1 occurred" and the system continues.
+  * The 7.5.5 handler is a `bsr.s` stub table feeding a dispatcher at `0x30484`. The dispatcher sets `DSErrCode` (`0x0AF0`), then takes the Process Manager application path, the debugger chain, or `_SysError` (disassembled live).
+* **Copland B3 `pm7500` (run `20261201_131409_busprobe_pm7500`):**
+  * T1: `vec08 = vec0C = 0x000A0000`; `SysVersion 0x0800`.
+  * T2/T3: **all faults delivered** to the program's handler, format $B, resumed.
+  * T4: recursive `kIllegalInstructionException` at `0x6F312E44` (`RunEmulator+0x43C`) and "Unhandled task exception … task 'BEPr'". No alert; the system survives.
+* **Conclusion:** the Blue Box's fault-delivery path works. F-24 is the **absence of system 68K exception handlers** (vectors 2–3 → `0x000A0000`, 4–9 → `0xFFFFFFFF`).
+* **Fix direction (re-scoped; APPROVED by the owner 2026-12-01, with R3 = report System 7.5.5 to 68K programs):** restore native-equivalent handlers. No kernel routing; the 2026-11-30 "full routing" direction is withdrawn in the proposal. CST-15 is revised so the 68K side installs its own handler. See [F-24 Re-Scope](../research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md).
