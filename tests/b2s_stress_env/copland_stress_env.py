@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import select
 import shutil
 import socket
@@ -65,6 +66,11 @@ def _llnub_cksum(data: bytes) -> int:
 # -27139 for it, which TLLNub reports to the kernel as "debugger declined" (see decline_task_exceptions).
 LLNUB_REPLY_DECLINE = 0x0000
 
+# op 105 Continue body, host format L{LLD}W (22 B): task, {process ids}, final W = propagate flag.
+# W=0 = "Run" (resume at the halted PC), W=1 = "Propagate Exception" to the task's handler.
+LLNUB_CONTINUE_RUN = struct.pack(">IIIQH", 0, 0, 0, 0, 0)
+LLNUB_CONTINUE_PROPAGATE = struct.pack(">IIIQH", 0, 0, 0, 0, 1)
+
 # Guest->host notification types, from the host side: Power Mac Debugger 2.1d13 (D11E4 CD,
 # data-fork SHA-256 dbab4037c6dd) TNub::HandleNubPacket dispatch. VERIFIED 2026-11-30.
 LLNUB_NOTIFICATION_NAMES = {
@@ -73,6 +79,35 @@ LLNUB_NOTIFICATION_NAMES = {
     0x0451: "PrintfMsg", 0x0456: "NubReturned", 0x0458: "GenericNubAlert",
     0x0459: "ProcessCreated", 0x045A: "LanguageException",
 }
+
+
+# PrintfMsg (0x0451) texts triaged as benign debug-build output (F-23 follow-up, 2026-11-30): each
+# trigger was captured live with --capture-assert-context and the code path read in the binary;
+# all three report and then carry on correctly. They are still recorded (event "known_benign") and
+# always continued, but do not count as faults unless count_known_benign_asserts is set. Matching
+# is by message text only: a new caller of the same assert would also match, so re-capture after
+# changes in the libraries named here. Evidence: documentation/research/findings/
+# Copland_B3_Failure_F23_Deep_Dive.md section 2.6.
+KNOWN_BENIGN_PRINTF: tuple[tuple[str, str], ...] = (
+    # Displays DM_RedrawAll (code+0x1314): unconditional DebugStr before AdjustToNewDeviceLayout on
+    # every display reconfiguration (caller: Monitors CP .ChangeColorBW -> SetDepth -> DMSetDisplayMode).
+    ("DM_RedrawAll-about-to-adjust", r"^about to adjust$"),
+    # Windows PostUpdateEvent (code+0x8e8c) ignores an empty update region after reporting it.
+    # Caller: DesktopAnimation deskAnimUpdatedProperty+0x270 -> InvalWindowRgn(desk, fDesktopRgn).
+    ("WindowEvents.c-976-empty-update-rgn",
+     r'"!EmptyRgn\(rgnToUpdate\)".*exception_PostUpdateEvent_rgnToUpdate.*:Source:WindowEvents\.c"; Line 976 '),
+    # CoreClassicButtons PushButtonGetIndicatorType (code+0x734): hilite not 0/10/255 -> drawn
+    # normal. Caller: Monitors CP .FlashControl -> HiliteControl(ctl, 1) (classic part-code flash).
+    ("CoreClassicButtons.c-590-hilite-1", r'Assert\s+"false".*:CoreClassicButtons\.c"; Line 590 '),
+)
+
+
+def known_benign_id(msg: str | None) -> str | None:
+    """Return the KNOWN_BENIGN_PRINTF id whose pattern matches a 0x0451 message, else None."""
+    for bid, pat in KNOWN_BENIGN_PRINTF:
+        if msg and re.search(pat, msg, re.S):
+            return bid
+    return None
 
 
 def llnub_frame(seq: int, ptype: int, body: bytes = b"") -> bytes:
@@ -314,6 +349,7 @@ def detect_framebuffer_freeze(prev_fb: dict[str, Any], cur_fb: dict[str, Any]) -
 def classify_llnub_events(
     events: list[dict[str, Any]],
     fb_faults: list[dict[str, Any]] | None = None,
+    count_known_benign: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Separate task exceptions (0x044d TaskHalted), PrintfMsg/DebugStr halts (0x0451),
     and pre-LLNub framebuffer halts (SAD_MAC_HALT / BLACK_SCREEN_HALT / NO_MENU_BAR_STALL).
@@ -323,7 +359,8 @@ def classify_llnub_events(
     no retained run ever recorded one.
     """
     fatal = [e for e in events if e["type_hex"] == "0x044d"]
-    asserts = [e for e in events if e["type_hex"] == "0x0451"]
+    asserts = [e for e in events if e["type_hex"] == "0x0451"
+               and (count_known_benign or not e.get("known_benign"))]
     serial = [e for e in events if e["type_hex"] == "0xFFFE"]   # emulator stopped reading serial
     fb_list = list(fb_faults or [])
     if fatal:
@@ -416,8 +453,30 @@ def add_common_stress_args(ap: Any) -> None:
     ap.add_argument(
         "--decline-task-exceptions",
         action="store_true",
-        help="Answer 0x044d TaskHalted first-chance reports with a debugger-declined reply so the "
-        "microkernel runs the task's own exception handler (B3 CST suite; events still recorded)",
+        help="Pass 0x044d TaskHalted first-chance reports on to the task's own exception handler "
+        "(B3 CST suite; events still recorded). Mechanism: --task-exception-reply",
+    )
+    ap.add_argument(
+        "--count-known-benign-asserts",
+        action="store_true",
+        help="Count the triaged KNOWN_BENIGN_PRINTF messages as DEBUG_ASSERT_HALT faults and do not "
+        "auto-continue them (pre-2026-11-30 behaviour)",
+    )
+    ap.add_argument(
+        "--capture-assert-context",
+        metavar="REGEX",
+        default=None,
+        help="While a 0x0451 PrintfMsg matching REGEX holds its task halted (needs "
+        "--auto-continue-llnub), read registers, walk the stack and look up symbols over the nub "
+        "before sending Continue (assert triage; see llnub_inspect.py). Max 8 captures per session.",
+    )
+    ap.add_argument(
+        "--task-exception-reply",
+        choices=["propagate", "decline"],
+        default=None,
+        help="How --decline-task-exceptions hands a fault to the task: 'propagate' = ACK + op 105 "
+        "Continue with final W=1 (Power Mac Debugger's 'Propagate Exception'; default since F-23) or "
+        "'decline' = legacy seq-matched type-0 reply (-27139)",
     )
 
 
@@ -437,6 +496,12 @@ def apply_common_stress_args(args: Any) -> None:
         RUNTIME_OVERRIDES["auto_continue_llnub"] = True
     if getattr(args, "decline_task_exceptions", False):
         RUNTIME_OVERRIDES["decline_task_exceptions"] = True
+    if getattr(args, "task_exception_reply", None):
+        RUNTIME_OVERRIDES["task_exception_reply"] = args.task_exception_reply
+    if getattr(args, "count_known_benign_asserts", False):
+        RUNTIME_OVERRIDES["count_known_benign_asserts"] = True
+    if getattr(args, "capture_assert_context", None):
+        RUNTIME_OVERRIDES["capture_assert_context"] = args.capture_assert_context
 
 
 @dataclass
@@ -458,10 +523,24 @@ class StressEnvConfig:
     # First-chance task exceptions reach the LL nub as a 0x044d TaskHalted transaction
     # (RunExceptionHandler -> SendExceptionToDebugger -> TLLNub::HandleException). An ACK makes the
     # nub hold the task for debugger commands (B2-S default: the halt is the failure signature); a
-    # Continue resumes at the faulting PC (re-executes it). When this is set the host instead answers
-    # with a seq-matched non-ACK reply: DoNubTransaction fails (-27139), the debugger is treated as
-    # declining, and the kernel runs the task's own exception handler. VERIFIED 2026-11-30 on pm7500.
+    # Continue resumes at the faulting PC (re-executes it). When this is set the host instead hands the
+    # exception to the task's own exception handler, by task_exception_reply:
+    #  "propagate" (default, F-23 harness work): ACK + op 105 Continue with final W=1, exactly what
+    #    Power Mac Debugger 2.1d13 sends for "Propagate Exception". KernelCore TLLNub::Continue
+    #    (code+0x30f8c) stores W in a nub global; LLNubMain (code+0x30108..0x3013c) then replies and
+    #    returns 0 ("not handled") instead of LLExit + 1. SetLLContinue ignores the task/process
+    #    fields, so zeros are valid. VERIFIED 2026-11-30 by disassembly (KernelCore SHA 8181a099).
+    #  "decline" (legacy): a seq-matched non-ACK reply; DoNubTransaction fails (-27139) and the
+    #    debugger is treated as declining. VERIFIED 2026-11-30 on pm7500 and pmg3dt.
     decline_task_exceptions: bool = False
+    task_exception_reply: str = "propagate"
+    # Regex on 0x0451 text: capture the halted context (registers, back chain, symbols) before
+    # Continue. None = off. See llnub_inspect.NubInspector.
+    capture_assert_context: str | None = None
+    # Count KNOWN_BENIGN_PRINTF messages as faults and leave them halted in strict mode (pre-triage
+    # behaviour). Default: record them, continue them, and leave them out of the verdict.
+    count_known_benign_asserts: bool = False
+    capture_assert_max: int = 8
     # Optional callable(session) run at the Open Firmware "0 >" prompt, before any boot words are
     # sent (B3 CST firmware tests). It must leave the firmware at the "0 >" prompt.
     pre_boot_hook: Any = None
@@ -502,6 +581,7 @@ class CoplandStressSession:
         self.cur_y: int = 15
         self.llnub_buf = bytearray()
         self._last_llnub_seq: int | None = None
+        self._assert_captures = 0
         self._last_llnub_type: int | None = None
         self.events: list[dict[str, Any]] = []
         self.snapshots: list[dict[str, Any]] = []
@@ -703,6 +783,20 @@ class CoplandStressSession:
         finally:
             self.sock.setblocking(False)
 
+    def _capture_assert_context(self, pay: bytes) -> dict[str, Any]:
+        """Read the halted context behind a 0x0451 before it is continued (assert triage)."""
+        from llnub_inspect import NubInspector, parse_0451_header
+
+        hdr = parse_0451_header(pay)
+        ins = NubInspector(self)
+        try:
+            bt = ins.backtrace(hdr.get("process_id") or bytes(16))
+        except Exception as exc:  # never let triage break a run
+            bt = {"error": f"{type(exc).__name__}: {exc}"}
+        bt["hdr_hex"] = hdr.get("hdr_hex")
+        bt["nub_log"] = ins.log[:60]
+        return bt
+
     def drain(self, sec: float = 0.5, stop_pat: bytes | None = None, handle_llnub: bool = True) -> bytes:
         assert self.sock is not None
         buf = bytearray()
@@ -730,6 +824,9 @@ class CoplandStressSession:
                         }
                         if ptype == 0x0451:
                             ev["msg"] = decode_0451_message(pay)
+                            kb = known_benign_id(ev["msg"])
+                            if kb:
+                                ev["known_benign"] = kb
                         elif ptype == 0x044d:
                             ev["decoded_044d"] = decode_044d_exception(pay)
                         # TNubPacket::DoNubTransaction (KernelCore code+0x4a680, D11E4) retransmits a
@@ -748,12 +845,22 @@ class CoplandStressSession:
                             continue
                         if ptype == 0x044d and self.cfg.decline_task_exceptions:
                             ev["declined_to_task_handler"] = True
-                            self.send_bytes(llnub_frame(seq, LLNUB_REPLY_DECLINE))
+                            ev["task_exception_reply"] = self.cfg.task_exception_reply
+                            if self.cfg.task_exception_reply == "decline":
+                                self.send_bytes(llnub_frame(seq, LLNUB_REPLY_DECLINE))
+                            else:
+                                self.send_bytes(llnub_frame(seq, 0x0002))
+                                self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_PROPAGATE))
                             continue
                         self.send_bytes(llnub_frame(seq, 0x0002))  # paced: unpaced nub replies are dropped
-                        if self.cfg.auto_continue_llnub and ptype == 0x0451:
-                            cont_body = struct.pack(">IIIQH", 0, 0, 0, 0, 0)
-                            self.send_bytes(llnub_frame(seq + 1, 105, cont_body))
+                        if (ptype == 0x0451 and self.cfg.auto_continue_llnub and self.cfg.capture_assert_context
+                                and self._assert_captures < self.cfg.capture_assert_max
+                                and re.search(self.cfg.capture_assert_context, ev.get("msg") or "")):
+                            self._assert_captures += 1
+                            ev["assert_context"] = self._capture_assert_context(pay)
+                        if ptype == 0x0451 and (self.cfg.auto_continue_llnub or (
+                                ev.get("known_benign") and not self.cfg.count_known_benign_asserts)):
+                            self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_RUN))
                 if stop_pat and stop_pat in buf:
                     break
         return bytes(buf)
@@ -920,12 +1027,19 @@ class CoplandStressSession:
         if self.wid and shutil.which("import"):
             env = os.environ.copy()
             env["DISPLAY"] = self.cfg.display
-            res = subprocess.run(
-                ["import", "-window", self.wid, str(out_png)],
-                env=env,
-                capture_output=True,
-            )
-            captured = res.returncode == 0 and out_png.exists()
+            # ImageMagick `import` grabs the X server while it captures. One hung for ~20 min on
+            # the shared Xvfb :45 while another emulator session was closing (CST run
+            # 20261130_184951), freezing every X client; never wait on it unbounded.
+            try:
+                res = subprocess.run(
+                    ["import", "-window", self.wid, str(out_png)],
+                    env=env,
+                    capture_output=True,
+                    timeout=30,
+                )
+                captured = res.returncode == 0 and out_png.exists()
+            except subprocess.TimeoutExpired:
+                captured = False
 
         if not captured:
             if self.bmp_path.exists():
@@ -974,7 +1088,8 @@ class CoplandStressSession:
         return out_png
 
     def verdict(self, since_idx: int = 0, fb_since_idx: int = 0) -> tuple[str, list[dict[str, Any]]]:
-        return classify_llnub_events(self.events[since_idx:], self.fb_faults[fb_since_idx:])
+        return classify_llnub_events(self.events[since_idx:], self.fb_faults[fb_since_idx:],
+                                     self.cfg.count_known_benign_asserts)
 
     def save_report(self, extra: dict[str, Any] | None = None) -> Path:
         verdict, faults = self.verdict()

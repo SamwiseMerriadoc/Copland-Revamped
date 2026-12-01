@@ -1371,3 +1371,20 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
 - **Power Mac Debugger 2.1d13 (`VERIFIED`):** data fork matches the manifest (`dbab4037c6dd`). Its traceback names and marshalling format strings give the host-side protocol: 45 request opcodes with wire formats (Continue = 105, `L{LLD}W`, 22 B — identical to the harness), the notification table (`0x044c` TaskCreated, `0x044d` TaskHalted, `0x0451` PrintfMsg, …), type-2 ACK, re-ACK of a repeated sequence number, and "Propagate Exception" = Continue with `W` = 1. Harness defect fixed: `0x044c` had been counted as fatal (no retained run affected). Owner decision: the switch from the harness's type-0 decline to `W` = 1 is part of the F-23 work.
 - **Next:** F-23 dissection (STRESS-07, `WindowNudging.c` in `System Libraries:Windows:Windows`), then F-24.
 
+## Stage 31: Failure F-23 Dissected & Cleared Live; Harness Moved to Apple's "Propagate Exception"; Remaining Debug Output Triaged (2026-11-30)
+
+- **F-Series scope (owner decision):** the F-Series is the Beta-stage failure series. A new series starts when the project enters its final stages of development. F-24 is confirmed as a number: the first failure isolated in the B3 era.
+- **Trap loop `DISPROVEN` as an OS failure (`VERIFIED`):** the `kTrapException` / `0xC0005D60` loop was the harness's duplicate-ACK defect. It disappears with ACK-once on both machines (`20261130_171500`, `20261130_173824`).
+- **F-23a (`VERIFIED`):** `DefaultNudgeWindowHandler` (`Windows` code `+0x12b94`) passes an uninitialised `ProcessInfoRec` to `GetProcessInformation`, and the `Processes` client returns `paramErr` unless `processInfoLength == 0x3c`. A 56-byte in-place patch adds the initialisation, as `SetupContextLayer` does, and keeps every assert.
+- **F-23b (`VERIFIED`):** the nudge senders put `'brgn'`/`'obnd'` as `'rgnc'`, but both receivers ask for `'type'`. Four `desiredType` immediates were changed to `'rgnc'`.
+- **Fix verification:** both patches are in `b2s_golden_patcher.py`. The rebuilt images differ from the old ones by 57 bytes and were promoted: `pm7500` `43795141…`, Gossamer `178327e8…`. STRESS-07 shows no `WindowNudging.c` assert on `pm7500` (`20261130_182119`) or `pmg3dt` (`20261130_182323`), and the depth changes are visible on screen.
+- **Harness (`VERIFIED`):** first-chance task exceptions are now passed with ACK + op 105 `W = 1`. KernelCore `LLNubMain` treats `W ≠ 0` as "not handled". Full CST re-runs match the baselines on both machines (`20261130_182806`, `20261130_184951`; CST-01..14 PASS, 132/132 propagated, CST-15 = F-24).
+- **Triage of the remaining debug output (`VERIFIED`):** the new `--capture-assert-context` reads the halted task's registers, back chain and symbols over the nub (opcodes 102/201/210/300, mapped from `TNubClient::HandlePacket`).
+  - "about to adjust" is a `DebugStr` in Displays `DM_RedrawAll`.
+  - `WindowEvents.c:976` comes from DesktopAnimation `deskAnimUpdatedProperty` invalidating an empty region.
+  - `CoreClassicButtons.c:590` comes from Monitors CP `FlashControl` → `HiliteControl(ctl, 1)` (captured hilite `0x0001`; cosmetic).
+  - All three are now recorded but not counted (`KNOWN_BENIGN_PRINTF`). **STRESS-07 is `SURVIVED (0)` on both machines**, including strict mode on `pm7500`.
+- **Process lesson:** two emulator sessions on the shared Xvfb `:45` broke a CST run's final screenshot (a hung `import`), so its report was rebuilt from saved data. Screenshots now time out, and sessions are run one at a time.
+- **Report:** [F-23 Deep Dive](findings/Copland_B3_Failure_F23_Deep_Dive.md).
+- **Next:** F-24 dissection (CST-15, `Emulator:RunEmulator+0x43C`).
+

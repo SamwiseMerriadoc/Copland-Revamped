@@ -56,6 +56,16 @@ class CstHostTests(unittest.TestCase):
         raw = b"\x1b[4C\x1b[J\x1b[1@c\x1b[5C\x1b[1@s\x1b[6C\x1b[1@t ok\r\n[CST] CST-01 RESULT PASS ms=1"
         self.assertEqual(run_cst.clean_of_text(raw), "cst ok\n[CST] CST-01 RESULT PASS ms=1")
 
+    def test_continue_bodies_match_host_format(self):
+        # op 105 Continue = L{LLD}W (22 B); final W=1 is Power Mac Debugger's "Propagate Exception"
+        E = run_cst.E
+        self.assertEqual(len(E.LLNUB_CONTINUE_RUN), 22)
+        self.assertEqual(len(E.LLNUB_CONTINUE_PROPAGATE), 22)
+        self.assertEqual(E.LLNUB_CONTINUE_RUN[-2:], b"\x00\x00")
+        self.assertEqual(E.LLNUB_CONTINUE_PROPAGATE[-2:], b"\x00\x01")
+        self.assertEqual(E.LLNUB_CONTINUE_PROPAGATE[:-2], E.LLNUB_CONTINUE_RUN[:-2])
+        self.assertEqual(E.StressEnvConfig(run_name="t").task_exception_reply, "propagate")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

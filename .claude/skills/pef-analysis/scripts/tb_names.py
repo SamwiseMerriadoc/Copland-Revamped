@@ -35,13 +35,19 @@ def scan(c: bytes) -> list[tuple[int, int, str]]:
                 p = i + 12
                 if c[i + 10] or (c[i + 11] >> 1):  # fixed/float parms -> parminfo word
                     p += 4
+                if p + 4 > len(c):
+                    i += 4
+                    continue
                 tboff = struct.unpack(">I", c[p:p + 4])[0]
                 p += 4
                 if f2 & 0x80:  # int_hndl
                     p += 4
-                if f1 & 0x08:  # has_ctl
+                if f1 & 0x08 and p + 4 <= len(c):  # has_ctl
                     n = struct.unpack(">I", c[p:p + 4])[0]
                     p += 4 + 4 * n
+                if p + 2 > len(c):  # false positive near the end of the section
+                    i += 4
+                    continue
                 nl = struct.unpack(">H", c[p:p + 2])[0]
                 if 0 < nl < 300:
                     nm = c[p + 2:p + 2 + nl].decode("latin-1")

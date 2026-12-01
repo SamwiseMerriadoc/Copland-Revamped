@@ -18,6 +18,7 @@ refuses src == dst unless --in-place is explicitly specified) by:
        - F-04 WindowReference.c:328 Hop 1+2 (System Libraries:Windows:Windows)
        - F-05 VolumeCache::Synchronize (System Libraries:IconServer & Navigation)
        - F-06 DialogsAuxInfo.c:372 GetDialogItemPtr (System Libraries:Dialogs)
+       - F-23a/b WindowNudging.c:685 ProcessInfoRec init + :708 nudge AE param type (System Libraries:Windows:Windows)
 """
 from __future__ import annotations
 
@@ -641,6 +642,48 @@ def apply_b2s_patches(img: bytearray, perm_pool_2mb: bool = True) -> list[dict]:
             bytes.fromhex("a083003a2c0400004081000848000034"),
             bytes.fromhex("a083003a2c0400004800003848000034"),
         )],
+    )
+
+    # F-23: WindowNudging.c:685 — DefaultNudgeWindowHandler (Windows code+0x12b94) calls
+    # GetProcessInformation with an uninitialised ProcessInfoRec at r1+0x48; Processes'
+    # _eGetProcessInformation returns paramErr (-50) unless processInfoLength == 0x3c. Initialise
+    # processInfoLength = 0x3c, processName = nil, processAppSpec = nil exactly as SetupContextLayer
+    # (code+0xb8c) does. Room comes from folding the 0x38/0x39 byte stores into one sth, dropping a
+    # redundant reload/branch pair and folding addi+addic in the line-680 assert setup (all asserts kept).
+    # Rewrites code+0x12bb4..0x12beb; code+0x12bec.. is unchanged.
+    patch_file(
+        ":System Libraries:Windows:Windows",
+        [(
+            "F-23a-DefaultNudgeWindowHandler-ProcessInfoRec",
+            bytes.fromhex(
+                "386000009861003838800001988100393861003c4800e69980410014"
+                "90610044808100442c040000408200084800003c38c2552c30a607e4"
+            ),
+            bytes.fromhex(
+                "38000001b00100383800003c90010048380000009001004c90010080"
+                "3861003c4800e68d80410014906100442c0300004182003838a25d10"
+            ),
+        )],
+    )
+
+    # F-23b: WindowNudging.c:708 — both nudge senders (SendNudgeWindowEvent, NudgeWindowRangeInOtherContext)
+    # put keys 'brgn' and 'obnd' as typeRegionClass 'rgnc', but both receivers (DefaultNudgeWindowHandler,
+    # NudgeWindowRangeInContextHandler) ask AEGetParamPtr for typeType 'type', which has no coercion and
+    # fails. Request 'rgnc' instead: `li r5,0x7065; addis r5,r5,0x7479` -> `li r5,0x6e63; addis r5,r5,0x7267`
+    # at code+0x11dec/0x11e64 (NudgeWindowRangeInContextHandler) and code+0x12d20/0x12d98 (Default...).
+    # The leading `addi r9,r1,..; li/addis r4 (key)` bytes make each pattern unique.
+    _f23b = [
+        ("F-23b-NWRICHandler-brgn", "392100403880676e3c846272"),
+        ("F-23b-NWRICHandler-obnd", "3921004038806e643c846f62"),
+        ("F-23b-DefaultNudge-brgn", "392100903880676e3c846272"),
+        ("F-23b-DefaultNudge-obnd", "3921009038806e643c846f62"),
+    ]
+    patch_file(
+        ":System Libraries:Windows:Windows",
+        [
+            (pid, bytes.fromhex(pre + "38a070653ca57479"), bytes.fromhex(pre + "38a06e633ca57267"))
+            for pid, pre in _f23b
+        ],
     )
 
     return applied

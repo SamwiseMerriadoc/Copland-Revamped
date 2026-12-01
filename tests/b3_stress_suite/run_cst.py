@@ -15,8 +15,10 @@ One reproducible run =
   7. write cst_report.json and print a verdict.
 
 The microkernel reports every first-chance task exception to the LL nub (0x044d TaskHalted); the
-harness answers with a "debugger declined" reply (decline_task_exceptions) so the kernel runs the
-test's own exception handler. See documentation/testing/CST_Suite_Specification.md.
+harness hands it to the test's own exception handler (decline_task_exceptions). Since the F-23
+harness work (2026-11-30) it does this the way Power Mac Debugger does, ACK + op 105 Continue with
+W=1 ("Propagate Exception"); --task-exception-reply decline selects the legacy type-0 reply.
+See documentation/testing/CST_Suite_Specification.md.
 """
 from __future__ import annotations
 
@@ -177,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-firmware", action="store_true", help="skip CST-01/02 (Open Firmware layer)")
     ap.add_argument("--no-build", action="store_true", help="use the existing build/cst/CSTRunner.bin")
     ap.add_argument("--timeout", type=float, default=1200.0, help="seconds to wait for SUITE END after boot")
+    ap.add_argument("--task-exception-reply", choices=["propagate", "decline"], default="propagate",
+                    help="how first-chance task exceptions are passed to the test's handler (see module doc)")
     args = ap.parse_args(argv)
 
     golden = (args.image or DEFAULT_IMAGES[args.machine]).resolve()
@@ -187,7 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     fw = FirmwarePhase(args.ram_mb, not args.no_firmware)
     E.RUNTIME_OVERRIDES.clear()
     E.RUNTIME_OVERRIDES.update({"machine": args.machine, "auto_continue_llnub": True,
-                                "decline_task_exceptions": True, "keep_scratch": True, "pre_boot_hook": fw})
+                                "decline_task_exceptions": True, "task_exception_reply": args.task_exception_reply,
+                                "keep_scratch": True, "pre_boot_hook": fw})
     tag = "all" if not args.only else "only_" + "_".join(str(n) for n in args.only)
     s = CoplandStressSession(StressEnvConfig(run_name=f"cst_{args.machine}_{tag}", ram_mb=args.ram_mb))
     prepared = s.run_dir / "cst_source.img"
@@ -196,7 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     log(f"run dir {s.run_dir}")
     log(f"machine {args.machine}, {args.ram_mb} MiB, source {golden.name} -> {prepared.name}")
     report: dict = {"suite": "CST", "standard": "B3 Piedmont 15-test suite", "machine": args.machine,
-                    "ram_mb": args.ram_mb, "golden_image": str(golden), "plan": args.only, "run_dir": str(s.run_dir)}
+                    "ram_mb": args.ram_mb, "golden_image": str(golden), "plan": args.only, "run_dir": str(s.run_dir),
+                    "task_exception_reply": args.task_exception_reply}
     suite_end = False
     try:
         booted = s.start_and_boot_desktop()
@@ -244,7 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     log("------------------------------------------------------------------")
     for i, r in report["results"].items():
         log(f"{i} {r['verdict']} {r['detail']}")
-    log(f"task halts reported to LL nub: {cls['task_halts_reported']} (declined {cls['task_halts_declined']}); "
+    log(f"task halts reported to LL nub: {cls['task_halts_reported']} (passed to task handler "
+        f"[{args.task_exception_reply}] {cls['task_halts_declined']}); "
         f"expected unhandled: {len(cls['expected_unhandled'])}; UNEXPECTED: {len(cls['unexpected'])}")
     for m in cls["unexpected"][:10]:
         log(f"  UNEXPECTED: {m}")

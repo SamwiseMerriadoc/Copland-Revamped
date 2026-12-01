@@ -112,9 +112,12 @@ asserted (§2).
 | Opcode map (TLLNub vtable at KernelCore data+0x95c8): 2 AckException, 3 SendVersion, 100 ListProcessTasks, 101 TaskInfo, 102 ReadRegisters, 103 WriteRegisters, 104 Step, 105 Continue, 106/107/108 Set/Clear/ClearAll TaskBreak, 109 Suspend, 110 Resume, 111 KillTask, 112 ListMProcessTasks, 201 ReadMemory, 203 SearchMemory, 204 WriteMemory, 205–207 Team breaks, 208 KillTeam, 209 BreakOnDataAccess, 210 FindEmbeddedSymbol, 300–318 process/library/symbol queries, 400 SystemInfo, 401/402/408 Nub extensions, 403 SwitchDebuggers, 404 ResetNub, 405 Escape | `TNubClient::HandlePacket` switch, code+0x456dc |
 
 The harness now (a) ACKs and Continues each guest sequence number exactly once, (b) paces nub
-replies like all other serial writes, and (c) with `decline_task_exceptions` answers `0x044d` with
-a seq-matched type-0 reply. B2-S default behaviour (ACK only; a halt is the failure signature) is
-unchanged.
+replies like all other serial writes, and (c) with `decline_task_exceptions` hands `0x044d` to the
+task's own handler. Since 2026-11-30 (F-23 harness work) it does so the way Power Mac Debugger's
+"Propagate Exception" does: ACK + op 105 Continue with final `W` = 1. KernelCore `LLNubMain` then
+replies and returns "not handled" (code+0x30108..0x3013c, VERIFIED). The earlier seq-matched type-0
+"declined" reply remains available as `--task-exception-reply decline`. B2-S default behaviour
+(ACK only; a halt is the failure signature) is unchanged.
 
 ## 6. Firmware quirks found while writing CST-01/02 (VERIFIED on OF 1.0.5, pm7500)
 
@@ -134,8 +137,10 @@ Results are recorded only from completed runs; nothing in this document is proje
 
 | Machine | Image | Run | CST-01..14 | CST-15 | Nub halts (declined) | Unexpected |
 | --- | --- | --- | --- | --- | --- | --- |
-| `pm7500` (OF 1.0.5) | `copland_b3_piedmont_256mb_pm7500.img` (scratch copy) | `20261130_163914` | PASS | FAIL (provisional F-24) | 132 (132) | 1: `kIllegalInstructionException` @ `0x6F306E44` = `Emulator:RunEmulator+0x43C` |
-| `pmg3dt` (OF 2.0f1) | `copland_b3_piedmont_256mb_gossamer.img` (scratch copy) | `20261130_165054` | PASS | FAIL (provisional F-24) | 132 (132) | 1: `kIllegalInstructionException` @ `0x7B2BCE44` = `Emulator:RunEmulator+0x43C` |
+| `pm7500` (OF 1.0.5) | `copland_b3_piedmont_256mb_pm7500.img` (scratch copy) | `20261130_163914` | PASS | FAIL (F-24) | 132 (132) | 1: `kIllegalInstructionException` @ `0x6F306E44` = `Emulator:RunEmulator+0x43C` |
+| `pmg3dt` (OF 2.0f1) | `copland_b3_piedmont_256mb_gossamer.img` (scratch copy) | `20261130_165054` | PASS | FAIL (F-24) | 132 (132) | 1: `kIllegalInstructionException` @ `0x7B2BCE44` = `Emulator:RunEmulator+0x43C` |
+| `pm7500` | B3 + F-23 (`43795141…`), **op 105 `W` = 1** | `20261130_182806` | PASS | FAIL (F-24) | 132 (132 propagated) | 1: `kIllegalInstructionException` @ `0x6F312E44` = `Emulator:RunEmulator+0x43C` |
+| `pmg3dt` | B3 + F-23 (`178327e8…`), **op 105 `W` = 1** | `20261130_184951` | PASS | FAIL (F-24) | 132 (132 propagated) | 1: `kIllegalInstructionException` @ `0x7B2BCE44`; report rebuilt from saved run data after the final screenshot hung (see F-23 deep dive §4) |
 
 Reports: `build/b2s_stress_env/runs/<run>/cst_report.json`. Earlier bring-up runs are listed in
 `documentation/progress/development-log.md` (2026-11-30).
@@ -159,7 +164,9 @@ STRONGLY SUPPORTED/UNKNOWN to VERIFIED:
    **Answered 2026-11-30** from Power Mac Debugger 2.1d13 (D11E4 CD): "Propagate Exception" sends
    opcode 105 (Continue, request `L{LLD}W`) with the final `W` = 1; "Run" sends `W` = 0 (VERIFIED, see
    `research/findings/Power_Mac_Debugger_2.1d13_Host_Protocol.md` §5). The CST "declined" reply works
-   but is not Apple's mechanism; moving to 105/W=1 is a follow-up requiring a full re-run.
+   but is not Apple's mechanism. **Done 2026-11-30:** the harness now sends 105/W=1 by default; full
+   CST re-runs on both machines match the type-0 baseline exactly (runs `20261130_182806`,
+   `20261130_184951`).
 3. **Copland policy for application code sections.** Partly answered by CST-10: a value-preserving
    write to the CST Runner's own code section raises `kReadOnlyMemoryException` (area `1C26B`,
    pm7500, run 20261130_125336) — application code is mapped user read-only (VERIFIED for this

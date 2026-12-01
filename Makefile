@@ -142,6 +142,7 @@ test-unit: build
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_elf2pef_cfm_abi.py
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_finder_menu_title.py
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_cst_host.py
+	cd $(CURDIR) && $(PYTHON) tests/unit/test_llnub_inspect.py
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_screenshot_archive.py
 
 test-integration:

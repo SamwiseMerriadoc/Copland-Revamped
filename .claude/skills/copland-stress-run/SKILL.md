@@ -43,8 +43,19 @@ python3 tests/b2s_stress_env/smoke_verify_env.py                                
 ```
 
 Runs take minutes (a full CST run is ~17 min when CST-15 hangs the runner until timeout). Start
-them with `run_in_background` and wait for the completion notification instead of polling. Two
-runs can go in parallel only if they use different machines; each brings up its own emulator.
+them with `run_in_background` and wait for the completion notification instead of polling.
+**Run one emulator session at a time.** Concurrent sessions share Xvfb `:45`, the screenshot
+fallback file `/tmp/frame.bmp` (hard-coded in DingusPPC) and second-resolution run-directory names.
+On 2026-11-30 this produced two invalid runs: two runs started in the same second shared
+`20261130_181429`, and an `import` screenshot hung the X server for about 20 minutes, ending CST
+run `20261130_184951` before it wrote `cst_report.json`. To run several, chain them in one
+background command (`for m in pm7500 pmg3dt; do …; done`).
+
+Triage a PrintfMsg/assert to its caller with `--capture-assert-context 'REGEX'` (with
+`--auto-continue-llnub`). It reads registers, the back chain and symbols over the nub before
+Continue and stores them as `assert_context` on the event (see `tests/b2s_stress_env/llnub_inspect.py`).
+Messages already triaged as benign (`KNOWN_BENIGN_PRINTF` in `copland_stress_env.py`) are
+recorded with `known_benign` but not counted; `--count-known-benign-asserts` counts them again.
 
 Flags that change semantics — choose deliberately and record which you used:
 - `--auto-continue-llnub`: answers `0x0451` PrintfMsg/DebugStr halts with Continue (op 105) so the

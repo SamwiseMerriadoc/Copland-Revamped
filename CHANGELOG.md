@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased] - 2026-11-30 — Beta B3 "Piedmont": Failure F-23 Cleared; Apple-Style Exception Propagation; Assert Triage
+### Fixed
+- **F-23a** (`b2s_golden_patcher.py`): `DefaultNudgeWindowHandler` (`System Libraries:Windows:Windows` code+0x12b94) now initialises its `ProcessInfoRec` (`processInfoLength = 0x3c`, `processName`/`processAppSpec` = nil) before `GetProcessInformation`. A 56-byte in-place rewrite; all asserts kept (`WindowNudging.c:685`).
+- **F-23b**: both nudge-event handlers request `'brgn'`/`'obnd'` as `'rgnc'` (what the senders put) instead of `'type'` (4 immediates; `WindowNudging.c:708`).
+- B3 golden images rebuilt and promoted: `pm7500` `43795141…`, Gossamer `178327e8…` (57 bytes changed); the previous images are kept locally as `*.pre_f23.img`.
+- `copland_stress_env.snapshot`: the ImageMagick `import` call now times out after 30 s (a hung `import` froze the shared Xvfb).
+- `pef-analysis/scripts/tb_names.py`: bounds checks at the end of a code section.
+### Changed
+- First-chance task exceptions are now passed to the task with **op 105 Continue, `W = 1`** (Power Mac Debugger's "Propagate Exception"; KernelCore `LLNubMain` returns "not handled"). `--task-exception-reply decline` keeps the legacy type-0 reply. CST re-run on both machines: unchanged.
+- `KNOWN_BENIGN_PRINTF` (three triaged PrintfMsg texts): recorded as `known_benign`, always continued, not counted in the verdict; `--count-known-benign-asserts` restores counting. STRESS-07 is `SURVIVED (0)` on both machines.
+- The F-Series is the Beta-stage failure series (AGENTS.md rule 6, ledger header); F-24 confirmed.
+### Added
+- `tests/b2s_stress_env/llnub_inspect.py` and `--capture-assert-context REGEX`. While a task is halted on a PrintfMsg, the harness reads registers, the PowerPC back chain, frame bytes and symbols over the nub (opcodes 102/201/210/300). `tests/unit/test_llnub_inspect.py` (fake TLLNub; known-benign patterns), added to `make check`.
+- `documentation/research/findings/Copland_B3_Failure_F23_Deep_Dive.md`.
+
 ## [Unreleased] - 2026-11-30 — Beta B3 "Piedmont": Standardized 15-Test Copland Stress Suite (CST)
 ### Added
 - **Copland Stress Suite** (`tests/b3_stress_suite/`, spec `documentation/testing/CST_Suite_Specification.md`): 15 reproducible tests that run inside the machine in its own languages — **CST-01/02** IEEE 1275 Forth at the Open Firmware prompt (`firmware/cst_firmware.fs`); **CST-03..15** C99 + PowerPC + hand-assembled 68K code built into the "CST Runner" Copland application (`guest/`, 79 D11E4 imports each verified present in D11E4's export tables) and launched from `Startup Items`. Layers: firmware, microkernel (areas, tasks, IPC, synchronization, timers/software interrupts), protection (exceptions, access levels, guards/code protection/stack overflow, cooperative-space isolation), Toolbox services (Memory/File Manager), Blue Box (68K emulation, 68K access to protected memory). Optional `CST Plan` (per-boot test selection) and guest-written `CST Results` file.

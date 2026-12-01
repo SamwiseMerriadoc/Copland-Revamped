@@ -99,7 +99,7 @@ From `TDebuggerState::DoControlMenuCommand` (**VERIFIED**):
 
 So the documented way to pass a first-chance exception to the task's own handler is **opcode 105 with `W` = 1**. This answers `CST_Suite_Specification.md` §8 item 2.
 
-The harness's current mechanism is different: it sends a sequence-matched type-0 reply, which `DoNubTransaction` maps to −27139 "declined" (`decline_task_exceptions`). That works on the emulator: CST recovers 132/132 first-chance faults per machine (runs `20261130_163914`, `20261130_165054`). It is **not** what Apple's debugger sends. Moving the harness to `105/W=1` is a recommended follow-up; it needs a full CST re-run on both machines.
+The harness's current mechanism is different: it sends a sequence-matched type-0 reply, which `DoNubTransaction` maps to −27139 "declined" (`decline_task_exceptions`). That works on the emulator: CST recovers 132/132 first-chance faults per machine (runs `20261130_163914`, `20261130_165054`). It is **not** what Apple's debugger sends. **Done 2026-11-30 (F-23 harness work):** the harness now sends ACK + `105/W=1` by default. KernelCore `LLNubMain` treats `W ≠ 0` as "not handled" (code+0x30108..0x3013c, **VERIFIED**). Full CST re-runs give the same results on both machines (`20261130_182806`, `20261130_184951`: CST-01..14 PASS, 132/132 propagated). The type-0 reply remains available as `--task-exception-reply decline`.
 
 ## 6. Consequences for the harness and the ledger
 

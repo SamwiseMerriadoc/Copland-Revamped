@@ -1,6 +1,6 @@
 {
   "failure": "F-24 (candidate) — 68K (Blue Box) access fault kills the cooperative application",
-  "status": "ISOLATED by CST-15 (B3 \"Piedmont\" stress suite), not dissected; numbering provisional pending owner decision",
+  "status": "ISOLATED by CST-15 (B3 \"Piedmont\" stress suite), not dissected; number F-24 confirmed by the owner 2026-11-30 (first B3-era failure in the Beta-stage F-Series)",
   "classification": "VERIFIED reproduction (pm7500, 3/3 runs); mechanism HYPOTHESIS; DingusPPC contribution UNKNOWN",
   "trigger": "CST-15 (tests/b3_stress_suite/guest/cst_bluebox.c): 68K routine 'move.l 8(sp),(a0)' (CallUniversalProc, C stack procInfo) stores into a 16 KiB area the application created with CreateArea and then set to user read-only (SetAreaAccess(area, kMemoryReadOnly, kMemoryReadWrite))",
   "golden_image_sha256": {

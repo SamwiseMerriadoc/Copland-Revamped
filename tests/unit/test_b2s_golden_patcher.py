@@ -6,7 +6,7 @@ Synthesizes a valid APM + classic HFS disk image containing minimal Catalog/Exte
 synthetic files carrying the target PPC/PEF byte sequences, then verifies:
   1. Rule 15 non-destructive guard (src == dst without --in-place raises ValueError).
   2. HFS volume expansion (alloc-block repack, DDM/APM/MDB/AltMDB/VBM invariants, Catalog file fidelity).
-  3. All B2-S baseline + F-01/F-02/F-04/F-05/F-06 pattern patches via HFS Catalog resolution.
+  3. All B2-S baseline + F-01/F-02/F-04/F-05/F-06/F-23 pattern patches via HFS Catalog resolution.
   4. Duplicate-match safety guard and idempotent verify failure when already patched.
 """
 from __future__ import annotations
@@ -30,6 +30,20 @@ import b2s_golden_patcher as patcher
 import patch_finder_fsobj_save as fsobj_patches
 import patch_finder_list_loops as list_patches
 
+
+
+# F-23: Windows code+0x12bb4..0x12beb before/after (see b2s_golden_patcher.apply_b2s_patches)
+F23_BEFORE = bytes.fromhex(
+    "386000009861003838800001988100393861003c4800e69980410014"
+    "90610044808100442c040000408200084800003c38c2552c30a607e4"
+)
+F23_AFTER = bytes.fromhex(
+    "38000001b00100383800003c90010048380000009001004c90010080"
+    "3861003c4800e68d80410014906100442c0300004182003838a25d10"
+)
+F23B_PREFIXES = ("392100403880676e3c846272", "3921004038806e643c846f62",
+                 "392100903880676e3c846272", "3921009038806e643c846f62")
+F23B_OLD, F23B_NEW = bytes.fromhex("38a070653ca57479"), bytes.fromhex("38a06e633ca57267")
 
 def _make_synthetic_mem_allocator_globals() -> bytes:
     """Build a minimal valid PEF container matching MemAllocatorGlobals layout."""
@@ -210,7 +224,10 @@ def _build_synthetic_copland_disk() -> bytes:
             + b"\x00" * 16
             + bytes.fromhex("2c0300004082000c8061003848000018")
             + b"\x00" * 16
-            + bytes.fromhex("8081003828040000418200084800004438c2203c30a60938"),
+            + bytes.fromhex("8081003828040000418200084800004438c2203c30a60938")
+            + b"\x00" * 16
+            + F23_BEFORE
+            + b"".join(b"\x00" * 8 + bytes.fromhex(pre) + F23B_OLD for pre in F23B_PREFIXES),
         ),
         (20, "IconServer", 107, bytes.fromhex("88c5001f2f860000409e003c")),
         (20, "Navigation", 108, bytes.fromhex("88c5001f2f860000409e003c")),
@@ -360,6 +377,14 @@ class B2SGoldenPatcherTests(unittest.TestCase):
             # Verify F-01, F-02, F-04a/b, F-05, F-06
             qd = patcher.read_fork(out_img, vol, by_name["Quickdraw"].d_exts, by_name["Quickdraw"].d_lg_len)
             self.assertIn(bytes.fromhex("418202fc"), qd)
+
+            # Verify F-23 (DefaultNudgeWindowHandler ProcessInfoRec initialisation)
+            win = patcher.read_fork(out_img, vol, by_name["Windows"].d_exts, by_name["Windows"].d_lg_len)
+            self.assertIn(F23_AFTER, win)
+            self.assertNotIn(F23_BEFORE, win)
+            for pre in F23B_PREFIXES:
+                self.assertIn(bytes.fromhex(pre) + F23B_NEW, win)
+                self.assertNotIn(bytes.fromhex(pre) + F23B_OLD, win)
 
             # Idempotency check: re-patching an already patched golden image fails loudly
             dst2 = Path(td) / "dst_again.img"
