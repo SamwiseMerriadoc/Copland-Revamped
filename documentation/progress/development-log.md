@@ -1,5 +1,17 @@
 # Development Log
 
+- **2026-12-02 (68K TEST WORK — INCOMPLETE, NOT FUNCTIONING PROPERLY: B3 native comparison A-01..A-10, FBB sub-series, D2/D3/D6 dissection, D6 and FBB-1 fixes staged):**
+  - **Comparison runner** (`tests/b3_native_reference/compare/`) and the first full A-01..A-10 pass on the 68K reference, the PPC reference and Copland `pm7500`. Neither reference showed nub output. Copland defects are in the ledger: **FBB-1** (`_Pack7` selectors 2–4 missing; TattleTech hangs) and candidates D2–D11.
+  - **Owner decisions:** FBB sub-series for 68K-runtime failures (FBB-1 = `_Pack7`); Glider PRO dropped; classic control panels dropped (D7 is a hard Finder policy, `TCDev::Command` + `'txt#' 4900`; D11E4 has no `'cdev'` host); B4 plan gains a control-panel application template and an `'appe'` background-helper template ([roadmap](../mvp/roadmap.md)); CST runs paused.
+  - **Dissection, with LaunchProbe (68K) and a temporary env-gated DingusPPC function-entry/return tracer** (not committed; kept local in the DingusPPC tree):
+    - **D2 ClarisWorks:** its write returns `-61`; on Copland the application's own resource file is read-only and not a File Manager path (`GetEOF`/`FSWrite` on `CurApRefNum` → `-51`; `OpenRF(fsRdWrPerm)` → `-5000` from `HFSFileSystem:CheckPrivileges`). Exact ClarisWorks call not yet pinned.
+    - **D3 HyperCard:** `UnloadScrap` writes 0 bytes; Copland `FSWrite` returns `-50` (7.5.5: `noErr`); the crash follows in Mixed Mode with an invalid callback.
+    - **D6 Lemmings:** root cause `VERIFIED`: `HILists:HashMenuShadow` calls `GetResInfo(nil)` on every `GetMenu`, leaving `ResErr = -192`; Lemmings checks `ResError` after `GetMenu`.
+  - **Fixes staged (not promoted):**
+    - **D6** (approved): `b2s_golden_patcher.py --classic-compat` adds a nil-`menuProc` guard stub to HILists. Lemmings now starts (title screen); its "Let's Go" click opens an access-code dialog and Copland logs thousands of `PPostEvent is obsolete` asserts — **still not behaving as on 7.5.5**.
+    - **FBB-1** (approved, option A): `68kExceptionVectors` now also installs a `_Pack7` stub and a descriptor for selectors 2–4 (C99, via `MathLib` `str2dec`/`dec2str`). **Built but not yet tested.**
+  - **Stopped here (owner, 2026-12-02 03:41):** the D6 verification batch on the staged image ran ClarisWorks…ResEdit (`20261202_031353`, unreviewed); Lemmings and the `pmg3dt` run were not run. FBB-1 is untested. Resume from these.
+  - Staged images: `build/staged/*.d6.img` (`8a261695…` / `2007bfae…`), `*.fbb1.img` (`40ed1563…`). The patcher without `--classic-compat` still rebuilds the promoted `d9f05ca3…`.
 - **2026-12-01 (F-24 follow-ups: canonical `68kExceptionVectors.pef` tracked; Windows guide updated and re-checked; R3 dropped):**
   - F-24 work pushed as `e813f3e`.
   - **Canonical PEF (owner decision):** `config/pef/canonical/68kExceptionVectors.pef` (`00148f22…`) is now tracked (`.gitignore` exception, README). The patcher warns if `--blue-box-68k-vectors` gets any other copy, and a unit test checks the tracked file's SHA-256.

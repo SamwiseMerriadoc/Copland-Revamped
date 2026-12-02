@@ -401,3 +401,57 @@ class B2SGoldenPatcherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HIListsMenuProcGuardTests(unittest.TestCase):
+    """D6: HILists HashMenuShadow nil-menuProc guard (code-section growth + stub)."""
+
+    @staticmethod
+    def _synthetic_pef() -> bytes:
+        # header (40) + 3 section headers (84): loader (kind 4) first, then code (kind 0), then data (kind 2)
+        loader, code, data = b"L" * 16, bytes(range(32)), b"D" * 12
+        off_l, off_c = 40 + 84, 40 + 84 + len(loader)
+        off_d = off_c + len(code)
+        hdr = bytearray(b"Joy!peffpwpc" + b"\0" * 28)
+        struct.pack_into(">H", hdr, 32, 3)
+        def sec(kind: int, size: int, off: int) -> bytes:
+            return struct.pack(">iIIIIIBBBB", -1, 0, size, size, size, off, kind, 4, 0, 0)
+        return bytes(hdr) + sec(4, 16, off_l) + sec(0, 32, off_c) + sec(2, 12, off_d) + loader + code + data
+
+    def test_grow_code_section_moves_later_sections_only(self) -> None:
+        pef = self._synthetic_pef()
+        new, at = patcher.pef_grow_code_section(pef, b"\x60\0\0\0" * 4)
+        self.assertEqual(at, 32)
+        hdr = lambda b, i: struct.unpack(">iIIIII", b[40 + 28 * i : 64 + 28 * i])  # noqa: E731
+        self.assertEqual(hdr(new, 0)[5], hdr(pef, 0)[5])             # loader before code: unchanged
+        self.assertEqual(hdr(new, 1)[2:5], (48, 48, 48))               # code grew by 16
+        self.assertEqual(hdr(new, 2)[5], hdr(pef, 2)[5] + 16)          # data moved down
+        c_off, d_off = hdr(new, 1)[5], hdr(new, 2)[5]
+        self.assertEqual(new[c_off : c_off + 32], bytes(range(32)))
+        self.assertEqual(new[c_off + 32 : c_off + 48], b"\x60\0\0\0" * 4)
+        self.assertEqual(new[d_off : d_off + 12], b"D" * 12)
+
+    def test_refuses_unknown_hilists(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.hilists_menuproc_guard_pef(self._synthetic_pef())
+
+    @unittest.skipUnless((REPO_ROOT / "build/ghidra/bin/Mac_OS_Folder__System_Libraries__HIPanelsBundle__HILists.pef")
+                         .exists(), "D11E4 HILists not extracted locally (Apple binary, not tracked)")
+    def test_real_hilists_stub_and_call(self) -> None:
+        old = (REPO_ROOT / "build/ghidra/bin/Mac_OS_Folder__System_Libraries__HIPanelsBundle__HILists.pef").read_bytes()
+        new, stub = patcher.hilists_menuproc_guard_pef(old)
+        self.assertEqual(len(new), len(old) + 16)
+        self.assertEqual(stub, 0xBEDC)
+        code_off = struct.unpack(">I", new[60:64])[0]
+        word = lambda o: struct.unpack(">I", new[code_off + o : code_off + o + 4])[0]  # noqa: E731
+        self.assertEqual([word(stub), word(stub + 4), word(stub + 8)], [0x90410014, 0x2C030000, 0x4D820020])
+        b = word(stub + 12)                                            # b <GetResInfo glue>
+        disp = b & 0x03FFFFFC
+        disp -= 0x04000000 if disp & 0x02000000 else 0
+        self.assertEqual((b >> 26, b & 3, stub + 12 + disp), (18, 0, 0xBDC0))
+        bl = word(0xB300)                                              # bl stub
+        disp = bl & 0x03FFFFFC
+        self.assertEqual((bl >> 26, bl & 3, 0xB300 + disp), (18, 1, stub))
+        self.assertEqual(new[code_off : code_off + 0xB300], old[code_off : code_off + 0xB300])
+        self.assertEqual(new[code_off + 0xB304 : code_off + 0xBEDC], old[code_off + 0xB304 : code_off + 0xBEDC])
+        self.assertEqual(new[code_off + 0xBEDC + 16 :], old[code_off + 0xBEDC :])   # data + rest moved intact

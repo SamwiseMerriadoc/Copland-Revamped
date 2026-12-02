@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased] - 2026-12-02 — Beta B3 "Piedmont": 68K TEST WORK (INCOMPLETE, NOT FUNCTIONING PROPERLY)
+### Added
+- `tests/b3_native_reference/compare/`: B3 native comparison runner (three machines), scenarios A-01..A-10 and X-LP, montages, Copland programs-image builder (`--golden` for staged images).
+- `tests/b3_native_reference/launchprobe/`: LaunchProbe (68K), what a classic application sees at launch.
+- `b2s_golden_patcher.py --classic-compat` with `install_hilists_menuproc_guard` (D6) and `pef_grow_code_section`; unit tests `HIListsMenuProcGuardTests`.
+- `68kExceptionVectors` also completes `_Pack7` selectors 2–4 (FBB-1); not yet tested. The tracked canonical PEF is unchanged until promotion.
+### Changed
+- Test programs: Glider PRO, After Dark and SoundMaster dropped; scenario A-07 withdrawn (owner decisions).
+- Failure ledger: FBB sub-series and the A-01..A-10 defect table; B4 roadmap: control-panel templates; Python register #64–#68.
+
 ## [Unreleased] - 2026-12-01 — Beta B3 "Piedmont": Canonical F-24 Library Tracked; Windows Guide Updated; R3 Dropped
 ### Added
 - `config/pef/canonical/68kExceptionVectors.pef` (tracked, SHA-256 `00148f22…`) and its README. GCC versions build different bytes, and the golden fingerprints depend on this file (owner decision).

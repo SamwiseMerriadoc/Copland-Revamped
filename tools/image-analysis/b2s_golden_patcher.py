@@ -1072,6 +1072,85 @@ def install_obit_interaction(img: bytearray) -> dict:
             "sha256": hashlib.sha256(new).hexdigest()}
 
 
+HILISTS_PATH = ":System Libraries:HIPanelsBundle:HILists"
+HILISTS_SHA256 = "7bf3dea33c4c70a191b80b4f20197fee78b7f1b6f4528a2cc141dfbb1bff3e2f"   # D11E4 original
+HILISTS_GETRESINFO_CALL = 0xB300     # HashMenuShadow: bl GetResInfo((**menu).menuProc, nil, &type, nil)
+HILISTS_GETRESINFO_GLUE = 0xBDC0     # cross-fragment glue for Resources:GetResInfo
+
+
+def pef_grow_code_section(pef: bytes, extra: bytes) -> tuple[bytes, int]:
+    """Append `extra` to the end of the (unpacked, kind 0) code section of a PEF container.
+
+    Every section stored after the code section in the file moves down by len(extra); section contents,
+    relocations (section-relative) and exports are unchanged. Returns (new_pef, offset_of_extra_in_code)."""
+    if len(extra) % 4:
+        raise ValueError("extra code must be a multiple of 4 bytes")
+    nsec = struct.unpack(">H", pef[32:34])[0]
+    hdrs = [bytearray(pef[40 + 28 * i : 68 + 28 * i]) for i in range(nsec)]
+    ci = [i for i, h in enumerate(hdrs) if h[24] == 0][0]
+    _, _, total_c, unpacked_c, packed_c, off_c = struct.unpack(">iIIIII", hdrs[ci][:24])
+    if not (total_c == unpacked_c == packed_c):
+        raise ValueError("code section is not a plain unpacked section")
+    end = off_c + packed_c
+    for i, h in enumerate(hdrs):
+        off = struct.unpack(">I", h[20:24])[0]
+        if i != ci and off >= end:
+            struct.pack_into(">I", h, 20, off + len(extra))
+    struct.pack_into(">III", hdrs[ci], 8, total_c + len(extra), unpacked_c + len(extra), packed_c + len(extra))
+    out = bytearray(pef[:end]) + extra + pef[end:]
+    for i, h in enumerate(hdrs):
+        out[40 + 28 * i : 68 + 28 * i] = h
+    return bytes(out), total_c
+
+
+def _ppc_branch(frm: int, to: int, link: bool) -> int:
+    return 0x48000000 | ((to - frm) & 0x03FFFFFC) | (1 if link else 0)
+
+
+def hilists_menuproc_guard_pef(old: bytes) -> tuple[bytes, int]:
+    """The D6 HILists transform on the fragment bytes (see install_hilists_menuproc_guard).
+    Returns (new_pef, stub_offset_in_code)."""
+    if hashlib.sha256(old).hexdigest() != HILISTS_SHA256:
+        raise ValueError("HILists is not the known D11E4 original; refusing the D6 menuProc guard")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    call = code_off + HILISTS_GETRESINFO_CALL
+    if old[call - 0x10 : call + 4] != bytes.fromhex("8066000638a10040388000007c86237848000ac1"):
+        raise ValueError("unexpected HashMenuShadow bytes at the GetResInfo call")
+    grown, stub = pef_grow_code_section(old, b"\0" * 16)
+    new = bytearray(grown)
+    words = [0x90410014, 0x2C030000, 0x4D820020, _ppc_branch(stub + 12, HILISTS_GETRESINFO_GLUE, False)]
+    new[code_off + stub : code_off + stub + 16] = b"".join(struct.pack(">I", w) for w in words)
+    struct.pack_into(">I", new, call, _ppc_branch(HILISTS_GETRESINFO_CALL, stub, True))
+    return bytes(new), stub
+
+
+def install_hilists_menuproc_guard(img: bytearray) -> dict:
+    """D6 (comparison defect, Lemmings "missing resources"): HILists HashMenuShadow (called from
+    HIMenu::InitMenu on every GetMenu) calls GetResInfo((**menu).menuProc, nil, &type, nil) only to learn
+    whether menuProc is an 'MDEF' resource, and handles a nil menuProc right after. On Copland menuProc is
+    nil (native menu definition), so GetResInfo fails and leaves ResErr = resNotFound (-192) behind the
+    application's GetMenu; programs that check ResError after GetMenu (Lemmings) then refuse to run. On
+    7.5.5 menuProc is the MDEF 0 resource and ResErr stays noErr.
+
+    Fix: a 16-byte stub appended to the code section (stw r2,0x14(r1); cmpwi r3,0; beqlr; b <GetResInfo
+    glue>), and HashMenuShadow's call redirected to it. A nil handle skips GetResInfo (type stays 0, as
+    before); any real handle takes the unchanged path."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, HILISTS_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, stub = hilists_menuproc_guard_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"HILists grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D6-HILists-HashMenuShadow-nil-menuProc-guard", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "call": f"code+0x{HILISTS_GETRESINFO_CALL:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
 def build_golden_image(
     src: Path,
     dst: Path | None,
@@ -1081,6 +1160,7 @@ def build_golden_image(
     perm_pool_2mb: bool | None = None,
     finder_menu_title: str | None = None,
     blue_box_vectors_pef: Path | None = None,
+    classic_compat: bool = False,
 ) -> dict:
     """Non-destructively construct a B2-S (or Gossamer B2-S) Copland golden disk image."""
     src_res = src.resolve()
@@ -1132,6 +1212,10 @@ def build_golden_image(
         vectors_notes.append(install_blue_box_68k_vectors(img, vectors_pef))
         vectors_notes.append(install_obit_interaction(img))
 
+    compat_notes: list[dict] = []
+    if classic_compat:
+        compat_notes.append(install_hilists_menuproc_guard(img))
+
     dst_res.parent.mkdir(parents=True, exist_ok=True)
     dst_res.write_bytes(bytes(img))
     if vectors_pef is not None:
@@ -1151,6 +1235,7 @@ def build_golden_image(
         "b2s_patches": b2s_notes,
         "finder_menu_title": menu_title_note,
         "blue_box_68k_vectors": vectors_notes,
+        "classic_compat": compat_notes,
     }
 
 
@@ -1188,6 +1273,12 @@ def main(argv: list[str] | None = None) -> int:
         "config/pef/canonical/68kExceptionVectors.pef), make 68kEnvironment import it (weak), and set the "
         "ProcessServer 'obit' interaction level",
     )
+    parser.add_argument(
+        "--classic-compat",
+        action="store_true",
+        help="Beta B3 68K/classic compatibility fixes found by the native comparison (plan B3-NATIVE-CMP-01); "
+        "currently D6: HILists HashMenuShadow nil-menuProc guard (no stale ResErr after GetMenu)",
+    )
     parser.add_argument("--json-report", type=Path, default=None, help="Optional path to write JSON build report")
     args = parser.parse_args(argv)
 
@@ -1200,6 +1291,7 @@ def main(argv: list[str] | None = None) -> int:
         perm_pool_2mb=args.perm_pool_2mb,
         finder_menu_title=args.finder_menu_title,
         blue_box_vectors_pef=args.blue_box_68k_vectors,
+        classic_compat=args.classic_compat,
     )
     if args.json_report is not None:
         args.json_report.parent.mkdir(parents=True, exist_ok=True)

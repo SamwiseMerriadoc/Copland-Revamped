@@ -47,10 +47,10 @@ Screenshots are in `build/s755_ref68k/shots/2xx_*` and `build/s755_reference/sho
 | 4 | Disinfectant 3.7.1 | Launch → Quit | PASS | PASS | — |
 | 5 | TattleTech 2.84 | Launch (General Hardware) → Quit | PASS: "Mac Quadra 800 (35)", 32-bit | PASS: "Power Mac [7500\|7600] (68)" | machine identity (expected) |
 | 6 | ResEdit 2.1.3 | Splash → Open dialog → Cancel → Quit | PASS | PASS | — |
-| 7 | SoundMaster 1.8.5 (cdev) | Open panel → close | PASS | PASS | The file list shows "Temporary Items" only on the 68K disk (installer residue): environment |
+| 7 | ~~SoundMaster 1.8.5 (cdev)~~ (**dropped 2026-12-02**, owner decision: classic control panels) | Open panel → close | PASS | PASS | The file list shows "Temporary Items" only on the 68K disk (installer residue): environment |
 | 8 | Lemmings 1.5.2 | Title → Let's Go → level 1 plays → Quit → OK | PASS | **refuses**: "Lemmings only runs in 256 color mode, or Black and White." | **environment** (`VERIFIED`): the PPC reference ran at Millions of colours. After the switch to 256 colours (2026-12-01), Lemmings runs on the PPC reference too |
-| 9 | Glider PRO | Title → New Game → Esc → Quit → Don't Save | PASS | **asks for the original key disk** ("Insert your original Glider PRO disk"), then exits on Cancel | **architecture**: same bytes on both disks. The fat application runs different code on PowerPC (`HYPOTHESIS`: the key-disk check is in the PowerPC code path) |
-| 10 | After Dark 3.0 (cdev) | Open panel → Demo (Flying Toasters Pro) → wake → close | PASS (demo runs) | panel PASS; **Demo did not start** (3 attempts) | colour depth **`DISPROVEN`** (the Demo still does not start at 256 colours, 2026-12-01). Remaining `HYPOTHESIS`: DingusPPC pointer jitter cancels the demo |
+| 9 | ~~Glider PRO~~ (**dropped 2026-12-02**, owner decision) | Title → New Game → Esc → Quit → Don't Save | PASS | **asks for the original key disk** ("Insert your original Glider PRO disk"), then exits on Cancel | **architecture**: same bytes on both disks. The fat application runs different code on PowerPC (`HYPOTHESIS`: the key-disk check is in the PowerPC code path) |
+| 10 | ~~After Dark 3.0 (cdev)~~ (**dropped 2026-12-02**, owner decision: classic control panels) | Open panel → Demo (Flying Toasters Pro) → wake → close | PASS (demo runs) | panel PASS; **Demo did not start** (3 attempts) | colour depth **`DISPROVEN`** (the Demo still does not start at 256 colours, 2026-12-01). Remaining `HYPOTHESIS`: DingusPPC pointer jitter cancels the demo |
 | — | MacsBug 6.5.4a1 | staged only, not installed (System Folder) | — | — | not a launch test |
 
 **Other differences that are not test results:**
@@ -108,14 +108,14 @@ Every scenario is run on all three machines from the same starting images. Scree
 
 | ID | Scenario | Programs | Evidence |
 | --- | --- | --- | --- |
-| A-01 | First launch + basic action + quit (§3 script) | all 10 | screenshots per step |
-| A-02 | Second launch (preferences already written) + same action | all 10 | screenshots |
+| A-01 | First launch + basic action + quit (§3 script) | all 7 (Glider PRO, After Dark and SoundMaster dropped 2026-12-02) | screenshots per step |
+| A-02 | Second launch (preferences already written) + same action | all 7 | screenshots |
 | A-03 | Document round-trip: create, save, close, reopen, verify contents | ClarisWorks, MacDraw Pro, HyperCard (new stack) | file bytes (host) + screenshots |
 | A-04 | Machine identity as seen by programs (Gestalt, CPU, FPU, memory, addressing) | TattleTech General Hardware/CPUs/Software pages | page screenshots; differences against the PPC reference are expected to be architecture-explained |
 | A-05 | Bus-error delivery (BusErrProbe T1–T4) | BusErrProbe | `BusErrProbe Log` + screenshots |
 | A-06 | Resource access by a 68K tool: open a System-file copy read-only, browse types | ResEdit | screenshots |
-| A-07 | Control panels with INIT parts (screen saver activation after idle; sound alert switch) | After Dark (at 256 colours), SoundMaster | screenshots; timing approximate |
-| A-08 | Games (timing approximate) | Lemmings (256 colours), Glider PRO | screenshots; timing not pass/fail |
+| ~~A-07~~ | **Dropped 2026-12-02** (owner decision: classic control panels are not tested) | — | — |
+| A-08 | Games (timing approximate) | Lemmings (256 colours); Glider PRO dropped 2026-12-02 | screenshots; timing not pass/fail |
 | A-09 | Virus scan of the disk (File Manager walk, heavy 68K code) | Disinfectant | result summary |
 | A-10 | Unexpected-quit recovery: after A-05 T4, launch another program and use it | BusErrProbe + ClarisWorks | screenshots |
 
@@ -135,3 +135,11 @@ Every scenario is run on all three machines from the same starting images. Scree
 * Owner approval of §5 and §6, and of the colour-depth alignment (§6.4).
 * DingusPPC returns `0xFFFFFFFF` for unmapped physical addresses, where real hardware raises a bus error/machine check. This only affects T2 addresses outside the PowerPC page tables. Recorded as an emulator-fidelity note. No change is proposed; it is not on the Copland path.
 * After Dark Demo on the PPC reference (`UNKNOWN`).
+
+## 8. Runner and first results (2026-12-01/02) — 68K TEST WORK, INCOMPLETE
+
+* **Runner:** `tests/b3_native_reference/compare/` (`run_compare.py --machine {ref68k,refppc,copland_pm7500,copland_pmg3dt} --scenario A-xx`). One fresh boot per program; Copland at 256 colours; files read back from the disk afterwards; `montage_compare.py` puts the machines side by side. `make_copland_programs_image.py [--golden STAGED.img]` installs the reference's program files on a copy of a Copland image.
+* **Probe:** `tests/b3_native_reference/launchprobe/` (LaunchProbe, 68K): default volume/folder, `CurApRefNum` FCB, own-file opens and writes, sibling files, scrap. Scenario `X-LP` runs it next to Lemmings, HyperCard and ClarisWorks.
+* **Results and defects:** see the [failure ledger](B2S_Standardized_Stress_Failure_Ledger.md), section "B3 Native Comparison A-01..A-10" (FBB-1, D2–D11).
+* **Owner decisions (2026-12-02):** Glider PRO and the classic control panels (After Dark, SoundMaster, scenario A-07) are dropped; CST runs are paused while the 68K environment is worked on.
+

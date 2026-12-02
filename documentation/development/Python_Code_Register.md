@@ -223,6 +223,18 @@ These are small automation and packaging helpers for the two native System 7.5.5
 | 62 | `tests/b3_native_reference/run_busprobe_copland.py` | 114 | new | Runs BusErrProbe on Copland B3 through the stress environment (scratch image, Startup Items, log read-back) | `log`, `read_probe_log`, `main` | `copland_stress_env`, `hfs_install_app` | **PORT** | with the harness port (`copland_stress_env.py`) | 4 |
 | 63 | `tests/unit/test_pef_weak_import.py` | 141 | new | Asset-free tests for the F-24 R1 PEF helpers in `b2s_golden_patcher.py` (`pef_add_weak_import_library`, `library_cfrg`) and F-24f (`pef_append_import`, `_obit_region_code`) | `AppendImportTests` {2}, `WeakImportTests` {3} | `b2s_golden_patcher` | **PORT** | with the patcher | 4 |
 
+### Added 2026-12-01/02: B3 native comparison runner (plan B3-NATIVE-CMP-01)
+
+GUI automation of three machines (68K reference, PPC reference, Copland) running the same 68K programs, plus image preparation. ADR-0009 keeps guest GUI automation in Python; the image builder is an HFS tool and is ported with the other HFS code. The 68K probe it installs (LaunchProbe) is 68K assembly, not Python.
+
+| # | File | Lines | Git | Purpose | Functions / classes defined | Project deps | Disposition | Target | Phase |
+| --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| 64 | `tests/b3_native_reference/compare/run_compare.py` | 187 | new | Runs a comparison scenario (A-01..A-10, X-LP) on one machine; JSON result, screenshots, file read-back | `log`, `run_steps`, `scenario_a01_a02`, `scenario_generic`, `main` | #65, #66 | **KEEP** | GUI automation | - |
+| 65 | `tests/b3_native_reference/compare/machines.py` | 519 | new | One interface over the three machines (boot, keys, clicks, settle, shots, installs, nub events) | `HFSImage`, `extract_files`, `Machine`, `Ref68K`, `RefPPC`, `Copland`, `make`, `asset` | `copland_stress_env.py`, `tools/s755-reference/*` | **KEEP** | GUI automation | - |
+| 66 | `tests/b3_native_reference/compare/scenarios.py` | 143 | new | Recipes (steps, installs, files to read back) | data only | — | **FOLD** | data file for #64 | 4 |
+| 67 | `tests/b3_native_reference/compare/make_copland_programs_image.py` | 161 | new | Copies the reference's test programs onto a copy of a Copland image (Rule 15) | `h`, `collect`, `main` | — | **PORT** | C99 (`hfs.c`) | 4 |
+| 68 | `tests/b3_native_reference/compare/montage_compare.py` | 66 | new | Side-by-side screenshot sheets per scenario | `shot_order`, `main` | — | **KEEP** | reporting helper | - |
+
 ## 7. Notes on specific files
 
 * `tests/b2s_stress_env/copland_stress_env.py` imports helpers from `copland_a2_harness.py` and

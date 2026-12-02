@@ -1,0 +1,143 @@
+"""scenarios.py — recipes for the B3 comparison scenarios (plan B3-NATIVE-CMP-01 §5).
+
+A recipe is a list of steps run identically on every machine (machines.py):
+  ("open", [path components]) ("key", "cmd+q") ("text", "...") ("click", x, y) ("drag", x1, y1, x2, y2)
+  ("wiggle",) ("wait", s) ("settle", max_s, polls) ("shot", "name")
+Type-select names are kept short: on the slower emulators a long name times out part-way and the tail
+selects a different item. Coordinates are guest pixels on the 640x480 screen; the programs place their dialogs identically on all three
+machines. The first-launch actions are the ones used for the §3 baseline (recovered from that session's
+commands): dialogs are answered identically ("B3 Reference", registration "Never", "Don't Save").
+"""
+from __future__ import annotations
+
+TP = ["<HD>", "Test Programs"]
+
+# A-01 (first launch) and A-02 (second launch: preferences already written) per program
+PROGRAMS: dict[str, dict] = {
+    "cw": {"name": "ClarisWorks 4.0", "open": ["<HD>", "ClarisWorks 4", "ClarisWorks"],
+           "first": [("shot", "launch"), ("text", "B3 Reference"), ("click", 488, 325), ("settle", 90, 3),
+                     ("shot", "registration"), ("click", 383, 331), ("settle", 60, 2), ("shot", "newdoc_dialog"),
+                     ("key", "ret"), ("settle", 60, 2), ("text", "Copland B3 68K reference test."), ("settle", 10, 1),
+                     ("shot", "typed"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "quit_prompt"),
+                     ("click", 243, 179), ("settle", 30, 2), ("shot", "closed")],
+           "again": [("shot", "launch"), ("key", "ret"), ("settle", 60, 2), ("text", "Second launch."),
+                     ("settle", 10, 1), ("shot", "typed"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "quit_prompt"),
+                     ("click", 243, 179), ("settle", 30, 2), ("shot", "closed")]},
+    "hc": {"name": "HyperCard 2.3", "open": ["<HD>", "HyperCard 2", "HyperCard"],
+           "first": [("shot", "launch"), ("key", "cmd+3"), ("settle", 30, 2), ("shot", "nextcard"),
+                     ("key", "cmd+q"), ("settle", 30, 2), ("shot", "closed")]},
+    "mdp": {"name": "MacDraw Pro 1.5", "open": ["<HD>", "MacDraw Pro F", "MacDraw Pro"],
+            "first": [("shot", "launch"), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 3), ("click", 489, 334), ("settle", 90, 3),
+                      ("shot", "document"), ("click", 15, 103), ("drag", 150, 150, 300, 250), ("settle", 20, 1),
+                      ("shot", "rectangle"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "quit_prompt"),
+                      ("click", 219, 219), ("settle", 30, 2), ("shot", "closed")],
+            "again": [("shot", "launch"), ("click", 15, 103), ("drag", 150, 150, 300, 250), ("settle", 20, 1),
+                      ("shot", "rectangle"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "quit_prompt"),
+                      ("click", 219, 219), ("settle", 30, 2), ("shot", "closed")]},
+    "disinf": {"name": "Disinfectant 3.7.1", "open": TP + ["Disinfectant", "Disinfectant"],
+               "first": [("shot", "launch"), ("key", "cmd+q"), ("settle", 40, 2), ("shot", "closed")]},
+    "tt": {"name": "TattleTech 2.84", "open": TP + ["Tattle", "TattleTech 2"],
+           "first": [("shot", "launch"), ("key", "cmd+q"), ("settle", 40, 2), ("shot", "closed")]},
+    "re": {"name": "ResEdit 2.1.3", "open": TP + ["ResEdit 2", "ResEdit", "ResEdit"],
+           "first": [("shot", "launch"), ("click", 320, 240), ("wait", 4), ("shot", "open_dialog"), ("key", "esc"),
+                     ("wait", 2), ("key", "cmd+q"), ("settle", 40, 2), ("shot", "closed")]},
+    "lem": {"name": "Lemmings 1.5.2", "open": TP + ["Lemmings 1", "Lemmings"],
+            "first": [("shot", "launch"), ("click", 140, 350), ("wait", 8), ("shot", "go"), ("click", 140, 350),
+                      ("wait", 10), ("shot", "level"), ("key", "cmd+q"), ("wait", 5), ("shot", "quit_prompt"),
+                      ("key", "ret"), ("settle", 40, 2), ("shot", "closed")]},
+}
+ORDER = ["cw", "hc", "mdp", "disinf", "tt", "re", "lem"]
+# Dropped by the owner on 2026-12-02: Glider PRO; the classic control panels After Dark and SoundMaster (and A-07).
+
+# ------------------------------------------------------------------------------------------ A-03 .. A-10
+# Each scenario: a list of boots; each boot = {"name", "steps", optional "install": [(asset, mac folder, new name)],
+# optional "extract": [mac path, ...]} (files read back from the disk after shutdown; the folder may contain "*").
+CW_FIRST = [("text", "B3 Reference"), ("click", 488, 325), ("settle", 90, 3), ("click", 383, 331), ("settle", 60, 2),
+            ("key", "ret"), ("settle", 60, 2)]                      # personalize -> registration Never -> new WP doc
+MDP_FIRST = [("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 3), ("click", 489, 334), ("settle", 90, 3)]
+RE_FOLDER = ":Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ:"
+BEP = ["<HD>", "BusErrProbe", "BusErrProbe"]
+HC_MSG = ['set the userLevel to 5', 'create stack "HC Roundtrip"', 'doMenu "New Field"',
+          'put "Copland B3 round trip HyperCard" into card field 1', 'go home', 'go stack "HC Roundtrip"',
+          'put card field 1']
+
+
+def _msg(lines: list[str]) -> list[tuple]:
+    out: list[tuple] = [("key", "cmd+m"), ("wait", 2)]
+    for ln in lines:
+        out += [("key", "cmd+a"), ("text", ln), ("key", "ret"), ("settle", 30, 2)]
+    return out
+
+
+SCENARIOS: dict[str, list[dict]] = {
+    "A-03": [
+        {"name": "cw", "steps": [("open", ["<HD>", "ClarisWorks 4", "ClarisWorks"]), *CW_FIRST,
+                                 ("text", "Copland B3 round trip ClarisWorks."), ("key", "cmd+s"), ("settle", 30, 2),
+                                 ("shot", "cw_save_dialog"), ("text", "CW Roundtrip"), ("key", "ret"), ("settle", 30, 2),
+                                 ("key", "cmd+w"), ("settle", 30, 2), ("key", "cmd+o"), ("settle", 30, 2),
+                                 ("shot", "cw_open_dialog"), ("text", "CW Roundtrip"), ("key", "ret"), ("settle", 60, 2),
+                                 ("shot", "cw_reopened"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "cw_closed")],
+         "extract": [":ClarisWorks 4.0 Folder:CW Roundtrip", ":*:CW Roundtrip"]},
+        {"name": "mdp", "steps": [("open", ["<HD>", "MacDraw Pro F", "MacDraw Pro"]), *MDP_FIRST,
+                                  ("click", 15, 103), ("drag", 150, 150, 300, 250), ("settle", 20, 1), ("key", "cmd+s"),
+                                  ("settle", 30, 2), ("shot", "mdp_save_dialog"), ("text", "MDP Roundtrip"), ("key", "ret"),
+                                  ("settle", 30, 2), ("key", "cmd+w"), ("settle", 30, 2), ("key", "cmd+o"), ("settle", 30, 2),
+                                  ("shot", "mdp_open_dialog"), ("text", "MDP Roundtrip"), ("key", "ret"), ("settle", 60, 2),
+                                  ("shot", "mdp_reopened"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "mdp_closed")],
+         "extract": [":MacDraw Pro Folder:MDP Roundtrip", ":*:MDP Roundtrip"]},
+        {"name": "hc", "steps": [("open", ["<HD>", "HyperCard 2", "HyperCard"]), ("shot", "hc_home"), *_msg(HC_MSG),
+                                 ("shot", "hc_reopened_field"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "hc_closed")],
+         "extract": [":HyperCard 2.3:HC Roundtrip", ":*:HC Roundtrip"]},
+    ],
+    "A-04": [
+        {"name": "tt", "steps": [("open", TP + ["Tattle", "TattleTech 2"]), ("wait", 60), ("shot", "tt_general"),
+                                 ("click", 322, 97, "down"), ("wait", 2), ("shot", "tt_sections"), ("click", 252, 144, "up"),
+                                 ("settle", 30, 1), ("shot", "tt_cpus"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "tt_closed")]},
+    ],
+    "A-05": [
+        {"name": "bep", "install": [("busprobe", ":BusErrProbe:", None)],
+         "steps": [("open", BEP), ("wait", 30), ("shot", "bep_running"), ("settle", 60, 2), ("shot", "bep_alert"),
+                   ("key", "ret"), ("settle", 30, 2), ("shot", "bep_after_ok")],
+         "extract": [":BusErrProbe:BusErrProbe Log"]},
+    ],
+    "A-06": [
+        {"name": "re", "install": [("system755", RE_FOLDER, "System Copy")],
+         "steps": [("open", TP + ["ResEdit 2", "ResEdit", "ResEdit"]), ("click", 320, 240), ("wait", 4),
+                   ("shot", "re_open_dialog"), ("text", "System Copy"), ("key", "ret"), ("settle", 60, 2),
+                   ("shot", "re_system_types"), ("text", "STR#"), ("key", "ret"), ("settle", 30, 2), ("shot", "re_str_list"),
+                   ("key", "cmd+w"), ("key", "cmd+w"), ("settle", 20, 1), ("key", "cmd+q"), ("settle", 30, 2),
+                   ("shot", "re_closed")]},
+    ],
+    "A-08": [
+        {"name": "lem", "steps": [("open", TP + ["Lemmings 1", "Lemmings"]), ("click", 140, 350), ("wait", 8),
+                                  ("click", 140, 350), ("wait", 10), ("shot", "lem_t0"), ("wait", 15), ("shot", "lem_t15"),
+                                  ("wait", 15), ("shot", "lem_t30"), ("wait", 30), ("shot", "lem_t60"), ("key", "cmd+q"),
+                                  ("wait", 5), ("key", "ret"), ("settle", 40, 2), ("shot", "lem_closed")]},
+    ],
+    "A-09": [
+        {"name": "disinf", "steps": [("open", TP + ["Disinfectant", "Disinfectant"]), ("click", 354, 264), ("wait", 20),
+                                     ("shot", "disinf_scanning"), ("settle", 1200, 3), ("shot", "disinf_result"),
+                                     ("key", "cmd+q"), ("settle", 30, 2), ("shot", "disinf_closed")]},
+    ],
+    "A-10": [
+        {"name": "bep_cw", "install": [("busprobe", ":BusErrProbe:", None)],
+         "steps": [("open", BEP), ("wait", 30), ("settle", 60, 2), ("shot", "bep_alert"), ("key", "ret"),
+                   ("settle", 30, 2), ("open", ["<HD>", "ClarisWorks 4", "ClarisWorks"]), *CW_FIRST,
+                   ("text", "Works after an unexpected quit."), ("settle", 10, 1), ("shot", "cw_typed"), ("key", "cmd+q"),
+                   ("settle", 30, 2), ("click", 243, 179), ("settle", 30, 2), ("shot", "cw_closed")]},
+    ],
+    # ---- dissection probes (not plan scenarios) -------------------------------------------------------
+    # X-LP: LaunchProbe (tests/b3_native_reference/launchprobe/) next to Lemmings, HyperCard and ClarisWorks
+    # (comparison defects D6, D3, D2); each copy quits by itself after 10 s and leaves "LaunchProbe Log".
+    "X-LP": [
+        {"name": "lp", "install": [("launchprobe", ":Test Programs:Lemmings 1.5.2:", None),
+                                   ("launchprobe", ":HyperCard 2.3:", None),
+                                   ("launchprobe", ":ClarisWorks 4.0 Folder:", None)],
+         "steps": [("open", TP + ["Lemmings 1", "Lau"]), ("wait", 8), ("shot", "lp_lemmings"), ("settle", 60, 3),
+                   ("open", ["<HD>", "HyperCard 2", "Lau"]), ("wait", 8), ("shot", "lp_hypercard"), ("settle", 60, 3),
+                   ("open", ["<HD>", "ClarisWorks 4", "Lau"]), ("wait", 8), ("shot", "lp_clarisworks"),
+                   ("settle", 60, 3), ("shot", "lp_end")],
+         "extract": [":Test Programs:Lemmings 1.5.2:LaunchProbe Log", ":HyperCard 2.3:LaunchProbe Log",
+                     ":ClarisWorks 4.0 Folder:LaunchProbe Log"]},
+    ],
+}

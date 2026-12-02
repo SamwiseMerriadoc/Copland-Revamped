@@ -2,7 +2,10 @@
   "elf": "build/pef/blue_box_68k_exception_vectors.ppc.o",
   "out_pef": "build/pef/68kExceptionVectors.pef",
   "imports": {
-    "ExitTask": "Kernel"
+    "ExitTask": "Kernel",
+    "GetTrapTableBase": "TrapTable",
+    "str2dec": "MathLib",
+    "dec2str": "MathLib"
   },
   "exports": [
     "BlueBox68K_InitializeVectors",
@@ -14,7 +17,11 @@
     "BlueBox68K_CheckTrap",
     "BlueBox68K_TrapV",
     "BlueBox68K_PrivilegeViolation",
-    "BlueBox68K_Trace"
+    "BlueBox68K_Trace",
+    "BlueBox68K_GetPack7Stub",
+    "BlueBox68K_PStr2Dec",
+    "BlueBox68K_Dec2Str",
+    "BlueBox68K_CStr2Dec"
   ],
   "init": "BlueBox68K_InitializeVectors"
 }

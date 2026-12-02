@@ -1,0 +1,519 @@
+"""machines.py — one driving interface for the three B3 comparison machines (plan B3-NATIVE-CMP-01 §2).
+
+  Ref68K   QEMU q800 (Quadra 800, MC68040), System 7.5.5      tools/s755-reference/m68k/*
+  RefPPC   DingusPPC pm7500, System 7.5.5                     tools/s755-reference/ppc/*
+  Copland  DingusPPC pm7500 / pmg3dt, Copland D11E4 B3        tests/b2s_stress_env/copland_stress_env.py
+
+Every machine offers the same verbs, so a scenario recipe is written once:
+  boot(), shutdown(), open_path([...]), key("cmd+q"), text("..."), click(x, y), drag(x1, y1, x2, y2),
+  wiggle(), settle(max_s, polls), wait(s), shot(name) -> Path, events() (Copland LLNub telemetry; [] elsewhere).
+
+Paths use placeholders: "<HD>" = boot volume, "<SYS>" = System Folder / Mac OS Folder.
+Key names: cmd+<k>, cmd+opt+<k>, ret, esc, tab, period, space, digits and letters.
+The reference machines share Xvfb :45 with Copland: run one machine at a time.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+TOOLS = REPO / "tools/s755-reference"
+sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+
+
+def _run(*cmd: str | Path, env: dict | None = None, timeout: float = 600) -> str:
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, env=env, timeout=timeout)
+    return r.stdout + r.stderr
+
+
+def _emulator_running(wait: float = 30.0) -> bool:
+    """True if an emulator is still running after `wait` seconds (a previous session may still be exiting)."""
+    deadline = time.time() + wait
+    while True:
+        if not any(subprocess.run(["pgrep", "-x", p], capture_output=True).returncode == 0
+                   for p in ("dingusppc", "qemu-system-m68")):
+            return False
+        if time.time() >= deadline:
+            return True
+        time.sleep(1.0)
+
+
+ASSETS = REPO / "build/compare/assets"
+
+
+def asset(name: str) -> Path:
+    """MacBinary assets installed before a boot: 'busprobe' (BusErrProbe), 'launchprobe' (LaunchProbe), 'system755' (the PPC reference's
+    System 7.5.5 System file, extracted once from s755_reference_programs_v1.img)."""
+    if name == "busprobe":
+        return REPO / "build/busprobe/BusErrProbe.bin"
+    if name == "launchprobe":                       # tests/b3_native_reference/launchprobe/build.sh
+        return REPO / "build/launchprobe/LaunchProbe.bin"
+    if name == "system755":
+        out = ASSETS / "System_755.bin"
+        if not out.exists():
+            ASSETS.mkdir(parents=True, exist_ok=True)
+            src = ASSETS / "_ppcref_copy.img"
+            subprocess.run(["cp", "--reflink=auto", str(RefPPC.WORK / "s755_reference_programs_v1.img"), str(src)],
+                           check=True)
+            with HFSImage(src) as h:
+                h("hcopy", "-m", ":System Folder:System", out)
+            src.unlink()
+        return out
+    raise ValueError(name)
+
+
+class HFSImage:
+    """hfsutils session on partition 1 of an image (never use it on a golden or reference master)."""
+
+    def __init__(self, img: Path) -> None:
+        import tempfile
+        self.img = img
+        self.env = dict(os.environ, HOME=tempfile.mkdtemp(prefix="cmphfs_"))
+
+    def __call__(self, *args: str | bytes | Path, check: bool = True) -> bytes:
+        a = [x if isinstance(x, bytes) else str(x).encode("mac_roman") for x in args]
+        r = subprocess.run(a, env=self.env, capture_output=True)
+        if check and r.returncode:
+            raise RuntimeError(f"{args}: {r.stderr.decode(errors='replace')}")
+        return r.stdout
+
+    def __enter__(self) -> "HFSImage":
+        self("hmount", self.img, "1")
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self("humount", check=False)
+
+    def install(self, macbinary: Path, folder: str, new_name: str | None = None) -> None:
+        parts = folder.strip(":").split(":")
+        for i in range(1, len(parts) + 1):
+            self("hmkdir", ":" + ":".join(parts[:i]), check=False)
+        before = set(self("hls", "-a", "-1", folder).split(b"\n"))
+        self("hcopy", "-m", macbinary, folder)
+        if new_name:
+            added = [n for n in self("hls", "-a", "-1", folder).split(b"\n") if n and n not in before]
+            if added:
+                self("hrename", folder.encode("mac_roman") + added[0], folder + new_name)
+
+    def find(self, name: str) -> list[bytes]:
+        """All paths whose last component is `name` (recursive listing)."""
+        hits: list[bytes] = []
+        want = name.encode("mac_roman")
+
+        def walk(d: bytes) -> None:
+            for line in self("hls", "-a", "-1", "-F", d, check=False).split(b"\n"):
+                if not line:
+                    continue
+                isdir = line.endswith(b":")
+                nm = line[:-1] if (isdir or line.endswith(b"*")) else line
+                if isdir:
+                    walk(d + nm + b":")
+                elif nm == want:
+                    hits.append(d + nm)
+        walk(b":")
+        return hits
+
+
+def extract_files(img: Path, paths: list[str], dest: Path, markers: tuple[bytes, ...] = ()) -> list[dict]:
+    """Read files back from a (copy of a) disk image: MacBinary to dest/, plus type/creator, sizes, data-fork
+    SHA-256 and which marker strings appear in either fork. A path ':*:NAME' searches the whole volume."""
+    dest.mkdir(parents=True, exist_ok=True)
+    copy = dest / "_extract_copy.img"
+    subprocess.run(["cp", "--reflink=auto", str(img), str(copy)], check=True)
+    out: list[dict] = []
+    try:
+        with HFSImage(copy) as h:
+            for p in paths:
+                cands = h.find(p.rsplit(":", 1)[-1]) if p.startswith(":*:") else [p.encode("mac_roman")]
+                for c in cands:
+                    info = h("hls", "-l", "-d", c, check=False).decode("mac_roman", errors="replace").split()
+                    if not info:
+                        continue
+                    fn = dest / (c.decode("mac_roman").strip(":").replace(":", "__") + ".bin")
+                    h("hcopy", "-m", c, fn)
+                    mb = fn.read_bytes()
+                    dl, rl = int.from_bytes(mb[83:87], "big"), int.from_bytes(mb[87:91], "big")
+                    data = mb[128:128 + dl]
+                    rs = 128 + ((dl + 127) // 128) * 128
+                    rsrc = mb[rs:rs + rl]
+                    out.append({"path": c.decode("mac_roman"), "type_creator": info[1] if len(info) > 1 else "?",
+                                "data_len": dl, "rsrc_len": rl, "data_sha256": hashlib.sha256(data).hexdigest(),
+                                "markers": {m.decode(): (m in data or m in rsrc) for m in markers},
+                                "macbinary": str(fn)})
+    finally:
+        copy.unlink(missing_ok=True)
+    return out
+
+
+class Machine:
+    name = "?"
+    hd = "Macintosh HD"          # Finder type-select text for the boot volume
+    sysfolder = "System Folder"
+
+    def __init__(self, run_dir: Path) -> None:
+        self.run_dir = run_dir
+        self.shots = run_dir / "screenshots"
+        self.shots.mkdir(parents=True, exist_ok=True)
+        self.log: list[dict] = []
+        self.installs: list[tuple[str, str, str | None]] = []   # (asset name, mac folder, new name) before boot
+
+    def _install_into(self, img: Path) -> None:
+        if not self.installs:
+            return
+        with HFSImage(img) as h:
+            for a, folder, new_name in self.installs:
+                h.install(asset(a), folder, new_name)
+        self.note(step="install", items=[f"{a} -> {f}{n or ''}" for a, f, n in self.installs])
+
+    # helpers shared by the reference machines
+    def note(self, **kv) -> None:
+        kv["t"] = round(time.time(), 1)
+        self.log.append(kv)
+
+    def comp(self, c: str) -> str:
+        return {"<HD>": self.hd, "<SYS>": self.sysfolder}.get(c, c)
+
+    def wait(self, s: float) -> None:
+        time.sleep(s)
+
+    def events(self) -> list[dict]:
+        return []
+
+
+# ---------------------------------------------------------------------------------------------- 68K reference
+class Ref68K(Machine):
+    name = "ref68k"
+    WORK = Path(os.environ.get("S755_68K_WORK", REPO / "build/s755_ref68k"))
+    KEYS = {"ret": "ret", "esc": "esc", "tab": "tab", "period": "dot", "space": "spc", "cmd": "meta_l", "opt": "alt"}
+
+    def __init__(self, run_dir: Path, image: str = "s755_ref68k_programs_v1.img", pram: str = "pram_programs_v1.img"):
+        super().__init__(run_dir)
+        self.image, self.pram = image, pram
+        self.disk = "cmp_run.img"
+
+    def _sh(self, script: str, *args: str) -> str:
+        return _run(TOOLS / "m68k" / script, *args, env=dict(os.environ, S755_68K_WORK=str(self.WORK)))
+
+    def boot(self) -> None:
+        if _emulator_running():
+            raise RuntimeError("an emulator is already running")
+        subprocess.run(["cp", "--reflink=auto", "--sparse=always", str(self.WORK / self.image),
+                        str(self.WORK / self.disk)], check=True)
+        self._install_into(self.WORK / self.disk)
+        shutil.copyfile(self.WORK / self.pram, self.WORK / "cmp_pram.img")
+        env = dict(os.environ, S755_68K_WORK=str(self.WORK), DISK=self.disk, PRAM="cmp_pram.img", CD="none")
+        subprocess.run([str(TOOLS / "m68k/boot.sh")], env=env, check=True, capture_output=True)
+        time.sleep(25)
+        self.settle(300, 4)
+        self.note(step="boot", image=self.image)
+
+    def shutdown(self) -> None:
+        self._sh("stop.sh")
+        time.sleep(3)
+
+    def key(self, spec: str) -> None:
+        parts = spec.split("+")
+        k = "-".join(self.KEYS.get(p, p) for p in parts)
+        self._sh("k68.sh", k)
+
+    def text(self, s: str) -> None:
+        self._sh("type68.py", s)
+
+    def click(self, x: int, y: int, how: str = "click") -> None:
+        self._sh("mp68.py", str(x), str(y), how)
+
+    def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        self._sh("mp68.py", str(x1), str(y1), "down")
+        self._sh("mp68.py", str(x2), str(y2), "up")
+
+    def wiggle(self) -> None:
+        sys.path.insert(0, str(TOOLS / "m68k"))
+        _run(sys.executable, TOOLS / "m68k/qmon.py", "mouse_move 10 10", "mouse_move -10 -10",
+             env=dict(os.environ, S755_68K_WORK=str(self.WORK)))
+
+    def settle(self, max_s: float = 90, polls: int = 3) -> None:
+        self._sh("settle.sh", str(int(max_s)), str(polls))
+
+    def open_path(self, comps: list[str]) -> None:
+        self.key("cmd+opt+w")
+        self.settle(15, 1)
+        for c in comps:
+            self.text(self.comp(c))
+            time.sleep(0.5)
+            self.key("cmd+o")
+            self.settle(30, 1)
+        self.settle(240, 4)
+
+    def shot(self, name: str) -> Path:
+        self._sh("snap.sh", f"cmp_{name}")
+        src = self.WORK / "shots" / f"cmp_{name}.png"
+        dst = self.shots / f"{name}.png"
+        if src.exists():
+            shutil.move(src, dst)
+        return dst
+
+    def disk_image(self) -> Path:
+        return self.WORK / self.disk
+
+
+# ---------------------------------------------------------------------------------------------- PPC reference
+class RefPPC(Machine):
+    name = "refppc"
+    WORK = Path(os.environ.get("S755_PPC_WORK", REPO / "build/s755_reference"))
+    KEYS = {"ret": "Return", "esc": "Escape", "tab": "Tab", "period": "period", "space": "space"}
+
+    def __init__(self, run_dir: Path, image: str = "s755_reference_programs_v1.img",
+                 nvram: str = "nvram_256c_v1.bin", pram: str = "pram_256c_v1.bin"):
+        super().__init__(run_dir)
+        self.image, self.nvram, self.pram = image, nvram, pram
+        self.disk = "cmp_run.img"
+
+    def _env(self) -> dict:
+        return dict(os.environ, S755_PPC_WORK=str(self.WORK), DISPLAY=":45")
+
+    def _sh(self, script: str, *args: str) -> str:
+        cmd = [sys.executable, str(TOOLS / "ppc" / script)] if script.endswith(".py") else [str(TOOLS / "ppc" / script)]
+        return _run(*cmd, *args, env=self._env())
+
+    def boot(self) -> None:
+        if _emulator_running():
+            raise RuntimeError("an emulator is already running")
+        subprocess.run(["cp", "--reflink=auto", "--sparse=always", str(self.WORK / self.image),
+                        str(self.WORK / self.disk)], check=True)
+        self._install_into(self.WORK / self.disk)
+        # 256-colour starting state (plan §6.4): DingusPPC keeps the depth in its NVRAM/PRAM files
+        shutil.copyfile(self.WORK / self.nvram, self.WORK / "nvram.bin")
+        shutil.copyfile(self.WORK / self.pram, self.WORK / "pram.bin")
+        subprocess.run([str(TOOLS / "ppc/boot.sh"), "--hdd_img", self.disk], env=self._env(), check=True,
+                       capture_output=True)
+        time.sleep(20)
+        self.settle(300, 4)
+        self.key("ret")          # dismiss the Energy Saver notice shown at every boot (plan §3)
+        self.settle(30, 2)
+        self.note(step="boot", image=self.image)
+
+    def shutdown(self) -> None:
+        self._sh("stop.sh")
+        time.sleep(2)
+
+    def key(self, spec: str) -> None:
+        parts = spec.split("+")
+        if parts[0] == "cmd" or parts[0] == "opt":
+            mods = [p for p in parts[:-1]]
+            k = self.KEYS.get(parts[-1], parts[-1])
+            env = self._env()
+            down = ["Alt_L" if m == "cmd" else "Super_L" for m in mods]   # --swap-command-option
+            for d in down:
+                _run("xdotool", "keydown", d, env=env)
+                time.sleep(0.1)
+            _run("xdotool", "key", k, env=env)
+            time.sleep(0.1)
+            for d in reversed(down):
+                _run("xdotool", "keyup", d, env=env)
+            time.sleep(0.35)
+        else:
+            self._sh("key.sh", self.KEYS.get(spec, spec))
+
+    def text(self, s: str) -> None:
+        self._sh("type.sh", s)
+
+    def click(self, x: int, y: int, how: str = "click") -> None:
+        self._sh("macpoint.py", str(x), str(y), how)
+
+    def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        self._sh("macpoint.py", str(x1), str(y1), "down")
+        self._sh("macpoint.py", str(x2), str(y2), "up")
+
+    def wiggle(self) -> None:
+        _run("xdotool", "mousemove_relative", "--", "10", "10", env=self._env())
+
+    def settle(self, max_s: float = 90, polls: int = 3) -> None:
+        self._sh("settleppc.sh", str(int(max_s)), str(polls))
+
+    def open_path(self, comps: list[str]) -> None:
+        for _ in range(6):
+            self.key("cmd+w")
+        self.settle(15, 1)
+        for c in comps:
+            self.text(self.comp(c))
+            time.sleep(0.5)
+            self.key("cmd+o")
+            self.settle(40, 1)
+        self.settle(240, 3)
+
+    def shot(self, name: str) -> Path:
+        self._sh("shot.sh", f"cmp_{name}")
+        src = self.WORK / "shots" / f"cmp_{name}.png"
+        dst = self.shots / f"{name}.png"
+        if src.exists():
+            shutil.move(src, dst)
+        return dst
+
+    def disk_image(self) -> Path:
+        return self.WORK / self.disk
+
+
+# ---------------------------------------------------------------------------------------------- Copland
+class Copland(Machine):
+    hd = "copland"
+    sysfolder = "Mac OS Folder"
+    XKEYS = {"ret": "Return", "esc": "Escape", "tab": "Tab", "period": "period", "space": "space"}
+
+    def __init__(self, run_dir: Path, image: Path, machine: str = "pm7500", colors256: bool = True):
+        super().__init__(run_dir)
+        self.name = f"copland_{machine}"
+        self.image, self.machine, self.colors256 = image, machine, colors256
+        self.s = None
+        self._seen = 0
+        self.extra_overrides: dict = {}
+
+    def boot(self) -> None:
+        import copland_stress_env as E
+        from copland_stress_env import CoplandStressSession, StressEnvConfig
+        if _emulator_running():
+            raise RuntimeError("an emulator is already running")
+        E.RUNTIME_OVERRIDES.clear()
+        E.RUNTIME_OVERRIDES.update({"machine": self.machine, "auto_continue_llnub": True,
+                                    "decline_task_exceptions": True, "task_exception_reply": "propagate",
+                                    "keep_scratch": True})
+        E.RUNTIME_OVERRIDES.update(self.extra_overrides)   # dissection: e.g. capture_halts_after / capture_reads
+        self.s = CoplandStressSession(StressEnvConfig(run_name=f"cmp_{self.run_dir.name}", ram_mb=128))
+        self._seen = 0                      # event cursor is per session
+        src = self.image
+        if self.installs:
+            src = self.run_dir / "copland_source.img"
+            subprocess.run(["cp", "--reflink=auto", str(self.image), str(src)], check=True)
+            self._install_into(src)
+        self.s.cfg.golden_img = src
+        booted = self.s.start_and_boot_desktop()
+        self.s.drain(5.0, handle_llnub=True)
+        self.note(step="boot", image=str(self.image), booted=booted, stress_run=str(self.s.run_dir))
+        if self.colors256:
+            self.set_256_colors()
+
+    def set_256_colors(self) -> None:
+        """Plan §6.4: Copland at 256 colours for 68K comparison runs (the golden stays untouched).
+        Monitors CP in Mac OS 8 Applications; Colors radio (116,145), list row 256 (190,127): the
+        STRESS-07 coordinates."""
+        s = self.s
+        s.open_by_name("copland", 4.0)
+        s.open_by_name("mac os 8", 4.0)
+        s.open_by_name("mon", 10.0)
+        s.seek_click(116, 145, wait=3.0)
+        s.seek_click(190, 127, wait=3.0)
+        self.shot("00_monitors_256")
+        s.cmd_key("w")
+        s.drain(2.0, handle_llnub=True)
+        for _ in range(4):
+            s.cmd_key("w")
+            s.drain(0.6, handle_llnub=True)
+        self.note(step="set_256_colors")
+
+    def shutdown(self) -> None:
+        if self.s:
+            self.s.save_report({"probe": "compare", "run": self.run_dir.name})
+            self.s.close()
+
+    def key(self, spec: str) -> None:
+        from copland_stress_env import xdo
+        parts = spec.split("+")
+        k = self.XKEYS.get(parts[-1], parts[-1])
+        mods = ["Alt_L" if p == "cmd" else "Super_L" for p in parts[:-1]]
+        for m in mods:
+            xdo(self.s.cfg.display, "keydown", m)
+            time.sleep(0.08)
+        xdo(self.s.cfg.display, "key", k)
+        time.sleep(0.08)
+        for m in reversed(mods):
+            xdo(self.s.cfg.display, "keyup", m)
+        self.s.drain(0.35, handle_llnub=True)
+
+    def text(self, s: str) -> None:
+        self.s.press_keys(s)
+        self.s.drain(0.3, handle_llnub=True)
+
+    def click(self, x: int, y: int, how: str = "click") -> None:
+        from copland_stress_env import xdo
+        if how == "click":
+            self.s.seek_click(x, y, wait=1.0)
+        elif how == "double":
+            self.s.seek_pointer(x, y)
+            xdo(self.s.cfg.display, "click", "--repeat", "2", "--delay", "120", "1")
+            self.s.drain(1.0, handle_llnub=True)
+        elif how in ("down", "up"):
+            self.s.seek_pointer(x, y)
+            xdo(self.s.cfg.display, "mousedown" if how == "down" else "mouseup", "1")
+            self.s.drain(0.5, handle_llnub=True)
+        else:
+            self.s.seek_pointer(x, y)
+
+    def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        from copland_stress_env import xdo
+        self.s.seek_pointer(x1, y1)
+        xdo(self.s.cfg.display, "mousedown", "1")
+        self.s.drain(0.5, handle_llnub=True)
+        self.s.move_to(x2, y2, step=3)
+        self.s.drain(0.5, handle_llnub=True)
+        xdo(self.s.cfg.display, "mouseup", "1")
+        self.s.drain(0.5, handle_llnub=True)
+
+    def wiggle(self) -> None:
+        from copland_stress_env import xdo
+        xdo(self.s.cfg.display, "mousemove_relative", "--", "10", "10")
+        self.s.drain(0.3, handle_llnub=True)
+
+    def wait(self, s: float) -> None:
+        self.s.drain(s, handle_llnub=True)
+
+    def settle(self, max_s: float = 90, polls: int = 3) -> None:
+        """Wait until the framebuffer is unchanged for `polls` captures 3 s apart (as settle.sh)."""
+        t0, prev, n = time.time(), None, 0
+        while n < polls and time.time() - t0 < max_s:
+            self.s.drain(3.0, handle_llnub=True)
+            try:
+                h = hashlib.md5(self.s._grab_frame().tobytes()).hexdigest()
+            except Exception:
+                h = None
+            n = n + 1 if h is not None and h == prev else 0
+            prev = h
+
+    def open_path(self, comps: list[str]) -> None:
+        for _ in range(6):
+            self.s.cmd_key("w")
+            self.s.drain(0.4, handle_llnub=True)
+        for c in comps:
+            self.s.open_by_name(self.comp(c).lower(), 4.0)
+        self.settle(240, 3)
+
+    def shot(self, name: str) -> Path:
+        p = self.s.snapshot(f"cmp_{name}")
+        dst = self.shots / f"{name}.png"
+        shutil.copyfile(p, dst)
+        return dst
+
+    def events(self) -> list[dict]:
+        new = [e for e in self.s.events[self._seen:] if not e.get("duplicate")]
+        self._seen = len(self.s.events)
+        return [{"type": e.get("type_hex"), "msg": (e.get("msg") or "")[:300]} for e in new
+                if e.get("type_hex") in ("0x0451", "0x044d")]
+
+    def disk_image(self) -> Path:
+        return self.s.scratch_img
+
+
+def make(kind: str, run_dir: Path, copland_image: Path | None = None) -> Machine:
+    if kind == "ref68k":
+        return Ref68K(run_dir)
+    if kind == "refppc":
+        return RefPPC(run_dir)
+    if kind in ("copland_pm7500", "copland_pmg3dt"):
+        m = kind.split("_", 1)[1]
+        img = copland_image or REPO / f"build/compare/copland_b3_programs_{m}.img"
+        return Copland(run_dir, img, m)
+    raise ValueError(kind)
