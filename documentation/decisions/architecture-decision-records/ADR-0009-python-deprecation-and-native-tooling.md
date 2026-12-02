@@ -39,3 +39,20 @@ Mode), with the host reduced to booting, typing Forth and recording telemetry.
    the reference for its port's equivalence gate and is removed only after the gate passes).
 3. **The B2-S GUI suites are kept**; Failure F-23 is dissected next so the project can move away
    from them.
+
+## Owner decision (2026-12-02): completion is a Beta B4 exit gate
+**Beta B4 cannot close until this ADR is completed in full:** every Python file in `copland-os/`
+has been ported (C99 host tool on `libcoplandhost`, in-guest test, or POSIX `sh`) or pruned
+(RETIRE/ARCHIVE in the [register](../../development/Python_Code_Register.md)), and each port has
+passed its equivalence gate (Decision 4) before its Python reference was removed. The owner chose
+this over a narrower gate covering only the prune pass and the end-user image patcher path.
+
+* **Size at the decision (2026-12-02, `git ls-files`):** 67 tracked Python files, 13 942 lines
+  (the register's 2026-11-30 count was 41 files, 10 113 lines; most of the growth is B3 work —
+  `tests/b3_native_reference/`, `tools/s755-reference/`).
+* **Estimate (not a measurement):** 9–14 weeks of working sessions in total; about 3–4 weeks of it
+  is the prune pass plus the image-patcher path. Equivalence gates that need emulator runs (harness
+  ports, CST verdicts) cannot be checked while CST runs are paused (owner, 2026-12-02).
+* **Open item (`UNKNOWN` disposition):** the Ghidra scripts and the project skill scripts under
+  `.claude/skills/` (about 350 lines). Ghidra's scripting interfaces are Java or Python, so a C99
+  port is not available for them; the owner decides how they count toward the gate.

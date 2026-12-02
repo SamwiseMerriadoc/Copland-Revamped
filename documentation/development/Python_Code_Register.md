@@ -5,7 +5,7 @@
 | Document ID | `DEV-PYREG-1.0` |
 | Date | 2026-11-30 |
 | Scope | Every Python file in `copland-os/` and in the surrounding project workspace (vendored third-party code excluded, see §1) |
-| Status | Register complete; ADR-0009 **Accepted** (C99 host tools); migration not yet started (no file removed or rewritten) |
+| Status | Register complete; ADR-0009 **Accepted** (C99 host tools); migration not yet started (no file removed or rewritten). **Completing the migration is a Beta B4 exit gate (owner, 2026-12-02).** |
 | Owner direction | "Start pruning and moving away from the use of Python … prepare to begin moving to code that is more directly compatible with the Copland operating system itself, as of B3 Piedmont." |
 
 ## 1. Method

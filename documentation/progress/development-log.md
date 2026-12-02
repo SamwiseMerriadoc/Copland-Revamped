@@ -1,5 +1,8 @@
 # Development Log
 
+- **2026-12-02 (Beta B4 exit gate: Python removal):**
+  - **Owner decision:** completing [ADR-0009](../decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md) in full is a Beta B4 exit gate (chosen over a narrower prune + image-patcher gate). Recorded in ADR-0009, the roadmap, [blockers.md](blockers.md) item 8, the Python Code Register and `AGENTS.md` (which still called ADR-0009 "proposed").
+  - Size at the decision: 67 tracked Python files, 13 942 lines; estimate 9–14 weeks (not a measurement). Open item: Ghidra and `.claude/skills/` scripts (about 350 lines) have no C99 route; disposition `UNKNOWN`.
 - **2026-12-02 (68K TEST WORK — INCOMPLETE, NOT FUNCTIONING PROPERLY: B3 native comparison A-01..A-10, FBB sub-series, D2/D3/D6 dissection, D6 and FBB-1 fixes staged):**
   - **Comparison runner** (`tests/b3_native_reference/compare/`) and the first full A-01..A-10 pass on the 68K reference, the PPC reference and Copland `pm7500`. Neither reference showed nub output. Copland defects are in the ledger: **FBB-1** (`_Pack7` selectors 2–4 missing; TattleTech hangs) and candidates D2–D11.
   - **Owner decisions:** FBB sub-series for 68K-runtime failures (FBB-1 = `_Pack7`); Glider PRO dropped; classic control panels dropped (D7 is a hard Finder policy, `TCDev::Command` + `'txt#' 4900`; D11E4 has no `'cdev'` host); B4 plan gains a control-panel application template and an `'appe'` background-helper template ([roadmap](../mvp/roadmap.md)); CST runs paused.

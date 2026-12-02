@@ -9,6 +9,7 @@
 ### Changed
 - Test programs: Glider PRO, After Dark and SoundMaster dropped; scenario A-07 withdrawn (owner decisions).
 - Failure ledger: FBB sub-series and the A-01..A-10 defect table; B4 roadmap: control-panel templates; Python register #64–#68.
+- Beta B4 exit gate (owner): ADR-0009 completed in full (all Python ported or pruned). ADR-0009, roadmap, blockers item 8, Python register, `AGENTS.md`.
 
 ## [Unreleased] - 2026-12-01 — Beta B3 "Piedmont": Canonical F-24 Library Tracked; Windows Guide Updated; R3 Dropped
 ### Added
