@@ -11,7 +11,7 @@ Read this file before modifying any code or documentation in `copland-os/`.
 - `config/pef/`: JSON manifests for `tools/binary-analysis/elf2pef.py`.
 - `tools/`: `elf2pef.py v3.3` (CFM entry thunks ADR-0007; stack-argument forwarding; full-range TOC addressing), `pef_dump.py`, `make_cfm_app.py`, `hfs_install_app.py`, `hfs_inject_pef.py`, Finder binary patchers, and `dingusppc_copland.patch`.
 - `tests/`: Host CTest unit tests (`tests/unit/`), DingusPPC integration harnesses (`tests/integration/`), regression suites (`tests/regression/`), the B2-S stress environment (`tests/b2s_stress_env/`), and the **B3 Copland Stress Suite** (`tests/b3_stress_suite/`: in-guest C99/PPC/68K + Open Firmware Forth; spec `documentation/testing/CST_Suite_Specification.md`).
-- Python is being phased out (accepted [ADR-0009](documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md); register: `documentation/development/Python_Code_Register.md`). Completing ADR-0009 is a **Beta B4 exit gate** (owner, 2026-12-02); add no new Python except references being ported.
+- Python is being phased out (accepted [ADR-0009](documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md); register: `documentation/development/Python_Code_Register.md`). Completing ADR-0009 is a **Beta B4 exit gate** (owner, 2026-12-02); add no new Python except references being ported. Ghidra and Claude skill scripts (`.claude/skills/`) are exempt for now.
 - `assets/`: Local-only proprietary ROMs/disk images (`.gitignore`d — never commit).
 
 ## 3. Mandatory Build & Verification Commands

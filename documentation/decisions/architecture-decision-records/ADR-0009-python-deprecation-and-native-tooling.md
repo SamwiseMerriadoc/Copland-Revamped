@@ -53,6 +53,7 @@ this over a narrower gate covering only the prune pass and the end-user image pa
 * **Estimate (not a measurement):** 9–14 weeks of working sessions in total; about 3–4 weeks of it
   is the prune pass plus the image-patcher path. Equivalence gates that need emulator runs (harness
   ports, CST verdicts) cannot be checked while CST runs are paused (owner, 2026-12-02).
-* **Open item (`UNKNOWN` disposition):** the Ghidra scripts and the project skill scripts under
-  `.claude/skills/` (about 350 lines). Ghidra's scripting interfaces are Java or Python, so a C99
-  port is not available for them; the owner decides how they count toward the gate.
+* **Exemption (owner, 2026-12-02, "for now"):** Ghidra scripts and Claude skill scripts are exempt
+  from the Python rule — both the freeze and the B4 gate. Today that is `.claude/skills/**/*.py`
+  (5 files, 344 lines, including the two Ghidra scripts `ghidra_query.py` and `tb_seed.py`).
+  Ghidra's scripting interfaces are Java or Python only. The owner may revisit the exemption.

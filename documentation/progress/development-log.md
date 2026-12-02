@@ -1,5 +1,6 @@
 # Development Log
 
+- **2026-12-02 (Python rule: Ghidra and Claude skill scripts exempt):** owner decision — Ghidra scripts and Claude skill scripts (`.claude/skills/**/*.py`, 5 files, 344 lines) are exempt "for now" from the ADR-0009 Python freeze and the Beta B4 exit gate. Recorded in ADR-0009, the roadmap, [blockers.md](blockers.md) item 8, the Python Code Register and `AGENTS.md`.
 - **2026-12-02 (Beta B4 exit gate: Python removal):**
   - **Owner decision:** completing [ADR-0009](../decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md) in full is a Beta B4 exit gate (chosen over a narrower prune + image-patcher gate). Recorded in ADR-0009, the roadmap, [blockers.md](blockers.md) item 8, the Python Code Register and `AGENTS.md` (which still called ADR-0009 "proposed").
   - Size at the decision: 67 tracked Python files, 13 942 lines; estimate 9–14 weeks (not a measurement). Open item: Ghidra and `.claude/skills/` scripts (about 350 lines) have no C99 route; disposition `UNKNOWN`.
