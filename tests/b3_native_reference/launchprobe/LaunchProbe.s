@@ -17,11 +17,14 @@
 |   L9  create / open / write / close / delete "LP Temp" in the default directory
 |   L10 for each sibling name: data-fork open + EOF; OpenResFile + ResErr + Count1Types + first 8 types
 |   L12 own resource file: FSWrite at EOF (EOF restored); AddResource+UpdateResFile (undone); attrs
+|   L13 _Pack7 selectors 0-4 with fixed inputs: NumToString, StringToNum, PStr2Dec, Dec2Str (float, fixed),
+|       CStr2Dec (FBB-1: on D11E4 selectors 2-4 were missing)
+|   L14 SndSoundManagerVersion; MACEVersion (skipped on SysVersion >= 0x0800: FBB-2 would be fatal)
 |   L11 ZeroScrap / PutScrap('TEXT') / UnloadScrap results (last: on Copland it may assert)
 |
 | Build: tests/b3_native_reference/launchprobe/build.sh   (GNU as for m68k + tools/mac68k/mk68kapp.c)
 
-        .equ    logbuf,   -4096         | 2040-byte text buffer (A5-relative)
+        .equ    logbuf,   -8192         | 6000-byte text buffer (A5-relative; BELOW_A5 = 8192)
         .equ    loglen,   -2048         | word
         .equ    wptr,     -2044         | long
         .equ    pb,       -2040         | 128-byte parameter block (to -1912)
@@ -32,6 +35,11 @@
         .equ    ttype,    -1756         | long
         .equ    psn,      -1748         | 8-byte ProcessSerialNumber
         .equ    pinfo,    -1740         | 60-byte ProcessInfoRec (to -1680)
+        .equ    dec68,    -1672         | 26-byte SANE decimal (68K layout, SIGDIGLEN 20)
+        .equ    p7idx,    -1644         | word: PStr2Dec / CStr2Dec index
+        .equ    p7vp,     -1642         | byte: validPrefix
+        .equ    p7str,    -1640         | 256-byte string buffer (to -1384)
+        .equ    p7form,   -1380         | 4-byte decform passed by address to Dec2Str
 
         .text
         .globl  _start
@@ -451,7 +459,10 @@ ndone:
         move.l  d3,-(sp)
         .short  0xA9AD                  | _RmveResource (undo)
         move.w  d6,-(sp)
-        .short  0xA999                  | _UpdateResFile
+        .short  0xA999                  | _UpdateResFile (the file shrinks again)
+        clr.w   -(sp)
+        .short  0xA9AF                  | _ResError
+        move.w  (sp)+,d3                | d3.w = ResErr of the shrinking update
         clr.w   -(sp)
         move.w  d6,-(sp)
         .short  0xA9F6                  | _GetResFileAttrs
@@ -470,7 +481,111 @@ ndone:
         bsr     appstr
         move.w  d4,d0
         bsr     apphex4
+        lea     s_shrink(pc),a0
+        bsr     appstr
+        move.w  d3,d0
+        bsr     apphex4
         bsr     appcr
+
+| ---- L13: _Pack7 (FBB-1) -------------------------------------------------------------------------------
+        bsr     drawlog                 | save what we have, in case a _Pack7 selector is fatal
+        bsr     writelog
+        lea     s_p7a(pc),a0            | selector 0: NumToString(-12345)
+        bsr     appstr
+        move.l  #-12345,d0
+        lea     p7str(a5),a0
+        move.w  #0,-(sp)
+        .short  0xA9EE
+        lea     p7str(a5),a0
+        bsr     apppstr
+        lea     s_p7b(pc),a0            | selector 1: StringToNum("6789")
+        bsr     appstr
+        lea     p7num(pc),a0
+        move.w  #1,-(sp)
+        .short  0xA9EE
+        bsr     apphex
+        bsr     appcr
+        lea     s_p7c(pc),a0            | selector 2: PStr2Dec("  3.14159xyz", index 1)
+        bsr     appstr
+        lea     p7pi(pc),a1
+        bsr     p7pstr2dec
+        lea     s_p7d(pc),a0            | selector 3: Dec2Str(FLOATDECIMAL, 10 digits, d)
+        bsr     appstr
+        move.l  #0x0000000A,d1
+        bsr     p7dec2str
+        lea     s_p7e(pc),a0            | selector 3: Dec2Str(FIXEDDECIMAL, 2 digits, d)
+        bsr     appstr
+        move.l  #0x01000002,d1
+        bsr     p7dec2str
+        lea     s_p7f(pc),a0            | selector 2: 25 significant digits (20-digit record)
+        bsr     appstr
+        lea     p7long(pc),a1
+        bsr     p7pstr2dec
+        lea     s_p7g(pc),a0            | selector 4: CStr2Dec("-2.5e3", index 0)
+        bsr     appstr
+        clr.w   p7idx(a5)
+        clr.b   p7vp(a5)
+        pea     p7cs(pc)
+        pea     p7idx(a5)
+        pea     dec68(a5)
+        pea     p7vp(a5)
+        move.w  #4,-(sp)
+        .short  0xA9EE
+        bsr     p7show
+        lea     s_p7h(pc),a0            | selector 3 on 25e2 (from CStr2Dec): float 10, fixed 2
+        bsr     appstr
+        move.l  #0x0000000A,d1
+        bsr     p7dec2str
+        lea     s_p7i(pc),a0
+        bsr     appstr
+        move.l  #0x01000002,d1
+        bsr     p7dec2str
+        lea     s_p7j(pc),a0            | selector 2: 20 and 21 significant digits, "0.1"
+        bsr     appstr
+        lea     p7d20(pc),a1
+        bsr     p7pstr2dec
+        lea     s_p7k(pc),a0
+        bsr     appstr
+        lea     p7d21(pc),a1
+        bsr     p7pstr2dec
+        lea     s_p7l(pc),a0
+        bsr     appstr
+        lea     p7tenth(pc),a1
+        bsr     p7pstr2dec
+        lea     s_p7m(pc),a0            | selector 3 on 0.1: fixed 3
+        bsr     appstr
+        move.l  #0x01000003,d1
+        bsr     p7dec2str
+        bsr     drawlog
+        bsr     writelog
+| ---- L14: Sound Manager versions (FBB-2): SndSoundManagerVersion; MACEVersion only below System 8 --------
+        lea     s_smv(pc),a0
+        bsr     appstr
+        clr.l   -(sp)
+        move.l  #0x000C0008,d0          | SndSoundManagerVersion
+        .short  0xA800                  | _SoundDispatch
+        move.l  (sp)+,d0
+        bsr     apphex
+        lea     s_mace(pc),a0
+        bsr     appstr
+        movea.w #0x15A,a1
+        cmpi.w  #0x0800,(a1)            | below System 8: always call it
+        bcs.s   3f
+        move.w  #0xA800,d0              | Copland: only if the FBB-2 stub is installed (first word cmpi.l 0C80)
+        .short  0xA746                  | _GetToolBoxTrapAddress -> a0
+        cmpi.w  #0x0C80,(a0)
+        bne.s   1f
+3:      clr.l   -(sp)
+        moveq   #0x10,d0                | MACEVersion
+        .short  0xA800
+        move.l  (sp)+,d0
+        bsr     apphex
+        bra.s   2f
+1:      lea     s_skip(pc),a0
+        bsr     appstr
+2:      bsr     appcr
+        bsr     drawlog
+        bsr     writelog
 
 | ---- L11 -----------------------------------------------------------------------------------------------
         bsr     drawlog                 | save what we have, in case the scrap calls fault
@@ -603,7 +718,7 @@ onefile:
         moveq   #1,d3
 2:      cmp.w   d7,d3
         bgt.s   3f
-        cmpi.w  #8,d3
+        cmpi.w  #3,d3                   | (3 types: keep room in the 2 KB log for L13/L14)
         bgt.s   3f
         pea     ttype(a5)
         move.w  d3,-(sp)
@@ -634,6 +749,54 @@ onefile:
         movem.l (sp)+,d3-d7/a2-a4
         rts
 
+| ---- L13 helpers ---------------------------------------------------------------------------------------
+| PStr2Dec(a1 = Pascal string, index 1) into dec68, then log the result
+p7pstr2dec:
+        move.w  #1,p7idx(a5)
+        clr.b   p7vp(a5)
+        move.l  a1,-(sp)
+        pea     p7idx(a5)
+        pea     dec68(a5)
+        pea     p7vp(a5)
+        move.w  #2,-(sp)
+        .short  0xA9EE
+        bra.s   p7show
+| Dec2Str(f = d1, dec68) into p7str, then log it
+p7dec2str:
+        move.l  d1,p7form(a5)           | decform record, passed by address like every SANE record parameter
+        pea     p7form(a5)
+        pea     dec68(a5)
+        pea     p7str(a5)
+        move.w  #3,-(sp)
+        .short  0xA9EE
+        lea     p7str(a5),a0
+        bsr     apppstr
+        bra     appcr
+| log " ix=.... vp=.. sgn=.. exp=.... sig=<digits>" for dec68
+p7show: lea     s_ix(pc),a0
+        bsr     appstr
+        move.w  p7idx(a5),d0
+        bsr     apphex4
+        lea     s_vp(pc),a0
+        bsr     appstr
+        moveq   #0,d0
+        move.b  p7vp(a5),d0
+        bsr     apphex2
+        lea     s_sgn(pc),a0
+        bsr     appstr
+        moveq   #0,d0
+        move.b  dec68(a5),d0
+        bsr     apphex2
+        lea     s_exp(pc),a0
+        bsr     appstr
+        move.w  dec68+2(a5),d0
+        bsr     apphex4
+        lea     s_dsig(pc),a0
+        bsr     appstr
+        lea     dec68+4(a5),a0
+        bsr     apppstr
+        bra     appcr
+
 | ---- parameter block -----------------------------------------------------------------------------------
 clrpb:  lea     pb(a5),a0
         moveq   #31,d0
@@ -645,7 +808,7 @@ clrpb:  lea     pb(a5),a0
 | ---- text buffer --------------------------------------------------------------------------------------
 appch:  movem.l d0/a0,-(sp)             | d1.b = character
         move.w  loglen(a5),d0
-        cmpi.w  #2040,d0
+        cmpi.w  #6000,d0
         bge.s   1f
         lea     logbuf(a5),a0
         move.b  d1,0(a0,d0.w)
@@ -831,7 +994,7 @@ names:  .byte   6
         .ascii  "MacDraw Pro"
         .byte   0
 hexd:   .ascii  "0123456789ABCDEF"
-s_head: .asciz  "LaunchProbe 1.2 - Copland B3 D2/D3/D6"
+s_head: .asciz  "LaunchProbe 1.8 - B3 D2/D3/D6/FBB-1/FBB-2"
 s_sys:  .asciz  " SysVersion="
 s_pi:   .asciz  " PSN/PI err="
 s_mode: .asciz  " processMode="
@@ -883,11 +1046,48 @@ s_geteof: .asciz " GetEOF err="
 s_addres: .asciz " AddResource ResErr="
 s_updres: .asciz " UpdateResFile ResErr="
 s_rfattr: .asciz " attrs="
+s_shrink: .asciz " shrink UpdateResFile ResErr="
 s_empty: .byte  0
         .even
 s_scr:  .asciz  "L11 ZeroScrap="
 s_put:  .asciz  " PutScrap="
 s_unload: .asciz " UnloadScrap="
 s_scrap: .ascii "LaunchProbe!"
+s_smv:  .asciz  "L14 SndSoundManagerVersion="
+s_mace: .asciz  " MACEVersion="
+s_skip: .asciz  "skipped (Copland without the FBB-2 stub)"
+s_p7a:  .asciz  "L13 NumToString(-12345)="
+s_p7b:  .asciz  " StringToNum(6789)="
+s_p7c:  .asciz  "L13 PStr2Dec(  3.14159xyz)"
+s_p7d:  .asciz  "L13 Dec2Str(float,10)="
+s_p7e:  .asciz  "L13 Dec2Str(fixed,2)="
+s_p7f:  .asciz  "L13 PStr2Dec(25 digits)"
+s_p7g:  .asciz  "L13 CStr2Dec(-2.5e3)"
+s_p7h:  .asciz  "L13 Dec2Str(25e2,float,10)="
+s_p7i:  .asciz  "L13 Dec2Str(25e2,fixed,2)="
+s_p7j:  .asciz  "L13 PStr2Dec(20 digits)"
+s_p7k:  .asciz  "L13 PStr2Dec(21 digits)"
+s_p7l:  .asciz  "L13 PStr2Dec(0.1)"
+s_p7m:  .asciz  "L13 Dec2Str(0.1,fixed,3)="
+s_ix:   .asciz  " ix="
+s_vp:   .asciz  " vp="
+s_sgn:  .asciz  " sgn="
+s_exp:  .asciz  " exp="
+s_dsig: .asciz  " sig="
+p7cs:   .asciz  "-2.5e3"
+        .even
+p7num:  .byte   4
+        .ascii  "6789"
+p7pi:   .byte   12
+        .ascii  "  3.14159xyz"
+p7d20:  .byte   20
+        .ascii  "98765432109876543210"
+p7d21:  .byte   21
+        .ascii  "123456789012345678909"
+p7tenth: .byte  3
+        .ascii  "0.1"
+p7long: .byte   25
+        .ascii  "1234567890123456789012345"
+        .even
 s_end:  .asciz  "END (window closes in 10 s or on click)"
         .even

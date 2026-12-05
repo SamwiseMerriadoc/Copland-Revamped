@@ -27,7 +27,9 @@ PROGRAMS: dict[str, dict] = {
            "first": [("shot", "launch"), ("key", "cmd+3"), ("settle", 30, 2), ("shot", "nextcard"),
                      ("key", "cmd+q"), ("settle", 30, 2), ("shot", "closed")]},
     "mdp": {"name": "MacDraw Pro 1.5", "open": ["<HD>", "MacDraw Pro F", "MacDraw Pro"],
-            "first": [("shot", "launch"), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 3), ("click", 489, 334), ("settle", 90, 3),
+            # 2026-12-03 (owner): click the Name field before typing (Copland's dialog has no initial caret;
+            # see the ledger) and let the splash close by itself instead of clicking it.
+            "first": [("shot", "launch"), ("click", 410, 192), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 20), ("settle", 90, 3),
                       ("shot", "document"), ("click", 15, 103), ("drag", 150, 150, 300, 250), ("settle", 20, 1),
                       ("shot", "rectangle"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "quit_prompt"),
                       ("click", 219, 219), ("settle", 30, 2), ("shot", "closed")],
@@ -54,7 +56,7 @@ ORDER = ["cw", "hc", "mdp", "disinf", "tt", "re", "lem"]
 # optional "extract": [mac path, ...]} (files read back from the disk after shutdown; the folder may contain "*").
 CW_FIRST = [("text", "B3 Reference"), ("click", 488, 325), ("settle", 90, 3), ("click", 383, 331), ("settle", 60, 2),
             ("key", "ret"), ("settle", 60, 2)]                      # personalize -> registration Never -> new WP doc
-MDP_FIRST = [("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 3), ("click", 489, 334), ("settle", 90, 3)]
+MDP_FIRST = [("click", 410, 192), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 20), ("settle", 90, 3)]
 RE_FOLDER = ":Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ:"
 BEP = ["<HD>", "BusErrProbe", "BusErrProbe"]
 HC_MSG = ['set the userLevel to 5', 'create stack "HC Roundtrip"', 'doMenu "New Field"',
@@ -139,5 +141,29 @@ SCENARIOS: dict[str, list[dict]] = {
                    ("settle", 60, 3), ("shot", "lp_end")],
          "extract": [":Test Programs:Lemmings 1.5.2:LaunchProbe Log", ":HyperCard 2.3:LaunchProbe Log",
                      ":ClarisWorks 4.0 Folder:LaunchProbe Log"]},
+    ],
+    # X-MN: pull-down menu drawing (FBB-5 menuProc question): hold each menu open for a screenshot and release on
+    # its title (no item chosen).
+    "X-MN": [
+        {"name": "mn_cw", "steps": [("open", ["<HD>", "ClarisWorks 4", "ClarisWorks"]), *CW_FIRST,
+                                    *[s for x, n in ((52, "file"), (89, "edit"), (184, "font"), (263, "style"))
+                                      for s in (("click", x, 9, "down"), ("wait", 2), ("shot", f"mn_cw_{n}"),
+                                                ("click", x, 9, "up"), ("wait", 2))],
+                                    ("key", "cmd+q"), ("settle", 30, 2), ("click", 243, 179), ("settle", 30, 2),
+                                    ("shot", "mn_cw_closed")]},
+        {"name": "mn_mdp", "steps": [("open", ["<HD>", "MacDraw Pro F", "MacDraw Pro"]), *MDP_FIRST,
+                                     *[s for x, n in ((52, "file"), (236, "arrange"), (284, "pen"), (323, "font"))
+                                       for s in (("click", x, 9, "down"), ("wait", 2), ("shot", f"mn_mdp_{n}"),
+                                                 ("click", x, 9, "up"), ("wait", 2))],
+                                     ("key", "cmd+q"), ("settle", 30, 2), ("click", 219, 219), ("settle", 30, 2),
+                                     ("shot", "mn_mdp_closed")]},
+    ],
+    # X-GP: GestaltProbe (tests/b3_native_reference/gestaltprobe/) -- every Gestalt selector's value (D12); quits
+    # by itself after 10 s and leaves "GestaltProbe Log".
+    "X-GP": [
+        {"name": "gp", "install": [("gestaltprobe", ":BusErrProbe:", None)],
+         "steps": [("open", ["<HD>", "BusErrProbe", "Gest"]), ("wait", 10), ("shot", "gp_window"),
+                   ("settle", 60, 3), ("shot", "gp_end")],
+         "extract": [":BusErrProbe:GestaltProbe Log"]},
     ],
 }

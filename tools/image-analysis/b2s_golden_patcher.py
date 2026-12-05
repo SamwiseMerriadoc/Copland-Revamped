@@ -857,13 +857,23 @@ def install_blue_box_68k_vectors(img: bytearray, vectors_pef: bytes) -> dict:
 
 def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
     """Part 2 (on the written output image, never the source): add the 68kExceptionVectors file to the
-    68kEnvironment folder with hfsutils, then restore the timestamps hfsutils sets from the clock (MDB
-    drLsMod in the primary and alternate MDB, and the folder's dirMdDat) so builds stay bit-reproducible."""
+    68kEnvironment folder (see add_library_file)."""
+    note = add_library_file(image, SIXTYEIGHTK_ENV_PATH, BLUE_BOX_VECTORS_LIB, vectors_pef)
+    note["id"] = "F-24-R1-68kExceptionVectors-file"
+    return note
+
+
+def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: bytes) -> dict:
+    """On the written output image (never the source): add a project-built shared library `lib_name`
+    (type 'shlb', creator 'maxx', a cfrg derived from the sibling's) to the folder of the existing file
+    `sibling_path`, with hfsutils; then restore the timestamps hfsutils sets from the clock (MDB drLsMod
+    in the primary and alternate MDB, and the folder's dirMdDat) so builds stay bit-reproducible."""
+    vectors_pef = lib_pef
     img = bytearray(image.read_bytes())
     vol = parse_hfs_volume(img)
     ct = read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz)
     dirs, files = _parse_catalog_raw(ct)
-    env = _find_catalog_file(files, SIXTYEIGHTK_ENV_PATH)
+    env = _find_catalog_file(files, sibling_path)
     rsrc = read_fork(img, vol, env.r_exts, env.r_lg_len)
     do, mo = struct.unpack(">II", rsrc[0:8])
     m = rsrc[mo:]
@@ -878,12 +888,12 @@ def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
             ln = struct.unpack(">I", rsrc[do + doff : do + doff + 4])[0]
             cfrg_tmpl = rsrc[do + doff + 4 : do + doff + 4 + ln]
     if cfrg_tmpl is None:
-        raise ValueError("68kEnvironment has no cfrg resource")
+        raise ValueError(f"{sibling_path} has no cfrg resource")
     rec = env.leaf_node * 512 + env.data_off
     cr_dat, md_dat = struct.unpack(">II", ct[rec + 44 : rec + 52])   # filCrDat / filMdDat
     folder_id = env.par_id
-    mb = _macbinary(BLUE_BOX_VECTORS_LIB, b"shlb", b"maxx", vectors_pef,
-                    _resource_fork_single(b"cfrg", 0, library_cfrg(cfrg_tmpl, BLUE_BOX_VECTORS_LIB)), cr_dat, md_dat)
+    mb = _macbinary(lib_name, b"shlb", b"maxx", vectors_pef,
+                    _resource_fork_single(b"cfrg", 0, library_cfrg(cfrg_tmpl, lib_name)), cr_dat, md_dat)
     folder_rec = None
     for node_idx in range(len(ct) // 512):
         node = ct[node_idx * 512 : (node_idx + 1) * 512]
@@ -898,7 +908,7 @@ def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
             if node[doff] == 1 and struct.unpack(">I", node[doff + 6 : doff + 10])[0] == folder_id:
                 folder_rec = (node_idx, doff)
     if folder_rec is None:
-        raise ValueError("68kEnvironment folder record not found")
+        raise ValueError(f"folder record of {sibling_path} not found")
     folder_md = struct.unpack(">I", ct[folder_rec[0] * 512 + folder_rec[1] + 14 : folder_rec[0] * 512 + folder_rec[1] + 18])[0]
     mdb_off = vol.hfs_base + 1024
     alt_off = vol.hfs_base + vol.hfs_part_secs * 512 - 1024
@@ -916,7 +926,7 @@ def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
     vol = parse_hfs_volume(img)
     ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
     dirs2, files2 = _parse_catalog_raw(ct)
-    new_entry = _find_catalog_file(files2, SIXTYEIGHTK_ENV_PATH.rsplit(":", 1)[0] + ":" + BLUE_BOX_VECTORS_LIB)
+    new_entry = _find_catalog_file(files2, sibling_path.rsplit(":", 1)[0] + ":" + lib_name)
     for node_idx in range(len(ct) // 512):
         node = ct[node_idx * 512 : (node_idx + 1) * 512]
         if node[8] != 0xFF:
@@ -934,7 +944,7 @@ def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
     if img[alt_off : alt_off + 2] == b"BD":
         img[alt_off + 6 : alt_off + 10] = ls_mod
     image.write_bytes(bytes(img))
-    return {"id": "F-24-R1-68kExceptionVectors-file", "file": new_entry.path, "cnid": new_entry.cnid,
+    return {"id": f"{lib_name}-file", "file": new_entry.path, "cnid": new_entry.cnid,
             "data_size": new_entry.d_lg_len, "rsrc_size": new_entry.r_lg_len,
             "pef_sha256": hashlib.sha256(vectors_pef).hexdigest()}
 
@@ -946,13 +956,40 @@ PROCESS_SERVER_PATH = ":Server Libraries:ProcessServer"
 PROCESS_SERVER_SHA256 = "66e3175dbd5dc39aff399430f2b342a79d7dcc80fdaa8fea3ab1c1dd133dcda1"   # D11E4 original
 
 
-def pef_append_import(pef: bytes, lib_name: str, sym_name: str, sym_class: int = 2) -> tuple[bytes, int, int]:
+def pef_loader_last(pef: bytes) -> bytes:
+    """Re-lay a PEF container so its loader section is stored last (some D11E4 fragments store it first).
+    Section headers keep their order; each section's bytes move unchanged to a 16-byte-aligned offset, in
+    the order: every non-loader section by its old file offset, then the loader. Loader-internal offsets
+    and relocations are section-relative, so nothing else changes."""
+    nsec = struct.unpack(">H", pef[32:34])[0]
+    hdrs = [bytearray(pef[40 + 28 * i : 68 + 28 * i]) for i in range(nsec)]
+    li = [i for i, h in enumerate(hdrs) if h[24] == 4][0]
+    def span(i: int) -> tuple[int, int]:
+        packed, off = struct.unpack(">II", hdrs[i][16:24])
+        return off, packed
+    if span(li)[0] == max(span(i)[0] for i in range(nsec) if span(i)[1]):
+        return pef
+    order = sorted((i for i in range(nsec) if i != li and span(i)[1]), key=lambda i: span(i)[0]) + [li]
+    out = bytearray(pef[: 40 + 28 * nsec])
+    for i in order:
+        out += b"\0" * (-len(out) % 16)
+        off, packed = span(i)
+        struct.pack_into(">I", hdrs[i], 20, len(out))
+        out += pef[off : off + packed]
+    for i, h in enumerate(hdrs):
+        out[40 + 28 * i : 68 + 28 * i] = h
+    return bytes(out)
+
+
+def pef_append_import(pef: bytes, lib_name: str, sym_name: str, sym_class: int = 2,
+                      weak: bool = False) -> tuple[bytes, int, int]:
     """Append-only import of `sym_name` from `lib_name` into a PEF container.
 
     Adds a new import-library entry (one symbol, index = old symbol count, so existing imported-symbol
     indices and relocations are untouched), grows the data section's zero-filled tail by 4 bytes for a
     new TOC slot, and appends relocations RelocSetPosition(slot) + RelocSmByImport(index) to the data
-    section's relocation block so CFM binds the slot to the symbol's transition vector.
+    section's relocation block so CFM binds the slot to the symbol's transition vector. With `weak`, the
+    library and the symbol are weak imports (the slot stays nil if the library or symbol is absent).
     Returns (new_pef, slot_offset_in_data_section, data_section_index). The loader section must be the
     last section, and the data section's relocation block must be the last block.
     """
@@ -993,8 +1030,10 @@ def pef_append_import(pef: bytes, lib_name: str, sym_name: str, sym_class: int =
     h[10] = str_off + 28 + 6
     h[11] = h[10] + len(new_strings)
     out += struct.pack(">iIiIiIIIIIIIII", *h)
-    out += ld[56:sym_tab] + struct.pack(">IIIIIBBH", lib_noff, 0, 0, 1, nsyms, 0, 0, 0)
-    out += ld[sym_tab:rh_tab] + struct.pack(">I", (sym_class << 24) | sym_noff)
+    lib_options = PEF_WEAK_IMPORT_LIB if weak else 0
+    sym_flags = PEF_WEAK_IMPORT_SYM if weak else 0
+    out += ld[56:sym_tab] + struct.pack(">IIIIIBBH", lib_noff, 0, 0, 1, nsyms, lib_options, 0, 0)
+    out += ld[sym_tab:rh_tab] + struct.pack(">I", ((sym_class | sym_flags) << 24) | sym_noff)
     out += b"".join(struct.pack(">HHII", *r) for r in rhs)
     out += ld[rel_off:str_off] + relocs + new_strings + ld[hash_off:]
     container = bytearray(pef[:off_l])
@@ -1151,6 +1190,1209 @@ def install_hilists_menuproc_guard(img: bytearray) -> dict:
             "sha256": hashlib.sha256(new).hexdigest()}
 
 
+FILES_PATH = ":System Libraries:Files"
+FILES_SHA256 = "bc05eb4bb854863126a89fc151dc1541f664d9af8cbfd17a2bb0b874c9b099b6"   # D11E4 original
+FILES_STREAMWRITE_CALL = 0x13420     # WriteComn: bl FSStreamWrite(stream, &pos, mode, &io, &actual, &newPos)
+FILES_STREAMWRITE_GLUE = 0x260F0     # cross-fragment glue for FileManager:FSStreamWrite
+
+
+def _ppc(op: str, *a: int) -> int:
+    """The few PowerPC instructions the compatibility stubs need (D-form / X-form / branches)."""
+    if op == "lwz":   d, disp, ra = a; return 0x80000000 | d << 21 | ra << 16 | (disp & 0xFFFF)
+    if op == "stw":   s, disp, ra = a; return 0x90000000 | s << 21 | ra << 16 | (disp & 0xFFFF)
+    if op == "li":    d, imm = a;      return 0x38000000 | d << 21 | (imm & 0xFFFF)
+    if op == "addi":  d, ra, imm = a;  return 0x38000000 | d << 21 | ra << 16 | (imm & 0xFFFF)
+    if op == "cmpwi": ra, imm = a;     return 0x2C000000 | ra << 16 | (imm & 0xFFFF)
+    if op == "add":   d, ra, rb = a;   return 0x7C000214 | d << 21 | ra << 16 | rb << 11
+    if op == "mr":    d, s = a;        return 0x7C000378 | s << 21 | d << 16 | s << 11
+    if op == "blr":   return 0x4E800020
+    raise ValueError(op)
+
+
+def _files_zero_write_stub(stub: int) -> bytes:
+    """Stub for the WriteComn -> FSStreamWrite call (r3 stream, r4 &{pos64, mode}, r5 flags, r6 &{buf, count, 1},
+    r7 &actual (already 0), r8 &newPos64; caller frame: FCB pointer at 0x40(r1), FCB mark +0x10, EOF +0x8).
+    A 0-byte write returns noErr with the position System 7.5.5 leaves (fsAtMark: mark; fsFromStart: offset;
+    fsFromLEOF: EOF + offset; fsFromMark: mark + offset); any other write goes to FSStreamWrite unchanged."""
+    w: list[int] = []
+    pc = lambda: stub + 4 * len(w)  # noqa: E731
+    w += [_ppc("stw", 2, 0x14, 1), _ppc("lwz", 0, 4, 6), _ppc("cmpwi", 0, 0)]
+    bne_glue = len(w); w.append(0)                                     # bne -> glue (patched below)
+    w += [_ppc("lwz", 9, 0x40, 1), _ppc("lwz", 10, 0x10, 9),            # FCB, mark
+          _ppc("lwz", 11, 8, 4), _ppc("lwz", 12, 4, 4)]                  # mode, offset (low word)
+    w.append(_ppc("cmpwi", 11, 1)); beq1 = len(w); w.append(0)
+    w.append(_ppc("cmpwi", 11, 2)); beq2 = len(w); w.append(0)
+    w.append(_ppc("cmpwi", 11, 3)); bne_st = len(w); w.append(0)
+    w.append(_ppc("add", 10, 10, 12)); b_st1 = len(w); w.append(0)     # fsFromMark: mark + offset
+    l1 = pc(); w.append(_ppc("mr", 10, 12)); b_st2 = len(w); w.append(0)  # fsFromStart: offset
+    l2 = pc(); w += [_ppc("lwz", 10, 8, 9), _ppc("add", 10, 10, 12)]      # fsFromLEOF: EOF + offset
+    lst = pc()
+    w += [_ppc("li", 0, 0), _ppc("stw", 0, 0, 8), _ppc("stw", 10, 4, 8), _ppc("li", 3, 0), _ppc("blr")]
+    lglue = pc(); w.append(_ppc_branch(lglue, FILES_STREAMWRITE_GLUE, False))
+    def bc(idx: int, cond: int, target: int) -> None:                   # cond: 0x4082 bne, 0x4182 beq
+        w[idx] = (cond << 16) | ((target - (stub + 4 * idx)) & 0xFFFC)
+    bc(bne_glue, 0x4082, lglue)
+    bc(beq1, 0x4182, l1)
+    bc(beq2, 0x4182, l2)
+    bc(bne_st, 0x4082, lst)                                            # fsAtMark (0): r10 = mark
+    w[b_st1] = _ppc_branch(stub + 4 * b_st1, lst, False)
+    w[b_st2] = _ppc_branch(stub + 4 * b_st2, lst, False)
+    return b"".join(struct.pack(">I", x) for x in w)
+
+
+def files_zero_write_pef(old: bytes) -> tuple[bytes, int]:
+    """D3 transform on the Files fragment bytes. Returns (new_pef, stub_offset_in_code)."""
+    if hashlib.sha256(old).hexdigest() != FILES_SHA256:
+        raise ValueError("Files is not the known D11E4 original; refusing the D3 zero-length write fix")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    call = code_off + FILES_STREAMWRITE_CALL
+    if old[call - 8 : call + 4] != bytes.fromhex("38e100803901008448012cd1"):
+        raise ValueError("unexpected WriteComn bytes at the FSStreamWrite call")
+    probe = _files_zero_write_stub(0)
+    grown, stub = pef_grow_code_section(old, b"\0" * len(probe))
+    new = bytearray(grown)
+    new[code_off + stub : code_off + stub + len(probe)] = _files_zero_write_stub(stub)
+    struct.pack_into(">I", new, call, _ppc_branch(FILES_STREAMWRITE_CALL, stub, True))
+    return bytes(new), stub
+
+
+def install_files_zero_write(img: bytearray) -> dict:
+    """D3 (HyperCard): Copland's file cache rejects a 0-byte write with paramErr (FSCommon:CacheWriteRange gets
+    no buffer), so Clipboard:UnloadScrap's FSWrite of an empty scrap fails and HyperCard crashes on the error
+    path. System 7.5.5 returns noErr for a 0-byte write. The stub answers 0-byte writes in Files:WriteComn
+    before they reach the file system server."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, FILES_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, stub = files_zero_write_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Files grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D3-Files-WriteComn-zero-length-write", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "call": f"code+0x{FILES_STREAMWRITE_CALL:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+HFSFS_PATH = ":System Libraries:HFSFileSystem"
+HFSFS_SHA256 = "dae63d58c1e0ad8e8ca7031cd9e0adc68309df30d8f1530026a51bbd54616a07"   # D11E4 original
+# Patch sites (code offsets) and the instruction each one replaces.
+HFSFS_SITES = {
+    "P1_MappedFileOpen_setflag": (0x0E10, 0x90C5002C),   # stw r6,0x2c(r5): path flags |= mapped (0x20000000)
+    "P2_CheckPrivileges_loop":   (0xB2D4, 0x81010054),   # lwz r8,0x54(r1): next path to compare
+    "P3_StreamWrite_position":   (0x91D4, 0x48014D1D),   # bl ConvertToAbsolute -> absolute start at 0x58(r1)
+    "P4_SetEOF_truncate_check":  (0xC0E4, 0x28850000),   # cmplwi cr1,r5,0 (path has truncate access?)
+}
+HFSFS_CONVERT_TO_ABSOLUTE = 0x1DEF0
+HFSFS_CHECKPRIV_CONTINUE = 0xB2D8
+HFSFS_CHECKPRIV_NEXT = 0xB3CC
+
+
+class _Asm:
+    """Tiny PowerPC assembler with labels, for the HFSFileSystem stubs (32-bit, big-endian)."""
+
+    def __init__(self, base: int) -> None:
+        self.base, self.w, self.fix, self.lab = base, [], [], {}
+
+    def pc(self) -> int:
+        return self.base + 4 * len(self.w)
+
+    def label(self, name: str) -> None:
+        self.lab[name] = self.pc()
+
+    def i(self, word: int) -> None:
+        self.w.append(word & 0xFFFFFFFF)
+
+    def lwz(self, d, disp, a): self.i(0x80000000 | d << 21 | a << 16 | (disp & 0xFFFF))
+    def stw(self, s, disp, a): self.i(0x90000000 | s << 21 | a << 16 | (disp & 0xFFFF))
+    def addi(self, d, a, imm): self.i(0x38000000 | d << 21 | a << 16 | (imm & 0xFFFF))
+    def addis(self, d, a, imm): self.i(0x3C000000 | d << 21 | a << 16 | (imm & 0xFFFF))
+    def andis_(self, a, s, imm): self.i(0x74000000 | s << 21 | a << 16 | (imm & 0xFFFF))
+    def cmpwi(self, a, imm): self.i(0x2C000000 | a << 16 | (imm & 0xFFFF))
+    def cmplwi(self, cr, a, imm): self.i(0x28000000 | cr << 23 | a << 16 | (imm & 0xFFFF))
+    def cmplw(self, cr, a, b): self.i(0x7C000040 | cr << 23 | a << 16 | b << 11)
+
+    def bc(self, bo: int, bi: int, target: str) -> None:
+        self.fix.append((len(self.w), "bc", target)); self.i(0x40000000 | bo << 21 | bi << 16)
+
+    def b(self, target, link: bool = False) -> None:
+        self.fix.append((len(self.w), "b", target)); self.i(0x48000000 | (1 if link else 0))
+
+    def beq(self, t, cr=0): self.bc(12, 4 * cr + 2, t)
+    def bne(self, t, cr=0): self.bc(4, 4 * cr + 2, t)
+    def bge(self, t, cr=0): self.bc(4, 4 * cr + 0, t)
+    def beqlr(self, cr=0): self.i(0x4C000020 | 12 << 21 | (4 * cr + 2) << 16)
+
+    def bytes(self) -> bytes:
+        for idx, kind, target in self.fix:
+            dest = self.lab[target] if isinstance(target, str) else target
+            disp = dest - (self.base + 4 * idx)
+            if kind == "bc":
+                if not -0x8000 <= disp < 0x8000:
+                    raise ValueError("conditional branch out of range")
+                self.w[idx] |= disp & 0xFFFC
+            else:
+                self.w[idx] |= disp & 0x03FFFFFC
+        return b"".join(struct.pack(">I", x) for x in self.w)
+
+
+def _hfsfs_mapped_append_stubs(base: int) -> tuple[bytes, dict[str, int]]:
+    """D2 option A stubs for HFSFileSystem (layout: path+0x2c flags, bit 0x20000000 = mapped-file path;
+    path+0x38 fork CB; path+0x64/0x68 mark (unused by mapped paths); fork+0x34 path list head;
+    fork+0x4c/0x50 logical EOF). Returns (code, entry offsets)."""
+    a = _Asm(base)
+    entry: dict[str, int] = {}
+    # P1 (bl): keep the flag store, then remember the fork's logical EOF in the mapped path's mark slot.
+    entry["P1"] = a.pc()
+    a.stw(6, 0x2C, 5); a.lwz(7, 0x38, 5); a.lwz(0, 0x4C, 7); a.stw(0, 0x64, 5); a.lwz(0, 0x50, 7)
+    a.stw(0, 0x68, 5); a.i(0x4E800020)
+    # P2 (b): an existing mapped path does not conflict with a new non-mapped path; everything else as before.
+    entry["P2"] = a.pc()
+    a.lwz(8, 0x54, 1); a.lwz(0, 0x2C, 8); a.andis_(0, 0, 0x2000); a.beq("p2_back")
+    a.lwz(11, 0x88, 1); a.lwz(11, 0x2C, 11); a.andis_(11, 11, 0x2000); a.bne("p2_back")
+    a.b(HFSFS_CHECKPRIV_NEXT)
+    a.label("p2_back"); a.b(HFSFS_CHECKPRIV_CONTINUE)
+    # P3 (bl, own frame): ConvertToAbsolute, then refuse a write that starts inside a mapped range.
+    entry["P3"] = a.pc()
+    a.i(0x7C0802A6); a.stw(0, 8, 1); a.i(0x9421FFC0)                       # mflr r0; stw r0,8(r1); stwu -0x40
+    a.b(HFSFS_CONVERT_TO_ABSOLUTE, link=True)
+    a.cmpwi(3, 0); a.bne("p3_out")
+    # StreamWrite frame: 0x44(r1) = path, 0x48(r1) = fork CB, 0x58(r1) = absolute start (our frame: +0x40)
+    a.lwz(11, 0x88, 1); a.lwz(10, 0x98, 1); a.addi(12, 11, 0x34); a.lwz(9, 0, 12)
+    a.lwz(8, 0x84, 1)                                                     # writing path (0x44 in StreamWrite)
+    a.label("p3_loop"); a.cmplw(0, 9, 12); a.beq("p3_out")
+    a.cmplw(0, 9, 8); a.beq("p3_next")                                      # a mapping never restricts its owner
+    a.lwz(0, 0x2C, 9); a.andis_(0, 0, 0x2000); a.beq("p3_next")
+    a.lwz(0, 0x68, 9); a.cmplw(0, 10, 0); a.bge("p3_next")
+    a.addi(3, 0, -0x36); a.addis(3, 3, 0xF501); a.b("p3_out")                # 0xF500FFCA: no write access
+    a.label("p3_next"); a.lwz(9, 0, 9); a.b("p3_loop")
+    a.label("p3_out"); a.addi(1, 1, 0x40); a.lwz(0, 8, 1); a.i(0x7C0803A6); a.i(0x4E800020)
+    # P4 (bl): keep the truncate-access compare; if allowed, refuse an EOF below a mapped range (cr1 = eq).
+    entry["P4"] = a.pc()
+    a.cmplwi(1, 5, 0); a.beqlr(1)
+    a.lwz(6, 0x70, 1); a.lwz(7, 0x3C, 1); a.lwz(8, 0x38, 7); a.addi(9, 8, 0x34); a.lwz(10, 0, 9)
+    a.label("p4_loop"); a.cmplw(0, 10, 9); a.beqlr(0)
+    a.cmplw(0, 10, 7); a.beq("p4_next")                                     # own path (e.g. a Resource Manager
+    a.lwz(0, 0x2C, 10); a.andis_(0, 0, 0x2000); a.beq("p4_next")            # container compacting its own file)
+    a.lwz(0, 0x68, 10); a.cmplw(0, 6, 0); a.bge("p4_next")
+    a.cmplw(1, 0, 0); a.i(0x4E800020)
+    a.label("p4_next"); a.lwz(10, 0, 10); a.b("p4_loop")
+    return a.bytes(), entry
+
+
+def hfsfs_mapped_append_pef(old: bytes) -> tuple[bytes, dict[str, int]]:
+    """D2 transform on the HFSFileSystem fragment bytes. Returns (new_pef, stub entry offsets)."""
+    if hashlib.sha256(old).hexdigest() != HFSFS_SHA256:
+        raise ValueError("HFSFileSystem is not the known D11E4 original; refusing the D2 mapped-append fix")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    for name, (off, word) in HFSFS_SITES.items():
+        if struct.unpack(">I", old[code_off + off : code_off + off + 4])[0] != word:
+            raise ValueError(f"unexpected HFSFileSystem bytes at {name}")
+    size = len(_hfsfs_mapped_append_stubs(0)[0])
+    grown, base = pef_grow_code_section(old, b"\0" * size)
+    code, entry = _hfsfs_mapped_append_stubs(base)
+    new = bytearray(grown)
+    new[code_off + base : code_off + base + len(code)] = code
+    put = lambda off, w: struct.pack_into(">I", new, code_off + off, w)  # noqa: E731
+    put(0x0E10, _ppc_branch(0x0E10, entry["P1"], True))
+    put(0xB2D4, _ppc_branch(0xB2D4, entry["P2"], False))
+    put(0x91D4, _ppc_branch(0x91D4, entry["P3"], True))
+    put(0xC0E4, _ppc_branch(0xC0E4, entry["P4"], True))
+    return bytes(new), entry
+
+
+def install_hfsfs_mapped_append(img: bytearray) -> dict:
+    """D2 (ClarisWorks), owner option A: CFM maps a running application's data fork with read access and
+    deny-write (CodeFragmentServer:CFMMapFork), so a classic program cannot write to its own file
+    (ClarisWorks appends its personalization). With this patch a non-mapped open may coexist with a
+    mapped-file path, while every write and EOF change that would touch the mapped range [0, EOF at
+    mapping) by any other path is refused (a mapping never restricts its own path, e.g. a Resource Manager
+    container that compacts its file); data past it (appends) can be written, as on System 7.5.5."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, HFSFS_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, entry = hfsfs_mapped_append_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"HFSFileSystem grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D2-HFSFileSystem-mapped-fork-append", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stubs": {k: f"code+0x{v:x}" for k, v in entry.items()},
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+PROCESSES_PATH = ":System Libraries:Processes"
+PROCESSES_SHA256 = "30f464ce77c5592392794009a03c62797cdc77bf2fd7d330b45333e6ef5cdf07"   # D11E4 original
+PROCESSES_EXIT_TO_SHELL = 0x12A4     # _eExitToShell: mflr r0; stw r0,8(r1); stwu r1,-80(r1)
+PROCESSES_TOC = 0x168                # data-section offset of the TOC (ExitToShell transition vector word 1)
+PROCESSES_EXIT_HOOK_DISP = 0x24C4    # must equal kExitHookTocDisp in blue_box_68k_exception_vectors.c
+
+
+def pef_grow_data_zero_fill(pef: bytes, extra: int) -> tuple[bytes, int]:
+    """Add `extra` zero-filled bytes (a multiple of 4) to the end of the data section by raising its
+    totalSize; nothing moves. Returns (new_pef, offset_of_new_bytes_in_data)."""
+    if extra % 4:
+        raise ValueError("extra must be a multiple of 4")
+    out = bytearray(pef)
+    nsec = struct.unpack(">H", pef[32:34])[0]
+    di = [i for i in range(nsec) if pef[40 + 28 * i + 24] in (1, 2)][0]
+    total = struct.unpack(">I", pef[40 + 28 * di + 8 : 40 + 28 * di + 12])[0]
+    slot = (total + 3) & ~3
+    struct.pack_into(">I", out, 40 + 28 * di + 8, slot + extra)
+    return bytes(out), slot
+
+
+def _processes_exit_hook_stub(stub: int) -> bytes:
+    """Prologue for _eExitToShell: call the hook word at r2+disp if non-zero, then continue at the
+    original entry. The library checks word 3 before it stores the hook."""
+    words = [0x7C0802A6, 0x90010008, 0x9421FFC0,              # mflr r0; stw r0,8(r1); stwu r1,-64(r1)
+             0x81820000 | PROCESSES_EXIT_HOOK_DISP,           # lwz r12,disp(r2)        (hook: TVector or 0)
+             0x2C0C0000, 0x4182001C,                          # cmpwi r12,0; beq skip
+             0x90410014, 0x800C0000, 0x804C0004, 0x7C0903A6,  # stw r2,20(r1); lwz r0,0(r12); lwz r2,4(r12); mtctr r0
+             0x4E800421, 0x80410014,                          # bctrl; lwz r2,20(r1)
+             0x38210040, 0x80010008, 0x7C0803A6,              # skip: addi r1,r1,64; lwz r0,8(r1); mtlr r0
+             0x7C0802A6]                                      # mflr r0                 (the replaced instruction)
+    words.append(_ppc_branch(stub + 4 * len(words), PROCESSES_EXIT_TO_SHELL + 4, False))
+    return b"".join(struct.pack(">I", w) for w in words)
+
+
+def processes_exit_hook_pef(old: bytes) -> tuple[bytes, int, int]:
+    """D13 transform on the Processes fragment: one zero-filled hook word in the data section and an
+    _eExitToShell entry that calls through it. Returns (new_pef, stub_code_offset, hook_data_offset)."""
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[PROCESSES_EXIT_TO_SHELL : PROCESSES_EXIT_TO_SHELL + 12] != bytes.fromhex("7c0802a6900100089421ffb0"):
+        raise ValueError("unexpected _eExitToShell prologue")
+    new, slot = pef_grow_data_zero_fill(old, 4)
+    if slot - PROCESSES_TOC != PROCESSES_EXIT_HOOK_DISP:
+        raise ValueError(f"hook slot data+0x{slot:x} is not TOC+0x{PROCESSES_EXIT_HOOK_DISP:x}")
+    stub = len(code)
+    new, at = pef_grow_code_section(new, _processes_exit_hook_stub(stub))
+    if at != stub:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + PROCESSES_EXIT_TO_SHELL, _ppc_branch(PROCESSES_EXIT_TO_SHELL, stub, False))
+    return bytes(out), stub, slot
+
+
+def install_processes_exit_hook(img: bytearray) -> dict:
+    """D13 (ClarisWorks second launch): D11E4 never disposes a quitting classic application's QuickDraw GX
+    graphics clients. All classic applications share the Blue Box process's GX instance, so the client and
+    its heap stay on GX's global lists after the application's memory is released, and the next
+    GXMemory:NewHeap walks into them. _eExitToShell runs in the quitting application's context; the hook
+    lets 68kExceptionVectors (Blue Box only) dispose that application's clients there."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, PROCESSES_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    if hashlib.sha256(old).hexdigest() != PROCESSES_SHA256:
+        raise ValueError("Processes is not the known D11E4 original; refusing D13")
+    new, stub, slot = processes_exit_hook_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Processes grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D13-Processes-ExitToShell-cleanup-hook", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "hook": f"data+0x{slot:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+RESOURCES_PATH = ":System Libraries:Resources"
+RESOURCES_SHA256 = "de4ebde40db00fe3c8516a20fd74a01e6e8b6ac1fbce49dc7676d018f9c842a3"   # D11E4 original
+RESOURCES_TERM_DISPOSE_CALL = 0x9B5C   # RsrcFile_TermAdnormal loop: bl DisposeFile(file); next already saved
+RESOURCES_DISPOSE_FILE = 0xAE0C        # DisposeFile: frees the record only (map handle, directory, record)
+RESOURCES_RSRCFILE_CLOSE = 0xA470      # RsrcFile_Close: unlink from search chain, close fork, RemoveFile
+
+
+def resources_term_close_pef(old: bytes) -> bytes:
+    """D5 transform on the Resources fragment bytes: one branch, no growth."""
+    if hashlib.sha256(old).hexdigest() != RESOURCES_SHA256:
+        raise ValueError("Resources is not the known D11E4 original; refusing the D5 close-at-termination fix")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    call = code_off + RESOURCES_TERM_DISPOSE_CALL
+    if old[call - 4 : call + 8] != bytes.fromhex("8061003c480012b160000000"):
+        raise ValueError("unexpected RsrcFile_TermAdnormal bytes at the DisposeFile call")
+    new = bytearray(old)
+    struct.pack_into(">I", new, call, _ppc_branch(RESOURCES_TERM_DISPOSE_CALL, RESOURCES_RSRCFILE_CLOSE, True))
+    return bytes(new)
+
+
+def install_resources_term_close(img: bytearray) -> dict:
+    """D5 (ResEdit/Lemmings second launch, SysError 15): Resources' CFM termination routine (TERM_Resources ->
+    RsrcFile_TermAdnormal) frees each of the process's file records with DisposeFile but never closes their
+    forks, leaving that to process teardown. A classic application's forks belong to the long-lived Blue Box
+    process, so its application file stays open read/write after it quits; the next launch's
+    OpenApplicationResourceFork gets opWrErr (-49), no application file is set, and _LoadSeg's
+    GetResource('CODE') fails (SysError 15). The fix closes each still-open fork
+    before the record is freed: the loop's bl DisposeFile becomes bl RsrcFile_Close, which is what the
+    application closing each file itself would run (RsrcFile_Close ends in RemoveFile -> DisposeFile; the
+    loop has already saved the next pointer). It covers every process end, crashes included."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, RESOURCES_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new = resources_term_close_pef(old)
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    return {"id": "D5-Resources-TERM-close-open-forks", "file": ent.path, "size": len(new),
+            "call": f"code+0x{RESOURCES_TERM_DISPOSE_CALL:x} -> RsrcFile_Close code+0x{RESOURCES_RSRCFILE_CLOSE:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+AELIB_PATH = ":System Libraries:AppleEventsBundle:AppleEventsLib"
+AELIB_SHA256 = "c78dda584b9e8ef63a4c7a7756146593b79b8f6c1183ce34689fccba37062880"   # D11E4 original
+AELIB_STUB_CHECK = 0x5C00          # _eCAEInstallCoercionHandler: bne cr1 (existing entry is not our stub)
+AELIB_ALLOCATE_PATH = 0x5C40       # ... AEAllocate('thnk', 0, 12): new record, then AEInstallDefaultCoercion
+
+
+def aelib_coercion_fix_pef(old: bytes) -> bytes:
+    """AppleEventsLib transform (one word): an existing default coercion that is not CAEStubCoercionHandler
+    takes the allocate-and-install path instead of the ClassicDataModel.c:942 assert and the write
+    through that entry's refcon."""
+    if hashlib.sha256(old).hexdigest() != AELIB_SHA256:
+        raise ValueError("AppleEventsLib is not the known D11E4 original; refusing the coercion fix")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    at = code_off + AELIB_STUB_CHECK
+    if old[at : at + 4] != bytes.fromhex("40860008"):
+        raise ValueError("unexpected CAEInstallCoercionHandler stub check")
+    new = bytearray(old)
+    struct.pack_into(">I", new, at, 0x40860000 | ((AELIB_ALLOCATE_PATH - AELIB_STUB_CHECK) & 0xFFFC))   # bne cr1,allocate
+    return bytes(new)
+
+
+def install_aelib_coercion_fix(img: bytearray) -> dict:
+    """MacDraw Pro second launch (2026-12-03, owner-approved): D11E4's CAEInstallCoercionHandler (the classic
+    AEInstallCoercionHandler), finding an existing default coercion for (from, to), assumed it was its own
+    classic stub and wrote the new handler record {handler, refcon, flag} through that entry's refcon. For
+    the Blue Box's native 'alis' -> 'fss ' coercion the refcon is NIL, so MacDraw's install wrote over 68K
+    low memory $0000-$0008 and destroyed the bus-error vector. Now the application's handler replaces the
+    entry with a new record, as AEInstallCoercionHandler does on System 7.5.5. AEDataModel's tables are per
+    CFM context and every classic application has its own context (VERIFIED: INIT_AEDataModel runs at each
+    launch), so the replacement ends with the application."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, AELIB_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new = aelib_coercion_fix_pef(old)
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    return {"id": "AE-CAEInstallCoercionHandler-nonstub-entry", "file": ent.path, "size": len(new),
+            "patch": f"code+0x{AELIB_STUB_CHECK:x}: bne cr1 -> code+0x{AELIB_ALLOCATE_PATH:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+MIXEDMODE_PATH = ":System Libraries:68kEnvironment:MixedMode"
+MIXEDMODE_SHA256 = "76d299be8556c8b2aaec0cdac12f0c63d36c012ad219959799994075b68addf2"   # D11E4 original
+MIXEDMODE_FILL = bytes.fromhex("ccccccccdddddddddeadbeef")   # data+0xF4: debug fill words
+
+
+def install_mixedmode_zero_fill(img: bytearray) -> dict:
+    """D4 (MacDraw Pro first launch, owner-approved 2026-12-03): D11E4's MixedMode fills the words just
+    below the stack pointer with debug patterns 0xCCCCCCCC (68K -> native switch) and 0xDDDDDDDD /
+    0xDEADBEEF (native -> 68K). The Blue Box's 68K stack is that stack, so a classic program that reads a
+    function result its callee never wrote gets 0xCCCCCCCC (MacDraw Pro: _HGetState on it). The three
+    words are only ever stored as fill, never compared; they become 0. They are stored literally in the
+    pattern-initialized data, so the 12 bytes change in place."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, MIXEDMODE_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    if hashlib.sha256(old).hexdigest() != MIXEDMODE_SHA256:
+        raise ValueError("MixedMode is not the known D11E4 original; refusing the D4 fill change")
+    if old.count(MIXEDMODE_FILL) != 1:
+        raise ValueError("MixedMode debug fill not found exactly once")
+    at = old.index(MIXEDMODE_FILL)
+    new = old[:at] + bytes(len(MIXEDMODE_FILL)) + old[at + len(MIXEDMODE_FILL):]
+    write_fork(img, vol, ent.d_exts, new + bytes(ent.d_py_len - len(new)))
+    return {"id": "D4-MixedMode-zero-debug-fill", "file": ent.path, "file_offset": f"0x{at:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+def _fragment_toc(pef: bytes) -> int:
+    """Data-section offset of a fragment's TOC: word 1 of any of its own exported transition vectors."""
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    loader = pef_dump.parse_pef(pef)
+    tv = [e for e in loader["exports"] if e["class"] == "tvect" and e["section"] == 1]
+    if not tv:
+        raise ValueError("fragment exports no transition vector of its own")
+    data = pef_dump.section_image(pef, 1)
+    return struct.unpack(">I", data[tv[0]["value"] + 4 : tv[0]["value"] + 8])[0]
+
+
+def pef_nil_out_guard(old: bytes, entry: int, regs: tuple[int, ...]) -> tuple[bytes, int, int]:
+    """Make the function at code+`entry` treat NIL output-pointer arguments (in `regs`) as pointers to
+    private zero-initialized scratch words (data section grown by 4 bytes per register), so its stores
+    through them no longer land on 68K low memory $0000. The first instruction (mflr r0) becomes a
+    branch to a stub that substitutes the pointers and continues at entry+4. The stub is 8 words for
+    two registers, keeping the container 16-byte aligned. Returns (new_pef, stub_code_offset, scratch_data_offset)."""
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[entry : entry + 4] != bytes.fromhex("7c0802a6"):
+        raise ValueError(f"code+0x{entry:x} does not start with mflr r0")
+    toc = _fragment_toc(old)
+    new, slot = pef_grow_data_zero_fill(old, 4 * len(regs))
+    words: list[int] = []
+    for i, reg in enumerate(regs):
+        words += [_ppc("cmpwi", reg, 0), 0x40820008, _ppc("addi", reg, 2, slot + 4 * i - toc)]   # bne +8
+    stub = len(code)
+    words.append(0x7C0802A6)                                                  # mflr r0 (replaced)
+    words.append(_ppc_branch(stub + 4 * len(words), entry + 4, False))
+    new, at = pef_grow_code_section(new, b"".join(struct.pack(">I", w) for w in words))
+    if at != stub:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + entry, _ppc_branch(entry, stub, False))
+    return bytes(out), stub, slot
+
+
+TEXTCOMMON_PATH = ":System Libraries:TextCommon"
+TEXTCOMMON_SHA256 = "c2900ff6bf387d0840ccc077387ce718b7f7a2d10a3e5bd37b9a10f9a1d9bb8a"   # D11E4 original
+TEXTCOMMON_VERIFY_SCRIPT_INFO = 0x208    # VerifyScriptInfoParams(ctx, script, lang, region, font, *lang, *script)
+
+
+def install_textcommon_nil_out_guard(img: bytearray) -> dict:
+    """D4 (owner-approved 2026-12-03): TextCommon's VerifyScriptInfoParams stores its results through its
+    two output pointers (r8, r9) unconditionally. RevertLocaleIdentifierToScriptInfo passes NIL for the
+    ones its caller did not ask for, so every application launch wrote a zero halfword onto 68K low memory
+    $0000 (VERIFIED, DingusPPC store watch). NIL outputs now go to private scratch words."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, TEXTCOMMON_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    if hashlib.sha256(old).hexdigest() != TEXTCOMMON_SHA256:
+        raise ValueError("TextCommon is not the known D11E4 original; refusing the NIL-output guard")
+    new, stub, slot = pef_nil_out_guard(old, TEXTCOMMON_VERIFY_SCRIPT_INFO, (8, 9))
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"TextCommon grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D4-TextCommon-VerifyScriptInfoParams-nil-outputs", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "scratch": f"data+0x{slot:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+MENUSBUNDLE_PATH = ":System Libraries:MenusBundle"
+MENUSBUNDLE_SHA256 = "5cce5056560c4a2bf4d44e6edc1fb582afded65dbc4022f1b346c58a45eb931c"   # D11E4 original
+MENUS_MEMBER = 1                         # cfrg member 'Menus': data-fork offset 0x1F0, length 0x1FF90
+MENUS_PT_IN_MENUS = 0xF1E0               # _ePtInMenus(pt, MenuRef *menu, short *item)
+
+
+def _cfrg_members(rsrc: bytes) -> tuple[int, list[tuple[int, int, int]]]:
+    """Locate 'cfrg' 0 in a resource fork. Returns (body_offset_in_fork, [(member_offset_in_fork,
+    data_fork_offset, length), ...]) for in-place editing."""
+    doff, moff, _, mlen = struct.unpack(">IIII", rsrc[:16])
+    m = rsrc[moff : moff + mlen]
+    tlo = struct.unpack(">H", m[24:26])[0]
+    for k in range(struct.unpack(">H", m[tlo : tlo + 2])[0] + 1):
+        t, _, ro = struct.unpack(">4sHH", m[tlo + 2 + 8 * k : tlo + 10 + 8 * k])
+        if t != b"cfrg":
+            continue
+        rid, _, attr_off = struct.unpack(">hhI", m[tlo + ro : tlo + ro + 8])
+        if rid != 0:
+            raise ValueError("expected cfrg 0")
+        body = doff + (attr_off & 0xFFFFFF) + 4
+        members, p = [], body + 32
+        for _ in range(struct.unpack(">I", rsrc[body + 28 : body + 32])[0]):
+            off, ln = struct.unpack(">II", rsrc[p + 24 : p + 32])
+            members.append((p, off, ln))
+            p += struct.unpack(">H", rsrc[p + 40 : p + 42])[0]
+        return body, members
+    raise ValueError("no cfrg resource")
+
+
+def install_menus_nil_out_guard(img: bytearray) -> dict:
+    """D4 (owner-approved 2026-12-03): Menus' PtInMenus stores the menu and item it finds through its two
+    output pointers, and its caller passes NIL for the item, so menu tracking wrote item numbers (0-3)
+    onto 68K low memory $0000 (VERIFIED, DingusPPC store watch, code+0xF460). NIL outputs now go to
+    private scratch words. Menus is member 1 of the MenusBundle file, so the members after it move down
+    by the 32 bytes it grows, and the cfrg offsets and length are updated in place."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, MENUSBUNDLE_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    rsrc = bytearray(read_fork(img, vol, ent.r_exts, ent.r_lg_len))
+    if hashlib.sha256(old).hexdigest() != MENUSBUNDLE_SHA256:
+        raise ValueError("MenusBundle is not the known D11E4 original; refusing the NIL-output guard")
+    _, members = _cfrg_members(bytes(rsrc))
+    _, m_off, m_len = members[MENUS_MEMBER]
+    frag = old[m_off : m_off + m_len]
+    new_frag, stub, slot = pef_nil_out_guard(frag, MENUS_PT_IN_MENUS, (4, 5))
+    grow = len(new_frag) - len(frag)
+    if grow % 16:
+        raise AssertionError("Menus member must grow by a multiple of 16 bytes")
+    new = old[:m_off] + new_frag + old[m_off + m_len :]
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"MenusBundle grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    for k, (p, off, ln) in enumerate(members):
+        if k == MENUS_MEMBER:
+            struct.pack_into(">I", rsrc, p + 28, ln + grow)
+        elif off > m_off:
+            struct.pack_into(">I", rsrc, p + 24, off + grow)
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    write_fork(img, vol, ent.r_exts, bytes(rsrc) + bytes(ent.r_py_len - len(rsrc)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D4-Menus-PtInMenus-nil-outputs", "file": ent.path, "old_size": len(old), "new_size": len(new),
+            "member": f"Menus (data fork +0x{m_off:x})", "stub": f"code+0x{stub:x}", "scratch": f"data+0x{slot:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+MENUSBUNDLE_D4_SHA256 = "d8f05dbe44fbba474dfce36c70af7fc589a7713398db1c251531c542b0ef92ae"   # D11E4 + D4 guard
+MENUS_GETMENU_NIL_PROC = 0x13208         # _eGetMenu: beq <skip> when the 'MENU' resource's menuProc word is 0
+MENUS_GETMENU_INSTALL = 0x132A4          # _eGetMenu: InstallMenuDefinitions(menu, 'MDEF', id, 0)
+MENUS_NEWMENU_SITE = 0x12FC4             # _eNewMenu: lwz r3,0x38(r1) (menu), before SetMenuItemText(menu, 0, title)
+MENUS_INSTALL_MENU_DEFINITIONS = 0x948   # InstallMenuDefinitions(menu, defType, defID, 0): menuProc = def handle
+
+
+def _menus_newmenu_stub(stub: int) -> bytes:
+    """NewMenu's menu gets the standard menu definition the way GetMenu gives it to an MDEF 0 menu:
+    InstallMenuDefinitions(menu, 'MDEF', 0, 0), then r3 = menu (the replaced instruction). 16 words."""
+    w = [0x7C0802A6, 0x90010008, 0x9421FFC0,              # mflr r0; stw r0,8(r1); stwu r1,-0x40(r1)
+         0x80610078,                                      # lwz r3,0x78(r1)  (caller's 0x38(r1): the menu)
+         0x3C804D44, 0x60844546,                          # lis r4,'MD'; ori r4,r4,'EF'
+         0x38A00000, 0x38C00000,                          # li r5,0; li r6,0
+         _ppc_branch(stub + 32, MENUS_INSTALL_MENU_DEFINITIONS, True),
+         0x80610078,                                      # lwz r3,0x78(r1)
+         0x38210040, 0x80010008, 0x7C0803A6, 0x4E800020]  # addi r1,r1,0x40; lwz r0,8(r1); mtlr r0; blr
+    w += [0x60000000] * (16 - len(w))
+    return b"".join(struct.pack(">I", x) for x in w)
+
+
+def menus_mdef0_menuproc_pef(frag: bytes) -> tuple[bytes, int]:
+    """FBB-5 transform on the (D4-guarded) Menus fragment. Returns (new_fragment, newmenu_stub_code_offset)."""
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(frag, 0)
+    if code[MENUS_GETMENU_NIL_PROC - 12 : MENUS_GETMENU_NIL_PROC + 8] != bytes.fromhex(
+            "90a1004c80c1004c28060000418200b88061004c"):
+        raise ValueError("unexpected _eGetMenu bytes at the menuProc == 0 test")
+    if code[MENUS_GETMENU_INSTALL : MENUS_GETMENU_INSTALL + 0x18] != bytes.fromhex(
+            "80610038a8a1004c388045463c844d4438c000004bfed691"):
+        raise ValueError("unexpected _eGetMenu bytes at the InstallMenuDefinitions call")
+    if code[MENUS_NEWMENU_SITE : MENUS_NEWMENU_SITE + 20] != bytes.fromhex("80610038388000007c84073480a1005c480055a1"):
+        raise ValueError("unexpected _eNewMenu bytes before SetMenuItemText")
+    if code[MENUS_INSTALL_MENU_DEFINITIONS : MENUS_INSTALL_MENU_DEFINITIONS + 12] != bytes.fromhex("7c0802a6900100089421ffb0"):
+        raise ValueError("unexpected InstallMenuDefinitions prologue")
+    stub = len(code)
+    new, at = pef_grow_code_section(frag, _menus_newmenu_stub(stub))
+    if at != stub:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + MENUS_GETMENU_NIL_PROC,
+                     _ppc_bc(MENUS_GETMENU_NIL_PROC, MENUS_GETMENU_INSTALL, 0x41820000))
+    struct.pack_into(">I", out, code_off + MENUS_NEWMENU_SITE, _ppc_branch(MENUS_NEWMENU_SITE, stub, True))
+    return bytes(out), stub
+
+
+def install_menus_mdef0_menuproc(img: bytearray) -> dict:
+    """FBB-5 (owner-approved 2026-12-04, "GetMenu + NewMenu"): on System 7.5.5 a standard menu's menuProc is
+    the handle of the System file's 'MDEF' 0 resource, both for GetMenu and for NewMenu. Copland's GetMenu
+    skips InstallMenuDefinitions when the 'MENU' resource says MDEF 0 (menuProc word 0) and NewMenu never
+    sets one, so menuProc stays nil. HyperCard 2.3 inserts only menus with a non-nil menuProc, so all its
+    menus but Tools were missing ("No such menu."). GetMenu's menuProc == 0 branch now goes to its own
+    InstallMenuDefinitions(menu, 'MDEF', 0, 0) call, and NewMenu makes the same call before setting the
+    title. Copland's own menu code keeps drawing these menus natively (menuProc is its standard-definition
+    handle, VERIFIED pixel-identical pull-downs). Runs after the D4 PtInMenus guard (same member)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, MENUSBUNDLE_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    rsrc = bytearray(read_fork(img, vol, ent.r_exts, ent.r_lg_len))
+    if hashlib.sha256(old).hexdigest() != MENUSBUNDLE_D4_SHA256:
+        raise ValueError("MenusBundle is not D11E4 + the D4 PtInMenus guard; refusing the FBB-5 menuProc fix")
+    _, members = _cfrg_members(bytes(rsrc))
+    _, m_off, m_len = members[MENUS_MEMBER]
+    frag = old[m_off : m_off + m_len]
+    new_frag, stub = menus_mdef0_menuproc_pef(frag)
+    grow = len(new_frag) - len(frag)
+    if grow % 16:
+        raise AssertionError("Menus member must grow by a multiple of 16 bytes")
+    new = old[:m_off] + new_frag + old[m_off + m_len :]
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"MenusBundle grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    for k, (p, off, ln) in enumerate(members):
+        if k == MENUS_MEMBER:
+            struct.pack_into(">I", rsrc, p + 28, ln + grow)
+        elif off > m_off:
+            struct.pack_into(">I", rsrc, p + 24, off + grow)
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    write_fork(img, vol, ent.r_exts, bytes(rsrc) + bytes(ent.r_py_len - len(rsrc)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "FBB-5-Menus-GetMenu-NewMenu-MDEF0-menuProc", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "member": f"Menus (data fork +0x{m_off:x})",
+            "getmenu": f"code+0x{MENUS_GETMENU_NIL_PROC:x} -> code+0x{MENUS_GETMENU_INSTALL:x}",
+            "newmenu_stub": f"code+0x{stub:x}", "sha256": hashlib.sha256(new).hexdigest()}
+
+
+MEMORY_PATH = ":System Libraries:Memory"
+MEMORY_SHA256 = "04d02601ae7e2a072fec2f75c5cb89f4f60df538d8bc14fe2d1cf7c8e00ba175"   # D11E4 original
+MEMORY_GET_HANDLE_HEAP = 0x4DF4          # GetHandleHeap(h, &heap, &block): every handle call's lookup
+MEMORY_HELPERS = {"IsAddressInSysZone": 0x669C, "IsAddressInAppZone": 0x672C, "IsAddressInTempZone": 0x67BC,
+                  "GetSystemZone": 0x10C18, "GetApplicationZone": 0x109AC, "GetTempZone": 0x10AF0,
+                  "GetTheZone": 0x10D54, "FindInHeapTree": 0x5B90,
+                  "LMGetApplZone": 0x16B00, "LMGetSysZone": 0x16B18,     # cross-fragment glue (LowMem)
+                  "CurrentAddressSpaceID": 0x168F0}                         # cross-fragment glue (Kernel)
+MEMORY_TOC = 0x1DC                       # data-section offset of the TOC
+# (bl GetHandleHeap, error halfword at disp(r1), the function's own error-path continuation)
+MEMORY_GHH_SITES = {
+    "c_DisposeHandle": (0x12E8, 0x3C, 0x13BC), "c_GetHandleSize": (0x1554, 0x3C, 0x15A4),
+    "c_SetHandleSize": (0x17F4, 0x3C, 0x1A38), "c_HandleZone": (0x1B60, 0x38, 0x1B6C),
+    "c_ReallocHandle": (0x2010, 0x38, 0x21D8), "c_EmptyHandle": (0x38D4, 0x38, 0x3980),
+    "c_SetHandleLock": (0x3AB4, 0x38, 0x3BFC), "c_SetHandlePurge": (0x3D34, 0x38, 0x3DB8),
+    "c_MoveHandle": (0x3F70, 0x38, 0x4124), "c_SetResourceBit": (0x45D0, 0x38, 0x4640),
+    "c_HGetState": (0x478C, 0x3A, 0x47F0), "c_HSetState": (0x4930, 0x38, 0x4AEC),
+}
+MEMORY_NOT_A_HANDLE = 1                  # private return code of the checked lookup (OSErrs are <= 0)
+
+
+def _memory_checked_lookup(base: int, area_disp: int) -> bytes:
+    """GetHandleHeap with a front check (r3 h, r4 &heap, r5 &block). h is a real handle when it lies in a
+    zone (system / application / temp), FindInHeapTree gives the innermost heap containing it, and its
+    master pointer p = *h passes: p == 0 (empty handle, left to GetHandleHeap), or p-0x10 .. p inside that
+    heap, heap2 = h - *(p-4) is that heap (IsMasterPointer) or a heap inside it that contains h, and heap2's
+    type is 3 or 7 (the test GetHandleHeap itself makes). The zones are the process's own (system, application,
+    temp) and the classic ones in low memory (ApplZone, SysZone). A real handle tail-calls GetHandleHeap unchanged;
+    anything else returns MEMORY_NOT_A_HANDLE with heap = TheZone, block = 0, touching nothing else.
+    `area_disp` is the TOC displacement of the appended Kernel GetAreaFromAddress import."""
+    w: list[int] = []
+    fix: list[tuple[int, str, int]] = []                  # (index, kind, target) resolved below
+    def at() -> int: return base + 4 * len(w)
+    def bl(name: str) -> None: w.append(_ppc_branch(at(), MEMORY_HELPERS[name], True))
+    def br(kind: str, label: str) -> None: fix.append((len(w), kind, label)); w.append(0)
+    lab: dict[str, int] = {}
+    w += [0x7C0802A6, 0x90010008, 0x9421FFB0,              # mflr r0; stw r0,8(r1); stwu r1,-0x50(r1)
+          0x90610038, 0x9081003C, 0x90A10040]             # stw r3/r4/r5 -> 0x38/0x3c/0x40(r1)
+    bl("IsAddressInSysZone"); w.append(0x2C030000); br("beq", "app")
+    bl("GetSystemZone"); br("b", "zone")
+    lab["app"] = at(); w.append(0x80610038); bl("IsAddressInAppZone"); w.append(0x2C030000); br("beq", "tmp")
+    bl("GetApplicationZone"); br("b", "zone")
+    lab["tmp"] = at(); w.append(0x80610038); bl("IsAddressInTempZone"); w.append(0x2C030000); br("beq", "lmappl")
+    bl("GetTempZone"); br("b", "zone")
+    # the classic zones (low memory ApplZone / SysZone): a classic application's partition heap is not one of
+    # its Copland process's zones, but the Toolbox running in that process uses its handles
+    for name, nxt in (("LMGetApplZone", "lmsys"), ("LMGetSysZone", "outzone")):
+        lab["lmappl" if name == "LMGetApplZone" else "lmsys"] = at()
+        bl(name); w += [0x80410014, 0x2C030000]; br("beq", nxt)          # lwz r2,0x14(r1); cmpwi r3,0
+        w += [0x80E10038, 0x81030018, 0x7C074040]; br("blt", nxt)        # lwz r7,0x38(r1); lwz r8,0x18(r3); cmplw r7,r8
+        w += [0x81030040, 0x7C074040]; br("bge", nxt)                    # lwz r8,0x40(r3); cmplw r7,r8
+        if name == "LMGetApplZone":
+            br("b", "zone")
+    lab["zone"] = at()
+    w += [0x7C641B78, 0x80610038]                         # mr r4,r3 (zone); lwz r3,0x38(r1) (h)
+    bl("FindInHeapTree"); w.append(0x2C030000); br("beq", "fake")
+    w += [0x7C661B78,                                     # mr r6,r3          heap
+          0x80E10038,                                     # lwz r7,0x38(r1)   h
+          0x81070000,                                     # lwz r8,0(r7)      p = *h
+          0x2C080000]                                     # cmpwi r8,0
+    br("beq", "real")
+    w += [0x81260018, 0x81460040,                         # lwz r9,0x18(r6); lwz r10,0x40(r6)   heap bounds
+          0x3968FFF0, 0x7C0B4840]                         # addi r11,r8,-0x10; cmplw r11,r9
+    br("blt", "fake")
+    w.append(0x7C085040); br("bge", "fake")               # cmplw r8,r10
+    w += [0x8168FFFC, 0x7D6B3850,                         # lwz r11,-4(r8); subf r11,r11,r7     heap2 = h - off
+          0x716C0003]                                     # andi. r12,r11,3
+    br("bne", "fake")
+    w.append(0x7C0B3040); br("beq", "type")               # cmplw r11,r6      heap2 == heap: IsMasterPointer
+    w.append(0x7C0B4840); br("blt", "fake")               # cmplw r11,r9
+    w.append(0x7C0B5040); br("bge", "fake")               # cmplw r11,r10
+    w += [0x818B0018, 0x7C076040]; br("blt", "fake")      # lwz r12,0x18(r11); cmplw r7,r12
+    w += [0x818B0040, 0x7C076040]; br("bge", "fake")      # lwz r12,0x40(r11); cmplw r7,r12
+    lab["type"] = at()
+    w += [0x898B001E, 0x2C0C0003]; br("beq", "real")      # lbz r12,0x1e(r11) (heap type); cmpwi r12,3
+    w.append(0x2C0C0007); br("bne", "fake")               # cmpwi r12,7
+    lab["real"] = at()
+    w += [0x80610038, 0x8081003C, 0x80A10040,             # reload h, &heap, &block
+          0x38210050, 0x80010008, 0x7C0803A6]             # addi r1,r1,0x50; lwz r0,8(r1); mtlr r0
+    w.append(_ppc_branch(at(), MEMORY_GET_HANDLE_HEAP, False))
+    # outside every zone of this process: Toolbox heaps shared between processes (window regions) are real
+    # heaps here, so check the handle's own heap structurally: heap2 = h - *(p-4), 4-byte aligned, below h and
+    # within 64 MB of it, type 3 or 7, and holding both h and p-0x10 .. p. (GetHandleHeap reads *h and *(p-4)
+    # for every handle anyway; heap2's header is read only after those bounds checks.)
+    lab["outzone"] = at()
+    def mapped(addr_words: list[int]) -> None:            # r4 = address (addr_words); not in an area -> fake
+        w.extend([0x80610048, *addr_words, 0x38A10044])    # lwz r3,0x48(r1) (space); ...; addi r5,r1,0x44 (&area)
+        br("bl", "glue"); w.extend([0x80410014, 0x2C030000]); br("bne", "fake")
+    bl("CurrentAddressSpaceID"); w += [0x80410014, 0x90610048]       # lwz r2,0x14(r1); stw r3,0x48(r1)
+    w += [0x80E10038, 0x81070000, 0x2C080000]; br("beq", "real")      # lwz r7,0x38(r1); lwz r8,0(r7); cmpwi r8,0
+    w += [0x710C0003]; br("bne", "fake")                              # andi. r12,r8,3
+    mapped([0x3888FFFC])                                              # addi r4,r8,-4
+    w += [0x80E10038, 0x81070000]                                     # reload h, p
+    w += [0x8168FFFC, 0x7D6B3850, 0x716C0003]; br("bne", "fake")      # heap2 = h - *(p-4); andi. r12,r11,3
+    w += [0x7C0B3840]; br("bge", "fake")                              # cmplw r11,r7       heap2 < h
+    w += [0x7D8B3850, 0x3C000400, 0x7C0C0040]; br("bge", "fake")      # subf r12,r11,r7; lis r0,0x400; cmplw r12,r0
+    w.append(0x9161004C)                                              # stw r11,0x4c(r1)
+    mapped([0x7D645B78])                                              # mr r4,r11
+    mapped([0x8081004C, 0x38840040])                                  # lwz r4,0x4c(r1); addi r4,r4,0x40
+    w += [0x80E10038, 0x81070000, 0x8161004C]                         # reload h, p, heap2
+    w += [0x898B001E, 0x2C0C0003]; br("beq", "outbounds")             # lbz r12,0x1e(r11); cmpwi r12,3
+    w += [0x2C0C0007]; br("bne", "fake")                              # cmpwi r12,7
+    lab["outbounds"] = at()
+    w += [0x812B0018, 0x814B0040, 0x7C074840]; br("blt", "fake")      # lwz r9,0x18(r11); lwz r10,0x40(r11); cmplw r7,r9
+    w += [0x7C075040]; br("bge", "fake")                              # cmplw r7,r10
+    w += [0x3968FFF0, 0x7C0B4840]; br("blt", "fake")                  # addi r11,r8,-0x10; cmplw r11,r9
+    w += [0x7C085040]; br("bge", "fake")                              # cmplw r8,r10
+    br("b", "real")
+    lab["fake"] = at()
+    bl("GetTheZone")
+    w += [0x8081003C, 0x90640000,                         # lwz r4,0x3c(r1); stw r3,0(r4)       heap = TheZone
+          0x38000000, 0x80A10040, 0x90050000,             # li r0,0; lwz r5,0x40(r1); stw r0,0(r5)  block = 0
+          0x38600000 | MEMORY_NOT_A_HANDLE,               # li r3,1
+          0x38210050, 0x80010008, 0x7C0803A6, 0x4E800020]
+    lab["glue"] = at()                                    # cross-fragment call through the new TOC slot
+    w += [0x81820000 | (area_disp & 0xFFFF), 0x90410014,  # lwz r12,disp(r2); stw r2,0x14(r1)
+          0x800C0000, 0x804C0004, 0x7C0903A6, 0x4E800420] # lwz r0,0(r12); lwz r2,4(r12); mtctr r0; bctr
+    bo = {"beq": 0x41820000, "bne": 0x40820000, "blt": 0x41800000, "bge": 0x40800000}
+    for i, kind, label in fix:
+        here = base + 4 * i
+        if kind in ("b", "bl"):
+            w[i] = _ppc_branch(here, lab[label], kind == "bl")
+        else:
+            w[i] = _ppc_bc(here, lab[label], bo[kind])
+    w += [0x60000000] * (-len(w) % 4)
+    return b"".join(struct.pack(">I", x) for x in w)
+
+
+def _memory_site_stub(stub: int, site: int, err_disp: int, exit_to: int) -> bytes:
+    """Replaces the caller's `sth r3,err(r1)` after the lookup: a real handle stores the lookup's result and
+    continues; MEMORY_NOT_A_HANDLE stores noErr and leaves through the function's own error-path
+    continuation (outputs stay at their zero initial values). 8 words."""
+    sth = 0xB0610000 | err_disp
+    w = [0x2C030000 | MEMORY_NOT_A_HANDLE,                # cmpwi r3,1
+         _ppc_bc(stub + 4, stub + 16, 0x41820000),        # beq not_a_handle
+         sth,                                             # sth r3,err(r1)
+         _ppc_branch(stub + 12, site + 12, False),        # b back
+         0x38600000, sth,                                 # not_a_handle: li r3,0; sth r3,err(r1)
+         _ppc_branch(stub + 24, exit_to, False),
+         0x60000000]
+    return b"".join(struct.pack(">I", x) for x in w)
+
+
+def memory_handle_check_pef(old: bytes) -> tuple[bytes, int]:
+    """FBB-5 transform on the Memory fragment. Returns (new_pef, checked_lookup_code_offset)."""
+    if hashlib.sha256(old).hexdigest() != MEMORY_SHA256:
+        raise ValueError("Memory is not the known D11E4 original; refusing the FBB-5 handle check")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    for name, (site, err, exit_to) in MEMORY_GHH_SITES.items():
+        want = struct.pack(">III", _ppc_branch(site, MEMORY_GET_HANDLE_HEAP, True), 0x60000000, 0xB0610000 | err)
+        if code[site : site + 12] != want:
+            raise ValueError(f"unexpected {name} bytes at its GetHandleHeap call")
+    if _fragment_toc(old) != MEMORY_TOC:
+        raise ValueError("unexpected Memory TOC")
+    new, slot, _ = pef_append_import(pef_loader_last(old), "Kernel", "GetAreaFromAddress")
+    lookup = len(code)
+    body = _memory_checked_lookup(lookup, slot - MEMORY_TOC)
+    stubs = b""
+    sites = list(MEMORY_GHH_SITES.values())
+    for k, (site, err, exit_to) in enumerate(sites):
+        stubs += _memory_site_stub(lookup + len(body) + 32 * k, site, err, exit_to)
+    new, at = pef_grow_code_section(new, body + stubs)
+    if at != lookup:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    for k, (site, err, exit_to) in enumerate(sites):
+        stub = lookup + len(body) + 32 * k
+        struct.pack_into(">I", out, code_off + site, _ppc_branch(site, lookup, True))
+        struct.pack_into(">I", out, code_off + site + 8, _ppc_branch(site + 8, stub, False))
+    return bytes(out), lookup
+
+
+def install_memory_handle_check(img: bytearray) -> dict:
+    """FBB-5 (owner-approved 2026-12-04, "GetHandleHeap check"): HyperCard 2.3 builds fake handles for its
+    definition procedures (windowDefProc = address of a global that points at a routine descriptor), and
+    Copland's Window Manager calls HGetState/HLock/HSetState on windowDefProc. System 7.5.5's Memory Manager
+    does not validate handles; Copland's debug Memory library looks the block up (GetHandleHeap ->
+    IsHandleFree reads the master-pointer block header) and faults on the fake handle. Before the lookup,
+    each of the 12 handle calls now checks that the handle is a real master pointer of a real heap; if it is
+    not, the call does nothing and returns noErr (HGetState returns 0, GetHandleSize 0, HandleZone TheZone)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, MEMORY_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, lookup = memory_handle_check_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Memory grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "FBB-5-Memory-GetHandleHeap-real-handle-check", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "lookup": f"code+0x{lookup:x}", "sites": len(MEMORY_GHH_SITES),
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+PATCHESSERVER_PATH = ":System Libraries:PatchesServer"
+PATCHESSERVER_SHA256 = "344b6a79e388a079b634aa75ec07885ca1778c9289bc065ff3a46fd841a56348"   # D11E4 original
+PATCHESSERVER_BLOCK = 0xCE0        # InternalInstallPatch, the trap-address special case, 14 words
+PATCHESSERVER_OLD = ("80a10054 80c1008c 90a60004 80e1008c 81070000 81210050 91090034 "
+                     "81410054 81610050 914b0038 81810054 806c0000 38800000 90830004")
+PATCHESSERVER_NEW = ("80a10054 80c1008c 90a60004 81060000 81210050 91090034 90a90038 "
+                     "80650000 38800000 2c030000 41820008 90830004 60000000 60000000")
+
+
+def install_patchesserver_nil_guard(img: bytearray) -> dict:
+    """D4 (2026-12-03): PatchesServer InternalInstallPatch, for a trap-address patch, clears the back link
+    of the new entry's successor (entry->next->prev = 0) without checking that there is one. The new entry
+    is usually last, so the store went to $0004 (392 times in one MacDraw run). The routine's reloads of the
+    same stack slots leave room to rewrite the 14 words in place: the same three stores, then the clear only
+    when entry->next is not NIL (as InsertEntryIntoPatchChain already does)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, PATCHESSERVER_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    if hashlib.sha256(old).hexdigest() != PATCHESSERVER_SHA256:
+        raise ValueError("PatchesServer is not the known D11E4 original; refusing the NIL-store guard")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    at = code_off + PATCHESSERVER_BLOCK
+    want, repl = bytes.fromhex(PATCHESSERVER_OLD.replace(" ", "")), bytes.fromhex(PATCHESSERVER_NEW.replace(" ", ""))
+    if old[at : at + len(want)] != want:
+        raise ValueError("unexpected InternalInstallPatch code")
+    new = old[:at] + repl + old[at + len(repl):]
+    write_fork(img, vol, ent.d_exts, new + bytes(ent.d_py_len - len(new)))
+    return {"id": "D4-PatchesServer-InternalInstallPatch-nil-store", "file": ent.path, "size": len(new),
+            "patch": f"code+0x{PATCHESSERVER_BLOCK:x}..+0x{PATCHESSERVER_BLOCK + len(repl):x}: guard next->prev = 0",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+PATCHES_PATH = ":System Libraries:RuntimeBundle:Patches"
+PATCHES_SHA256 = "f2dfd4de262c85cd8c58447052a841f3f448e1da9f8e7ab5d6bb3dbb97e28597"   # D11E4 original
+PATCHES_SET_EPILOGUE = 0x13D8       # NormalizedSetTrapAddress: addi r1,r1,96 (every path ends here)
+PATCHES_TOC = 0xB4                  # data-section offset of the TOC (NSetTrapAddress transition vector word 1)
+PATCHES_TRAP_HOOK_DISP = 0xC70      # must equal kTrapHookTocDisp in blue_box_68k_exception_vectors.c
+
+
+def _patches_trap_hook_stub(stub: int) -> bytes:
+    """NormalizedSetTrapAddress epilogue: if the hook word at r2+disp is non-zero, call it (no arguments;
+    the function's own 96-byte frame is still live, r3 kept at 0x58(r1)), then finish the epilogue."""
+    words = [0x81820000 | PATCHES_TRAP_HOOK_DISP,             # lwz r12,disp(r2)        (hook: TVector or 0)
+             0x2C0C0000, 0x41820024,                          # cmpwi r12,0; beq done (+9 words)
+             0x90610058, 0x90410014,                          # stw r3,0x58(r1); stw r2,20(r1)
+             0x800C0000, 0x804C0004, 0x7C0903A6, 0x4E800421,  # lwz r0,0(r12); lwz r2,4(r12); mtctr r0; bctrl
+             0x80410014, 0x80610058,                          # lwz r2,20(r1); lwz r3,0x58(r1)
+             0x38210060]                                      # done: addi r1,r1,96     (the replaced instruction)
+    words.append(_ppc_branch(stub + 4 * len(words), PATCHES_SET_EPILOGUE + 4, False))
+    return b"".join(struct.pack(">I", w) for w in words)
+
+
+def patches_trap_hook_pef(old: bytes) -> tuple[bytes, int, int]:
+    """HyperCard 'WILD' (D3 remainder) transform on RuntimeBundle:Patches: one zero-filled hook word in the
+    data section and a NormalizedSetTrapAddress epilogue that calls through it. Returns
+    (new_pef, stub_code_offset, hook_data_offset)."""
+    if hashlib.sha256(old).hexdigest() != PATCHES_SHA256:
+        raise ValueError("Patches is not the known D11E4 original; refusing the trap-table mirror hook")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[PATCHES_SET_EPILOGUE - 8 : PATCHES_SET_EPILOGUE + 16] != bytes.fromhex(
+            "80410014480000043821006080010008" "7c0803a64e800020"):
+        raise ValueError("unexpected NormalizedSetTrapAddress epilogue")
+    new, slot = pef_grow_data_zero_fill(old, 4)
+    if slot - PATCHES_TOC != PATCHES_TRAP_HOOK_DISP:
+        raise ValueError(f"hook slot data+0x{slot:x} is not TOC+0x{PATCHES_TRAP_HOOK_DISP:x}")
+    stub = len(code)
+    new, at = pef_grow_code_section(new, _patches_trap_hook_stub(stub))
+    if at != stub:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + PATCHES_SET_EPILOGUE, _ppc_branch(PATCHES_SET_EPILOGUE, stub, False))
+    return bytes(out), stub, slot
+
+
+def install_patches_trap_hook(img: bytearray) -> dict:
+    """HyperCard 2.3 'WILD' crash (D3 remainder): HyperCard's PowerPC glue reads the classic trap tables at
+    $0E00/$0400 directly, which D11E4 leaves as 0xFFFFFFFF (its real tables are TrapTable's
+    gToolboxTrapTable/gOSTrapTable). Owner decision 2026-12-03: mirror the tables into Blue Box low memory
+    and keep them in sync on SetTrapAddress, without relocating dispatch. 68kExceptionVectors makes the
+    start-up copy; this hook lets it re-copy after every NormalizedSetTrapAddress, in the caller's context
+    (Patches' data is per process; only the Blue Box's hook word is set)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, PATCHES_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, stub, slot = patches_trap_hook_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Patches grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D3-Patches-SetTrapAddress-mirror-hook", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "hook": f"data+0x{slot:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+INTERMEDIATE_LIBS_PATH = ":System Libraries:68kEnvironment:IntermediateLibsBundle"
+INTERMEDIATE_LIBS_SHA256 = "02cf8f3b73ebcf764405ff0efc3713456a5b3eacc7dbfe7e01a7a554c57feca6"   # D11E4 original
+QTDIL_OFFSET = 0x10910             # QuickTimeLibDIL container in the bundle's data fork (cfrg member)
+TEDIL_OFFSET = 0x19610             # TranslationExtensionsDIL container (imports 2 symbols, all from QuickTimeLib)
+QUICKTIME_IMPORTER_DILS = ((QTDIL_OFFSET, "QuickTimeLibDIL"), (TEDIL_OFFSET, "TranslationExtensionsDIL"))
+PEF_WEAK_IMPORT_SYM = 0x80         # kPEFWeakImportSymMask (imported-symbol class byte)
+
+
+def _weak_quicktimelib_import(old: bytes, new: bytearray, pef: int, label: str) -> int:
+    """Mark the QuickTimeLib import library of the DIL container at data+pef, and each symbol it imports, weak."""
+    if old[pef : pef + 12] != b"Joy!peffpwpc":
+        raise ValueError(f"no PEF container at the {label} offset")
+    nsec = struct.unpack(">H", old[pef + 32 : pef + 34])[0]
+    loaders = [i for i in range(nsec) if old[pef + 40 + 28 * i + 24] == 4]
+    if len(loaders) != 1:
+        raise ValueError(f"{label}: expected one loader section")
+    ld = pef + struct.unpack(">I", old[pef + 40 + 28 * loaders[0] + 20 : pef + 40 + 28 * loaders[0] + 24])[0]
+    nlibs, nsyms = struct.unpack(">II", old[ld + 24 : ld + 32])
+    str_off = struct.unpack(">I", old[ld + 40 : ld + 44])[0]
+    changed = 0
+    for k in range(nlibs):
+        e = ld + 56 + 24 * k
+        name_off, _, _, count, first = struct.unpack(">IIIII", old[e : e + 20])
+        name = old[ld + str_off + name_off : old.index(0, ld + str_off + name_off)]
+        if name != b"QuickTimeLib":
+            continue
+        new[e + 20] |= PEF_WEAK_IMPORT_LIB
+        for j in range(first, first + count):
+            new[ld + 56 + 24 * nlibs + 4 * j] |= PEF_WEAK_IMPORT_SYM
+        changed = count
+    if changed == 0:
+        raise ValueError(f"{label} does not import QuickTimeLib")
+    return changed
+
+
+def qtdil_weak_import_bundle(old: bytes) -> tuple[bytes, int]:
+    """QT-DIL transform on the IntermediateLibsBundle data fork: in every DIL that imports QuickTimeLib
+    (QuickTimeLibDIL, TranslationExtensionsDIL) the QuickTimeLib import library and each symbol it imports
+    become weak. Same length; only option/class bytes change. Returns (new bytes, weak symbol count)."""
+    if hashlib.sha256(old).hexdigest() != INTERMEDIATE_LIBS_SHA256:
+        raise ValueError("IntermediateLibsBundle is not the known D11E4 original; refusing the QuickTimeLib DIL fix")
+    new = bytearray(old)
+    total = sum(_weak_quicktimelib_import(old, new, pef, label) for pef, label in QUICKTIME_IMPORTER_DILS)
+    return bytes(new), total
+
+
+def install_qtdil_weak_import(img: bytearray) -> dict:
+    """QuickTimeLibDIL (owner decision 2026-12-04, with the R1 library pointing traps $AAA3/$AAAA/$ABC2 at
+    _Unimplemented): the DIL imports 878 QuickTimeLib symbols, 430 of which D11E4's QuickTimeLib does not
+    export (e.g. GetRgnClipAtom), so it can never load; Mixed Mode then reports "failed to load DIL ... -2807"
+    and the Blue Box loops on SysError -2526. Making the import library and every imported symbol weak lets
+    it load; a call to a missing function finds a nil address (reachable only if a program calls those
+    QuickTime routines, which 7.5.5 without QuickTime does not provide either). TranslationExtensionsDIL
+    (two $ABFC selectors) imports SetTranslationAdvertisement/UpdateTranslationProgress from QuickTimeLib and
+    fails the same way (GestaltProbe run 20261204_095326), so its QuickTimeLib import is made weak too."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, INTERMEDIATE_LIBS_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, count = qtdil_weak_import_bundle(old)
+    write_fork(img, vol, ent.d_exts, new + bytes(ent.d_py_len - len(new)))
+    return {"id": "QTDIL-weak-QuickTimeLib-import", "file": ent.path, "weak_symbols": count,
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+DIALOGS_PATH = ":System Libraries:Dialogs"
+DIALOGS_F06_SHA256 = "98d46e075d22ada4d7fd53254a4988f0752296a16dcf6c43d46862983efbb141"   # D11E4 + F-06
+DIALOGS_TOC = 0x3F4                  # data-section offset of the TOC (GetDialogItemType transition vector word 1)
+DIALOGS_KEYSEL_SITE = 0xA68          # IsKeyboardSelectableItem: lwz r3,0x38(r1) (item pointer), before the SOM query
+DIALOGS_KEYSEL_EPILOGUE = 0xA94      # IsKeyboardSelectableItem: addi r1,r1,0x40 (shared epilogue)
+DIALOGS_FOCUS_FLAG_DISP = 0x3000     # must equal kDialogFocusTocDisp in blue_box_68k_exception_vectors.c
+DIALOG_ITEM_EDIT_TEXT = 16           # classic editText item type (itemDisable 0x80 masked off)
+
+
+def _ppc_bc(here: int, target: int, bo_bi: int) -> int:
+    """Conditional branch (bc, no link) from here to target; bo_bi = 0x41820000 beq, 0x40820000 bne,
+    0x41810000 bgt, 0x40800000 bge."""
+    disp = target - here
+    if disp & 3 or not -0x8000 <= disp < 0x8000:
+        raise ValueError(f"bc displacement {disp:#x} out of range")
+    return bo_bi | (disp & 0xFFFC)
+
+
+def _dialogs_keysel_stub(stub: int) -> bytes:
+    """IsKeyboardSelectableItem tail: with the per-process flag word at r2+disp set (Blue Box only), the
+    7.5.5 Dialog Manager rule decides for the classic item types -- editText (16) is keyboard-selectable;
+    controls (4-7), statText (8), iconItem (32) and picItem (64) are not -- and every other type (userItem,
+    and Copland's own native items such as Standard File's file list) keeps the original SOM query, so
+    native code running inside a classic application (Standard File) can still focus its own items.
+    24 words (16-byte multiple)."""
+    w: list[int] = [0] * 24
+    here = lambda i: stub + 4 * i  # noqa: E731
+    ORIGINAL, NO, YES = 21, 17, 19
+    w[0] = 0x81820000 | DIALOGS_FOCUS_FLAG_DISP           # lwz r12,disp(r2)          (flag: 0 = Copland rules)
+    w[1] = 0x2C0C0000                                     # cmpwi r12,0
+    w[2] = 0x80610038                                     # lwz r3,0x38(r1)           (the replaced instruction)
+    w[3] = _ppc_bc(here(3), here(ORIGINAL), 0x41820000)   # beq original
+    w[4] = 0xA983000C                                     # lha r12,0xC(r3)           (GetItemType: item+0xC)
+    w[5] = 0x558C067E                                     # clrlwi r12,r12,25         (& 0x7F: itemDisable off)
+    w[6] = 0x2C0C0000 | DIALOG_ITEM_EDIT_TEXT             # cmpwi r12,16
+    w[7] = _ppc_bc(here(7), here(YES), 0x41820000)        # beq yes
+    w[8] = 0x280C0008                                     # cmplwi r12,8
+    w[9] = _ppc_bc(here(9), here(13), 0x41810000)         # bgt high
+    w[10] = 0x280C0004                                    # cmplwi r12,4
+    w[11] = _ppc_bc(here(11), here(NO), 0x40800000)       # bge no                    (4..8: controls, statText)
+    w[12] = _ppc_branch(here(12), here(ORIGINAL), False)  # b original                (0..3: userItem, ...)
+    w[13] = 0x2C0C0020                                    # high: cmpwi r12,32        (iconItem)
+    w[14] = _ppc_bc(here(14), here(NO), 0x41820000)       # beq no
+    w[15] = 0x2C0C0040                                    # cmpwi r12,64              (picItem)
+    w[16] = _ppc_bc(here(16), here(ORIGINAL), 0x40820000) # bne original
+    w[17] = 0x38600000                                    # no: li r3,0
+    w[18] = _ppc_branch(here(18), DIALOGS_KEYSEL_EPILOGUE, False)
+    w[19] = 0x38600001                                    # yes: li r3,1
+    w[20] = _ppc_branch(here(20), DIALOGS_KEYSEL_EPILOGUE, False)
+    w[21] = _ppc_branch(here(21), DIALOGS_KEYSEL_SITE + 4, False)   # original: continue (r3 = item)
+    w[22] = w[23] = 0x60000000                            # nop nop
+    return b"".join(struct.pack(">I", x) for x in w)
+
+
+def dialogs_classic_focus_pef(old: bytes) -> tuple[bytes, int, int]:
+    """Dialog-focus transform on the Dialogs fragment: one zero-filled flag word in the (per-process) data
+    section and a branch at IsKeyboardSelectableItem+0x74 to the stub above.
+    Returns (new_pef, stub_code_offset, flag_data_offset)."""
+    if hashlib.sha256(old).hexdigest() != DIALOGS_F06_SHA256:
+        raise ValueError("Dialogs is not the known D11E4 + F-06 fragment; refusing the classic dialog-focus fix")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[DIALOGS_KEYSEL_SITE - 8 : DIALOGS_KEYSEL_SITE + 8] != bytes.fromhex("48007311600000008061003880830008"):
+        raise ValueError("unexpected IsKeyboardSelectableItem bytes at the item-pointer reload")
+    if code[DIALOGS_KEYSEL_EPILOGUE : DIALOGS_KEYSEL_EPILOGUE + 4] != bytes.fromhex("38210040"):
+        raise ValueError("unexpected IsKeyboardSelectableItem epilogue")
+    if _fragment_toc(old) != DIALOGS_TOC:
+        raise ValueError("unexpected Dialogs TOC")
+    new, slot = pef_grow_data_zero_fill(old, 4)
+    if slot - DIALOGS_TOC != DIALOGS_FOCUS_FLAG_DISP:
+        raise ValueError(f"flag slot data+0x{slot:x} is not TOC+0x{DIALOGS_FOCUS_FLAG_DISP:x}")
+    stub = len(code)
+    new, at = pef_grow_code_section(new, _dialogs_keysel_stub(stub))
+    if at != stub:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + DIALOGS_KEYSEL_SITE, _ppc_branch(DIALOGS_KEYSEL_SITE, stub, False))
+    return bytes(out), stub, slot
+
+
+def install_dialogs_classic_focus(img: bytearray) -> dict:
+    """Classic dialog focus (owner decision 2026-12-04, "7.5.5 rules for classic apps"): Copland's
+    IsKeyboardSelectableItem asks each item's SOM object, so buttons and other controls take the keyboard
+    focus. In a classic dialog the first keyboard-selectable item then gets the focus instead of the first
+    editText item (no initial caret; MacDraw Pro's registration dialog), and Tab or typed keys move the
+    button focus. On 7.5.5 only editText items take the focus. Dialogs' data is per process and all classic
+    applications run in the Blue Box process, so 68kExceptionVectors sets the flag there; native
+    applications keep a zero flag and Copland's behaviour."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, DIALOGS_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, stub, slot = dialogs_classic_focus_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Dialogs grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "Dialogs-classic-keyboard-focus", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "flag": f"data+0x{slot:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+GESTALT_PATH = ":System Libraries:Gestalt"
+GESTALT_SHA256 = "87abae5fda5b42b6ac3aa2fd71cf9a3debad4d1b8d8973cf43e5b47cc74eff64"   # D11E4 original
+GESTALT_TOC = 0xC0                    # data-section offset of the TOC
+GESTALT_INSTALL_ORPHANS = 0x1CD8      # InstallOrphanSelectors entry (mflr r0)
+GESTALT_ORPHAN_TABLE_DISP = -0x1C     # lwz r3,-0x1C(r2): TOC slot holding the orphan table's address
+GESTALT_HARDWARE_LIB = "GestaltHardware"
+GESTALT_HARDWARE_SYM = "GestaltHardware_OrphanTable"
+
+
+def _gestalt_orphan_stub(stub: int, import_disp: int) -> bytes:
+    """InstallOrphanSelectors prologue: if the weak import is bound, call
+    GestaltHardware_OrphanTable(table) and, if it returns a table, store it in the TOC slot the walk
+    reads; then run the original entry. 24 words."""
+    tbl = GESTALT_ORPHAN_TABLE_DISP & 0xFFFF
+    words = [0x7C0802A6, 0x90010008, 0x9421FFC0,              # mflr r0; stw r0,8(r1); stwu r1,-64(r1)
+             0x81820000 | (import_disp & 0xFFFF),             # lwz r12,disp(r2)        (TVector or nil: weak)
+             0x2C0C0000, 0x4182002C,                          # cmpwi r12,0; beq done
+             0x90410014, 0x80620000 | tbl,                    # stw r2,20(r1); lwz r3,-0x1C(r2) (D11E4 table)
+             0x800C0000, 0x804C0004, 0x7C0903A6, 0x4E800421,  # lwz r0,0(r12); lwz r2,4(r12); mtctr r0; bctrl
+             0x80410014,                                      # lwz r2,20(r1)
+             0x2C030000, 0x41820008,                          # cmpwi r3,0; beq done
+             0x90620000 | tbl,                                # stw r3,-0x1C(r2)        (table for this walk)
+             0x38210040, 0x80010008, 0x7C0803A6,              # done: addi r1,r1,64; lwz r0,8(r1); mtlr r0
+             0x7C0802A6]                                      # mflr r0                 (the replaced instruction)
+    words.append(_ppc_branch(stub + 4 * len(words), GESTALT_INSTALL_ORPHANS + 4, False))
+    words += [0x60000000] * (-len(words) % 4)                 # keep the code section 16-byte aligned
+    return b"".join(struct.pack(">I", w) for w in words)
+
+
+def gestalt_hardware_hook_pef(old: bytes) -> tuple[bytes, int, int]:
+    """Gestalt transform: weak import of GestaltHardware_OrphanTable and the InstallOrphanSelectors
+    entry stub. Returns (new_pef, stub_code_offset, import_slot_data_offset)."""
+    if hashlib.sha256(old).hexdigest() != GESTALT_SHA256:
+        raise ValueError("Gestalt is not the known D11E4 original; refusing the hardware-selector hook")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[GESTALT_INSTALL_ORPHANS : GESTALT_INSTALL_ORPHANS + 16] != bytes.fromhex("7c0802a6900100089421ff708062ffe4"):
+        raise ValueError("unexpected InstallOrphanSelectors prologue")
+    if _fragment_toc(old) != GESTALT_TOC:
+        raise ValueError("unexpected Gestalt TOC")
+    new, slot, _ = pef_append_import(pef_loader_last(old), GESTALT_HARDWARE_LIB, GESTALT_HARDWARE_SYM, weak=True)
+    disp = slot - GESTALT_TOC
+    if not -0x8000 <= disp < 0x8000:
+        raise ValueError("import slot out of TOC range")
+    stub = len(code)
+    new, at = pef_grow_code_section(new, _gestalt_orphan_stub(stub, disp))
+    if at != stub:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + GESTALT_INSTALL_ORPHANS, _ppc_branch(GESTALT_INSTALL_ORPHANS, stub, False))
+    return bytes(out), stub, slot
+
+
+def install_gestalt_hardware_hook(img: bytearray) -> dict:
+    """D12 (owner decision 2026-12-03/04): Gestalt's boot-time orphan table hard-codes the machine
+    identity ('mach' 112, 'cput' 601, 'rom ' 4 MB, 'hdwr' 0x80000, 'micn' 0). Gestalt gets a weak import of
+    the project library GestaltHardware (source/copland/system/gestalt_hardware.c), which returns the
+    table with those values derived from the running hardware; native and classic processes see them
+    from boot. Without the library the import stays nil and Gestalt behaves as before."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, GESTALT_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, stub, slot = gestalt_hardware_hook_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Gestalt grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D12-Gestalt-hardware-orphan-selectors", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "import_slot": f"data+0x{slot:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
 def build_golden_image(
     src: Path,
     dst: Path | None,
@@ -1161,6 +2403,7 @@ def build_golden_image(
     finder_menu_title: str | None = None,
     blue_box_vectors_pef: Path | None = None,
     classic_compat: bool = False,
+    gestalt_hardware_pef: Path | None = None,
 ) -> dict:
     """Non-destructively construct a B2-S (or Gossamer B2-S) Copland golden disk image."""
     src_res = src.resolve()
@@ -1215,11 +2458,33 @@ def build_golden_image(
     compat_notes: list[dict] = []
     if classic_compat:
         compat_notes.append(install_hilists_menuproc_guard(img))
+        compat_notes.append(install_files_zero_write(img))
+        compat_notes.append(install_hfsfs_mapped_append(img))
+        compat_notes.append(install_processes_exit_hook(img))
+        compat_notes.append(install_resources_term_close(img))
+        compat_notes.append(install_aelib_coercion_fix(img))
+        compat_notes.append(install_mixedmode_zero_fill(img))
+        compat_notes.append(install_textcommon_nil_out_guard(img))
+        compat_notes.append(install_menus_nil_out_guard(img))
+        compat_notes.append(install_menus_mdef0_menuproc(img))
+        compat_notes.append(install_memory_handle_check(img))
+        compat_notes.append(install_patchesserver_nil_guard(img))
+        compat_notes.append(install_patches_trap_hook(img))
+        compat_notes.append(install_qtdil_weak_import(img))
+        compat_notes.append(install_dialogs_classic_focus(img))
+
+    gestalt_notes: list[dict] = []
+    gestalt_pef = gestalt_hardware_pef.read_bytes() if gestalt_hardware_pef is not None else None
+    if gestalt_pef is not None:
+        gestalt_notes.append(install_gestalt_hardware_hook(img))
 
     dst_res.parent.mkdir(parents=True, exist_ok=True)
     dst_res.write_bytes(bytes(img))
     if vectors_pef is not None:
         vectors_notes.append(add_blue_box_68k_vectors_file(dst_res, vectors_pef))
+        img = bytearray(dst_res.read_bytes())
+    if gestalt_pef is not None:
+        gestalt_notes.append(add_library_file(dst_res, GESTALT_PATH, GESTALT_HARDWARE_LIB, gestalt_pef))
         img = bytearray(dst_res.read_bytes())
     dst_sha256 = hashlib.sha256(img).hexdigest()
 
@@ -1236,6 +2501,7 @@ def build_golden_image(
         "finder_menu_title": menu_title_note,
         "blue_box_68k_vectors": vectors_notes,
         "classic_compat": compat_notes,
+        "gestalt_hardware": gestalt_notes,
     }
 
 
@@ -1279,6 +2545,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Beta B3 68K/classic compatibility fixes found by the native comparison (plan B3-NATIVE-CMP-01); "
         "currently D6: HILists HashMenuShadow nil-menuProc guard (no stale ResErr after GetMenu)",
     )
+    parser.add_argument(
+        "--gestalt-hardware",
+        type=Path,
+        default=None,
+        metavar="PEF",
+        help="D12: install the GestaltHardware library (build/pef/GestaltHardware.pef) next to Gestalt and make "
+        "Gestalt's boot-time orphan table use machine-identity values derived from the running hardware",
+    )
     parser.add_argument("--json-report", type=Path, default=None, help="Optional path to write JSON build report")
     args = parser.parse_args(argv)
 
@@ -1292,6 +2566,7 @@ def main(argv: list[str] | None = None) -> int:
         finder_menu_title=args.finder_menu_title,
         blue_box_vectors_pef=args.blue_box_68k_vectors,
         classic_compat=args.classic_compat,
+        gestalt_hardware_pef=args.gestalt_hardware,
     )
     if args.json_report is not None:
         args.json_report.parent.mkdir(parents=True, exist_ok=True)

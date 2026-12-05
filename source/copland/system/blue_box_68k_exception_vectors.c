@@ -20,7 +20,10 @@
  * A program that installs its own vector handler is unaffected (it simply replaces the vector).
  *
  * The same init routine also completes _Pack7 (FBB-1, 2026-12-02): selectors 2-4 (PStr2Dec, Dec2Str,
- * CStr2Dec), missing from D11E4's trap table, are added through MathLib; see the second half of this file.
+ * CStr2Dec), missing from D11E4's trap table, are added through MathLib; adds _SoundDispatch
+ * MACEVersion (FBB-2); replaces the four extended-format FixMath traps (FBB-3); and registers the
+ * classic-application GX cleanup run by ExitToShell (D13); and mirrors the trap tables into low memory
+ * for programs that read $0E00/$0400 directly (D3 remainder, HyperCard).
  *
  * It is loaded because 68kEnvironment lists it as a weak import library (added by
  * tools/image-analysis/b2s_golden_patcher.py); CFM initializes it before 68kEnvironment's own init.
@@ -114,11 +117,29 @@ static RoutineDescriptor gVectorDescriptors[kVectorCount] = {
 /* CFM initialization routine: install the vectors in this context's 68K low memory. Vectors that
  * already hold something other than LowMem's 0xFFFFFFFF fill are left alone. */
 static void InstallPack7DecimalSelectors(void);
+static void InstallSoundDispatchMACEVersion(void);
+static void InstallFixMathExtendedTraps(void);
+static void InstallExitToShellCleanup(void);
+static void InstallNilTarget(void);
+static void InstallTrapTableMirror(void);
+static void InstallQuickTimeTrapsUnimplemented(void);
+static void InstallStandardFileFolder(void);
+static void InstallClassicDialogFocus(void);
+static void InstallLayerDispatchFrontEnd(void);
 
 OSStatus BlueBox68K_InitializeVectors(void *initBlock)
 {
     (void)initBlock;
     InstallPack7DecimalSelectors();     /* FBB-1, see below */
+    InstallSoundDispatchMACEVersion();  /* FBB-2, see below */
+    InstallFixMathExtendedTraps();      /* FBB-3, see below */
+    InstallExitToShellCleanup();        /* D13, see below */
+    InstallNilTarget();                 /* D4, see below */
+    InstallQuickTimeTrapsUnimplemented();   /* QuickTimeLibDIL, see below (before the mirror copies) */
+    InstallLayerDispatchFrontEnd();     /* FBB-4, see the end of this file (before the mirror copies) */
+    InstallTrapTableMirror();           /* D3 remainder (HyperCard), see the end of this file */
+    InstallStandardFileFolder();        /* D8, see below */
+    InstallClassicDialogFocus();        /* classic dialog keyboard focus, see the end of this file */
     for (int i = 0; i < kVectorCount; i++) {
         volatile uint32_t *vector = (volatile uint32_t *)(gLowMemoryBase + (uintptr_t)(kFirstVector + i) * 4u);
         if (*vector == 0xFFFFFFFFu || *vector == 0u) {
@@ -205,6 +226,12 @@ static void ToPPCDecimal(const Decimal68K *in, DecimalPPC *out)
     for (unsigned i = 0; i < n; i++) {
         out->text[i] = in->text[i];
     }
+    /* MathLib's dec2str reads sig.text up to a NUL, not up to sig.length (LaunchProbe L13, 2026-12-02:
+     * unterminated text gave garbage characters; '0' padding gave 36 significant digits, e.g.
+     * Dec2Str(fixed, 2) of 314159e-5 = 31 integer digits + 5 decimals). Terminate after the digits. */
+    for (unsigned i = n; i < sizeof out->text; i++) {
+        out->text[i] = 0;
+    }
     out->unused2 = 0;
 }
 
@@ -257,10 +284,13 @@ void BlueBox68K_PStr2Dec(const uint8_t *s, int16_t *index, Decimal68K *d, uint8_
 }
 
 /* Selector 3: PROCEDURE Dec2Str(f: decform; d: decimal; VAR s: DecStr)
- * f (4 bytes) arrives by value: style in the high byte, digits in the low word. */
-void BlueBox68K_Dec2Str(uint32_t f, const Decimal68K *d, uint8_t *s)
+ * Like every SANE record parameter, f arrives by address (LaunchProbe L13 on both System 7.5.5 references,
+ * 2026-12-02: with f passed by address, Dec2Str(float, 10) of 314159e-5 is " 3.141590000e+0" and
+ * Dec2Str(fixed, 2) of -25e2 is "-2500.00"; MathLib dec2str gives the same once the digits are
+ * NUL-terminated). */
+void BlueBox68K_Dec2Str(const DecForm *f, const Decimal68K *d, uint8_t *s)
 {
-    DecForm form = { (int8_t)(f >> 24), 0, (int16_t)(f & 0xFFFFu) };
+    DecForm form = *f;
     DecimalPPC wide;
     char c[kDecStrOutLen + 16];
     ToPPCDecimal(d, &wide);
@@ -336,4 +366,769 @@ static void InstallPack7DecimalSelectors(void)
 void *BlueBox68K_GetPack7Stub(void)
 {
     return gPack7Stub;
+}
+
+/* ===================================================================================================
+ * FBB-2 (owner-approved 2026-12-02: extend the _Pack7 mechanism): _SoundDispatch MACEVersion.
+ *
+ * D11E4's _SoundDispatch descriptor (TrapTable data +0x3B10, 72 records, selector in D0) has no record
+ * for selector 0x00000010, MACEVersion; TattleTech 2.84 stops there with "selector not found in RD".
+ * FUNCTION MACEVersion: NumVersion is called as  CLR.L -(SP); MOVE.L #$10,D0; _SoundDispatch, so on
+ * entry the result slot is at 4(SP). The stub answers it with the value System 7.5.5 returns on the PPC
+ * reference (0x01028000, LaunchProbe L14) and passes every other selector to D11E4's descriptor:
+ *     cmpi.l  #$00000010,d0           0C80 0000 0010
+ *     bne.s   original                660A
+ *     move.l  #$01028000,4(sp)        2F7C 0102 8000 0004
+ *     rts                             4E75
+ * original:
+ *     jmp     <D11E4 RD>              4EF9 bbbb bbbb
+ * =================================================================================================== */
+enum {
+    kSoundDispatchTrapIndex = 0x000,    /* _SoundDispatch = 0xA800 */
+    kMACEVersion755PPC = 0x01028000
+};
+
+static uint16_t gSoundDispatchStub[12] = {
+    0x0C80, 0x0000, 0x0010, 0x660A, 0x2F7C,
+    (uint16_t)(kMACEVersion755PPC >> 16), (uint16_t)kMACEVersion755PPC, 0x0004, 0x4E75,
+    0x4EF9, 0, 0
+};
+
+static void InstallSoundDispatchMACEVersion(void)
+{
+    void **toolboxTable = GetTrapTableBase(1);
+    if (toolboxTable == 0) {
+        return;
+    }
+    void *original = toolboxTable[kSoundDispatchTrapIndex];
+    if (original == 0 || original == (void *)gSoundDispatchStub ||
+        *(volatile uint16_t *)original != kMixedModeMagic) {
+        return;
+    }
+    uint32_t theirs = (uint32_t)(uintptr_t)original;
+    gSoundDispatchStub[10] = (uint16_t)(theirs >> 16);
+    gSoundDispatchStub[11] = (uint16_t)theirs;
+    toolboxTable[kSoundDispatchTrapIndex] = (void *)gSoundDispatchStub;
+}
+
+/* Diagnostic export: the installed _SoundDispatch stub. */
+void *BlueBox68K_GetSoundDispatchStub(void)
+{
+    return gSoundDispatchStub;
+}
+
+/* ===================================================================================================
+ * FBB-3 (owner-approved 2026-12-03: R1 library glue): the 68K FixMath traps that take or return an
+ * 80-bit SANE extended: _Fix2X (0xA843), _X2Fix (0xA844), _Frac2X (0xA845), _X2Frac (0xA846).
+ *
+ * D11E4's trap table (TrapTable data +0x8CC8..+0x8D28) sends them straight to native FixMath through
+ * IntermediateLibsBundle:FixMathDIL. Native FixMath passes the value as a double in f1, which a Mixed
+ * Mode procInfo cannot describe:
+ *     _X2Fix / _X2Frac have procInfo 0x30 (result only). The extended's address is never passed, so
+ *       the native routine converts whatever is in f1 (MacDraw Pro: 0.5 gave 0x80000000 or 0, not 0x8000).
+ *     _Fix2X / _Frac2X have procInfo 0xC0 (one long, no result). The 68K result is never written.
+ *   Both pop one long too few.
+ * This section replaces the four trap-table entries, each with a small 68K stub that reaches a native
+ * routine through a routine descriptor. Stubs, not the descriptors themselves, go in the trap table, as
+ * for _Pack7 and _SoundDispatch. A test build that put descriptors there directly (procDescriptor an
+ * absolute transition vector, not D11E4's library/entry index) crashed MacDraw Pro before the glue
+ * ran (68K bus error, runs 20261203_185303 and 20261203_185940).
+ *
+ * 68K calls (MacDraw Pro CODE 89 +0x89C, CODE 1 +0x24E4):
+ *     X2Fix:  CLR.L -(SP); PEA x; _X2Fix; MOVE.L (SP)+,result
+ *       A Pascal function with one pointer parameter, which the callee pops. procInfo 0xF0 describes it;
+ *       the stub is only  jmp <descriptor>  (4EF9 aaaa aaaa).
+ *     Fix2X:  PEA result; MOVE.L x,-(SP); _Fix2X; ADDQ.L #4,SP
+ *       The callee pops only x; the result address stays for the caller. Mixed Mode cannot read that
+ *       stack slot without popping it, so a 68K stub passes both to the native routine as a Pascal
+ *       procedure (result, x), then pops x and returns:
+ *     move.l  8(sp),-(sp)        2F2F 0008      ; result address
+ *     move.l  8(sp),-(sp)        2F2F 0008      ; x
+ *     jsr     <descriptor>       4EB9 aaaa aaaa
+ *     movea.l (sp)+,a0           205F           ; return address (A0 is scratch for Toolbox traps)
+ *     addq.l  #4,sp              588F           ; pop x
+ *     jmp     (a0)               4ED0
+ *
+ * The conversions are exact integer code (this library is built soft-float). They give the same results
+ * as D11E4's native FixMath, read from its code: X2Fix = floor(v * 2^16 + 0.5) and X2Frac =
+ * floor(v * 2^30 + 0.5), saturating to 0x7FFFFFFF / 0x80000000, with NaN giving 0x80000000. Fix2X and
+ * Frac2X are exact (v = x * 2^-16 or x * 2^-30).
+ * =================================================================================================== */
+enum {
+    kFix2XTrap = 0xA843,
+    kX2FixTrap = 0xA844,
+    kFrac2XTrap = 0xA845,
+    kX2FracTrap = 0xA846,
+    kFixFractionBits = 16,
+    kFracFractionBits = 30,
+    kExtendedBias = 16383,
+    /* procInfo: kPascalStackBased; result size at bits 4-5, parameter sizes from bit 6 (4 bytes = 3) */
+    kProcInfoLongFromLong = (3 << 4) | (3 << 6),
+    kProcInfo2Longs = (3 << 6) | (3 << 8)
+};
+
+static int32_t ExtendedToFixedPoint(const uint8_t *x, int fractionBits)
+{
+    uint32_t signExponent = ((uint32_t)x[0] << 8) | x[1];
+    uint64_t mantissa = 0;
+    for (int i = 2; i < 10; i++) {
+        mantissa = (mantissa << 8) | x[i];
+    }
+    int negative = (signExponent & 0x8000u) != 0;
+    int exponent = (int)(signExponent & 0x7FFFu);
+    if (exponent == 0x7FFF) {                           /* infinity or NaN (fraction bits 62..0) */
+        if ((mantissa << 1) != 0) {
+            return (int32_t)0x80000000u;
+        }
+        return negative ? (int32_t)0x80000000u : 0x7FFFFFFF;
+    }
+    if (mantissa == 0) {
+        return 0;
+    }
+    if (exponent == 0) {                                /* denormal: same scale as exponent 1 */
+        exponent = 1;
+    }
+    /* |value| * 2^fractionBits = mantissa * 2^shift */
+    int shift = exponent - kExtendedBias - 63 + fractionBits;
+    uint64_t magnitude;
+    if (shift >= 0) {
+        if (shift > 32 || mantissa > (UINT64_C(0xFFFFFFFF) >> shift)) {
+            magnitude = UINT64_C(0x100000000);          /* too large: saturate below */
+        } else {
+            magnitude = mantissa << shift;
+        }
+    } else if (shift < -64) {
+        magnitude = 0;                                  /* below a quarter: rounds to zero */
+    } else {
+        int s = -shift;
+        uint64_t integerPart = (s == 64) ? 0 : (mantissa >> s);
+        uint64_t remainder = (s == 64) ? mantissa : (mantissa & ((UINT64_C(1) << s) - 1));
+        uint64_t half = UINT64_C(1) << (s - 1);
+        /* floor(v + 0.5): ties go up for positive values and toward zero for negative ones */
+        magnitude = integerPart + ((negative ? remainder > half : remainder >= half) ? 1 : 0);
+    }
+    if (negative) {
+        if (magnitude >= UINT64_C(0x80000000)) {
+            return (int32_t)0x80000000u;
+        }
+        return (int32_t)(0u - (uint32_t)magnitude);
+    }
+    if (magnitude > UINT64_C(0x7FFFFFFF)) {
+        return 0x7FFFFFFF;
+    }
+    return (int32_t)magnitude;
+}
+
+static void FixedPointToExtended(uint8_t *result, int32_t value, int fractionBits)
+{
+    uint32_t signExponent = 0;
+    uint64_t mantissa = 0;
+    if (value != 0) {
+        uint32_t magnitude = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
+        int top = 31;
+        while ((magnitude & (1u << top)) == 0) {
+            top--;
+        }
+        mantissa = (uint64_t)magnitude << (63 - top);
+        signExponent = (uint32_t)(kExtendedBias + top - fractionBits) | (value < 0 ? 0x8000u : 0u);
+    }
+    result[0] = (uint8_t)(signExponent >> 8);
+    result[1] = (uint8_t)signExponent;
+    for (int i = 9; i >= 2; i--) {
+        result[i] = (uint8_t)mantissa;
+        mantissa >>= 8;
+    }
+}
+
+int32_t BlueBox68K_X2Fix(const uint8_t *x)                 { return ExtendedToFixedPoint(x, kFixFractionBits); }
+int32_t BlueBox68K_X2Frac(const uint8_t *x)                { return ExtendedToFixedPoint(x, kFracFractionBits); }
+void BlueBox68K_Fix2X(uint8_t *result, int32_t x)          { FixedPointToExtended(result, x, kFixFractionBits); }
+void BlueBox68K_Frac2X(uint8_t *result, int32_t x)         { FixedPointToExtended(result, x, kFracFractionBits); }
+
+#define FIXMATH_RD(info, fn, trap) { kMixedModeMagic, kRoutineDescriptorVersion, 0, 0, 0, 0, 0, \
+                 { { info, 0, kPowerPCISA, kUseNativeISA, (void (*)(void))(fn), trap, 0 } } }
+
+static RoutineDescriptor gFixMathDescriptors[4] = {
+    FIXMATH_RD(kProcInfo2Longs, BlueBox68K_Fix2X, kFix2XTrap),
+    FIXMATH_RD(kProcInfoLongFromLong, BlueBox68K_X2Fix, kX2FixTrap),
+    FIXMATH_RD(kProcInfo2Longs, BlueBox68K_Frac2X, kFrac2XTrap),
+    FIXMATH_RD(kProcInfoLongFromLong, BlueBox68K_X2Frac, kX2FracTrap),
+};
+
+/* 68K stubs, in trap order (see above). The descriptor address goes into words 5-6 (_Fix2X, _Frac2X)
+ * or words 1-2 (_X2Fix, _X2Frac). */
+static uint16_t gFixMathStubs[4][10] = {
+    { 0x2F2F, 0x0008, 0x2F2F, 0x0008, 0x4EB9, 0, 0, 0x205F, 0x588F, 0x4ED0 },
+    { 0x4EF9, 0, 0 },
+    { 0x2F2F, 0x0008, 0x2F2F, 0x0008, 0x4EB9, 0, 0, 0x205F, 0x588F, 0x4ED0 },
+    { 0x4EF9, 0, 0 },
+};
+
+/* Install over D11E4's own descriptors only, never over a program's patch. */
+static void InstallFixMathExtendedTraps(void)
+{
+    void **toolboxTable = GetTrapTableBase(1);
+    if (toolboxTable == 0) {
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        uint32_t index = (uint32_t)(kFix2XTrap + i) & 0x3FFu;
+        int addressWord = (i & 1) == 0 ? 5 : 1;         /* _Fix2X, _Frac2X : _X2Fix, _X2Frac */
+        void *ours = (void *)gFixMathStubs[i];
+        void *original = toolboxTable[index];
+        if (original == 0 || original == ours || *(volatile uint16_t *)original != kMixedModeMagic) {
+            continue;
+        }
+        uint32_t rd = (uint32_t)(uintptr_t)&gFixMathDescriptors[i];
+        gFixMathStubs[i][addressWord] = (uint16_t)(rd >> 16);
+        gFixMathStubs[i][addressWord + 1] = (uint16_t)rd;
+        toolboxTable[index] = ours;
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------
+ * QuickTime traps (owner decision 2026-12-04, together with the patcher making QuickTimeLibDIL's
+ * QuickTimeLib import weak). D11E4's trap table routes _A2A3, _A2AA and _A3C2 (trap words $AAA3, $AAAA,
+ * $ABC2) to QuickTimeLibDIL (LibraryNames index $3A), which can never load: it imports 430 QuickTimeLib
+ * symbols D11E4 does not export. Calling one, or even _GetToolTrapAddress on one, ends in "Mixed Mode
+ * fatal error: failed to load DIL" and a SysError -2526 loop. Gestalt reports no QuickTime ('qtim' absent),
+ * so the entries become _Unimplemented's, as on 7.5.5 without QuickTime. Only an entry whose every routine
+ * record targets library $3A is changed.
+ * --------------------------------------------------------------------------------------------------- */
+enum { kQuickTimeDILIndex = 0x3A, kUnimplementedToolTrap = 0x9F };
+
+static int DescriptorTargetsLibrary(const uint8_t *rd, uint32_t library)
+{
+    if (rd == 0 || ((uintptr_t)rd & 1u) != 0 || *(const volatile uint16_t *)rd != kMixedModeMagic) {
+        return 0;
+    }
+    uint32_t records = (uint32_t)*(const volatile uint16_t *)(rd + 10) + 1u;   /* routineCount is count - 1 */
+    for (uint32_t r = 0; r < records; r++) {
+        uint32_t procDescriptor = *(const volatile uint32_t *)(rd + 12 + 20 * r + 8);
+        if ((procDescriptor >> 16) != library) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void InstallQuickTimeTrapsUnimplemented(void)
+{
+    static const uint16_t kQuickTimeTraps[] = { 0x2A3, 0x2AA, 0x3C2 };
+    void **toolboxTable = GetTrapTableBase(1);
+    if (toolboxTable == 0) {
+        return;
+    }
+    for (unsigned i = 0; i < sizeof kQuickTimeTraps / sizeof kQuickTimeTraps[0]; i++) {
+        if (DescriptorTargetsLibrary((const uint8_t *)toolboxTable[kQuickTimeTraps[i]], kQuickTimeDILIndex)) {
+            toolboxTable[kQuickTimeTraps[i]] = toolboxTable[kUnimplementedToolTrap];
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------
+ * D8, Standard File start folder (owner decision 2026-12-04: set it from this library at each launch).
+ * Copland's Navigation reads the classic globals SFSaveDisk ($214, minus the vRefNum) and CurDirStore
+ * ($398, a directory ID) directly. On 7.5.5 a launched application finds them pointing at its own folder
+ * (68K reference, GestaltProbe 1.4: CurDirStore $6CE = the application's parID), so its first Open/Save
+ * dialog starts there; nothing on Copland sets them (they hold 0 or 2, the root), so dialogs start at the
+ * Desktop. Each classic application's instance of this library sets both from PBGetFCBInfo on the
+ * application's resource file (CurApRefNum, $900). The Blue Box's own instance has no application file:
+ * the call fails or CurApRefNum is 0, and nothing is written.
+ * --------------------------------------------------------------------------------------------------- */
+enum { kSFSaveDisk = 0x214, kCurDirStore = 0x398, kCurApRefNum = 0x900,
+       kFCBPBSize = 64, kIORefNum = 24, kIOFCBVRefNum = 52, kIOFCBParID = 58 };
+extern int16_t PBGetFCBInfoSync(void *paramBlock);
+
+static void InstallStandardFileFolder(void)
+{
+    int16_t refNum = *(volatile int16_t *)(gLowMemoryBase + kCurApRefNum);
+    if (refNum <= 0) {
+        return;
+    }
+    uint32_t pbWords[kFCBPBSize / 4];
+    for (int i = 0; i < kFCBPBSize / 4; i++) {     /* no memset in this freestanding library */
+        ((volatile uint32_t *)pbWords)[i] = 0;
+    }
+    uint8_t *pb = (uint8_t *)pbWords;
+    pb[kIORefNum] = (uint8_t)((uint16_t)refNum >> 8);
+    pb[kIORefNum + 1] = (uint8_t)refNum;
+    if (PBGetFCBInfoSync(pb) != 0) {
+        return;
+    }
+    int16_t vRefNum = (int16_t)((pb[kIOFCBVRefNum] << 8) | pb[kIOFCBVRefNum + 1]);
+    uint32_t parID = ((uint32_t)pb[kIOFCBParID] << 24) | ((uint32_t)pb[kIOFCBParID + 1] << 16) |
+                     ((uint32_t)pb[kIOFCBParID + 2] << 8) | pb[kIOFCBParID + 3];
+    if (vRefNum >= 0 || parID == 0) {
+        return;
+    }
+    *(volatile int16_t *)(gLowMemoryBase + kSFSaveDisk) = (int16_t)-vRefNum;
+    *(volatile uint32_t *)(gLowMemoryBase + kCurDirStore) = parID;
+}
+
+/* Diagnostic export: the FixMath descriptors (Fix2X, X2Fix, Frac2X, X2Frac). */
+RoutineDescriptor *BlueBox68K_GetFixMathDescriptors(void)
+{
+    return gFixMathDescriptors;
+}
+
+/* ---------------------------------------------------------------------------------------------------
+ * D13 (owner-approved 2026-12-02): QuickDraw GX cleanup when a classic application quits.
+ *
+ * GXCoreGraphics, GXMemory and Printing keep their data per Copland process. Every classic application
+ * runs in the one Blue Box process, so they all share one GX instance that is never terminated between
+ * applications. Nothing in D11E4 disposes a quitting application's GX graphics clients, so a client and
+ * its heap stay on GX's global lists (agClientList, GXMemory's heap chain) after the application's
+ * memory is gone, and the next NewHeap walks into them (ClarisWorks' second launch: unmapped access in
+ * GXMemory:NewHeap). GXNewGraphicsClient records the creating process's serial number in the client at
+ * +0x1C; GXDisposeGraphicsClient unlinks the client and disposes its heap.
+ *
+ * tools/image-analysis/b2s_golden_patcher.py gives Processes one zero-filled data word (the "cleanup
+ * hook", at r2 + kExitHookTocDisp) and makes _eExitToShell call through it, if non-zero, before it
+ * does anything else, in the quitting application's own context. This init routine (Blue Box only)
+ * stores BlueBox68K_ExitToShellCleanup's transition vector there. Native processes keep a zero hook.
+ * --------------------------------------------------------------------------------------------------- */
+typedef uint32_t ConnectionID;
+extern int32_t GetSharedLibrary(const uint8_t *libName, uint32_t archType, uint32_t loadFlags,
+                                ConnectionID *connID, void **mainAddr, uint8_t *errName);   /* CodeFragments */
+/* errName is passed as nil: nothing here uses the failing library's name.  (2026-12-02: a nil errName
+ * was first tried against the Lemmings-quit "textObjectListH != 0" / MoreTypes.cp:1704 asserts; it did
+ * not change them -- their backtraces are the Finder's 'obit' AlertErr path, not this code.) */
+extern int32_t FindSymbol(ConnectionID connID, const uint8_t *symName, void **symAddr,
+                          uint8_t *symClass);                                               /* CodeFragments */
+
+enum {
+    kPowerPCCFragArch = 0x70777063,     /* 'pwpc' */
+    kReferenceCFrag = 1,                /* use the existing connection (kLoadLib in older headers) */
+    kExitHookTocDisp = 0x24C4,          /* Processes data+0x262C - TOC data+0x168 (patcher asserts it) */
+    kClientPSNOffset = 0x1C             /* GXNewGraphicsClient: creator's ProcessSerialNumber */
+};
+
+void BlueBox68K_ExitToShellCleanup(void);
+static void (*volatile gExitCleanupTVector)(void) = BlueBox68K_ExitToShellCleanup;   /* data word: CFM transition vector */
+
+static const void *gGetCurrentProcess;      /* Processes:GetCurrentProcess transition vector */
+
+/* Call a CFM transition vector from this SysV-compiled code with one argument: a 64-byte Apple frame
+ * (linkage area + parameter area the callee may use), caller TOC saved at 20(r1). */
+static int32_t CallTVector1(const void *tvector, uint32_t arg)
+{
+    register uint32_t r3 __asm__("r3") = arg;
+    register const void *r12 __asm__("r12") = tvector;
+    __asm__ volatile("stwu 1,-64(1)\n\t"
+                     "stw 2,20(1)\n\t"
+                     "lwz 0,0(12)\n\t"
+                     "lwz 2,4(12)\n\t"
+                     "mtctr 0\n\t"
+                     "bctrl\n\t"
+                     "lwz 2,20(1)\n\t"
+                     "addi 1,1,64"
+                     : "+r"(r3), "+r"(r12)
+                     :
+                     : "r0", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "ctr", "lr",
+                       "cr0", "cr1", "cr5", "cr6", "cr7", "xer", "memory");
+    return (int32_t)r3;
+}
+
+static const void *LookUp(ConnectionID conn, const uint8_t *name)
+{
+    void *addr = 0;
+    uint8_t cls = 0;
+    return (int16_t)FindSymbol(conn, name, &addr, &cls) == 0 ? addr : 0;
+}
+
+static void InstallExitToShellCleanup(void)
+{
+    static const uint8_t kProcesses[] = "\x09" "Processes";
+    static const uint8_t kExitToShell[] = "\x0B" "ExitToShell";
+    static const uint8_t kGetCurrentProcess[] = "\x11" "GetCurrentProcess";
+    ConnectionID conn = 0;
+    void *mainAddr = 0;
+    if ((int16_t)GetSharedLibrary(kProcesses, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
+        return;
+    }
+    const uint32_t *exitTV = LookUp(conn, kExitToShell);
+    gGetCurrentProcess = LookUp(conn, kGetCurrentProcess);
+    if (exitTV == 0 || gGetCurrentProcess == 0) {
+        return;
+    }
+    /* Only a Processes patched by the image builder: entry "b stub", stub word 3 "lwz r12,disp(r2)". */
+    const uint32_t *entry = (const uint32_t *)(uintptr_t)exitTV[0];
+    if ((entry[0] & 0xFC000003u) != 0x48000000u) {
+        return;
+    }
+    int32_t off = (int32_t)(entry[0] & 0x03FFFFFCu);
+    if (off & 0x02000000) {
+        off -= 0x04000000;
+    }
+    const uint32_t *stub = (const uint32_t *)((uintptr_t)entry + off);
+    if (stub[3] != (0x81820000u | kExitHookTocDisp)) {
+        return;
+    }
+    volatile uint32_t *hook = (volatile uint32_t *)(uintptr_t)(exitTV[1] + kExitHookTocDisp);
+    if (*hook == 0) {
+        *hook = (uint32_t)(uintptr_t)gExitCleanupTVector;
+    }
+}
+
+/* Called by Processes:_eExitToShell (through the hook) in the quitting application's context: dispose
+ * every GX graphics client that this process created. GX is looked up through CFM; it is part of the
+ * Blue Box process, so this only references the existing connection. */
+void BlueBox68K_ExitToShellCleanup(void)
+{
+    static const uint8_t kGX[] = "\x0E" "GXCoreGraphics";
+    static const uint8_t kClientList[] = "\x0C" "agClientList";
+    static const uint8_t kDispose[] = "\x17" "GXDisposeGraphicsClient";
+    ConnectionID conn = 0;
+    void *mainAddr = 0;
+    uint32_t psn[2] = { 0, 0 };
+    if (gGetCurrentProcess == 0 || (int16_t)CallTVector1(gGetCurrentProcess, (uint32_t)(uintptr_t)psn) != 0) {
+        return;
+    }
+    if ((int16_t)GetSharedLibrary(kGX, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
+        return;
+    }
+    uint32_t *const *clientList = LookUp(conn, kClientList);
+    const void *dispose = LookUp(conn, kDispose);
+    if (clientList == 0 || dispose == 0) {
+        return;
+    }
+    uint32_t *client = *clientList;
+    while (client != 0) {
+        uint32_t *next = (uint32_t *)(uintptr_t)client[0];
+        const uint32_t *owner = (const uint32_t *)((uintptr_t)client + kClientPSNOffset);
+        if (owner[0] == psn[0] && owner[1] == psn[1]) {
+            CallTVector1(dispose, (uint32_t)(uintptr_t)client);
+        }
+        client = next;
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------
+ * D4 (owner-approved 2026-12-03): what a NIL handle or NIL pointer reads.
+ *
+ * Classic programs routinely read through NIL: *h with h == NIL reads the long at $0000, and a NIL Rect
+ * pointer reads $0000-$0007. On System 7.5.5 (PPC reference, VERIFIED by GestaltProbe 1.3) $0000 and
+ * $0004 both hold FFC10000, a ROM address (the 68K Quadra has 40810000 in both), so **NIL reads ROM (the
+ * word there is 0x0202) and a NIL Rect is empty with zero size. On Copland, LowMem's InitLowMemForSys puts
+ * PowerPC traps there instead (7C631A78 = xor r3,r3,r3; 7F810808 = tw), and NIL writes in D11E4 code then
+ * changed them. MacDraw Pro dereferences a NIL record handle at start-up, and its MDEFs copy the menuRect
+ * that the Menu Manager passes as NIL with mSizeMsg; with $0000 != $0004 that Rect was 25,000+ pixels wide
+ * ("the document size cannot be expanded"). $0000 and $0004 now both point at this block: its first word
+ * matches the ROM word, the rest is zero, and stray writes through a NIL handle land here rather than in
+ * low memory. Jumping to address 0 still traps: the pointer's top six bits are zero, which is not a valid
+ * PowerPC opcode. (The patcher stops the D11E4 code that wrote through NIL onto $0000/$0004: TextCommon,
+ * Menus, AppleEventsLib and PatchesServer.)
+ * --------------------------------------------------------------------------------------------------- */
+enum { kLowMemNilTrap = 0x7C631A78u };   /* LowMem:InitLowMemForSys: xor r3,r3,r3 */
+static uint16_t gNilTarget[2048] = { 0x0202 };
+
+/* CFM gives every classic application its own instance of this library, and its init runs in each; low
+ * memory is shared. Only the first instance -- the Blue Box's own, which lives as long as the Blue Box --
+ * installs the block: later ones find $0000 no longer holding LowMem's value (or a high-half-cleared
+ * copy of it) and leave it alone. */
+static void InstallNilTarget(void)
+{
+    volatile uint32_t *nil = (volatile uint32_t *)(gLowMemoryBase + 0);
+    if (*nil == kLowMemNilTrap || (*nil & 0xFFFF0000u) == 0) {
+        nil[0] = (uint32_t)(uintptr_t)gNilTarget;
+        nil[1] = (uint32_t)(uintptr_t)gNilTarget;   /* $0004 = $0000, as in ROM: a NIL Rect has zero size */
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------
+ * D3 remainder, HyperCard 2.3 'WILD' crash (owner-approved 2026-12-03: mirror the trap tables into low
+ * memory and keep them in sync on SetTrapAddress; do not relocate dispatch).
+ *
+ * HyperCard's PowerPC glue reads the classic trap tables directly (lwz r3,0xEA4(0) = Toolbox entry 0x29,
+ * then CallUniversalProc). On System 7.5.5 the Toolbox table is at $0E00 (1,024 entries) and the OS table
+ * at $0400 (256); on D11E4 both areas hold LowMem's 0xFFFFFFFF fill, because the 68K emulator dispatches
+ * through TrapTable's gToolboxTrapTable/gOSTrapTable (GetTrapTableBase(1)/(0)). The first instance copies
+ * both tables into low memory and re-copies them whenever NormalizedSetTrapAddress returns: the patcher
+ * gives RuntimeBundle:Patches a hook word (at its TOC + kTrapHookTocDisp, process-wide data) that
+ * NormalizedSetTrapAddress's epilogue calls if non-zero. Only slots that held the 0xFFFFFFFF fill at the
+ * first copy are written (gMirrorSlots), so any low-memory global D11E4 keeps inside those areas is left
+ * alone. The low-memory copy is read-only for dispatch: a program that writes $0E00 directly does not
+ * patch anything (on 7.5.5 it would).
+ *
+ * What a slot holds (owner decision 2026-12-04, "68K trap stubs"): D11E4's table entries are index-form
+ * routine descriptors that only the 68K trap dispatcher resolves, so a native CallUniversalProc on a raw
+ * entry faults (HyperCard, run 20261203_195903). On 7.5.5 the slots hold 68K code. So a slot whose entry is
+ * a descriptor ($AAFE) points at a 68K stub that executes the trap itself: for Toolbox trap n the auto-pop
+ * trap word $AC00|n (the dispatcher drops the stub's return address, so the routine returns straight to
+ * the caller, as if the caller had jumped to the routine); for OS trap n, "_Trap $A000|n; RTS". Every entry
+ * equal to the Toolbox $9F (_Unimplemented) entry points at the $9F stub, so programs that compare slots
+ * with _Unimplemented's still see "not implemented". An entry that is 68K code (a SetTrapAddress patch)
+ * is copied as it is.
+ * --------------------------------------------------------------------------------------------------- */
+enum {
+    kToolboxTableLowMem = 0x0E00,
+    kToolboxTableCount = 1024,
+    kOSTableLowMem = 0x0400,
+    kOSTableCount = 256,
+    kNSetTrapAddressEntry = 0x180C,     /* Patches code: _eNSetTrapAddress */
+    kSetTrapEpilogue = 0x13D8,          /* Patches code: NormalizedSetTrapAddress epilogue (b stub) */
+    kTrapHookTocDisp = 0x0C70           /* Patches data+0xD24 - TOC data+0xB4 (patcher asserts it) */
+};
+
+void BlueBox68K_TrapTableChanged(void);
+static void (*volatile gTrapTableChangedTVector)(void) = BlueBox68K_TrapTableChanged;
+static uint32_t gMirrorSlots[(kToolboxTableCount + kOSTableCount) / 32];   /* 1 = mirrored slot */
+static int gMirrorOwner;
+enum { kUnimplementedTrap = 0x9F, kAutoPopToolTrap = 0xAC00, kOSTrap = 0xA000, kRTS = 0x4E75 };
+static uint16_t gToolboxTrapStubs[kToolboxTableCount] = { 1 };   /* $AC00|n; data, filled at init */
+static uint16_t gOSTrapStubs[kOSTableCount][2] = { { 1 } };        /* $A000|n, RTS */
+
+/* The value a 7.5.5 program expects in a slot: 68K code it can jump to or pass to CallUniversalProc. */
+static uint32_t MirrorValue(uint32_t entry, uint32_t unimplemented, const uint16_t *stub, const uint16_t *unimplementedStub)
+{
+    if (entry == unimplemented) {
+        return (uint32_t)(uintptr_t)unimplementedStub;
+    }
+    if (entry != 0 && (entry & 1u) == 0 && *(const volatile uint16_t *)(uintptr_t)entry == kMixedModeMagic) {
+        return (uint32_t)(uintptr_t)stub;
+    }
+    return entry;                       /* 68K code: a SetTrapAddress patch */
+}
+
+static void CopyTrapTables(void)
+{
+    void **tables[2] = { GetTrapTableBase(1), GetTrapTableBase(0) };
+    const uintptr_t lowMem[2] = { kToolboxTableLowMem, kOSTableLowMem };
+    const uint32_t count[2] = { kToolboxTableCount, kOSTableCount };
+    if (tables[0] == 0 || tables[1] == 0) {
+        return;
+    }
+    const uint32_t unimplemented = (uint32_t)(uintptr_t)tables[0][kUnimplementedTrap];
+    const uint16_t *unimplementedStub = &gToolboxTrapStubs[kUnimplementedTrap];
+    uint32_t slot = 0;
+    for (int t = 0; t < 2; t++) {
+        volatile uint32_t *mirror = (volatile uint32_t *)(gLowMemoryBase + lowMem[t]);
+        for (uint32_t i = 0; i < count[t]; i++, slot++) {
+            if ((gMirrorSlots[slot / 32] & (1u << (slot % 32))) != 0) {
+                const uint16_t *stub = t == 0 ? &gToolboxTrapStubs[i] : gOSTrapStubs[i];
+                mirror[i] = MirrorValue((uint32_t)(uintptr_t)tables[t][i], unimplemented, stub, unimplementedStub);
+            }
+        }
+    }
+}
+
+/* Called through the Patches hook after every NormalizedSetTrapAddress, in the caller's context (a
+ * classic application or the Blue Box itself). */
+void BlueBox68K_TrapTableChanged(void)
+{
+    if (gMirrorOwner) {
+        CopyTrapTables();
+    }
+}
+
+static void InstallTrapTableMirror(void)
+{
+    static const uint8_t kPatches[] = "\x07" "Patches";
+    static const uint8_t kNSetTrapAddress[] = "\x0F" "NSetTrapAddress";
+    ConnectionID conn = 0;
+    void *mainAddr = 0;
+    if (GetTrapTableBase(1) == 0 || GetTrapTableBase(0) == 0 ||
+        (int16_t)GetSharedLibrary(kPatches, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
+        return;
+    }
+    const uint32_t *setTV = LookUp(conn, kNSetTrapAddress);
+    if (setTV == 0) {
+        return;
+    }
+    /* Only a Patches changed by the image builder: epilogue "b stub", stub word 0 "lwz r12,disp(r2)". */
+    const uint32_t *epilogue = (const uint32_t *)((uintptr_t)setTV[0] - kNSetTrapAddressEntry + kSetTrapEpilogue);
+    if ((epilogue[0] & 0xFC000003u) != 0x48000000u) {
+        return;
+    }
+    int32_t off = (int32_t)(epilogue[0] & 0x03FFFFFCu);
+    if (off & 0x02000000) {
+        off -= 0x04000000;
+    }
+    const uint32_t *stub = (const uint32_t *)((uintptr_t)epilogue + off);
+    if (stub[0] != (0x81820000u | kTrapHookTocDisp)) {
+        return;
+    }
+    volatile uint32_t *hook = (volatile uint32_t *)(uintptr_t)(setTV[1] + kTrapHookTocDisp);
+    if (*hook != 0) {
+        return;                         /* a later instance: the Blue Box's own instance keeps the mirror */
+    }
+    const uintptr_t lowMem[2] = { kToolboxTableLowMem, kOSTableLowMem };
+    const uint32_t count[2] = { kToolboxTableCount, kOSTableCount };
+    uint32_t slot = 0;
+    for (int t = 0; t < 2; t++) {
+        volatile const uint32_t *mirror = (volatile const uint32_t *)(gLowMemoryBase + lowMem[t]);
+        for (uint32_t i = 0; i < count[t]; i++, slot++) {
+            if (mirror[i] == 0xFFFFFFFFu) {
+                gMirrorSlots[slot / 32] |= 1u << (slot % 32);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < kToolboxTableCount; i++) {
+        gToolboxTrapStubs[i] = (uint16_t)(kAutoPopToolTrap | i);
+    }
+    for (uint32_t i = 0; i < kOSTableCount; i++) {
+        gOSTrapStubs[i][0] = (uint16_t)(kOSTrap | i);
+        gOSTrapStubs[i][1] = kRTS;
+    }
+    gMirrorOwner = 1;
+    CopyTrapTables();
+    *hook = (uint32_t)(uintptr_t)gTrapTableChangedTVector;
+}
+
+/* Diagnostic export: the mirrored-slot mask (Toolbox entries 0-1023, then OS entries 0-255). */
+uint32_t *BlueBox68K_GetTrapMirrorSlots(void)
+{
+    return gMirrorSlots;
+}
+
+/* ---------------------------------------------------------------------------------------------------
+ * Classic dialog keyboard focus (owner decision 2026-12-04: "7.5.5 rules for classic apps").
+ *
+ * Copland's Dialogs decides keyboard selectability per item by asking the item's SOM object
+ * (IsKeyboardSelectableItem), so buttons and other controls take the focus. A classic dialog then
+ * starts with the focus on its first keyboard-selectable item instead of its first editText item (no
+ * initial caret, e.g. MacDraw Pro's registration dialog), and Tab or typed keys move a button focus.
+ * On 7.5.5 only editText items take the keyboard focus.
+ *
+ * tools/image-analysis/b2s_golden_patcher.py gives Dialogs one zero-filled data word (r2 +
+ * kDialogFocusTocDisp) and makes IsKeyboardSelectableItem, when that word is non-zero, apply the 7.5.5
+ * rule to the classic item types (editText yes; controls, statText, iconItem, picItem no) and keep the
+ * SOM answer for every other type, so Copland's native Standard File, which runs inside the classic
+ * application, can still focus its own file list. Dialogs' data is per process; this routine (Blue Box
+ * only) sets the word in the Blue Box's instance, so native applications keep Copland's behaviour.
+ * --------------------------------------------------------------------------------------------------- */
+enum {
+    kDialogFocusTocDisp = 0x3000,       /* Dialogs data+0x33F4 - TOC data+0x3F4 (patcher asserts it) */
+    kGetDialogItemTypeEntry = 0x350,    /* Dialogs code offset of _eGetDialogItemType (exported TVector) */
+    kKeyboardSelectableSite = 0xA68     /* Dialogs code offset of the patched IsKeyboardSelectableItem word */
+};
+
+static void InstallClassicDialogFocus(void)
+{
+    static const uint8_t kDialogs[] = "\x07" "Dialogs";
+    static const uint8_t kGetDialogItemType[] = "\x11" "GetDialogItemType";
+    ConnectionID conn = 0;
+    void *mainAddr = 0;
+    if ((int16_t)GetSharedLibrary(kDialogs, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
+        return;
+    }
+    const uint32_t *typeTV = LookUp(conn, kGetDialogItemType);
+    if (typeTV == 0) {
+        return;
+    }
+    /* Only a Dialogs patched by the image builder: site "b stub", stub word 0 "lwz r12,disp(r2)". */
+    const uint32_t *site = (const uint32_t *)((uintptr_t)typeTV[0] - kGetDialogItemTypeEntry + kKeyboardSelectableSite);
+    if ((site[0] & 0xFC000003u) != 0x48000000u) {
+        return;
+    }
+    int32_t off = (int32_t)(site[0] & 0x03FFFFFCu);
+    if (off & 0x02000000) {
+        off -= 0x04000000;
+    }
+    const uint32_t *stub = (const uint32_t *)((uintptr_t)site + off);
+    if (stub[0] != (0x81820000u | kDialogFocusTocDisp)) {
+        return;
+    }
+    *(volatile uint32_t *)(uintptr_t)(typeTV[1] + kDialogFocusTocDisp) = 1;
+}
+
+/* ===================================================================================================
+ * FBB-4 (owner 2026-12-04: "R1 front end"): _LayerDispatch (0xA829) selectors 3 and 6.
+ *
+ * D11E4's trap table has 19 selector records for _LayerDispatch (selector in D0: -8..-1, 0-7, 10, 11, 13,
+ * 21). Only selector 2 (IsLayer, WindowsDIL) is wired; every other record is a placeholder (procInfo 6,
+ * library 1, entry 0), and calling one ends in "Mixed Mode fatal error: bad calling convention" and a
+ * SysError -2526 loop for the whole Blue Box. HyperCard 2.3 calls, at start-up and afterwards:
+ *     selector 3  FUNCTION GetCurLayer: LayerPtr                          procInfo 0xF8
+ *     selector 6  FUNCTION GetSubWindows(parent: WindowPtr): WindowPtr    procInfo 0x3F8
+ * (it walks the result of selector 6 as a window list through nextWindow, +0x90). D11E4's Windows has
+ * no working equivalent under those names (its GetCurLayer/SwapCurLayer are DebugAssert(false) stubs),
+ * but its layer model gives both: the context's primary layer (GetContextPrimaryLayer) and a layer's
+ * first window (GetLayerWindowList). This front end answers selectors 3 and 6 with them and sends
+ * every other selector to D11E4's descriptor:
+ *     cmpi.w  #3,d0               0C40 0003
+ *     beq.s   getCurLayer         670C
+ *     cmpi.w  #6,d0               0C40 0006
+ *     beq.s   getSubWindows       670C
+ *     jmp     <D11E4 RD>          4EF9 bbbb bbbb
+ * getCurLayer:
+ *     jmp     gLayerDescriptors[0] 4EF9 aaaa aaaa
+ * getSubWindows:
+ *     jmp     gLayerDescriptors[1] 4EF9 aaaa aaaa
+ * The stub is ordinary 68K code, so the trap-table mirror (D3 remainder) puts its address at $0EA4,
+ * where HyperCard's native glue calls it with CallUniversalProc(..., 0xF8 / 0x3F8, selector).
+ * Windows is looked up through CFM at call time, in the calling application's context.
+ * =================================================================================================== */
+enum {
+    kLayerDispatchTrapIndex = 0x029,    /* _LayerDispatch = 0xA829 */
+    kLayerSignature = 0x4A454320,       /* 'JEC ' at +0x40 of a Windows LayerRef (GetLayerWindowList asserts) */
+    kProcInfoPtrFromVoid = 3 << 4,      /* Pascal function, 4-byte result, no parameters */
+    kProcInfoPtrFromPtr = (3 << 4) | (3 << 6)
+};
+
+/* Look a Windows routine up through CFM and call it with one argument. Kept out of line: the exported
+ * glue below is entered through elf2pef's CFM thunk, whose build check rejects any r1-relative access
+ * above the function's own frame, which CallTVector1's inline nested frame would look like. */
+__attribute__((noinline)) static uint32_t CallWindows1(const uint8_t *name, uint32_t arg)
+{
+    static const uint8_t kWindows[] = "\x07" "Windows";
+    ConnectionID conn = 0;
+    void *mainAddr = 0;
+    if ((int16_t)GetSharedLibrary(kWindows, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
+        return 0;
+    }
+    const void *tv = LookUp(conn, name);
+    return tv == 0 ? 0 : (uint32_t)CallTVector1(tv, arg);
+}
+
+void *BlueBox68K_GetCurLayer(void)
+{
+    static const uint8_t kGetContextPrimaryLayer[] = "\x16" "GetContextPrimaryLayer";
+    return (void *)(uintptr_t)CallWindows1(kGetContextPrimaryLayer, 0);
+}
+
+void *BlueBox68K_GetSubWindows(void *parent)
+{
+    static const uint8_t kGetLayerWindowList[] = "\x12" "GetLayerWindowList";
+    uintptr_t p = (uintptr_t)parent;
+    /* Only a Windows layer (what selector 3 returns); anything else would assert in GetLayerWindowList. */
+    if (p == 0 || (p & 3u) != 0 || p < 0x10000u || *(const volatile uint32_t *)(p + 0x40) != kLayerSignature) {
+        return 0;
+    }
+    return (void *)(uintptr_t)CallWindows1(kGetLayerWindowList, (uint32_t)p);
+}
+
+#define LAYER_RD(info, fn) { kMixedModeMagic, kRoutineDescriptorVersion, 0, 0, 0, 0, 0, \
+                 { { info, 0, kPowerPCISA, kUseNativeISA, (void (*)(void))(fn), 0xA829, 0 } } }
+
+static RoutineDescriptor gLayerDescriptors[2] = {
+    LAYER_RD(kProcInfoPtrFromVoid, BlueBox68K_GetCurLayer),
+    LAYER_RD(kProcInfoPtrFromPtr, BlueBox68K_GetSubWindows),
+};
+
+static uint16_t gLayerDispatchStub[15] = {
+    0x0C40, 0x0003, 0x670C, 0x0C40, 0x0006, 0x670C, 0x4EF9, 0, 0, 0x4EF9, 0, 0, 0x4EF9, 0, 0
+};
+
+static void InstallLayerDispatchFrontEnd(void)
+{
+    void **toolboxTable = GetTrapTableBase(1);
+    if (toolboxTable == 0) {
+        return;
+    }
+    void *original = toolboxTable[kLayerDispatchTrapIndex];
+    if (original == 0 || original == (void *)gLayerDispatchStub || *(volatile uint16_t *)original != kMixedModeMagic) {
+        return;
+    }
+    uint32_t theirs = (uint32_t)(uintptr_t)original;
+    uint32_t getCur = (uint32_t)(uintptr_t)&gLayerDescriptors[0];
+    uint32_t getSub = (uint32_t)(uintptr_t)&gLayerDescriptors[1];
+    gLayerDispatchStub[7] = (uint16_t)(theirs >> 16);
+    gLayerDispatchStub[8] = (uint16_t)theirs;
+    gLayerDispatchStub[10] = (uint16_t)(getCur >> 16);
+    gLayerDispatchStub[11] = (uint16_t)getCur;
+    gLayerDispatchStub[13] = (uint16_t)(getSub >> 16);
+    gLayerDispatchStub[14] = (uint16_t)getSub;
+    toolboxTable[kLayerDispatchTrapIndex] = (void *)gLayerDispatchStub;
 }

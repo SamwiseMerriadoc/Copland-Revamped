@@ -35,7 +35,8 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/DeviceManagerServer.pef \
 	$(PEF_DIR)/LocalDiagnostics.pef \
 	$(PEF_DIR)/B2S_Drivers.pef \
-	$(PEF_DIR)/68kExceptionVectors.pef
+	$(PEF_DIR)/68kExceptionVectors.pef \
+	$(PEF_DIR)/GestaltHardware.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check run docs info
@@ -98,6 +99,11 @@ $(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o: source/copland/system/blue_box_
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/68kExceptionVectors.pef: $(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o config/pef/blue_box_68k_exception_vectors.json $(ELF2PEF)
 	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/blue_box_68k_exception_vectors.json
+
+$(PEF_DIR)/gestalt_hardware.ppc.o: source/copland/system/gestalt_hardware.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/GestaltHardware.pef: $(PEF_DIR)/gestalt_hardware.ppc.o config/pef/gestalt_hardware.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/gestalt_hardware.json
 
 $(PEF_DIR)/pool_allocator.ppc.o: source/copland/kernel/pool_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@

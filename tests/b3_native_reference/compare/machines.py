@@ -32,6 +32,21 @@ def _run(*cmd: str | Path, env: dict | None = None, timeout: float = 600) -> str
     return r.stdout + r.stderr
 
 
+def _ensure_display() -> None:
+    """The reference machines draw on the shared Xvfb :45, which does not survive a host reboot (the Copland
+    harness starts its own and stops it). Start it if it is missing."""
+    import copland_stress_env as E
+    E.ensure_xvfb(":45")
+    # A running but unresponsive Xvfb (seen 2026-12-02 after runners were killed) makes every emulator hang in
+    # XOpenDisplay: restart it if it does not answer.
+    if subprocess.run(["xdpyinfo", "-display", ":45"], capture_output=True, timeout=10).returncode != 0:
+        subprocess.run(["pkill", "-x", "Xvfb"], capture_output=True)
+        time.sleep(2)
+        for f in ("/tmp/.X45-lock", "/tmp/.X11-unix/X45"):
+            Path(f).unlink(missing_ok=True)
+        E.ensure_xvfb(":45")
+
+
 def _emulator_running(wait: float = 30.0) -> bool:
     """True if an emulator is still running after `wait` seconds (a previous session may still be exiting)."""
     deadline = time.time() + wait
@@ -48,12 +63,14 @@ ASSETS = REPO / "build/compare/assets"
 
 
 def asset(name: str) -> Path:
-    """MacBinary assets installed before a boot: 'busprobe' (BusErrProbe), 'launchprobe' (LaunchProbe), 'system755' (the PPC reference's
+    """MacBinary assets installed before a boot: 'busprobe' (BusErrProbe), 'launchprobe' (LaunchProbe), 'gestaltprobe' (GestaltProbe), 'system755' (the PPC reference's
     System 7.5.5 System file, extracted once from s755_reference_programs_v1.img)."""
     if name == "busprobe":
         return REPO / "build/busprobe/BusErrProbe.bin"
     if name == "launchprobe":                       # tests/b3_native_reference/launchprobe/build.sh
         return REPO / "build/launchprobe/LaunchProbe.bin"
+    if name == "gestaltprobe":                      # tests/b3_native_reference/gestaltprobe/build.sh
+        return REPO / "build/gestaltprobe/GestaltProbe.bin"
     if name == "system755":
         out = ASSETS / "System_755.bin"
         if not out.exists():
@@ -203,6 +220,7 @@ class Ref68K(Machine):
     def boot(self) -> None:
         if _emulator_running():
             raise RuntimeError("an emulator is already running")
+        _ensure_display()
         subprocess.run(["cp", "--reflink=auto", "--sparse=always", str(self.WORK / self.image),
                         str(self.WORK / self.disk)], check=True)
         self._install_into(self.WORK / self.disk)
@@ -254,8 +272,9 @@ class Ref68K(Machine):
         self._sh("snap.sh", f"cmp_{name}")
         src = self.WORK / "shots" / f"cmp_{name}.png"
         dst = self.shots / f"{name}.png"
-        if src.exists():
-            shutil.move(src, dst)
+        if not src.exists():
+            raise RuntimeError(f"screenshot {name} was not produced (is the display running?)")
+        shutil.move(src, dst)
         return dst
 
     def disk_image(self) -> Path:
@@ -284,6 +303,7 @@ class RefPPC(Machine):
     def boot(self) -> None:
         if _emulator_running():
             raise RuntimeError("an emulator is already running")
+        _ensure_display()
         subprocess.run(["cp", "--reflink=auto", "--sparse=always", str(self.WORK / self.image),
                         str(self.WORK / self.disk)], check=True)
         self._install_into(self.WORK / self.disk)
@@ -351,8 +371,9 @@ class RefPPC(Machine):
         self._sh("shot.sh", f"cmp_{name}")
         src = self.WORK / "shots" / f"cmp_{name}.png"
         dst = self.shots / f"{name}.png"
-        if src.exists():
-            shutil.move(src, dst)
+        if not src.exists():
+            raise RuntimeError(f"screenshot {name} was not produced (is the display running?)")
+        shutil.move(src, dst)
         return dst
 
     def disk_image(self) -> Path:
@@ -378,6 +399,7 @@ class Copland(Machine):
         from copland_stress_env import CoplandStressSession, StressEnvConfig
         if _emulator_running():
             raise RuntimeError("an emulator is already running")
+        _ensure_display()
         E.RUNTIME_OVERRIDES.clear()
         E.RUNTIME_OVERRIDES.update({"machine": self.machine, "auto_continue_llnub": True,
                                     "decline_task_exceptions": True, "task_exception_reply": "propagate",
@@ -438,24 +460,46 @@ class Copland(Machine):
         self.s.press_keys(s)
         self.s.drain(0.3, handle_llnub=True)
 
+    def _seek(self, x: int, y: int) -> bool:
+        """seek_pointer, re-homing once when the cursor cannot be located. locate_cursor only searches
+        +/-100 px around the host pointer, so after an open-loop drag the guest cursor can lie outside that
+        window (2026-12-03, MacDraw: ~110 px of vertical drift during the drag); the click then landed far
+        from its target. Button-down seeks (drag ends) never re-home."""
+        if self.s.seek_pointer(x, y):
+            return True
+        print(f"[compare] pointer seek to ({x},{y}) failed; re-homing", flush=True)
+        self.s.home_pointer()
+        ok = self.s.seek_pointer(x, y)
+        if not ok:
+            print(f"[compare] pointer seek to ({x},{y}) failed again; clicking open-loop", flush=True)
+        return ok
+
     def click(self, x: int, y: int, how: str = "click") -> None:
         from copland_stress_env import xdo
         if how == "click":
-            self.s.seek_click(x, y, wait=1.0)
+            self._seek(x, y)
+            xdo(self.s.cfg.display, "mousedown", "1")
+            self.s.drain(0.3, handle_llnub=True)
+            xdo(self.s.cfg.display, "mouseup", "1")
+            self.s.drain(1.0, handle_llnub=True)
         elif how == "double":
-            self.s.seek_pointer(x, y)
+            self._seek(x, y)
             xdo(self.s.cfg.display, "click", "--repeat", "2", "--delay", "120", "1")
             self.s.drain(1.0, handle_llnub=True)
-        elif how in ("down", "up"):
+        elif how == "down":
+            self._seek(x, y)
+            xdo(self.s.cfg.display, "mousedown", "1")
+            self.s.drain(0.5, handle_llnub=True)
+        elif how == "up":
             self.s.seek_pointer(x, y)
-            xdo(self.s.cfg.display, "mousedown" if how == "down" else "mouseup", "1")
+            xdo(self.s.cfg.display, "mouseup", "1")
             self.s.drain(0.5, handle_llnub=True)
         else:
             self.s.seek_pointer(x, y)
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
         from copland_stress_env import xdo
-        self.s.seek_pointer(x1, y1)
+        self._seek(x1, y1)
         xdo(self.s.cfg.display, "mousedown", "1")
         self.s.drain(0.5, handle_llnub=True)
         self.s.move_to(x2, y2, step=3)

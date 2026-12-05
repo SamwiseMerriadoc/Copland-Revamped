@@ -5,7 +5,10 @@
     "ExitTask": "Kernel",
     "GetTrapTableBase": "TrapTable",
     "str2dec": "MathLib",
-    "dec2str": "MathLib"
+    "dec2str": "MathLib",
+    "GetSharedLibrary": "CodeFragments",
+    "FindSymbol": "CodeFragments",
+    "PBGetFCBInfoSync": "Files"
   },
   "exports": [
     "BlueBox68K_InitializeVectors",
@@ -21,7 +24,18 @@
     "BlueBox68K_GetPack7Stub",
     "BlueBox68K_PStr2Dec",
     "BlueBox68K_Dec2Str",
-    "BlueBox68K_CStr2Dec"
+    "BlueBox68K_CStr2Dec",
+    "BlueBox68K_GetSoundDispatchStub",
+    "BlueBox68K_ExitToShellCleanup",
+    "BlueBox68K_GetFixMathDescriptors",
+    "BlueBox68K_Fix2X",
+    "BlueBox68K_X2Fix",
+    "BlueBox68K_Frac2X",
+    "BlueBox68K_X2Frac",
+    "BlueBox68K_TrapTableChanged",
+    "BlueBox68K_GetTrapMirrorSlots",
+    "BlueBox68K_GetCurLayer",
+    "BlueBox68K_GetSubWindows"
   ],
   "init": "BlueBox68K_InitializeVectors"
 }

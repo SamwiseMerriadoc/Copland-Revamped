@@ -126,7 +126,10 @@ def scenario_generic(m: M.Machine, sid: str, only: list[str] | None, result: dic
                 m.shutdown()
             except Exception as exc:
                 entry["shutdown_error"] = str(exc)
-        if boot.get("extract"):
+        if boot.get("extract") and not entry["completed"]:
+            entry["extract_error"] = "skipped: the run did not complete (files on the disk would be a previous run's)"
+            log("  extract skipped: run did not complete")
+        elif boot.get("extract"):
             try:
                 img = m.disk_image()
                 entry["files"] = M.extract_files(img, boot["extract"], m.run_dir / "extracted", MARKERS)

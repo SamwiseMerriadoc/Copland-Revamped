@@ -14,5 +14,5 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$ROOT:$ROOT" -
     m68k-linux-gnu-objcopy -O binary -j .text LaunchProbe.elf LaunchProbe.code &&
     m68k-linux-gnu-objdump -d LaunchProbe.elf > LaunchProbe.lst"
 cc -std=c99 -Wall -Wextra -O2 -o "$OUT/mk68kapp" "$ROOT/tools/mac68k/mk68kapp.c"
-"$OUT/mk68kapp" "$OUT/LaunchProbe.code" "$OUT/LaunchProbe.bin" "LaunchProbe" APPL LnPr
+"$OUT/mk68kapp" "$OUT/LaunchProbe.code" "$OUT/LaunchProbe.bin" "LaunchProbe" APPL LnPr 8192
 sha256sum "$OUT/LaunchProbe.code" "$OUT/LaunchProbe.bin"

@@ -547,6 +547,8 @@ class StressEnvConfig:
     capture_halts_max: int = 6
     # Extra (address, length) reads added to every capture, e.g. the 68K vector table.
     capture_reads: tuple[tuple[int, int], ...] = ()
+    capture_pc_window: int = 0              # also read this many bytes centred on the halted PC (and LR)
+    capture_symbols: tuple[int, ...] = ()   # also look up the embedded symbol at each of these addresses
     capture_resource_chain: bool = False    # walk the halted context's Resource Manager map chain (F-24)
     # Optional callable(session) run at the Open Firmware "0 >" prompt, before any boot words are
     # sent (B3 CST firmware tests). It must leave the firmware at the "0 >" prompt.
@@ -805,10 +807,33 @@ class CoplandStressSession:
         if self.cfg.capture_reads and "process_id" in bt and "error" not in bt:
             pid = bytes.fromhex(bt["process_id"])
             reads = {}
-            for addr, n in self.cfg.capture_reads:
-                data = ins.read_memory(pid, addr, n)
-                reads[f"0x{addr:08x}"] = data.hex() if data is not None else None
+            for entry in self.cfg.capture_reads:
+                # (addr, n) reads n bytes at addr; (addr, n, [off, ...]) first follows a pointer chain:
+                # for each off, p = u32 at p, then p += off (e.g. (0x904, 4, [0, 0]) reads **CurrentA5).
+                addr, n = entry[0], entry[1]
+                key = f"0x{addr:08x}"
+                for off in (entry[2] if len(entry) > 2 else ()):
+                    ptr = ins.read_memory(pid, addr, 4)
+                    if ptr is None or len(ptr) != 4:
+                        addr = None
+                        break
+                    addr = struct.unpack(">I", ptr)[0] + off
+                    key += f"->0x{addr:08x}"
+                data = ins.read_memory(pid, addr, n) if addr is not None else None
+                reads[key] = data.hex() if data is not None else None
             bt["reads"] = reads
+        if self.cfg.capture_symbols and "process_id" in bt and "error" not in bt:
+            pid = bytes.fromhex(bt["process_id"])
+            bt["symbols_extra"] = {f"0x{a:08x}": ins.symbol(pid, a) for a in self.cfg.capture_symbols}
+        if self.cfg.capture_pc_window and "process_id" in bt and "error" not in bt:
+            pid = bytes.fromhex(bt["process_id"])
+            n = self.cfg.capture_pc_window
+            win = {}
+            for spr in (bt.get("spr_0x20_0x25") or [])[:2]:   # PC, LR
+                a = (int(spr, 16) & ~3) - n // 2
+                data = ins.read_memory(pid, a, n)
+                win[f"0x{a:08x}"] = data.hex() if data is not None else None
+            bt["pc_window"] = win
         if self.cfg.capture_resource_chain and "process_id" in bt and "error" not in bt:
             bt["resource_chain"] = self._walk_resource_chain(ins, bytes.fromhex(bt["process_id"]))
         bt["hdr_hex"] = hdr.get("hdr_hex")

@@ -1,0 +1,15 @@
+{
+  "elf": "build/pef/gestalt_hardware.ppc.o",
+  "out_pef": "build/pef/GestaltHardware.pef",
+  "imports": {
+    "GetSystemInformation": "Kernel",
+    "RegLookupEntry": "NameRegistryLib",
+    "RegGetProperty": "NameRegistryLib",
+    "RegCreateEntryIterator": "NameRegistryLib",
+    "RegIterateEntries": "NameRegistryLib",
+    "RegDisposeEntryIterator": "NameRegistryLib"
+  },
+  "exports": [
+    "GestaltHardware_OrphanTable"
+  ]
+}
