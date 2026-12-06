@@ -6,16 +6,29 @@ source to different bytes. Owner decision, 2026-12-01.
 
 | File | Source | SHA-256 | Built with |
 | --- | --- | --- | --- |
-| `68kExceptionVectors.pef` (1,840 B) | `source/copland/system/blue_box_68k_exception_vectors.c` + `config/pef/blue_box_68k_exception_vectors.json` | `00148f22632e6f74877f95c8fc66273b73a40f6f6b34b34eb7277663b5d73b4a` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, `elf2pef.py` v3.3 |
+| `68kExceptionVectors.pef` (17,456 B) | `source/copland/system/blue_box_68k_exception_vectors.c` + `config/pef/blue_box_68k_exception_vectors.json` (F-24 R1 + FBB-1…FBB-4, FBB-6 A, GX cleanup; updated at the B3 promotion of 2026-12-06) | `520d0b5ed24f8a1e41b63117469354ce182c6ba53f642e826de773b2f23081ea` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, `elf2pef.py` v3.5 |
+| `GestaltHardware.pef` (3,280 B) | `source/copland/system/gestalt_hardware.c` + its manifest in `config/pef/` (D12, added 2026-12-06) | `769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, `elf2pef.py` v3.5 |
+| `BlockStorageServer.pef` (37,152 B) | `source/copland/drivers/block_storage_server_d11e4.c` + `config/pef/block_storage_server_d11e4.json` (D11E4-matching rebuild, owner decisions 2026-12-06) | `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32 -fno-jump-tables`, `elf2pef.py` v3.5 |
 
-Measured difference (2026-12-01): Ubuntu 24.04 `powerpc-linux-gnu-gcc` 13.3.0 builds the same source to
-`8ca9eff7b7125e89…`. That build works the same way, but the disk images built with it do not match
-the project fingerprints.
+Measured difference (2026-12-01, for the earlier 1,840-byte build `00148f22…`): Ubuntu 24.04
+`powerpc-linux-gnu-gcc` 13.3.0 built the same source to `8ca9eff7b7125e89…`. That build works the same
+way, but disk images built with it do not match the project fingerprints. Even with the same compiler,
+`elf2pef.py` writes the build time into the PEF header (`dateTimeStamp`, offset `0x10`), so every rebuild
+differs from these files in that field. That is why the exact files are tracked.
 
-**Use:** build the B3 golden images with
-`--blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef`. The patcher prints a warning if
-you pass any other file.
+**Use:** build the B3 golden images with all three files (the patcher warns if you pass any other file):
 
-**Updating:** if the C source changes, run `make pef` and copy `build/pef/68kExceptionVectors.pef`
-here. Then update the SHA-256 in this table, `CANONICAL_68K_VECTORS_SHA256` in
-`tools/image-analysis/b2s_golden_patcher.py`, and the image fingerprints in the documentation.
+```bash
+python3 tools/image-analysis/b2s_golden_patcher.py --src copland_b2_outer_banks.img [--gossamer] \
+  --finder-menu-title Piedmont --classic-compat \
+  --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef \
+  --gestalt-hardware config/pef/canonical/GestaltHardware.pef \
+  --block-storage-server config/pef/canonical/BlockStorageServer.pef \
+  --out assets/disk-images/copland_b3_piedmont_256mb_<pm7500|gossamer>.img
+```
+
+**Updating:** if a C source changes, run `make pef` and copy the new build from `build/pef/` here
+(`68kExceptionVectors.pef`, `GestaltHardware.pef`, or `BlockStorageServer_D11E4.pef` saved as
+`BlockStorageServer.pef`). Then update the SHA-256 in this table, the matching `CANONICAL_*_SHA256`
+constant in `tools/image-analysis/b2s_golden_patcher.py`, and the image fingerprints in the
+documentation.

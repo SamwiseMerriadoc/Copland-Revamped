@@ -16,7 +16,10 @@
     "PushListElementAtomic": "Synchronization",
     "IncrementAtomicAligned": "Synchronization",
     "DecrementAtomicAligned": "Synchronization",
-    "CompareAndSwapAligned": "Synchronization"
+    "CompareAndSwapAligned": "Synchronization",
+    "MemNewFixed": "MemAllocators",
+    "MemDisposeFixed": "MemAllocators",
+    "xKernelControlPagingForRange": "MemAllocators"
   },
   "exports": [
     "PageAllocatorExports",
@@ -28,5 +31,11 @@
     "PageAllocator_DisposeFixed",
     "PageAllocator_AttachSparseArea",
     "PageAllocator_Dump"
+  ],
+  "import_stack_words": {
+    "CreateArea": 2
+  },
+  "data_imports": [
+    "xKernelControlPagingForRange"
   ]
 }

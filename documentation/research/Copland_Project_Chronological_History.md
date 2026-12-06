@@ -1443,3 +1443,19 @@ Beta Milestone B3 (`M4`, 68k Compatibility & System 7.5.5 Apps) is now titled **
   - The Windows guide was updated and its Part 9 re-checked in a fresh Ubuntu 24.04 container: byte-identical images (`VERIFIED`).
   - R3 (report System 7.5.5 to 68K programs) is dropped unless a program's behaviour depends on the reported version.
 - **Next:** the comparison runner (scenarios A-01..A-10 at 256 colours), which also watches for version-dependent behaviour; the remaining B3 closure gates (`blockers.md` items 1–3).
+
+## Stage 34: Failure F-25 Dissected & Cleared Live — F-22 Carried into the Gossamer Golden Builder (2026-12-06)
+
+- **Symptom (`VERIFIED`):** the promoted B3 Gossamer golden (`6d8c77ce…`) boots at 128 MB but at 256 MB halts about 5 s in: `0x044d` DSI (`0x0300`) at PC `0xC02CD73C` (`DisableInts+0x18`), then repeatedly at PC `0xC02CD804` (`icrDispatcher+0x24`, LR `0xC01C73B8` in `theInterruptDispatcher`, `r4 = 0x81000000`), then an endless "Page fault at unsuitable execution level." loop (run `20261206_080616_cst_pmg3dt_only_3`).
+- **Root cause (`VERIFIED`):** F-22's HTAB eviction of `gGrandCentralBase = 0x71000000 + RAM`. Both fault sites are `lwz r5,36(r4)`. The golden builder applies the probe tool's `winref` table (F-11..F-21), which had no F-22, so neither the B2-S nor the B3 Gossamer golden ever carried F-22. Its original bytes are at `0x237D384` / `0x237EC9C` in both.
+- **Disproven:** "fault PC `0xC01C73B8`, not F-22" (that is saved GPR0); "`ram256` also needed" (F-22 alone fixes it); driver / OhciUsb / OF upload (controls).
+- **Fix (`VERIFIED`):** `"f22"` added to the `winref` table (`0x224F184`, `0x2250A9C`; 1 GB offsets + `0x81BC00`) and `patch_f22=True` in `b2s_golden_patcher.py`. PSMotherboard differs by exactly the 11 F-22 words. Staged `g37f22`: 256 MB PASS without and with B2S_Drivers bound (G2 verified at 256 MB), 128 MB PASS; hand-patched golden 256 MB PASS. [F-25 Deep Dive](findings/Copland_Beige_G3_Failure_F25_Deep_Dive.md).
+- **Next:** carry `g37f22` through the owner's sequence (CST on staged images, then promotion); BlockStorageServer D11E4 rebuild A/B (G3) and the Navigation type-select trace.
+
+## Stage 35: Beta B3 Images Promoted — BlockStorageServer Rebuild, Open Dialog Type-Select, 68K Compatibility (FBB-1…FBB-6), F-25 (2026-12-06)
+
+- **G3 complete (`VERIFIED`):** the BlockStorageServer D11E4 rebuild beat the minimal-fix model in an A/B on both machines (the minimal model never reached the Finder) and, by the owner's decision, replaces D11E4's server through `b2s_golden_patcher.py --block-storage-server`; the minimal model was retired. A function-level trace confirms the rebuild serves all disk I/O.
+- **Open dialog type-select cleared (`VERIFIED`):** Dialogs' `BeginInDialog` records the file list's focus before Navigation's list panel is active; the public `SetDialogKeyboardFocusItem` then skips the unchanged item, so the list never gets focus. Fix: always Unset/Set (`+0x2DC` `beq` → `nop`). X-TS and A-03 pass; adopted by the owner's condition.
+- **FBB-1…FBB-6 (`VERIFIED`):** the six 68K-runtime failures (FBB-1 `_Pack7` selectors, FBB-2 `MACEVersion`, FBB-3 FixMath `Extended` traps, FBB-4 `_LayerDispatch` placeholders, FBB-5 HyperCard menus, FBB-6 TattleTech quit crash) are in the promoted images; deep dives FBB-1…FBB-4 written at promotion (FBB-5/6 earlier).
+- **Promotion (`VERIFIED`, owner-delegated):** full CST PASS on `pm7500` (`20261206_121521`) and `pmg3dt` (`20261206_121714`), 0 unexpected; STRESS-07 `SURVIVED (0)` on both. Images `af44b020…` (`pm7500`) / `aa14d268…` (Gossamer), reproducible byte for byte from the tracked canonical libraries.
+- **Next:** B3 stays open on its 68K-compatibility exit criterion; remaining comparison differences (D-series candidates, HyperCard diffs held by the owner) and the Blue Box on-demand question.

@@ -3,12 +3,15 @@
  *
  * Exercises the full Beta B2-S storage stack using ADR-0006 verified Apple CFM symbols:
  *   B2S_Drivers (USB Host Bridge + OhciUsb BAR0 MMIO + USB-MSC Flash FTL)
- *     <-> BlockStorageServer (BSStoreRecord, BSStoreRW, BSStoreFlush, DevNNotifyEvents)
  *     <-> DeviceManagerServer (CreatePort, DevNRegisterInterestIn)
  *     <-> LocalDiagnostics (Non-blocking kernel event log)
+ *
+ * The host-side BlockStorageServer model (BSStoreRecord / BSStoreRWBytes) was retired on 2026-12-06
+ * (owner decision) in favour of the D11E4-matching rebuild (block_storage_server_d11e4.c), a
+ * PowerPC-only CFM fragment verified in the guest. The USB-MSC sector I/O below now calls the
+ * flash block driver directly.
  */
 #include "b2s_drivers.h"
-#include "block_storage_server.h"
 #include "device_manager_server.h"
 #include "copland_local_diag.h"
 
@@ -77,16 +80,13 @@ OSStatus DevNRegisterInterestIn(FourCharCode familyID, PortID port) {
 }
 
 /* --------------------------------------------------------------------------
- * USB-MSC <-> BlockStorageServer Mapping Plug-In adapter
+ * USB-MSC sector I/O (one sector per call)
  * -------------------------------------------------------------------------- */
-static OSStatus UsbMscBlockIO(void *ctx, uint64_t offset, void *buf, ByteCount len, bool isWrite) {
-    (void)ctx;
-    uint32_t lba   = (uint32_t)(offset / kB2SFlashSectorSize);
-    uint32_t count = (uint32_t)(len / kB2SFlashSectorSize);
+static OSStatus UsbMscSectorIO(uint32_t lba, void *buf, bool isWrite) {
     if (isWrite) {
-        return B2S_FlashBlock_WriteSectors(lba, count, (const uint8_t *)buf);
+        return B2S_FlashBlock_WriteSectors(lba, 1U, (const uint8_t *)buf);
     }
-    return B2S_FlashBlock_ReadSectors(lba, count, (uint8_t *)buf);
+    return B2S_FlashBlock_ReadSectors(lba, 1U, (uint8_t *)buf);
 }
 
 static void write_be16(uint8_t *p, uint16_t v) {
@@ -148,39 +148,20 @@ int main(void) {
     CHECK(pstat.connected == 1U && pstat.enabled == 1U);
     CHECK(pstat.device_addr == 3U && pstat.configuration == 1U);
 
-    /* 3. Bind USB-MSC Flash Block Driver to BlockStorageServer BSStoreRecord */
+    /* 3. Bring up the USB-MSC flash block driver */
     const uint32_t kTotalSectors = 16U;
     CHECK(B2S_FlashBlock_Init(kB2SFlashMediaUsbMsc, kTotalSectors) == kB2SNoErr);
     CHECK((B2S_GetDriverCapsMask() & (kB2SCapUsbHost | kB2SCapFlashBlock)) ==
           (kB2SCapUsbHost | kB2SCapFlashBlock));
 
-    BSBlockBackingOps usbOps;
-    memset(&usbOps, 0, sizeof(usbOps));
-    usbOps.magic      = kBSBlockBackingMagic;
-    usbOps.sectorSize = kB2SFlashSectorSize;
-    usbOps.totalBytes = (uint64_t)kTotalSectors * kB2SFlashSectorSize;
-    usbOps.ctx        = NULL;
-    usbOps.ioFn       = UsbMscBlockIO;
-
-    BSStoreRecord usbStore;
-    memset(&usbStore, 0, sizeof(usbStore));
-    usbStore.storeID       = 0x55534230U; /* 'USB0' */
-    usbStore.numComponents = 1U;
-    CHECK(BSSetMappingPIPrivateData(&usbStore, &usbOps) == noErr);
-
     uint8_t sec[kB2SFlashSectorSize];
-    memset(sec, 0, sizeof(sec));
-    CHECK(BSStoreRW(&usbStore, 0U, sec, sizeof(sec), false) == kMemFullErr);
 
-    CHECK(BSMPIRequestStoreStateChange(&usbStore, 1U) == noErr);
-    CHECK(BSStoreSetNumPartitions(&usbStore, 1U) == noErr);
-
-    /* 4. Format synthetic Apple Partition Map + HFS volume through BlockStorageServer */
+    /* 4. Format synthetic Apple Partition Map + HFS volume on the USB-MSC device */
     memset(sec, 0, sizeof(sec));
     write_be16(sec + 0, 0x4552U);
     write_be16(sec + 2, 512U);
     write_be32(sec + 4, kTotalSectors);
-    CHECK(BSStoreRW(&usbStore, 0ULL * 512ULL, sec, 512U, true) == noErr);
+    CHECK(UsbMscSectorIO(0U, sec, true) == noErr);
 
     memset(sec, 0, sizeof(sec));
     write_be16(sec + 0, 0x504DU);
@@ -189,7 +170,7 @@ int main(void) {
     write_be32(sec + 12, 14U);
     memcpy(sec + 16, "Copland_USB", 12U);
     memcpy(sec + 48, "Apple_HFS", 10U);
-    CHECK(BSStoreRW(&usbStore, 1ULL * 512ULL, sec, 512U, true) == noErr);
+    CHECK(UsbMscSectorIO(1U, sec, true) == noErr);
 
     memset(sec, 0, sizeof(sec));
     write_be16(sec + 0, 0x4244U);
@@ -198,73 +179,52 @@ int main(void) {
     write_be16(sec + 34, 9U);
     sec[36] = 10U;
     memcpy(sec + 37, "CoplandUSB", 10U);
-    CHECK(BSStoreRW(&usbStore, 4ULL * 512ULL, sec, 512U, true) == noErr);
+    CHECK(UsbMscSectorIO(4U, sec, true) == noErr);
 
     const char *kPayload = "COPLAND-B2S-USB-MSC-VERIFIED";
     memset(sec, 0, sizeof(sec));
     memcpy(sec, kPayload, strlen(kPayload));
-    CHECK(BSStoreRW(&usbStore, 6ULL * 512ULL, sec, 512U, true) == noErr);
+    CHECK(UsbMscSectorIO(6U, sec, true) == noErr);
 
-    CHECK(BSStoreFlush(&usbStore) == noErr);
-    CHECK(gDeviceEvents[gDeviceEventCount - 1U].familyID == 0x626C6B73U);
-    CHECK(gDeviceEvents[gDeviceEventCount - 1U].eventCode == 0x0100U);
-    CHECK(gDeviceEvents[gDeviceEventCount - 1U].refCon == 0x55534230U);
-
-    /* 5. Read back & verify via BSStoreRW */
+    /* 5. Read back & verify */
     uint8_t rd[kB2SFlashSectorSize];
-    CHECK(BSStoreRW(&usbStore, 0ULL * 512ULL, rd, 512U, false) == noErr);
+    CHECK(UsbMscSectorIO(0U, rd, false) == noErr);
     CHECK(read_be16(rd + 0) == 0x4552U && read_be32(rd + 4) == kTotalSectors);
 
-    CHECK(BSStoreRW(&usbStore, 1ULL * 512ULL, rd, 512U, false) == noErr);
+    CHECK(UsbMscSectorIO(1U, rd, false) == noErr);
     CHECK(read_be16(rd + 0) == 0x504DU && read_be32(rd + 8) == 2U);
     CHECK(memcmp(rd + 48, "Apple_HFS", 9U) == 0);
 
-    CHECK(BSStoreRW(&usbStore, 4ULL * 512ULL, rd, 512U, false) == noErr);
+    CHECK(UsbMscSectorIO(4U, rd, false) == noErr);
     CHECK(read_be16(rd + 0) == 0x4244U);
     CHECK(rd[36] == 10U && memcmp(rd + 37, "CoplandUSB", 10U) == 0);
 
-    CHECK(BSStoreRW(&usbStore, 6ULL * 512ULL, rd, 512U, false) == noErr);
+    CHECK(UsbMscSectorIO(6U, rd, false) == noErr);
     CHECK(memcmp(rd, kPayload, strlen(kPayload)) == 0);
 
-    CHECK(BSStoreRW(&usbStore, 128ULL, rd, 512U, false) == kParamErr);
-    CHECK(BSStoreRW(&usbStore, (uint64_t)kTotalSectors * 512ULL, rd, 512U, false) == kParamErr);
 
     /* 6. Bad-block error propagation & erase */
     CHECK(B2S_FlashBlock_MarkBadBlock(1U) == kB2SNoErr);
-    CHECK(BSStoreRW(&usbStore, 8ULL * 512ULL, rd, 512U, false) == kB2SIOErr);
-    CHECK(BSStoreRW(&usbStore, 4ULL * 512ULL, rd, 512U, false) == noErr);
+    CHECK(UsbMscSectorIO(8U, rd, false) == kB2SIOErr);
+    CHECK(UsbMscSectorIO(4U, rd, false) == noErr);
 
     CHECK(B2S_FlashBlock_EraseBlock(0U) == kB2SNoErr);
-    CHECK(BSStoreRW(&usbStore, 6ULL * 512ULL, rd, 512U, false) == noErr);
+    CHECK(UsbMscSectorIO(6U, rd, false) == noErr);
     CHECK(rd[0] == 0xFFU && rd[511] == 0xFFU);
 
     B2SFlashWearStats wstats;
     CHECK(B2S_FlashBlock_GetWearStats(&wstats) == kB2SNoErr);
     CHECK(wstats.total_erases == 1U && wstats.bad_block_count == 1U);
 
-    CHECK(BSMPINotifyFamilyStoreChangedState(&usbStore, 0U) == noErr);
     DeviceManager_Term();
 
     LocalDiagStats dstats;
     CHECK(LocalDiag_GetStats(&dstats) == 0);
-    CHECK(dstats.totalLogged >= 6U);
+    /* 3 events come from the DeviceManagerServer path (CreatePort / DevNNotifyEvents stubs). The other
+     * three the old test counted were raised by the retired BlockStorageServer model (2026-12-06). */
+    CHECK(dstats.totalLogged >= 3U);
 
-    /* BSUInt64ModUInt32 must equal the C '%' operator (checked on the host, where libgcc exists) */
-    {
-        static const uint64_t ns[] = {
-            0ULL, 1ULL, 511ULL, 512ULL, 513ULL, 0xFFFFFFFFULL, 0x100000000ULL, 0x100000003ULL,
-            0x123456789ABCDEFULL, 0xFFFFFFFFFFFFFFFFULL, 4ULL * 1024ULL * 1024ULL * 1024ULL + 512ULL
-        };
-        static const uint32_t ds[] = { 1U, 2U, 3U, 512U, 2048U, 4096U, 0x7FFFFFFFU, 0x80000000U, 0xFFFFFFFFU };
-        for (size_t i = 0; i < sizeof(ns) / sizeof(ns[0]); i++) {
-            for (size_t j = 0; j < sizeof(ds) / sizeof(ds[0]); j++) {
-                CHECK(BSUInt64ModUInt32(ns[i], ds[j]) == (uint32_t)(ns[i] % ds[j]));
-            }
-        }
-        CHECK(BSUInt64ModUInt32(12345ULL, 0U) == 0U);
-    }
-
-    printf("[OS INTEGRATION PASS] ADR-0006 symbols + USB-MSC <-> BlockStorage('USB0') writes=%u reads=%u events=%u\n",
+    printf("[OS INTEGRATION PASS] ADR-0006 symbols + USB-MSC flash writes=%u reads=%u events=%u\n",
            wstats.write_sectors, wstats.read_sectors, gDeviceEventCount);
     return 0;
 }

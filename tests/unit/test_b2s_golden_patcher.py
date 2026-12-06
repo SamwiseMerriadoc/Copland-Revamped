@@ -399,6 +399,32 @@ class B2SGoldenPatcherTests(unittest.TestCase):
                 patcher.build_golden_image(src=dst, dst=dst2, expand_mb=0, gossamer=False)
 
 
+class FSCommonTrashClosedBuffersTests(unittest.TestCase):
+    """Truncate-and-rewrite data loss (Option 3): TrashBlockRange no longer returns early on an empty fork queue."""
+
+    FSCOMMON = REPO_ROOT / "build/ghidra/bin/Mac_OS_Folder__System_Libraries__FSCommon.pef"
+
+    def test_branch_words(self):
+        # beq cr1,+0xC and b +0xC reach the same target (the block loop at +0x1760C)
+        self.assertEqual(patcher.FSCOMMON_TRASH_EXIT_OLD & 0xFFFC, 0xC)
+        self.assertEqual(patcher.FSCOMMON_TRASH_EXIT_NEW, patcher._ppc_branch(0x17600, 0x1760C, False))
+
+    def test_refuses_unknown_fscommon(self):
+        with self.assertRaises(ValueError):
+            patcher.fscommon_trash_closed_buffers_pef(b"Joy!peffpwpc" + bytes(200))
+
+    @unittest.skipUnless(FSCOMMON.exists(), "D11E4 FSCommon not extracted (local only)")
+    def test_real_fscommon(self):
+        old = self.FSCOMMON.read_bytes()
+        new = patcher.fscommon_trash_closed_buffers_pef(old)
+        self.assertEqual(len(new), len(old))
+        diff = [i for i in range(len(old)) if old[i] != new[i]]
+        code_off = struct.unpack(">I", old[60:64])[0]
+        site = code_off + patcher.FSCOMMON_TRASH_EXIT
+        self.assertTrue(diff and min(diff) >= site and max(diff) < site + 4)
+        self.assertEqual(struct.unpack(">I", new[site : site + 4])[0], 0x4800000C)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -651,6 +677,28 @@ class DialogsClassicFocusTests(unittest.TestCase):
         self.assertEqual((b >> 26, b & 3, 0xA68 + (b & 0x03FFFFFC)), (18, 0, stub))
 
 
+class DialogsFocusRefreshTests(unittest.TestCase):
+    """Type-select fix: SetDialogKeyboardFocusItem always does Unset/Set (code +0x2DC beq -> nop)."""
+
+    DIALOGS = REPO_ROOT / "build/ghidra/bin/System_Libraries__Dialogs.pef"
+
+    def test_refuses_unexpected_bytes(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.dialogs_focus_refresh_pef(HIListsMenuProcGuardTests._synthetic_pef())
+
+    @unittest.skipUnless(DIALOGS.exists(), "D11E4 Dialogs not extracted locally (Apple binary, not tracked)")
+    def test_real_dialogs_one_word_changed(self) -> None:
+        classic, _, _ = patcher.dialogs_classic_focus_pef(self.DIALOGS.read_bytes())
+        new = patcher.dialogs_focus_refresh_pef(classic)
+        code_off = struct.unpack(">I", new[60:64])[0]
+        at = code_off + patcher.DIALOGS_SETFOCUS_SKIP
+        self.assertEqual(struct.unpack(">I", new[at : at + 4])[0], 0x60000000)
+        self.assertEqual(len(new), len(classic))
+        self.assertEqual([i for i in range(0, len(new), 4) if new[i:i + 4] != classic[i:i + 4]], [at])
+        with self.assertRaises(ValueError):          # not applicable twice
+            patcher.dialogs_focus_refresh_pef(new)
+
+
 class GestaltHardwareHookTests(unittest.TestCase):
     """D12: Gestalt InstallOrphanSelectors calls the weak GestaltHardware import first."""
 
@@ -696,6 +744,30 @@ class GestaltHardwareHookTests(unittest.TestCase):
         code = pef_dump.section_image(new, 0)
         b = struct.unpack(">I", code[0x1CD8:0x1CDC])[0]
         self.assertEqual((b >> 26, b & 3, 0x1CD8 + (b & 0x03FFFFFC)), (18, 0, stub))
+
+
+class BlockStorageServerRebuildTests(unittest.TestCase):
+    """G3 (owner decisions 2026-12-06): the golden builder installs the D11E4-matching BSS rebuild."""
+
+    APPLE_BSS = REPO_ROOT / "build/ghidra/bin/Mac_OS_Folder__Hardware_Support__BlockStorageServer.pef"
+
+    def test_canonical_pef_matches_constant(self) -> None:
+        data = patcher.CANONICAL_BSS_PEF.read_bytes()
+        self.assertEqual(patcher.hashlib.sha256(data).hexdigest(), patcher.CANONICAL_BSS_SHA256)
+        self.assertEqual(data[:12], b"Joy!peffpwpc")
+
+    def test_refuses_unknown_original(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.block_storage_server_replacement(b"Joy!peffpwpc" + bytes(64),
+                                                     patcher.CANONICAL_BSS_PEF.read_bytes())
+
+    @unittest.skipUnless(APPLE_BSS.exists(), "D11E4 BlockStorageServer not extracted locally (Apple binary, not tracked)")
+    def test_real_original_replaced_and_non_pef_refused(self) -> None:
+        old = self.APPLE_BSS.read_bytes()
+        new = patcher.CANONICAL_BSS_PEF.read_bytes()
+        self.assertEqual(patcher.block_storage_server_replacement(old, new), new)
+        with self.assertRaises(ValueError):
+            patcher.block_storage_server_replacement(old, b"\x00" * len(new))
 
 
 def _branch_target(word: int, here: int) -> int:
@@ -935,3 +1007,361 @@ class MemoryHandleCheckTests(unittest.TestCase):
         lib = pef_dump.parse_pef(new)["libraries"][-1]
         self.assertEqual((lib["name"], lib["symbols"]), ("Kernel", ["GetAreaFromAddress"]))
         self.assertEqual(pef_dump.parse_pef(new)["exports"], pef_dump.parse_pef(old)["exports"])
+
+
+class QuickDrawGlobalsGuardTests(unittest.TestCase):
+    """FBB-6: _eGetQDGlobals returns the usual globals for a usable A5 world and private, valid globals
+    (arrow cursor, empty port) when A5 is odd or the world is unmapped."""
+
+    QUICKDRAW = REPO_ROOT / "build/ghidra/bin/Mac_OS_Folder__System_Libraries__Quickdraw.pef"   # D11E4 + F-01
+    BASE = 0x687AC
+    TOC = 0x20000
+    CACHE, BLOCK, SPACE, AREA = 0x5370, 0x5378, 0x5368, 0x536C       # TOC displacements used by the model
+
+    def _code(self) -> bytes:
+        return patcher._quickdraw_gqg_guard(self.BASE, self.CACHE, self.BLOCK, self.SPACE, self.AREA)
+
+    def _run(self, a5: int, mapped, mem: bytearray | None = None, words: dict | None = None):
+        """Interpret the guard from its entry with r3 = A5. Returns (r3 at the epilogue, memory, kernel calls)."""
+        code = self._code()
+        ins = struct.unpack(f">{len(code) // 4}I", code)
+        glue = {self.BASE + len(code) - 48: "space", self.BASE + len(code) - 24: "area"}
+        m = mem if mem is not None else bytearray(1 << 20)
+        addr = self._addr
+
+        def ld(a: int, n: int) -> int:
+            return int.from_bytes(m[addr(a) : addr(a) + n], "big")
+
+        def st(a: int, n: int, v: int) -> None:
+            m[addr(a) : addr(a) + n] = (v & ((1 << 8 * n) - 1)).to_bytes(n, "big")
+
+        for a, v in (words or {}).items():
+            st(a, 4, v)
+        r = [0] * 32
+        r[1], r[2], r[3] = 0x80000, self.TOC, a5
+        calls: list[int] = []
+        cr = 0
+        pc = self.BASE
+        for _ in range(2000):
+            if pc == patcher.QUICKDRAW_GQG_EPILOGUE:
+                self.assertEqual((r[1], r[2]), (0x80000, self.TOC))
+                return r[3], m, calls
+            w = ins[(pc - self.BASE) // 4]
+            op, rd, ra, imm = w >> 26, (w >> 21) & 31, (w >> 16) & 31, w & 0xFFFF
+            simm = imm - 0x10000 if imm & 0x8000 else imm
+            ea = (r[ra] + simm) & 0xFFFFFFFF
+            nxt = pc + 4
+            if w in (0x7C0802A6, 0x7C0803A6):
+                pass
+            elif op == 32:
+                r[rd] = ld(ea, 4)
+            elif op == 36:
+                st(ea, 4, r[rd])
+            elif op == 37:
+                r[ra] = ea
+                st(ea, 4, r[rd])
+            elif op == 44:
+                st(ea, 2, r[rd])
+            elif op == 14:
+                r[rd] = ((r[ra] if ra else 0) + simm) & 0xFFFFFFFF
+            elif op == 28:                                       # andi.
+                r[ra] = r[rd] & imm
+                cr = 0 if r[ra] == 0 else 1
+            elif op == 21 and w == 0x5400843E:                   # srwi r0,r0,16
+                r[0] = r[0] >> 16
+            elif op == 11:
+                a = r[ra] - (1 << 32) if r[ra] & 0x80000000 else r[ra]
+                cr = (a > simm) - (a < simm)
+            elif op == 31 and (w >> 1) & 0x3FF == 32:            # cmplw
+                a, b = r[ra], r[(w >> 11) & 31]
+                cr = (a > b) - (a < b)
+            elif op == 31 and (w >> 1) & 0x3FF == 444:           # mr
+                r[ra] = r[rd]
+            elif w == 0x4E800020:                                # blr (from the mapped helper)
+                nxt = r[0]
+            elif op == 16:
+                if {0x4182: cr == 0, 0x4082: cr != 0}[w >> 16]:
+                    nxt = _branch_target(w, pc)
+            elif op == 18 and w & 1 and _branch_target(w, pc) in glue:
+                if glue[_branch_target(w, pc)] == "space":
+                    r[3] = 0x77
+                else:
+                    self.assertEqual((r[3], r[5] - r[1]), (0x77, 0x40))
+                    calls.append(r[4])
+                    r[3] = 0 if mapped(r[4]) else 0xFFFFFFFF
+                st(r[1] + 0x14, 4, self.TOC)                     # the glue saves the TOC
+            elif op == 18:
+                if w & 1:
+                    st(r[1] + 8, 4, nxt)                         # model: the helper's mflr/stw saves this
+                    r[0] = nxt
+                nxt = _branch_target(w, pc)
+            else:
+                raise AssertionError(f"unmodelled instruction {w:08x} at {pc:#x}")
+            if w == 0x80010008:                                  # lwz r0,8(r1) in the helper's epilogue
+                r[0] = ld(r[1] + 8, 4)
+            pc = nxt
+        raise AssertionError("no exit")
+
+    @staticmethod
+    def _addr(a: int) -> int:
+        """Memory model: 1 MB; addresses below 0xF0000 as is, higher ones folded into 0xF0000..0xFFFFF."""
+        a &= 0xFFFFFFFF
+        return a if a < 0xF0000 else 0xF0000 + (a & 0xFFFF)
+
+    def _ld(self, mem: bytearray, a: int, n: int) -> int:
+        return int.from_bytes(mem[self._addr(a) : self._addr(a) + n], "big")
+
+    A5, P = 0x041DB392, 0x041DA348          # TattleTech's usable A5 world (CurrentA5, *(CurrentA5) on c31)
+
+    def test_usable_world(self) -> None:
+        res, mem, calls = self._run(self.A5, lambda a: True, words={self.A5: self.P})
+        self.assertEqual(res, self.P - 0xCA)
+        self.assertEqual(calls, [self.A5, self.A5 + 3, self.P - 0xCA, self.P + 3])
+        cache = self.TOC + self.CACHE
+        self.assertEqual((self._ld(mem, cache, 4), self._ld(mem, cache + 4, 4)), (self.A5, self.P))
+
+    def test_cached_world_skips_the_kernel(self) -> None:
+        res, _, calls = self._run(self.A5, lambda a: False, words={self.A5: self.P, self.TOC + self.CACHE: self.A5,
+                                                                    self.TOC + self.CACHE + 4: self.P})
+        self.assertEqual((res, calls), (self.P - 0xCA, []))
+
+    def test_cache_is_rechecked_when_the_world_changes(self) -> None:
+        res, _, calls = self._run(self.A5, lambda a: True, words={self.A5: self.P + 8, self.TOC + self.CACHE: self.A5,
+                                                                   self.TOC + self.CACHE + 4: self.P})
+        self.assertEqual((res, len(calls)), (self.P + 8 - 0xCA, 4))
+
+    def _private(self, mem: bytearray, off: int, n: int) -> int:
+        return self._ld(mem, self.TOC + self.BLOCK + off, n)
+
+    def test_odd_a5_gets_private_globals(self) -> None:      # TattleTech quit: A5 = CurrentA5 + 1
+        res, mem, calls = self._run(self.A5 + 1, lambda a: True)
+        block = self.TOC + self.BLOCK
+        self.assertEqual((res, calls), (block, []))
+        self.assertEqual(self._private(mem, 0xCA, 4), block + patcher.QD_PRIVATE_PORT)       # thePort
+        self.assertEqual(self._private(mem, 0x4C, 4), 1)                                       # randSeed
+        arrow = struct.unpack(">34H", (b"".join(self._private(mem, 0x5E + 2 * k, 2).to_bytes(2, "big")
+                                                for k in range(34))))
+        self.assertEqual(arrow, patcher.QD_ARROW_CURSOR)
+        master = block + patcher.QD_PRIVATE_MASTER
+        self.assertEqual(self._private(mem, patcher.QD_PRIVATE_PORT + 24, 4), master)          # visRgn
+        self.assertEqual(self._private(mem, patcher.QD_PRIVATE_PORT + 28, 4), master)          # clipRgn
+        self.assertEqual(self._private(mem, patcher.QD_PRIVATE_MASTER, 4), block + patcher.QD_PRIVATE_RGN)
+        self.assertEqual([self._private(mem, patcher.QD_PRIVATE_RGN + 2 * k, 2) for k in range(5)], [10, 0, 0, 0, 0])
+
+    def test_unmapped_globals_get_private_globals(self) -> None:   # *(A5) = 0xA21DB348 (garbage A5 world)
+        res, _, calls = self._run(self.A5, lambda a: a in (self.A5, self.A5 + 3), words={self.A5: 0xA21DB348})
+        self.assertEqual((res, calls), (self.TOC + self.BLOCK, [self.A5, self.A5 + 3, 0xA21DB348 - 0xCA]))
+
+    def test_private_globals_are_initialized_once(self) -> None:
+        _, mem, _ = self._run(self.A5 + 1, lambda a: True)
+        a = self._addr(self.TOC + self.BLOCK + 0xCA)
+        mem[a : a + 4] = (0x12345678).to_bytes(4, "big")       # e.g. SetPort during teardown
+        res, mem, _ = self._run(self.A5 + 1, lambda a: True, mem=mem)
+        self.assertEqual((res, self._private(mem, 0xCA, 4)), (self.TOC + self.BLOCK, 0x12345678))
+
+    def test_refuses_unknown_quickdraw(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.quickdraw_gqg_guard_pef(HIListsMenuProcGuardTests._synthetic_pef())
+
+    @unittest.skipUnless(QUICKDRAW.exists(), "D11E4 QuickDraw not extracted locally (Apple binary, not tracked)")
+    def test_real_quickdraw(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+        import pef_dump  # noqa: E402
+        old = bytearray(self.QUICKDRAW.read_bytes())
+        if old.count(F24Q_BEFORE) != 1:
+            self.skipTest("local QuickDraw is not the D11E4 + F-01 build")
+        i = old.index(F24Q_BEFORE)
+        old[i : i + len(F24Q_AFTER)] = F24Q_AFTER
+        old = bytes(old)
+        new, guard, cache, block = patcher.quickdraw_gqg_guard_pef(old)
+        c_old, c_new = pef_dump.section_image(old, 0), pef_dump.section_image(new, 0)
+        self.assertEqual(guard, len(c_old))
+        changed = [k for k in range(0, len(c_old), 4) if c_old[k : k + 4] != c_new[k : k + 4]]
+        self.assertEqual(changed, [patcher.QUICKDRAW_GQG_SITE])
+        b = struct.unpack(">I", c_new[patcher.QUICKDRAW_GQG_SITE :][:4])[0]
+        self.assertEqual((b & 3, _branch_target(b, patcher.QUICKDRAW_GQG_SITE)), (0, guard))
+        d_old, d_new = pef_dump.section_image(old, 1), pef_dump.section_image(new, 1)
+        self.assertEqual(d_new[: len(d_old)], d_old)
+        self.assertEqual((cache, block, len(d_new)), (len(d_old) + 8, len(d_old) + 16,
+                                                      len(d_old) + 16 + patcher.QD_PRIVATE_SIZE))
+        self.assertEqual(block % 4, 0)
+        libs = pef_dump.parse_pef(new)["libraries"]
+        self.assertEqual([(lib["name"], lib["symbols"]) for lib in libs[-2:]],
+                         [("Kernel", ["CurrentAddressSpaceID"]), ("Kernel", ["GetAreaFromAddress"])])
+        self.assertEqual(pef_dump.parse_pef(new)["exports"], pef_dump.parse_pef(old)["exports"])
+
+
+
+
+class NavigationDefaultLocationTests(unittest.TestCase):
+    """D8 completion: Navigation's GetDefaultLocation returns the folder named by SFSaveDisk/CurDirStore
+    (validated with FSMakeFSSpec) and the Desktop when they are unset or invalid."""
+
+    NAVIGATION = REPO_ROOT / "build/ghidra/bin/System_Libraries__Navigation.pef"
+    BASE = 0x60CB0
+
+    def _run(self, save_disk: int, cur_dir: int, fsmake_err: int = 0, aecreate_err: int = 0):
+        """Interpret the body with mocked glue. Returns the list of (call, args) it made."""
+        code = patcher._navigation_default_location(self.BASE)
+        ins = struct.unpack(f">{len(code) // 4}I", code)
+        g = patcher.NAV_GLUE
+        m = bytearray(0x10000)
+        r = [0] * 32
+        r[1], r[2], r[5] = 0x8000, 0x4000, 0x7000          # stack, TOC, result AEDesc *
+        lr, ctr_ret, cr = 0xDEAD0, None, 0
+        calls: list[tuple] = []
+
+        def ld(a, n):
+            return int.from_bytes(m[a : a + n], "big")
+
+        def st(a, n, v):
+            m[a : a + n] = (v & ((1 << 8 * n) - 1)).to_bytes(n, "big")
+
+        def s32(v):
+            v &= 0xFFFFFFFF
+            return v - (1 << 32) if v & 0x80000000 else v
+
+        pc = self.BASE
+        for _ in range(500):
+            if pc == 0xDEAD0:
+                self.assertEqual((r[1], r[2]), (0x8000, 0x4000))
+                return calls
+            w = ins[(pc - self.BASE) // 4]
+            op, rd, ra, imm = w >> 26, (w >> 21) & 31, (w >> 16) & 31, w & 0xFFFF
+            simm = imm - 0x10000 if imm & 0x8000 else imm
+            ea = ((r[ra] if ra else 0) + simm) & 0xFFFFFFFF
+            nxt = pc + 4
+            if w == 0x7C0802A6:
+                r[0] = lr
+            elif w == 0x7C0803A6:
+                lr = r[0]
+            elif w == 0x4E800020:
+                nxt = lr
+            elif op == 32:
+                r[rd] = ld(ea, 4)
+            elif op == 36:
+                st(ea, 4, r[rd])
+            elif op == 37:
+                st(ea, 4, r[rd]); r[ra] = ea
+            elif op == 44:
+                st(ea, 2, r[rd])
+            elif op == 38:
+                st(ea, 1, r[rd])
+            elif op == 42:
+                v = ld(ea, 2); r[rd] = v - 0x10000 if v & 0x8000 else v
+            elif op == 14:
+                r[rd] = ((r[ra] if ra else 0) + simm) & 0xFFFFFFFF
+            elif op == 15:
+                r[rd] = ((r[ra] if ra else 0) + (simm << 16)) & 0xFFFFFFFF
+            elif op == 24:
+                r[ra] = r[rd] | imm
+            elif op == 11:
+                a, b = s32(r[ra]), simm
+                cr = 0 if a == b else (-1 if a < b else 1)
+            elif op == 31 and (w >> 1) & 0x3FF == 444:        # or / or.  (mr / mr.)
+                r[ra] = r[rd] | r[(w >> 11) & 31]
+                if w & 1:
+                    cr = 0 if r[ra] == 0 else (-1 if s32(r[ra]) < 0 else 1)
+            elif op == 31 and (w >> 1) & 0x3FF == 922:        # extsh
+                v = r[rd] & 0xFFFF; r[ra] = (v - 0x10000 if v & 0x8000 else v) & 0xFFFFFFFF
+            elif op == 31 and (w >> 1) & 0x1FF == 104:        # neg
+                r[rd] = (-s32(r[ra])) & 0xFFFFFFFF
+            elif op == 16:
+                bd = w & 0xFFFC
+                bd = bd - 0x10000 if bd & 0x8000 else bd
+                take = {0x4182: cr == 0, 0x4082: cr != 0, 0x4080: cr >= 0}[w >> 16]
+                if take:
+                    nxt = pc + bd
+            elif op == 18:
+                li = w & 0x03FFFFFC
+                to = pc + (li - 0x04000000 if li & 0x02000000 else li)
+                if w & 1:
+                    name = {v: k for k, v in g.items()}.get(to) or {patcher.NAV_DESKTOP_CTOR: "DesktopCtor",
+                                                                   patcher.NAV_DESKTOP_MAKEDESC: "DesktopMakeAEDesc"}[to]
+                    args = tuple(s32(x) for x in r[3:7])
+                    calls.append((name, args))
+                    if name.startswith("LM") or name in ("FSMakeFSSpec", "AECreateDesc"):
+                        st(r[1] + 20, 4, r[2]); r[2] = 0x9999        # glue: callee TOC
+                    r[3] = {"LMGetSFSaveDisk": save_disk, "LMGetCurDirStore": cur_dir,
+                            "FSMakeFSSpec": fsmake_err & 0xFFFFFFFF,
+                            "AECreateDesc": aecreate_err & 0xFFFFFFFF}.get(name, r[3])
+                else:
+                    nxt = to
+            elif w == 0x60000000:
+                pass
+            else:
+                self.fail(f"unmodelled instruction {w:08x} at {pc:#x}")
+            pc = nxt
+        self.fail("did not return")
+
+    def test_folder_from_globals(self):
+        calls = self._run(save_disk=1, cur_dir=0x3EC)
+        names = [c[0] for c in calls]
+        self.assertEqual(names, ["LMGetSFSaveDisk", "LMGetCurDirStore", "FSMakeFSSpec", "AECreateDesc"])
+        vref, dirid, name_ptr, spec = calls[2][1]
+        self.assertEqual((vref, dirid), (-1, 0x3EC))
+        self.assertEqual(calls[3][1], (0x66737320, spec, 70, 0x7000))
+
+    def test_unset_cur_dir_gives_desktop(self):
+        names = [c[0] for c in self._run(save_disk=1, cur_dir=0)]
+        self.assertEqual(names, ["LMGetSFSaveDisk", "LMGetCurDirStore", "DesktopCtor", "DesktopMakeAEDesc"])
+
+    def test_unset_save_disk_gives_desktop(self):
+        names = [c[0] for c in self._run(save_disk=0, cur_dir=0x3EC)]
+        self.assertEqual(names[-2:], ["DesktopCtor", "DesktopMakeAEDesc"])
+        self.assertNotIn("FSMakeFSSpec", names)
+
+    def test_invalid_folder_gives_desktop(self):
+        calls = self._run(save_disk=1, cur_dir=0x3EC, fsmake_err=-43)
+        self.assertEqual([c[0] for c in calls][-2:], ["DesktopCtor", "DesktopMakeAEDesc"])
+        self.assertEqual(calls[-1][1][1], 0x7000)            # the caller's result descriptor
+
+    def test_aecreatedesc_failure_gives_desktop(self):
+        names = [c[0] for c in self._run(save_disk=1, cur_dir=0x3EC, aecreate_err=-108)]
+        self.assertEqual(names[-2:], ["DesktopCtor", "DesktopMakeAEDesc"])
+
+    def test_refuses_unknown_navigation(self):
+        with self.assertRaises(ValueError):
+            patcher.navigation_default_location_pef(b"Joy!peffpwpc" + bytes(200))
+
+    @unittest.skipUnless(NAVIGATION.exists(), "D11E4 Navigation not extracted (local only)")
+    def test_real_navigation(self):
+        old = self.NAVIGATION.read_bytes()
+        new, at = patcher.navigation_default_location_pef(old)
+        self.assertEqual(at, self.BASE)
+        code_off = struct.unpack(">I", new[60:64])[0]
+        self.assertEqual(struct.unpack(">I", new[code_off + patcher.NAV_GETDEFLOC : code_off + patcher.NAV_GETDEFLOC + 4])[0],
+                         patcher._ppc_branch(patcher.NAV_GETDEFLOC, at, False))
+        self.assertEqual(new[code_off + at : code_off + at + 0xC0], patcher._navigation_default_location(at))
+        self.assertEqual(len(new) - len(old), len(patcher._navigation_default_location(at)))
+
+
+class NavigationPutNameSelectTests(unittest.TestCase):
+    """Save dialogs: after PutFileDialog::InitDialog sets the default name, the whole name is selected."""
+
+    NAVIGATION = REPO_ROOT / "build/ghidra/bin/System_Libraries__Navigation.pef"
+
+    def test_stub_calls_setter_then_selects(self):
+        base = 0x60D70
+        words = struct.unpack(">17I", patcher._navigation_putname_select(base))
+        self.assertEqual(words[0], 0x90410014)                       # saves r2 for the caller's reload
+        calls = [(base + 4 * i, w) for i, w in enumerate(words) if w >> 26 == 18 and w & 1]
+        self.assertEqual([patcher._ppc_branch(a, t, True) for a, t in
+                          ((calls[0][0], patcher.NAV_PTR_GLUE), (calls[1][0], patcher.NAV_SELECT_ITEM_TEXT))],
+                         [calls[0][1], calls[1][1]])
+        self.assertIn(0x38C07FFF, words)                             # end = 32767
+        self.assertEqual(words[-1], 0x4E800020)
+
+    def test_refuses_unknown_navigation(self):
+        with self.assertRaises(ValueError):
+            patcher.navigation_putname_select_pef(b"Joy!peffpwpc" + bytes(200))
+
+    @unittest.skipUnless(NAVIGATION.exists(), "D11E4 Navigation not extracted (local only)")
+    def test_real_navigation_after_d8(self):
+        d8, _ = patcher.navigation_default_location_pef(self.NAVIGATION.read_bytes())
+        new, at = patcher.navigation_putname_select_pef(d8)
+        code_off = struct.unpack(">I", new[60:64])[0]
+        site = code_off + patcher.NAV_PUTNAME_CALL
+        self.assertEqual(struct.unpack(">I", new[site : site + 4])[0],
+                         patcher._ppc_branch(patcher.NAV_PUTNAME_CALL, at, True))
+        self.assertEqual(new[code_off + at : code_off + at + 68], patcher._navigation_putname_select(at))

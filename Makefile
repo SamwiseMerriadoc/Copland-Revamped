@@ -30,7 +30,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/PoolAllocator.pef \
 	$(PEF_DIR)/ServerMgr.pef \
 	$(PEF_DIR)/ProcessServer.pef \
-	$(PEF_DIR)/BlockStorageServer.pef \
+	$(PEF_DIR)/BlockStorageServer_D11E4.pef \
 	$(PEF_DIR)/FrameBufferServer.pef \
 	$(PEF_DIR)/DeviceManagerServer.pef \
 	$(PEF_DIR)/LocalDiagnostics.pef \
@@ -120,10 +120,10 @@ $(PEF_DIR)/process_server.ppc.o: source/copland/system/process_server.c | $(PEF_
 $(PEF_DIR)/ProcessServer.pef: $(PEF_DIR)/process_server.ppc.o config/pef/process_server.json $(ELF2PEF)
 	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/process_server.json
 
-$(PEF_DIR)/block_storage_server.ppc.o: source/copland/drivers/block_storage_server.c | $(PEF_DIR)
-	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
-$(PEF_DIR)/BlockStorageServer.pef: $(PEF_DIR)/block_storage_server.ppc.o config/pef/block_storage_server.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/block_storage_server.json
+$(PEF_DIR)/block_storage_server_d11e4.ppc.o: source/copland/drivers/block_storage_server_d11e4.c include/copland/block_storage_server_d11e4.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BlockStorageServer_D11E4.pef: $(PEF_DIR)/block_storage_server_d11e4.ppc.o config/pef/block_storage_server_d11e4.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/block_storage_server_d11e4.json
 
 $(PEF_DIR)/framebuffer_server.ppc.o: source/copland/drivers/framebuffer_server.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@

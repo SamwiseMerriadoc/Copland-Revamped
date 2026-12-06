@@ -35,17 +35,8 @@ target_include_directories(copland_b2s_drivers PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include/copland
 )
 
-# Host-portable Copland BlockStorageServer & DeviceManagerServer libraries
-add_library(copland_block_storage_server STATIC
-    source/copland/drivers/block_storage_server.c
-)
-target_include_directories(copland_block_storage_server PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/copland
-)
-target_compile_definitions(copland_block_storage_server PRIVATE
-    TheFamilyDescription=BlockStorage_TheFamilyDescription
-)
-
+# Host-portable Copland DeviceManagerServer library. (The host BlockStorageServer model was retired
+# 2026-12-06; BlockStorageServer is the PowerPC-only D11E4 rebuild, built by the Makefile PEF rules.)
 add_library(copland_device_manager_server STATIC
     source/copland/drivers/device_manager_server.c
 )
@@ -75,7 +66,6 @@ if(COPLAND_BUILD_TESTS)
     )
     target_link_libraries(test_usb_storage_os_integration PRIVATE
         copland_b2s_drivers
-        copland_block_storage_server
         copland_device_manager_server
         copland_local_diag
     )

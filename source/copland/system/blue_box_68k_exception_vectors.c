@@ -80,10 +80,28 @@ enum {
  * treat these deliberate low-memory accesses as NULL-pointer arithmetic. */
 static volatile uintptr_t gLowMemoryBase = 0;
 
-/* End the faulting application exactly once with its 7.5.5 error number as the exit status. */
+static void HideApplicationLayer(void);   /* FBB-6, see the end of this file */
+static void DisposeProcessGXClients(void); /* D13, see below */
+
+/* Set once this application instance has started its exception exit. CFM gives every classic application
+ * its own instance of this library, so the flag is per application. If the cleanup below takes a second
+ * 68K exception, the nested exit goes straight to ExitTask. */
+static volatile int gExceptionExitStarted;
+
+/* End the faulting application exactly once with its 7.5.5 error number as the exit status. First its
+ * windows are hidden (FBB-6) and its QuickDraw GX clients are disposed, as ExitToShell does for a normal
+ * quit (D13). If its A5 world is no longer usable, the termination routines that reach QuickDraw through A5
+ * get private QuickDraw globals from the patched _eGetQDGlobals (FBB-6, image builder); this library
+ * cannot repair A5 itself, because inside this exit MixedMode's current emulator context is not the
+ * application's (GetEmulatorRegister(13) reads 0x01DFBFE0, run 20261205_120307). */
 static void BlueBox68KExceptionExit(OSStatus errorNumber)
 {
     *(volatile int16_t *)(gLowMemoryBase + kDSErrCode) = (int16_t)errorNumber;
+    if (!gExceptionExitStarted) {
+        gExceptionExitStarted = 1;
+        HideApplicationLayer();
+        DisposeProcessGXClients();
+    }
     for (;;) {
         (void)ExitTask(0, errorNumber);   /* does not return for the current task */
     }
@@ -771,10 +789,18 @@ static void InstallExitToShellCleanup(void)
     }
 }
 
-/* Called by Processes:_eExitToShell (through the hook) in the quitting application's context: dispose
- * every GX graphics client that this process created. GX is looked up through CFM; it is part of the
- * Blue Box process, so this only references the existing connection. */
+/* Called by Processes:_eExitToShell (through the hook) in the quitting application's context. */
 void BlueBox68K_ExitToShellCleanup(void)
+{
+    HideApplicationLayer();   /* FBB-6: before GX is cleaned up, while the application's A5 is valid */
+    DisposeProcessGXClients();
+}
+
+/* Dispose every GX graphics client that the current (quitting or faulting) process created. Called from
+ * ExitToShell's hook and from the 68K exception exit (FBB-6, owner 2026-12-05: an application that dies
+ * skips ExitToShell, and its client was left on agClientList). GX is looked up through CFM; it is part of
+ * the Blue Box process, so this only references the existing connection. */
+static void DisposeProcessGXClients(void)
 {
     static const uint8_t kGX[] = "\x0E" "GXCoreGraphics";
     static const uint8_t kClientList[] = "\x0C" "agClientList";
@@ -1131,4 +1157,41 @@ static void InstallLayerDispatchFrontEnd(void)
     gLayerDispatchStub[13] = (uint16_t)(getSub >> 16);
     gLayerDispatchStub[14] = (uint16_t)getSub;
     toolboxTable[kLayerDispatchTrapIndex] = (void *)gLayerDispatchStub;
+}
+
+/* ===================================================================================================
+ * FBB-6 (owner 2026-12-05: option A): hide a quitting application's windows while its A5 is still valid.
+ *
+ * When a classic application quits, CFM releases its context (CFragReleaseProcess ->
+ * ReleaseCurrentClosures -> TerminateConnections) and runs Windows' TERM_Windows. At code +0x560 that
+ * routine calls DisposeLayerRef on the context's primary layer (data TOC+0x7E0, what
+ * GetContextPrimaryLayer returns). DisposeSingleLayer starts with ShowHideLayer(layer, false); if the
+ * layer is still visible, the activation that follows (AdjustToNewWindowActivation -> ActivatePalette ->
+ * FindIntersectingDevices -> EachWindow) reaches LocalToGlobal, which reads the QuickDraw globals
+ * through the application's 68K A5. By then the A5 world is gone, and the read faults (TattleTech 2.84,
+ * run 20261204_160323), followed by a CFMx and Finder fault cascade.
+ *
+ * ShowHideLayer does nothing when the layer already has the requested visibility (byte +0x25). So the
+ * application's primary layer is hidden here, on the two ways out of a classic application that this
+ * library sees -- ExitToShell (through the D13 hook) and the 68K exception exit -- while the application's
+ * context, A5 included, is still intact. The activation then happens at this point, and TERM_Windows
+ * later disposes a hidden layer without activating anything. To the user, the application's windows go
+ * away as it quits, as on System 7.5.5. Once per context; Windows is looked up through CFM in the
+ * quitting application's context (as for FBB-4). A context without a primary layer is left alone.
+ * =================================================================================================== */
+static void HideApplicationLayer(void)
+{
+    static const uint8_t kGetContextPrimaryLayer[] = "\x16" "GetContextPrimaryLayer";
+    static const uint8_t kHideLayer[] = "\x09" "HideLayer";
+    static volatile int hidden;   /* per context: CFM gives every classic application its own instance */
+    if (hidden) {
+        return;
+    }
+    hidden = 1;
+    uintptr_t layer = (uintptr_t)CallWindows1(kGetContextPrimaryLayer, 0);
+    if (layer == 0 || (layer & 3u) != 0 || layer < 0x10000u ||
+        *(const volatile uint32_t *)(layer + 0x40) != kLayerSignature) {
+        return;
+    }
+    (void)CallWindows1(kHideLayer, (uint32_t)layer);
 }

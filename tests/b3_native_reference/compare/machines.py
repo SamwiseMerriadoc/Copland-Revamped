@@ -71,6 +71,8 @@ def asset(name: str) -> Path:
         return REPO / "build/launchprobe/LaunchProbe.bin"
     if name == "gestaltprobe":                      # tests/b3_native_reference/gestaltprobe/build.sh
         return REPO / "build/gestaltprobe/GestaltProbe.bin"
+    if name == "truncprobe":                        # GestaltProbe with _SetEOF(0) before each log rewrite (scratch build)
+        return REPO / "build/truncprobe/TruncProbe.bin"
     if name == "system755":
         out = ASSETS / "System_755.bin"
         if not out.exists():

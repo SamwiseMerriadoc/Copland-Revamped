@@ -166,4 +166,61 @@ SCENARIOS: dict[str, list[dict]] = {
                    ("settle", 60, 3), ("shot", "gp_end")],
          "extract": [":BusErrProbe:GestaltProbe Log"]},
     ],
+    # X-HCQ: what the Finder shows after HyperCard quits (FBB-5 follow-up: blank menu bar, area under HyperCard's
+    # window not repainted) -- later, after a desktop click, after a Finder-window click, and with a menu pulled down.
+    "X-HCQ": [
+        {"name": "hcq", "steps": [("open", ["<HD>", "HyperCard 2", "HyperCard"]), ("shot", "hcq_launch"),
+                                  ("key", "cmd+3"), ("settle", 30, 2), ("key", "cmd+q"), ("settle", 30, 2),
+                                  ("shot", "hcq_q0"), ("wait", 30), ("shot", "hcq_q30"),
+                                  ("click", 400, 420), ("settle", 20, 2), ("shot", "hcq_desk"),
+                                  ("click", 200, 34), ("settle", 20, 2), ("shot", "hcq_win"),
+                                  ("click", 52, 9, "down"), ("wait", 2), ("shot", "hcq_menu"), ("click", 52, 9, "up"),
+                                  ("settle", 20, 2), ("shot", "hcq_end")]},
+    ],
+    # X-HCQ2: the same without Cmd-3 (launch, then quit at once), as in run 20261205_022946, where the Finder was
+    # fully redrawn after HyperCard quit.
+    "X-HCQ2": [
+        {"name": "hcq2", "steps": [("open", ["<HD>", "HyperCard 2", "HyperCard"]), ("shot", "hcq2_launch"),
+                                   ("key", "cmd+q"), ("settle", 30, 2), ("shot", "hcq2_q0"),
+                                   ("click", 400, 420), ("settle", 20, 2), ("shot", "hcq2_desk")]},
+    ],
+    # X-HCQ3: how long the Finder takes to repaint after HyperCard quits (a screenshot every 2 s for 40 s).
+    "X-HCQ3": [
+        {"name": "hcq3", "steps": [("open", ["<HD>", "HyperCard 2", "HyperCard"]), ("key", "cmd+3"), ("settle", 30, 2),
+                                   ("key", "cmd+q"),
+                                   *[s for k in range(20) for s in (("wait", 2), ("shot", f"hcq3_t{2 * (k + 1):02d}"))]]},
+    ],    # X-TP: the truncate-and-rewrite candidate -- GestaltProbe built with _SetEOF(0) before each log rewrite
+    # (_Open, _SetEOF(0), _Write from start, _Close, _FlushVol); the log read back after shutdown.
+    "X-TP": [
+        {"name": "tp", "install": [("truncprobe", ":BusErrProbe:", None)],
+         "steps": [("open", ["<HD>", "BusErrProbe", "Gest"]), ("wait", 10), ("shot", "tp_window"),
+                   ("settle", 60, 3), ("shot", "tp_end")],
+         "extract": [":BusErrProbe:GestaltProbe Log"]},
+    ],
+    # X-RSV: a program's re-save of an existing document (truncate-and-rewrite data-loss candidate): ClarisWorks saves
+    # a long text as "CW Resave", replaces it with a short one and saves the same document again (Cmd-S, no dialog).
+    "X-RSV": [
+        {"name": "rsv", "steps": [("open", ["<HD>", "ClarisWorks 4", "ClarisWorks"]), *CW_FIRST,
+                                  ("text", "First save. Copland B3 re-save probe, long version of the text. " * 3),
+                                  ("key", "cmd+s"), ("settle", 30, 2), ("shot", "rsv_save_dialog"),
+                                  ("text", "CW Resave"), ("key", "ret"), ("settle", 30, 2), ("shot", "rsv_saved1"),
+                                  ("key", "cmd+a"), ("text", "Second save, short."), ("key", "cmd+s"), ("settle", 30, 2),
+                                  ("shot", "rsv_saved2"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "rsv_closed")],
+         "extract": [":ClarisWorks 4.0 Folder:CW Resave", ":*:CW Resave"]},
+    ],
+    # X-TS: the Open dialog's type-select candidate. In ClarisWorks' Open dialog (its folder holds "HTML Primer", the
+    # only item starting with H), type "H" three times: at once, after Tab, and after a click in the list's empty
+    # area. 7.5.5 selects "HTML Primer" (Open enabled) on the first key; a key that works only after Tab or a click
+    # points at keyboard focus, not at the type-select code.
+    "X-TS": [
+        {"name": "ts", "steps": [("open", ["<HD>", "ClarisWorks 4", "ClarisWorks"]), *CW_FIRST,
+                                 ("key", "cmd+o"), ("settle", 30, 2), ("shot", "ts_dialog"),
+                                 ("text", "H"), ("wait", 3), ("shot", "ts_h_initial"),
+                                 ("key", "tab"), ("wait", 2), ("shot", "ts_tab"),
+                                 ("text", "H"), ("wait", 3), ("shot", "ts_h_after_tab"),
+                                 ("click", 200, 310), ("wait", 2), ("shot", "ts_clicked"),
+                                 ("text", "H"), ("wait", 3), ("shot", "ts_h_after_click"),
+                                 ("key", "esc"), ("settle", 30, 2), ("key", "cmd+q"), ("settle", 30, 2),
+                                 ("shot", "ts_closed")]},
+    ],
 }

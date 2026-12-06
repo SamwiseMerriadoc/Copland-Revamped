@@ -64,6 +64,17 @@ TARGET_PATCH_TABLES: dict[str, dict[str, list[PatchSpec]]] = {
         "f15a": [(0x224EBDC, b"\x38\x81\x00\x68", b"\x38\x81\x00\x50", "F-15A PSMotherboard mesh IST Heathrow IRQ 0x0C")],
         "f20": [(0x1FDD03C, b"\x38\xc6\x00\x10", b"\x38\xc6\x00\x28", "F-20 Emulated68KContext Init68KEmulator +16 -> +40")],
         "f21": [(0x2250A98, b"\x38\x60\x00\x01", b"\x48\x00\x00\x30", "F-21 PSMotherboard optional /platinum (skip when absent)")],
+        # F-22 ported to the winref layout (F-25, 2026-12-06). PSMotherboard (33,650 B) is the same PEF
+        # as in the 1gb image; both sites sit at the 1gb offsets + 0x81BC00 here.
+        "f22": [
+            (0x224F184, b"\x38\x60\x00\x00", b"\x48\x00\x19\x18", "F-22 PSMotherboard initializeInterruptTree exit -> DBAT3 trampoline"),
+            (
+                0x2250A9C,
+                bytes.fromhex("480006143861006c8081007c80a100804bffef1d90610084808100842c0400004182000c80610084"),
+                bytes.fromhex("3c60f3006063002a7c7f83a68062ffd880630008606300077c7e83a64c00012c386000004bffe6c8"),
+                "F-22 PSMotherboard DBAT3 gGrandCentralBase pinning trampoline",
+            ),
+        ],
     },
     "1gb": {
         "f11": [(0x0408BB8, b"\x39\x00\x00\x04", b"\x39\x00\x00\x00", "F-11 OFBooter readKeyMap li r8,4 -> li r8,0")],

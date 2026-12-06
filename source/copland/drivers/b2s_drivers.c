@@ -710,6 +710,9 @@ extern OSStatus RegistryPropertyGet(const B2SRegEntryID *entryID,
                                     const char *propertyName,
                                     void *propertyValue,
                                     uint32_t *propertySize);
+extern OSStatus RegistryPropertyGetSize(const B2SRegEntryID *entryID,
+                                        const char *propertyName,
+                                        uint32_t *propertySize);
 extern void LLDebugStr(const unsigned char *debuggerMsg);
 
 static void b2s_ndrv_log_hex(const char *prefix, uint32_t val) {
@@ -728,35 +731,121 @@ static void b2s_ndrv_log_hex(const char *prefix, uint32_t val) {
 }
 #endif
 
-OSStatus B2S_NdrvInit(void) {
+/*
+ * Native driver entry points as D11E4's DeviceManagerServer (the 'ndrv' family) calls them.
+ * VERIFIED from DeviceManagerServer (sha256 24ac7b38...6038, code +0x6DEC DMInitializePlugin and
+ * +0x6D38 DMFinalizePlugin): DoDriverIO(addressSpaceID, ioCommandID = plug-in table entry,
+ * ioCommandContents, ioCommandCode, ioCommandKind) with code 7 (kInitializeCommand) or
+ * 8 (kFinalizeCommand) and kind 4 (kImmediateIOCommandKind). For both, ioCommandContents points
+ * at a DriverInitInfo built on the caller's stack: SInt16 refNum at +0, the device's 16-byte
+ * RegEntryID at +2 (68K alignment, so it is copied bytewise here).
+ *
+ * The driver therefore binds to the device entry it is given and no longer looks up a fixed
+ * NameRegistry path (both paths returned nrPathNotFound, -2550, live on 2026-11-29). Initialisation
+ * reads the entry's AAPL,address and runs the OHCI probe through it.
+ */
+#define kB2SOpenCommand        0u
+#define kB2SCloseCommand       1u
+#define kB2SInitializeCommand  7u
+#define kB2SFinalizeCommand    8u
+#define kB2SImmediateIOCommandKind 4u
+#define kB2SDriverInitInfoEntryOffset 2u
+
 #if defined(__powerpc__) || defined(__PPC__)
-    B2SRegEntryID entry;
+static B2SRegEntryID gB2SDeviceEntry;
+static int16_t       gB2SRefNum;
+static uint32_t      gB2SBound;
+static uint32_t      gB2SAaplAddress;
+
+static OSStatus b2s_ndrv_bind(const uint8_t *initInfo) {
     uint32_t aapl_addrs[4] = {0u, 0u, 0u, 0u};
     uint32_t prop_sz = (uint32_t)sizeof(aapl_addrs);
     OSStatus err;
 
-    (void)RegistryEntryIDInit(&entry);
-    err = RegistryCStrEntryLookup(NULL, "Devices:device-tree:bandit:pci1045,c861", &entry);
-    if (err != 0) {
-        err = RegistryCStrEntryLookup(NULL, "Devices:device-tree:pci:pci1045,c861", &entry);
+    if (initInfo == NULL) {
+        b2s_ndrv_log_hex("B2S_Drivers init: no DriverInitInfo ", 0u);
+        return kB2SParamErr;
     }
-    if (err != 0) {
-        b2s_ndrv_log_hex("B2S_NdrvInit lookup err=", (uint32_t)err);
-        return kB2SNoErr;
-    }
+    gB2SRefNum = (int16_t)(((uint32_t)initInfo[0] << 8) | (uint32_t)initInfo[1]);
+    b2s_memcpy(&gB2SDeviceEntry, initInfo + kB2SDriverInitInfoEntryOffset, sizeof(gB2SDeviceEntry));
+    gB2SBound = 1u;
+    b2s_ndrv_log_hex("B2S_Drivers init refNum=", (uint32_t)(uint16_t)gB2SRefNum);
 
-    err = RegistryPropertyGet(&entry, "AAPL,address", aapl_addrs, &prop_sz);
-    if (err == 0 && aapl_addrs[0] != 0u) {
-        uint32_t rev = 0u, ndp = 0u, sectors = 0u;
-        OSStatus perr = B2S_USB_ProbeOhciHardware(aapl_addrs[0], &rev, &ndp, &sectors);
-        if (perr == kB2SNoErr) {
-            b2s_ndrv_log_hex("B2S_NdrvInit OHCI rev=", rev);
-        } else {
-            b2s_ndrv_log_hex("B2S_NdrvInit probe err=", (uint32_t)perr);
+    err = RegistryPropertyGet(&gB2SDeviceEntry, "AAPL,address", aapl_addrs, &prop_sz);
+    if (err == 0) {
+        gB2SAaplAddress = aapl_addrs[0];
+        b2s_ndrv_log_hex("B2S_Drivers init AAPL,address=", aapl_addrs[0]);
+        if (aapl_addrs[0] != 0u) {
+            /* AAPL,address is the logical address the system mapped for BAR0 (live on pmg3dt
+             * 2026-12-06: 0x63BE8000 for physical 0x81800000), so the OHCI probe runs through it. */
+            uint32_t rev = 0u, ndp = 0u, sectors = 0u;
+            OSStatus perr = B2S_USB_ProbeOhciHardware(aapl_addrs[0], &rev, &ndp, &sectors);
+            if (perr == kB2SNoErr) {
+                b2s_ndrv_log_hex("B2S_Drivers OHCI rev=", rev);
+                b2s_ndrv_log_hex("B2S_Drivers OHCI ports=", ndp);
+                b2s_ndrv_log_hex("B2S_Drivers USB-MSC sectors=", sectors);
+            } else {
+                b2s_ndrv_log_hex("B2S_Drivers OHCI probe err=", (uint32_t)perr);
+            }
         }
     } else {
-        b2s_ndrv_log_hex("B2S_NdrvInit AAPL,address err=", (uint32_t)err);
+        b2s_ndrv_log_hex("B2S_Drivers init AAPL,address err=", (uint32_t)err);
     }
+    return kB2SNoErr;
+}
+#endif
+
+/* CFM initialisation routine (manifest "init"). DFMInit runs it when it prepares the fragment;
+ * binding happens later, in DoDriverIO(kInitializeCommand). */
+/* Diagnostic (G2, 2026-12-06): DoDriverIO(kInitializeCommand) has not been seen live, so the CFM init
+ * reports what the Name Registry holds at that point: each path's lookup result (B2S_Drivers NR<i>) and,
+ * for the device entry, the sizes of the properties DeviceManagerServer's device-add handler reads
+ * (driver-description, driver-ptr) and the one DFM writes (AAPL,DFMServiceCategories). */
+#if defined(__powerpc__) || defined(__PPC__)
+static void b2s_ndrv_registry_report(void) {
+    static const char *const paths[] = {
+        "Devices",
+        "Devices:device-tree",
+        "Devices:device-tree:pci",
+        "Devices:device-tree:pci:pci1045,c861",
+        "Devices:device-tree:bandit",
+        "Devices:device-tree:bandit:pci1045,c861",
+    };
+    static const char *const props[] = {
+        "driver-description", "driver-ptr", "AAPL,DFMServiceCategories",
+        "driver,AAPL,MacOS,PowerPC", "AAPL,address", "name",
+    };
+    char tag[] = "B2S_Drivers NR0 err=";
+    char ptag[] = "B2S_Drivers P0 size/err=";
+    B2SRegEntryID entry;
+    int found = 0;
+    for (uint32_t i = 0u; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        B2SRegEntryID e;
+        (void)RegistryEntryIDInit(&e);
+        OSStatus err = RegistryCStrEntryLookup(NULL, paths[i], &e);
+        tag[14] = (char)('0' + i);
+        b2s_ndrv_log_hex(tag, (uint32_t)err);
+        if (err == 0 && (i == 3u || i == 5u) && !found) {
+            entry = e;
+            found = 1;
+        }
+    }
+    if (!found) {
+        return;
+    }
+    for (uint32_t j = 0u; j < sizeof(props) / sizeof(props[0]); ++j) {
+        uint32_t sz = 0u;
+        OSStatus err = RegistryPropertyGetSize(&entry, props[j], &sz);
+        ptag[13] = (char)('0' + j);
+        b2s_ndrv_log_hex(ptag, err == 0 ? sz : (uint32_t)err);
+    }
+}
+#endif
+
+OSStatus B2S_NdrvInit(void) {
+#if defined(__powerpc__) || defined(__PPC__)
+    b2s_ndrv_log_hex("B2S_Drivers CFM init ", 0u);
+    b2s_ndrv_registry_report();
 #endif
     return kB2SNoErr;
 }
@@ -768,10 +857,28 @@ OSStatus DoDriverIO(uint32_t addressSpaceID,
                     uint32_t ioCommandKind) {
     (void)addressSpaceID;
     (void)ioCommandID;
-    (void)ioCommandContents;
     (void)ioCommandKind;
-    if (ioCommandCode == 0u || ioCommandCode == 1u) {
-        return B2S_NdrvInit();
+    switch (ioCommandCode) {
+    case kB2SInitializeCommand:
+#if defined(__powerpc__) || defined(__PPC__)
+        return b2s_ndrv_bind((const uint8_t *)ioCommandContents);
+#else
+        (void)ioCommandContents;
+        return kB2SNoErr;
+#endif
+    case kB2SFinalizeCommand:
+#if defined(__powerpc__) || defined(__PPC__)
+        gB2SBound = 0u;
+        b2s_ndrv_log_hex("B2S_Drivers finalize refNum=", (uint32_t)(uint16_t)gB2SRefNum);
+#endif
+        return kB2SNoErr;
+    case kB2SOpenCommand:
+    case kB2SCloseCommand:
+        return kB2SNoErr;
+    default:
+#if defined(__powerpc__) || defined(__PPC__)
+        b2s_ndrv_log_hex("B2S_Drivers DoDriverIO code=", ioCommandCode);
+#endif
+        return kB2SNoErr;
     }
-    return kB2SNoErr;
 }

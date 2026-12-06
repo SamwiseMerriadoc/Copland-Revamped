@@ -4,7 +4,7 @@ b2s_golden_patcher.py — Reproducible Copland D11E4 B2-S (& Gossamer) Golden Im
 
 Builds a patched Copland Beta B2-S ("Outer Banks") disk image non-destructively (Rule 15:
 refuses src == dst unless --in-place is explicitly specified) by:
-  1. Optional Gossamer F-11..F-21 pre-patches (--gossamer) applied before volume repack.
+  1. Optional Gossamer F-11..F-22 pre-patches (--gossamer) applied before volume repack.
   2. Lossless HFS volume expansion (--expand-mb 256, 2048 B -> 4096 B allocation blocks)
      preserving Apple_MacOSPrep, boot blocks, CNIDs, FolderInfo/finder blessings, and B-trees.
   3. HFS Catalog-resolved, pattern-verified B2-S binary patches (immune to raw disk offset
@@ -709,7 +709,11 @@ def apply_b2s_patches(img: bytearray, perm_pool_2mb: bool = True) -> list[dict]:
 
 
 def _apply_gossamer_prepatches(src: Path, work_dst: Path) -> list[str]:
-    """Delegate Gossamer F-11..F-21 patching to tools/boot/gossamer_f11_f12_llnub_probe.py."""
+    """Delegate Gossamer F-11..F-22 patching to tools/boot/gossamer_f11_f12_llnub_probe.py.
+
+    F-22 (DBAT3 gGrandCentralBase pin) was verified on the 1gb tester image in B2-S but never carried
+    into this builder; without it the Gossamer golden faults at > 128 MB RAM (F-25, 2026-12-06).
+    """
     if str(TOOLS_BOOT_DIR) not in sys.path:
         sys.path.insert(0, str(TOOLS_BOOT_DIR))
     import gossamer_f11_f12_llnub_probe as gp
@@ -724,6 +728,7 @@ def _apply_gossamer_prepatches(src: Path, work_dst: Path) -> list[str]:
         patch_f15a=True,
         patch_f20=True,
         patch_f21=True,
+        patch_f22=True,
         target="winref",
     )
 
@@ -950,7 +955,9 @@ def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: byt
 
 
 CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
-CANONICAL_68K_VECTORS_SHA256 = "00148f22632e6f74877f95c8fc66273b73a40f6f6b34b34eb7277663b5d73b4a"   # tracked build input
+CANONICAL_68K_VECTORS_SHA256 = "520d0b5ed24f8a1e41b63117469354ce182c6ba53f642e826de773b2f23081ea"   # tracked build input
+CANONICAL_GESTALT_HW_PEF = REPO_ROOT / "config/pef/canonical/GestaltHardware.pef"
+CANONICAL_GESTALT_HW_SHA256 = "769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383"   # tracked build input
 
 PROCESS_SERVER_PATH = ":Server Libraries:ProcessServer"
 PROCESS_SERVER_SHA256 = "66e3175dbd5dc39aff399430f2b342a79d7dcc80fdaa8fea3ab1c1dd133dcda1"   # D11E4 original
@@ -2292,6 +2299,27 @@ def dialogs_classic_focus_pef(old: bytes) -> tuple[bytes, int, int]:
     return bytes(out), stub, slot
 
 
+DIALOGS_SETFOCUS_SKIP = 0x2DC        # _eSetDialogKeyboardFocusItem: beq past Unset/Set when the item is unchanged
+
+
+def dialogs_focus_refresh_pef(pef: bytes) -> bytes:
+    """Type-select fix (owner adoption 2026-12-06, after scratch prototype s38ts): the public
+    SetDialogKeyboardFocusItem (code +0x28C) skips its UnsetDialogItemKeyboardFocus/SetDialogItemKeyboardFocus
+    pair when the item already holds the dialog's recorded focus (realDialog+62). Dialogs' own BeginInDialog
+    records the first keyboard-selectable item as focused before Navigation's Open dialog has activated its
+    file-list panel, so the panel is never told; Navigation's later SetFocus is then skipped, the list has no
+    focus and typed keys never reach its type-select. Always doing the Unset/Set notifies the panel.
+    BeginInDialog calls the internal routine and is unaffected. Runtime trace and disassembly:
+    documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md (Open dialog type-select)."""
+    code_off = struct.unpack(">I", pef[40 + 20 : 40 + 24])[0]
+    at = code_off + DIALOGS_SETFOCUS_SKIP
+    if pef[at - 4 : at + 8] != bytes.fromhex("7C0940004182002880610038"):
+        raise ValueError("unexpected SetDialogKeyboardFocusItem bytes at the unchanged-item test")
+    out = bytearray(pef)
+    struct.pack_into(">I", out, at, 0x60000000)   # nop
+    return bytes(out)
+
+
 def install_dialogs_classic_focus(img: bytearray) -> dict:
     """Classic dialog focus (owner decision 2026-12-04, "7.5.5 rules for classic apps"): Copland's
     IsKeyboardSelectableItem asks each item's SOM object, so buttons and other controls take the keyboard
@@ -2306,6 +2334,7 @@ def install_dialogs_classic_focus(img: bytearray) -> dict:
     ent = _find_catalog_file(files, DIALOGS_PATH)
     old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
     new, stub, slot = dialogs_classic_focus_pef(old)
+    new = dialogs_focus_refresh_pef(new)
     if len(new) > ent.d_py_len:
         raise ValueError(f"Dialogs grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
     write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
@@ -2313,6 +2342,7 @@ def install_dialogs_classic_focus(img: bytearray) -> dict:
     write_fork(img, vol, vol.ct_exts, bytes(ct))
     return {"id": "Dialogs-classic-keyboard-focus", "file": ent.path, "old_size": len(old),
             "new_size": len(new), "stub": f"code+0x{stub:x}", "flag": f"data+0x{slot:x}",
+            "focus_refresh": f"code+0x{DIALOGS_SETFOCUS_SKIP:x} beq -> nop",
             "sha256": hashlib.sha256(new).hexdigest()}
 
 
@@ -2393,6 +2423,394 @@ def install_gestalt_hardware_hook(img: bytearray) -> dict:
             "sha256": hashlib.sha256(new).hexdigest()}
 
 
+BLOCK_STORAGE_SERVER_PATH = ":Hardware Support:BlockStorageServer"
+BLOCK_STORAGE_SERVER_D11E4_SHA256 = "2fceaa2201d1f366c66fe924fca52f52f5cf6ce2404e774463919d931dc46248"   # D11E4 original
+CANONICAL_BSS_PEF = REPO_ROOT / "config/pef/canonical/BlockStorageServer.pef"
+CANONICAL_BSS_SHA256 = "7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88"   # tracked build input
+
+
+def block_storage_server_replacement(old: bytes, new: bytes) -> bytes:
+    """G3 (owner decisions 2026-12-06): BlockStorageServer is replaced by the project's D11E4-matching
+    rebuild (source/copland/drivers/block_storage_server_d11e4.c; notes in
+    documentation/research/findings/BlockStorageServer_D11E4_Rebuild.md). Only D11E4's own server is
+    replaced, and only by a PowerPC PEF container. Its 'cfrg' gives length 0 (the whole data fork), so a
+    shorter fragment loads unchanged."""
+    if hashlib.sha256(old).hexdigest() != BLOCK_STORAGE_SERVER_D11E4_SHA256:
+        raise ValueError("BlockStorageServer is not the D11E4 original; refusing to replace it")
+    if new[:12] != b"Joy!peffpwpc":
+        raise ValueError("replacement BlockStorageServer is not a PowerPC PEF container")
+    return new
+
+
+def install_block_storage_server(img: bytearray, new_pef: bytes) -> dict:
+    """Write the rebuilt BlockStorageServer over D11E4's in its existing allocation (zero-padded) and set
+    the catalog's logical data-fork length. The resource fork is not touched."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, BLOCK_STORAGE_SERVER_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new = block_storage_server_replacement(old, new_pef)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"BlockStorageServer rebuild is {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "G3-BlockStorageServer-D11E4-rebuild", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "sha256": hashlib.sha256(new).hexdigest()}
+
+
+QUICKDRAW_PATH = ":System Libraries:Quickdraw"
+# D11E4 QuickDraw after the B2-S patches F-01 and F-24q (apply_b2s_patches), which this transform follows
+QUICKDRAW_B2S_SHA256 = "8d72342923a6d843adba2fa6b3552f1b9b0a65883907a1f15cce517b3ce739a3"
+QUICKDRAW_TOC = 0xAD4
+# _eGetQDGlobals (code +0xAB14): li r3,13; GetEmulatorRegister; lwz r4,0(r3); return r4 - 0xCA. Every reader of
+# the QuickDraw globals goes through it (QuickDraw itself and its importers Windows, Palettes, QDOffscreen and
+# TextObjectsBundle).
+QUICKDRAW_GQG_SITE = 0xAB30        # lwz r4,0(r3)   (r3 = the 68K A5)
+QUICKDRAW_GQG_EPILOGUE = 0xAB48    # addi r1,r1,0x40; lwz r0,8(r1); mtlr r0; blr   (result in r3)
+QUICKDRAW_GQG_BYTES = bytes.fromhex(
+    "38600 00d 5463043e 4805d929 80410014 80830000 90810038 80610038 38a000ca 38a50000 7c651810"
+    " 38210040 800100087c0803a64e800020".replace(" ", ""))   # code +0xAB20 .. +0xAB58
+# The private QuickDraw globals returned when the A5 world is unusable: globals (206 B, padded to 208), an empty
+# GrafPort (108 B), an empty region (10 B, padded to 12) and the region's master pointer.
+QD_PRIVATE_PORT, QD_PRIVATE_RGN, QD_PRIVATE_MASTER, QD_PRIVATE_SIZE = 208, 316, 328, 332
+# D11E4's arrow cursor: data, mask, hotSpot (1,1) -- the 68 bytes ResetCursorToArrow copies (QuickDraw data +0x4FD0)
+QD_ARROW_CURSOR = (0x0000, 0x4000, 0x6000, 0x7000, 0x7800, 0x7C00, 0x7E00, 0x7F00, 0x7F80, 0x7C00, 0x6C00,
+                   0x4600, 0x0600, 0x0300, 0x0300, 0x0000,
+                   0xC000, 0xE000, 0xF000, 0xF800, 0xFC00, 0xFE00, 0xFF00, 0xFF80, 0xFFC0, 0xFFE0, 0xFE00,
+                   0xEF00, 0xCF00, 0x8780, 0x0780, 0x0380, 0x0001, 0x0001)
+
+
+def _quickdraw_gqg_guard(base: int, cache_disp: int, block_disp: int, space_disp: int, area_disp: int) -> bytes:
+    """Code that _eGetQDGlobals branches to at QUICKDRAW_GQG_SITE, in its 64-byte frame, with r3 = A5 and
+    r2 = QuickDraw's TOC; it leaves with r3 = the QuickDraw globals base through the routine's epilogue.
+
+    Usable A5 world: A5 even, A5..A5+3 mapped, p = *(A5) even and the globals p-0xCA..p+3 mapped (Kernel
+    CurrentAddressSpaceID + GetAreaFromAddress) -> p - 0xCA, as before. The last good (A5, p) pair is cached at
+    TOC+cache_disp, so the usual case costs ten instructions. Unusable -> the private globals at TOC+block_disp,
+    initialized once (D11E4 arrow, randSeed 1, thePort = an empty GrafPort whose visRgn and clipRgn are an empty
+    region). Uses r0, r3-r6, r12, ctr, cr0 and the frame's words at 56 and 60."""
+    w: list = []
+    labels: dict[str, int] = {}
+
+    def at(name: str) -> None:
+        labels[name] = 4 * len(w)
+
+    def d16(x: int) -> int:
+        if not -0x8000 <= x < 0x8000:
+            raise ValueError(f"displacement {x:#x} out of range")
+        return x & 0xFFFF
+
+    ca5, cp, blk = d16(cache_disp), d16(cache_disp + 4), d16(block_disp)
+    w += [0x70600001, ("bne", "fallback"),                    # andi. r0,r3,1  (odd A5)
+          0x80A20000 | ca5, 0x7C032840, ("bne", "slow"),      # lwz r5,cacheA5(r2); cmplw r3,r5
+          0x80830000, 0x80A20000 | cp, 0x7C042840, ("bne", "slow"),   # lwz r4,0(r3); lwz r5,cacheP(r2); cmplw
+          0x3864FF36, ("b", "epilogue")]                      # addi r3,r4,-0xCA
+    at("slow")
+    w += [0x90610038, 0x7C641B78, ("bl", "mapped"), ("bne", "fallback"),        # stw r3,56(r1); mr r4,r3
+          0x80810038, 0x38840003, ("bl", "mapped"), ("bne", "fallback"),        # A5 + 3
+          0x80610038, 0x80830000, 0x70800001, ("bne", "fallback"),              # p = *(A5); odd p
+          0x9081003C, 0x3884FF36, ("bl", "mapped"), ("bne", "fallback"),        # stw r4,60(r1); p - 0xCA
+          0x8081003C, 0x38840003, ("bl", "mapped"), ("bne", "fallback"),        # p + 3
+          0x80610038, 0x90620000 | ca5, 0x8081003C, 0x90820000 | cp,            # cache (A5, p)
+          0x3864FF36, ("b", "epilogue")]
+    at("fallback")
+    w += [0x38C20000 | blk,                                   # addi r6,r2,block
+          0x80060000 | QD_PRIVATE_MASTER, 0x2C000000, ("bne", "done"),   # master pointer set = initialized
+          0x38000001, 0x9006004C]                             # randSeed (+0x4C) = 1
+    for k, v in enumerate(QD_ARROW_CURSOR):                   # arrow (+0x5E)
+        w += [0x38000000 | v, 0xB0060000 | (0x5E + 2 * k)]    # li r0,v; sth r0,off(r6)
+    w += [0x38000000 | 10, 0xB0060000 | QD_PRIVATE_RGN,       # region rgnSize = 10, rgnBBox empty
+          0x38A60000 | QD_PRIVATE_RGN,                        # addi r5,r6,region
+          0x38060000 | QD_PRIVATE_MASTER,                     # addi r0,r6,master
+          0x90060000 | QD_PRIVATE_PORT + 24, 0x90060000 | QD_PRIVATE_PORT + 28,   # visRgn, clipRgn = &master
+          0x38060000 | QD_PRIVATE_PORT,                       # addi r0,r6,port
+          0xB00600CC, 0x5400843E, 0xB00600CA,                 # thePort (+0xCA, 2-byte aligned) = &port
+          0x90A60000 | QD_PRIVATE_MASTER]                     # stw r5,master(r6): master = &region (last)
+    at("done")
+    w += [0x7CC33378, ("b", "epilogue")]                      # mr r3,r6
+    at("mapped")                                              # cr0 eq <=> the address in r4 is mapped
+    w += [0x7C0802A6, 0x90010008, 0x9421FFB0, 0x9081003C,     # mflr r0; stw r0,8(r1); stwu r1,-0x50(r1); stw r4
+          ("bl", "space_glue"), 0x80410014,
+          0x8081003C, 0x38A10040,                             # lwz r4,0x3c(r1); addi r5,r1,0x40 (&area)
+          ("bl", "area_glue"), 0x80410014,
+          0x2C030000,                                         # cmpwi r3,0   noErr: mapped
+          0x38210050, 0x80010008, 0x7C0803A6, 0x4E800020]
+    for name, disp in (("space_glue", space_disp), ("area_glue", area_disp)):
+        at(name)
+        w += [0x81820000 | d16(disp), 0x90410014, 0x800C0000, 0x804C0004, 0x7C0903A6, 0x4E800420]
+    out = []
+    for i, x in enumerate(w):
+        here = base + 4 * i
+        if isinstance(x, tuple):
+            kind, name = x
+            to = QUICKDRAW_GQG_EPILOGUE if name == "epilogue" else base + labels[name]
+            x = _ppc_bc(here, to, 0x40820000) if kind == "bne" else _ppc_branch(here, to, kind == "bl")
+        out.append(struct.pack(">I", x))
+    return b"".join(out)
+
+
+def quickdraw_gqg_guard_pef(old: bytes) -> tuple[bytes, int, int, int]:
+    """FBB-6 transform on the (B2-S patched) QuickDraw fragment.
+    Returns (new_pef, guard_code_offset, cache_data_offset, private_globals_data_offset)."""
+    if hashlib.sha256(old).hexdigest() != QUICKDRAW_B2S_SHA256:
+        raise ValueError("QuickDraw is not the known D11E4 + F-01 + F-24q build; refusing the FBB-6 guard")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[0xAB20 : 0xAB20 + len(QUICKDRAW_GQG_BYTES)] != QUICKDRAW_GQG_BYTES:
+        raise ValueError("unexpected _eGetQDGlobals bytes")
+    if _fragment_toc(old) != QUICKDRAW_TOC:
+        raise ValueError("unexpected QuickDraw TOC")
+    new, space_slot, _ = pef_append_import(pef_loader_last(old), "Kernel", "CurrentAddressSpaceID")
+    new, area_slot, _ = pef_append_import(new, "Kernel", "GetAreaFromAddress")
+    new, cache = pef_grow_data_zero_fill(new, 8 + QD_PRIVATE_SIZE)
+    block = cache + 8
+    guard = len(code)
+    body = _quickdraw_gqg_guard(guard, cache - QUICKDRAW_TOC, block - QUICKDRAW_TOC,
+                                space_slot - QUICKDRAW_TOC, area_slot - QUICKDRAW_TOC)
+    new, at = pef_grow_code_section(new, body)
+    if at != guard:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + QUICKDRAW_GQG_SITE, _ppc_branch(QUICKDRAW_GQG_SITE, guard, False))
+    return bytes(out), guard, cache, block
+
+
+def install_quickdraw_gqg_guard(img: bytearray) -> dict:
+    """FBB-6 (owner 2026-12-05: "Guard _eGetQDGlobals"; replaces backstop E and R1's A5 repair).
+    When a classic application dies through the 68K exception exit, its 68K A5 can be left pointing one byte
+    past CurrentA5 (TattleTech quit after a bus error), and the CFM termination routines that run during
+    ExitTask (TERM_Windows' layer disposal -> LocalToGlobal; TERM_Quickdraw -> InitCursor -> SetCursor) read the
+    QuickDraw globals through it and fault, taking the Finder down with them. R1 cannot repair A5 there: inside
+    its exception exit, MixedMode's current emulator context is not the application's (GetEmulatorRegister(13)
+    reads 0x01DFBFE0). Every reader of the QuickDraw globals goes through _eGetQDGlobals, which now returns
+    private, valid globals when the A5 world is unusable. Must run after apply_b2s_patches (F-01, F-24q)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, QUICKDRAW_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, guard, cache, block = quickdraw_gqg_guard_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"QuickDraw grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "FBB-6-QuickDraw-GetQDGlobals-unusable-A5-world-guard", "file": ent.path,
+            "old_size": len(old), "new_size": len(new), "guard": f"code+0x{guard:x}",
+            "cache": f"data+0x{cache:x}", "private_globals": f"data+0x{block:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# D8 (completion): Navigation's start folder. Every Navigation dialog -- the classic Standard File calls
+# (_eSFGetFile ... _eCustomPutFile) and Navigation's own -- starts where NavigationPanel__Start puts it:
+# MetaNavigationPanel::GetDefaultLocation, whose D11E4 implementation always returns the Desktop
+# (SetDefaultLocation is an empty stub; NavDialog::SaveDefaultFolder already writes the chosen folder back to
+# SFSaveDisk/CurDirStore, as 7.5.5 does). So the D8 globals that R1 sets at each launch were never read for
+# the start folder. The implementation now returns the folder named by SFSaveDisk/CurDirStore (validated with
+# FSMakeFSSpec, which also gives its canonical spec) and the Desktop when they are unset or invalid.
+NAVIGATION_PATH = ":System Libraries:Navigation"
+NAVIGATION_SHA256 = "bc8850aa0b8c2751010081c2285dab86073c6c41969266419730f30a11104721"   # D11E4 original
+NAV_GETDEFLOC = 0x41A44                 # MacOS_Navigation_MetaNavigationPanelGetDefaultLocation (code offset)
+NAV_GETDEFLOC_BYTES = bytes.fromhex(    # its prologue, up to the SOM trace test
+    "7c0802a693e1fffc900100089421ffa0906100789081007c90a100808062f8f0")
+NAV_DESKTOP_CTOR = 0x196C               # __ct__15DesktopIconInfoFv
+NAV_DESKTOP_MAKEDESC = 0x2124           # MakeAEDesc__15DesktopIconInfoCFR6AEDescUcUc
+NAV_GLUE = {"LMGetSFSaveDisk": 0x5F364, "LMGetCurDirStore": 0x5F6DC, "FSMakeFSSpec": 0x60954,
+            "AECreateDesc": 0x5F484}
+NAV_GLUE_BYTES = {"LMGetSFSaveDisk": "8182fae8", "LMGetCurDirStore": "8182fad4", "FSMakeFSSpec": "8182fa70",
+                  "AECreateDesc": "8182f934"}      # first word of each glue (its TOC slot load)
+
+
+def _navigation_default_location(base: int) -> bytes:
+    """Replacement body for GetDefaultLocation(self, env, AEDesc *result), placed at code offset `base`.
+    vRefNum = -SFSaveDisk, dirID = CurDirStore; both non-zero and FSMakeFSSpec(vRefNum, dirID, "") == noErr ->
+    *result = AECreateDesc('fss ', spec, 70); otherwise (or if AECreateDesc fails) the original Desktop
+    descriptor. Frame 160 bytes: spec at 56..125, vRefNum at 136, empty name at 140; r31 = result."""
+    w: list = []
+    labels: dict[str, int] = {}
+
+    def at(name: str) -> None:
+        labels[name] = 4 * len(w)
+
+    w += [0x7C0802A6, 0x93E1FFFC, 0x90010008, 0x9421FF60,     # mflr r0; stw r31,-4(r1); stw r0,8(r1); stwu -160
+          0x7CBF2B78,                                         # mr r31,r5 (result)
+          ("bl", NAV_GLUE["LMGetSFSaveDisk"]), 0x80410014,
+          0x7C630734, 0x7C6300D0, 0xB0610088,                 # extsh r3,r3; neg r3,r3; sth r3,136(r1)
+          ("bl", NAV_GLUE["LMGetCurDirStore"]), 0x80410014,
+          0x7C641B79, ("beq", "desktop"),                     # mr. r4,r3 (dirID); 0 -> Desktop
+          0xA8610088, 0x2C030000, ("bge", "desktop"),         # lha r3,136(r1); vRefNum must be negative
+          0x38000000, 0x9801008C, 0x38A1008C, 0x38C10038,     # li r0,0; stb r0,140(r1); r5 = ""; r6 = &spec
+          ("bl", NAV_GLUE["FSMakeFSSpec"]), 0x80410014,
+          0x2C030000, ("bne", "desktop"),
+          0x3C606673, 0x60637320, 0x38810038, 0x38A00046, 0x7FE6FB78,   # 'fss ', &spec, 70, result
+          ("bl", NAV_GLUE["AECreateDesc"]), 0x80410014,
+          0x2C030000, ("beq", "done")]
+    at("desktop")
+    w += [0x38610038, ("bl", NAV_DESKTOP_CTOR), 0x60000000,   # DesktopIconInfo on the stack (as the original)
+          0x38610038, 0x7FE4FB78, 0x38A00000, 0x38C00000,     # MakeAEDesc(obj, result, 0, 0)
+          ("bl", NAV_DESKTOP_MAKEDESC), 0x60000000]
+    at("done")
+    w += [0x382100A0, 0x80010008, 0x7C0803A6, 0x83E1FFFC, 0x4E800020]   # addi r1,r1,160; lwz r0; mtlr; lwz r31; blr
+    cond = {"beq": 0x41820000, "bne": 0x40820000, "bge": 0x40800000}
+    out = []
+    for i, x in enumerate(w):
+        here = base + 4 * i
+        if isinstance(x, tuple):
+            kind, to = x
+            if isinstance(to, str):
+                to = base + labels[to]
+            x = _ppc_bc(here, to, cond[kind]) if kind in cond else _ppc_branch(here, to, True)
+        out.append(struct.pack(">I", x))
+    return b"".join(out)
+
+
+def navigation_default_location_pef(old: bytes) -> tuple[bytes, int]:
+    """The D8 Navigation transform on the fragment bytes. Returns (new_pef, new_body_code_offset)."""
+    if hashlib.sha256(old).hexdigest() != NAVIGATION_SHA256:
+        raise ValueError("Navigation is not the known D11E4 original; refusing the D8 start-folder patch")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[NAV_GETDEFLOC : NAV_GETDEFLOC + len(NAV_GETDEFLOC_BYTES)] != NAV_GETDEFLOC_BYTES:
+        raise ValueError("unexpected GetDefaultLocation bytes")
+    for name, first in NAV_GLUE_BYTES.items():
+        if code[NAV_GLUE[name] : NAV_GLUE[name] + 4] != bytes.fromhex(first):
+            raise ValueError(f"unexpected {name} glue")
+    body = _navigation_default_location(len(code))
+    new, at = pef_grow_code_section(old, body)
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + NAV_GETDEFLOC, _ppc_branch(NAV_GETDEFLOC, at, False))
+    return bytes(out), at
+
+
+def install_navigation_default_location(img: bytearray) -> dict:
+    """D8 completion (prototyped 2026-12-05 under delegation; adopted by the owner 2026-12-05)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, NAVIGATION_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, at = navigation_default_location_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Navigation grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "D8-Navigation-start-folder-from-SFSaveDisk-CurDirStore", "file": ent.path,
+            "old_size": len(old), "new_size": len(new), "body": f"code+0x{at:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+# Save dialogs' default name (2026-12-05; adopted by the owner the same day). CustomPutFile is served by Navigation's PutFileDialog;
+# its InitDialog (code +0x24014) puts the default name into the name item through the dialog's virtual text
+# setter (vtable +0x3C, call at +0x24078) but never selects it, so typing goes in front of "untitled". The call
+# now goes through a stub that makes it and then selects the whole name (SelectItemText(item, 0, 32767), the
+# CDialog helper at +0x3BF6C), as 7.5.5's Standard File does.
+NAV_D8_SHA256 = "125e11e6755ff69286ce027d3c6058500f5b2107f4cff06c4706c07dcfbcfe21"   # after the D8 patch
+NAV_PUTNAME_CALL = 0x24078
+NAV_PUTNAME_BYTES = bytes.fromhex("a889063c8061016881410168816a0000818b003c4803cc25")   # +0x24064..+0x2407b
+NAV_SELECT_ITEM_TEXT = 0x3BF6C          # SelectItemText__7CDialogFsss
+NAV_PTR_GLUE = 0x60C9C                  # pointer glue (r12 = transition vector)
+
+
+def _navigation_putname_select(base: int) -> bytes:
+    """Stub at code offset `base`, called in place of the name item's text-setter call with r3 = dialog,
+    r4 = item, r5 = name, r12 = the setter's transition vector."""
+    w = [0x90410014,                                          # stw r2,20(r1)  (the caller reloads it)
+         0x7C0802A6, 0x90010008, 0x9421FFC0,                  # mflr r0; stw r0,8(r1); stwu r1,-64(r1)
+         0x90610038, 0xB081003C,                              # stw r3,56(r1); sth r4,60(r1)
+         ("bl", NAV_PTR_GLUE), 0x80410014,                    # the original call; lwz r2,20(r1)
+         0x80610038, 0xA881003C, 0x38A00000, 0x38C07FFF,      # this, item, 0, 32767
+         ("bl", NAV_SELECT_ITEM_TEXT),
+         0x38210040, 0x80010008, 0x7C0803A6, 0x4E800020]
+    return b"".join(struct.pack(">I", _ppc_branch(base + 4 * i, x[1], True) if isinstance(x, tuple) else x)
+                    for i, x in enumerate(w))
+
+
+def navigation_putname_select_pef(old: bytes) -> tuple[bytes, int]:
+    """The Save-dialog default-name transform (on the original or the D8-patched Navigation).
+    Returns (new_pef, stub_code_offset)."""
+    if hashlib.sha256(old).hexdigest() not in (NAVIGATION_SHA256, NAV_D8_SHA256):
+        raise ValueError("Navigation is not a known build; refusing the default-name patch")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    code = pef_dump.section_image(old, 0)
+    if code[NAV_PUTNAME_CALL - 0x14 : NAV_PUTNAME_CALL + 4] != NAV_PUTNAME_BYTES:
+        raise ValueError("unexpected PutFileDialog::InitDialog bytes")
+    body = _navigation_putname_select(len(code))
+    new, at = pef_grow_code_section(old, body)
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    struct.pack_into(">I", out, code_off + NAV_PUTNAME_CALL, _ppc_branch(NAV_PUTNAME_CALL, at, True))
+    return bytes(out), at
+
+
+def install_navigation_putname_select(img: bytearray) -> dict:
+    """Save-dialog default name selected (prototyped 2026-12-05 under delegation; adopted by the owner 2026-12-05)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, NAVIGATION_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, at = navigation_putname_select_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Navigation grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "Navigation-PutFileDialog-default-name-selected", "file": ent.path,
+            "old_size": len(old), "new_size": len(new), "stub": f"code+0x{at:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+# Truncate-and-rewrite data loss (owner decision 2026-12-05: Option 3). FSCommon's cache keeps a closed file's
+# buffers (ReleaseClosedForkBuffer only takes them off the fork queue), with their valid bits and their cached disk
+# address (+0x58, +0x6C bit 0x40000000). TrashBlockRange (code +0x17524) returns early when the fork's buffer queue
+# is empty, which it is right after an _Open, so a _SetEOF there trashes nothing; the next _Write then re-attaches the
+# old buffer and writes to the file's old disk block while the catalog points at the newly allocated one. The same
+# early exit skips stale buffers before uncached writes (CacheWriteForkBlksFromBuffer/CacheWriteVolBlksFromBuffer).
+# The exit's branch (beq cr1 past it, +0x17600) becomes unconditional, so every block of the range is looked up in
+# the hash (GetCacheHit matches by file identity and only valid blocks), as for an open fork's buffers; a found
+# buffer is trashed (DoBlockRelease mode 4) and, once it has no valid block, reset (ReleaseTrashedForkBuffer).
+FSCOMMON_PATH = ":System Libraries:FSCommon"
+FSCOMMON_SHA256 = "d77e5afe4c7de599fc8b1d10eb76610f8b3533ab70e87bec23b9bca7bb8deeb0"   # D11E4 original
+FSCOMMON_TRASH_EXIT = 0x17600                   # code offset of the queue-empty test's branch
+FSCOMMON_TRASH_EXIT_OLD = 0x4186000C            # beq cr1,+0xC (queue not empty: go on to the loop)
+FSCOMMON_TRASH_EXIT_NEW = 0x4800000C            # b +0xC (always go on to the loop)
+
+
+def fscommon_trash_closed_buffers_pef(old: bytes) -> bytes:
+    """The Option 3 transform on FSCommon's bytes (same size; one instruction)."""
+    if hashlib.sha256(old).hexdigest() != FSCOMMON_SHA256:
+        raise ValueError("FSCommon is not the known D11E4 original; refusing the TrashBlockRange patch")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    site = code_off + FSCOMMON_TRASH_EXIT
+    if struct.unpack(">I", old[site : site + 4])[0] != FSCOMMON_TRASH_EXIT_OLD:
+        raise ValueError("unexpected TrashBlockRange bytes")
+    new = bytearray(old)
+    struct.pack_into(">I", new, site, FSCOMMON_TRASH_EXIT_NEW)
+    return bytes(new)
+
+
+def install_fscommon_trash_closed_buffers(img: bytearray) -> dict:
+    """Truncate-and-rewrite data loss fix (owner-chosen Option 3, 2026-12-05; see fscommon_trash_closed_buffers_pef)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, FSCOMMON_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new = fscommon_trash_closed_buffers_pef(old)
+    write_fork(img, vol, ent.d_exts, new + bytes(ent.d_py_len - len(new)))
+    return {"id": "FSCommon-TrashBlockRange-no-empty-queue-exit", "file": ent.path, "size": len(new),
+            "site": f"code+0x{FSCOMMON_TRASH_EXIT:x}", "sha256": hashlib.sha256(new).hexdigest()}
+
+
 def build_golden_image(
     src: Path,
     dst: Path | None,
@@ -2404,6 +2822,7 @@ def build_golden_image(
     blue_box_vectors_pef: Path | None = None,
     classic_compat: bool = False,
     gestalt_hardware_pef: Path | None = None,
+    block_storage_server_pef: Path | None = None,
 ) -> dict:
     """Non-destructively construct a B2-S (or Gossamer B2-S) Copland golden disk image."""
     src_res = src.resolve()
@@ -2472,11 +2891,28 @@ def build_golden_image(
         compat_notes.append(install_patches_trap_hook(img))
         compat_notes.append(install_qtdil_weak_import(img))
         compat_notes.append(install_dialogs_classic_focus(img))
+        compat_notes.append(install_quickdraw_gqg_guard(img))
+        compat_notes.append(install_navigation_default_location(img))
+        compat_notes.append(install_navigation_putname_select(img))
+        compat_notes.append(install_fscommon_trash_closed_buffers(img))
 
     gestalt_notes: list[dict] = []
     gestalt_pef = gestalt_hardware_pef.read_bytes() if gestalt_hardware_pef is not None else None
+    if gestalt_pef is not None and hashlib.sha256(gestalt_pef).hexdigest() != CANONICAL_GESTALT_HW_SHA256:
+        print(f"WARNING: {gestalt_hardware_pef} is not the canonical GestaltHardware.pef "
+              f"({CANONICAL_GESTALT_HW_SHA256[:16]}...). The image will work but will not match the project's "
+              f"fingerprints; use {CANONICAL_GESTALT_HW_PEF.relative_to(REPO_ROOT)}.", file=sys.stderr)
     if gestalt_pef is not None:
         gestalt_notes.append(install_gestalt_hardware_hook(img))
+
+    bss_notes: list[dict] = []
+    bss_pef = block_storage_server_pef.read_bytes() if block_storage_server_pef is not None else None
+    if bss_pef is not None and hashlib.sha256(bss_pef).hexdigest() != CANONICAL_BSS_SHA256:
+        print(f"WARNING: {block_storage_server_pef} is not the canonical BlockStorageServer.pef "
+              f"({CANONICAL_BSS_SHA256[:16]}...). The image will work but will not match the project's "
+              f"fingerprints; use {CANONICAL_BSS_PEF.relative_to(REPO_ROOT)}.", file=sys.stderr)
+    if bss_pef is not None:
+        bss_notes.append(install_block_storage_server(img, bss_pef))
 
     dst_res.parent.mkdir(parents=True, exist_ok=True)
     dst_res.write_bytes(bytes(img))
@@ -2502,6 +2938,7 @@ def build_golden_image(
         "blue_box_68k_vectors": vectors_notes,
         "classic_compat": compat_notes,
         "gestalt_hardware": gestalt_notes,
+        "block_storage_server": bss_notes,
     }
 
 
@@ -2511,13 +2948,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="Output golden image path (Rule 15 safe)")
     parser.add_argument("--in-place", action="store_true", help="Explicitly allow modifying --src in place")
     parser.add_argument("--expand-mb", type=int, default=256, help="Expand APM/HFS volume to N MiB (0 to skip)")
-    parser.add_argument("--gossamer", action="store_true", help="Also apply Beige G3 F-11..F-21 patches before expansion")
+    parser.add_argument("--gossamer", action="store_true", help="Also apply Beige G3 F-11..F-22 patches before expansion")
     parser.add_argument(
         "--perm-pool-2mb",
         dest="perm_pool_2mb",
         action="store_true",
         default=None,
-        help="Force Mac OS Loader 2 MB permanent pool patch (default on pm7500, off on --gossamer)",
+        help="Force Mac OS Loader 2 MB permanent pool patch (default off on both machines; the patch stalls microkernel init)",
     )
     parser.add_argument(
         "--no-perm-pool-2mb",
@@ -2553,6 +2990,14 @@ def main(argv: list[str] | None = None) -> int:
         help="D12: install the GestaltHardware library (build/pef/GestaltHardware.pef) next to Gestalt and make "
         "Gestalt's boot-time orphan table use machine-identity values derived from the running hardware",
     )
+    parser.add_argument(
+        "--block-storage-server",
+        type=Path,
+        default=None,
+        metavar="PEF",
+        help="G3: replace D11E4's BlockStorageServer with the project's D11E4-matching rebuild (canonical, "
+        "tracked: config/pef/canonical/BlockStorageServer.pef)",
+    )
     parser.add_argument("--json-report", type=Path, default=None, help="Optional path to write JSON build report")
     args = parser.parse_args(argv)
 
@@ -2567,6 +3012,7 @@ def main(argv: list[str] | None = None) -> int:
         blue_box_vectors_pef=args.blue_box_68k_vectors,
         classic_compat=args.classic_compat,
         gestalt_hardware_pef=args.gestalt_hardware,
+        block_storage_server_pef=args.block_storage_server,
     )
     if args.json_report is not None:
         args.json_report.parent.mkdir(parents=True, exist_ok=True)

@@ -32,6 +32,7 @@
     "RegistryEntryIDInit": "NameRegistryLib",
     "RegistryCStrEntryLookup": "NameRegistryLib",
     "RegistryPropertyGet": "NameRegistryLib",
+    "RegistryPropertyGetSize": "NameRegistryLib",
     "LLDebugStr": "Debugger"
   }
 }

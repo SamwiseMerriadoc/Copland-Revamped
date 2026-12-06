@@ -153,6 +153,8 @@ Results are recorded only from completed runs; nothing in this document is proje
 | `pmg3dt` | B3 + F-23 (`178327e8…`), **op 105 `W` = 1** | `20261130_184951` | PASS | FAIL (F-24) | 132 (132 propagated) | 1: `kIllegalInstructionException` @ `0x7B2BCE44`; report rebuilt from saved run data after the final screenshot hung (see F-23 deep dive §4) |
 | `pm7500` | B3 + F-24 promoted (`d9f05ca3…`), **CST-15 revised** | `20261201_164300` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
 | `pmg3dt` | B3 + F-24 promoted (`6d8c77ce…`), **CST-15 revised** | `20261201_164506` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm7500` | B3 promoted 2026-12-06 (`af44b020…`: 68K compatibility, F-25, BlockStorageServer rebuild, type-select fix) | `20261206_121521` | PASS | **PASS** | 72 (72 propagated) | 0 |
+| `pmg3dt` | B3 promoted 2026-12-06 (`aa14d268…`) | `20261206_121714` | PASS | **PASS** | 72 (72 propagated) | 0 |
 
 Reports: `build/b2s_stress_env/runs/<run>/cst_report.json`. Earlier bring-up runs are listed in
 `documentation/progress/development-log.md` (2026-11-30).

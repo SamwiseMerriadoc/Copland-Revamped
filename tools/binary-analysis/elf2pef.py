@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-elf2pef.py v3.3 — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
+elf2pef.py v3.5 — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
 (originated in Alpha Milestone A1 as v2.1; v3.0 added the CFM trampoline in Beta B1; v3.1 replaced
 the SysV saved-LR rewriter with CFM entry thunks and made unmapped imports / unknown relocations errors;
 v3.2 forwards argument words 9..16 for imports declared in the manifest's "import_stack_words";
-v3.3 addresses data TOC-relatively with full @ha/@l arithmetic, lifting the 32 KiB data limit)
+v3.3 addresses data TOC-relatively with full @ha/@l arithmetic, lifting the 32 KiB data limit;
+v3.4 supports data imports (manifest "data_imports"; see the relocation pass);
+v3.5 gives function pointers in data internal TVects (see the R_PPC_ADDR32 pass))
 Converts a big-endian PowerPC 32-bit ELF relocatable object (.o) + import map into a
 spec-compliant Apple PEF container with:
   - sec 0 (Code): PowerPC .text (unmodified SysV bodies) + CFM cross-TOC import glue stubs
@@ -122,7 +124,7 @@ def check_register_only_args(code: bytearray, fstart: int, fsize: int, fname: st
 
 
 def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: list, entry_syms: dict | None = None,
-              import_stack_words: dict | None = None):
+              import_stack_words: dict | None = None, data_imports: set | None = None):
     raw = elf_path.read_bytes()
     shdrs, by_name, syms, relas = parse_elf32_be(raw)
 
@@ -203,10 +205,13 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
     # Generate CFM cross-TOC import glue stubs in sec 0 for every imported function
     imp_glue_off = {}
     import_stack_words = import_stack_words or {}
+    data_imports = set(data_imports or ())
     for name, words in import_stack_words.items():
         if not (isinstance(words, int) and 1 <= words <= 8):
             raise RuntimeError(f"import_stack_words[{name!r}] must be 1..8, got {words!r}")
     for _, sn in imp_syms_ordered:
+        if sn in data_imports:
+            continue                     # data import: no call glue; code reads its address from the TOC slot
         disp = imp_toc_slot[sn] - toc_base
         imp_glue_off[sn] = len(code)
         k = import_stack_words.get(sn, 0)
@@ -277,6 +282,29 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
             orig_w = struct.unpack(">I", code[pc:pc+4])[0]
             new_w = (orig_w & 0xFC000003) | delta
             code[pc:pc+4] = struct.pack(">I", new_w)
+        elif rtype in (4, 6) and sym["shndx"] == 0 and sym["name"] in data_imports:
+            # v3.4 data import (e.g. MemAllocators' xKernelControlPagingForRange, a function-pointer
+            # variable). CFM fills the import's TOC slot with the variable's address, so
+            #   lis  rD, x@ha            -> lwz rD, slot(r2)        (rD = &x)
+            #   op   rT, x+a@l(rD)       -> op  rT, a(rD)           (x's word at offset a)
+            # The HA part of the addend must be zero; the LO addend stays as the displacement.
+            insn_pc = r["offset"] - 2
+            orig_w = struct.unpack(">I", code[insn_pc:insn_pc+4])[0]
+            addend = r["addend"]
+            if not -0x8000 <= addend <= 0x7FFF:
+                raise RuntimeError(f"data import {sym['name']}: addend {addend} out of 16-bit range")
+            if rtype == 6:
+                if (orig_w >> 26) != 15 or ((orig_w >> 16) & 0x1F) != 0:
+                    raise RuntimeError(f"R_PPC_ADDR16_HA at .text+{insn_pc:#x} is not 'lis' ({orig_w:#010x})")
+                rD = (orig_w >> 21) & 0x1F
+                slot = imp_toc_slot[sym["name"]] - toc_base
+                new_w = (32 << 26) | (rD << 21) | (2 << 16) | (slot & 0xFFFF)     # lwz rD, slot(r2)
+                code[insn_pc:insn_pc+4] = struct.pack(">I", new_w)
+                toc_ha_rewrites += 1
+            else:
+                new_w = (orig_w & 0xFFFF0000) | (addend & 0xFFFF)
+                code[insn_pc:insn_pc+4] = struct.pack(">I", new_w)
+                toc_lo_rewrites += 1
         elif rtype in (4, 6) and sym["shndx"] in sec1_map:
             # ELF R_PPC_ADDR16_HA/LO r_offset points to the 2-byte immediate field (insn_pc + 2)
             insn_pc = r["offset"] - 2
@@ -317,11 +345,11 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
 
     cfm_thunk_off = {}       # func_name -> code offset of its CFM entry thunk
 
-    def cfm_thunk(fn: str) -> int:
+    def cfm_thunk(fn: str, s: dict | None = None) -> int:
         # Emit (once) the CFM entry thunk for a .text function and return its code offset.
         if fn in cfm_thunk_off:
             return cfm_thunk_off[fn]
-        s = sym_by_name[fn]
+        s = s or sym_by_name[fn]
         check_register_only_args(code, s["value"], s["size"], fn)
         off = len(code)
         bl_pc = off + 4 * len(CFM_THUNK_HEAD)
@@ -376,6 +404,24 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
             patch_off = base_off + r["offset"]
             if sym["name"] in exported_tvect:
                 target_val = exported_tvect[sym["name"]] + r["addend"]
+            elif sym["shndx"] == text_idx:
+                # v3.5: a function pointer in data (e.g. a task entry or message-accept handler handed
+                # to the kernel) needs a TVect. Non-exported functions get an internal one, [CFM entry
+                # thunk, TOC], relocated like the exported TVects but absent from the export table.
+                # Static functions are referenced through their section symbol plus addend.
+                fofs = sym["value"] + r["addend"]
+                fsym = next((t for t in syms if t["shndx"] == text_idx and t["type"] == 2
+                             and t["value"] == fofs and t["name"]), None)
+                if fsym is None:
+                    raise RuntimeError(f"R_PPC_ADDR32 in {sname}+{r['offset']:#x} targets .text+{fofs:#x}, "
+                                       f"which is not the start of a function")
+                if fsym["name"] in exported_tvect:
+                    target_val = exported_tvect[fsym["name"]]
+                else:
+                    target_val = len(sec1)
+                    sec1.extend(struct.pack(">II", cfm_thunk(fsym["name"], fsym), toc_base))
+                    tvect_offsets.append(target_val)
+                    exported_tvect[fsym["name"]] = target_val   # reuse for later pointers to the same function
             elif sym["shndx"] in sec1_map:
                 target_val = sec1_map[sym["shndx"]] + sym["value"] + r["addend"]
             else:
@@ -403,7 +449,9 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
     imp_sym_tbl = bytearray()
     for _, sn in imp_syms_ordered:
         noff = add_str(sn)
-        imp_sym_tbl.extend(struct.pack(">I", (2 << 24) | noff)) # TVect import
+        # Class 2 (TVect) for every import, data imports included: D11E4's own PageAllocator (MrC,
+        # sha 5c736f96...) imports the data export xKernelControlPagingForRange with class 2 too.
+        imp_sym_tbl.extend(struct.pack(">I", (2 << 24) | noff))
 
     # PEF Relocation Instructions for sec 1:
     #   1) RelocSetPosition + RelocBySectD (0x4200) for each R_PPC_ADDR32 pointer in .rodata/.data
@@ -600,7 +648,10 @@ if __name__ == "__main__":
     unknown = set(cfg.get("import_stack_words", {})) - set(cfg["imports"])
     if unknown:
         raise SystemExit(f"import_stack_words names symbols not in imports: {sorted(unknown)}")
+    unknown = set(cfg.get("data_imports", [])) - set(cfg["imports"])
+    if unknown:
+        raise SystemExit(f"data_imports names symbols not in imports: {sorted(unknown)}")
     res = build_pef(elf_p, cfg["imports"], out_p, cfg["exports"], {k: cfg.get(k) for k in ("main", "init", "term")},
-                    cfg.get("import_stack_words", {}))
+                    cfg.get("import_stack_words", {}), set(cfg.get("data_imports", [])))
     abi_tag = " | 64B mema ABI PASS" if res["abi_checked"] else ""
     print(f"[PEF PASS] {out_p.name}: {res['pef_size']:,} B (code={res['code_size']} B, data={res['data_size']} B, loader={res['loader_size']} B) | {res['imp_libs']} imp libs ({res['imp_syms']} syms) | {res['data_ptr_relocs']} data-ptr, {res['toc_ha']}HA/{res['toc_lo']}LO TOC relocs | {res['exports_verified']}/{len(cfg['exports'])} hash-verified exports | {res['cfm_thunks']} CFM entry thunks{abi_tag}")

@@ -348,12 +348,15 @@ a fresh copy of that file.
 
 The project never edits Apple's original disk image. Instead, a script makes **new** disk images
 from it, with all of the project's fixes applied (for Beta B3 this includes the Finder menu named
-**"Piedmont"** and the fixes for Failures F-23 and F-24). There is one image for each Mac.
+**"Piedmont"**, the fixes for Failures F-23, F-24 and F-25, and the 68K compatibility fixes). There is
+one image for each Mac.
 
-The F-24 fix adds a small library made by the project, `68kExceptionVectors`. The exact copy that
-the project uses is stored in the repository (`config/pef/canonical/68kExceptionVectors.pef`), and
-the commands below use it. Do not build your own copy for this step: a different compiler version
-makes a working library with different bytes, and then the fingerprints below cannot match.
+Three small libraries made by the project go into the images: `68kExceptionVectors` (68K
+compatibility), `GestaltHardware` (hardware information for 68K programs) and the project's rebuild
+of `BlockStorageServer` (the disk server). The exact copies that the project uses are stored in the
+repository (`config/pef/canonical/`), and the commands below use them. Do not build your own copies
+for this step: the build stamps the time into each library, and a different compiler version makes
+different bytes, so the fingerprints below could not match.
 
 ```bash
 cd ~/Copland-Restore
@@ -362,13 +365,13 @@ cd ~/Copland-Restore
 Image for the Power Mac 7500 (takes about a minute):
 
 ```bash
-python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --finder-menu-title Piedmont --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --out assets/disk-images/copland_b3_piedmont_256mb_pm7500.img > /dev/null
+python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --finder-menu-title Piedmont --classic-compat --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --gestalt-hardware config/pef/canonical/GestaltHardware.pef --block-storage-server config/pef/canonical/BlockStorageServer.pef --out assets/disk-images/copland_b3_piedmont_256mb_pm7500.img > /dev/null
 ```
 
 Image for the Beige G3 (note the extra word `--gossamer`):
 
 ```bash
-python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --gossamer --finder-menu-title Piedmont --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --out assets/disk-images/copland_b3_piedmont_256mb_gossamer.img > /dev/null
+python3 tools/image-analysis/b2s_golden_patcher.py --src ~/CoplandSource/copland_b2_outer_banks.img --gossamer --finder-menu-title Piedmont --classic-compat --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --gestalt-hardware config/pef/canonical/GestaltHardware.pef --block-storage-server config/pef/canonical/BlockStorageServer.pef --out assets/disk-images/copland_b3_piedmont_256mb_gossamer.img > /dev/null
 ```
 
 Check that both images came out exactly right:
@@ -379,8 +382,8 @@ sha256sum assets/disk-images/*.img
 
 | File | Fingerprint must start with |
 | --- | --- |
-| `copland_b3_piedmont_256mb_gossamer.img` | `6d8c77ce5253765e` |
-| `copland_b3_piedmont_256mb_pm7500.img` | `d9f05ca3fd2b30d1` |
+| `copland_b3_piedmont_256mb_gossamer.img` | `aa14d2685202fc03` |
+| `copland_b3_piedmont_256mb_pm7500.img` | `af44b0207a9bda23` |
 
 If both match, your disk images are **byte-for-byte identical** to the project's Beta B3 images.
 If they do not match, see Part 13.
@@ -547,7 +550,7 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Item | Exact value |
 | --- | --- |
 | Milestone | Beta B3 "Piedmont" (opened 2026-11-30) |
-| Project repository | `https://github.com/jrpflight/Copland-Restore`, branch `main`, at the F-24 update (1 December 2026) or later during Beta B3 |
+| Project repository | `https://github.com/jrpflight/Copland-Restore`, at the Beta B3 image promotion of 6 December 2026 or later (branch `feat/f22-b2s-ndrv-live` until it is merged into `main`) |
 | Linux | Ubuntu 24.04 LTS under WSL 2 |
 | Emulator source | `https://github.com/mist64/dingusppc.git`, commit `8dcac6fb160adfd8860c2252fba321d412b2c8a6` (branch `copland-boot`) |
 | Emulator patch | `tools/scripts/dingusppc_copland.patch`, SHA-256 `0315fc51569502edb5080a5d4b306a81554b29faf601daa8d5472f6d4d7e66b8` |
@@ -558,9 +561,9 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Source disk image `copland_b2_outer_banks.img` | SHA-256 `0405747399943ade7c786b0933dc106cef3345d274137726bd6432c93cef4c78` |
 | `nvram.bin` (Power Mac 7500 firmware settings) | SHA-256 `894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678` |
 | `pram.bin` | SHA-256 `9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f` |
-| F-24 library (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef`, SHA-256 `00148f22632e6f74877f95c8fc66273b73a40f6f6b34b34eb7277663b5d73b4a` |
-| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `d9f05ca3fd2b30d123be6caf3c03f4eb3845f58acb1d9da1d405415a2a6a1d6f` |
-| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `6d8c77ce5253765e25b61517a5d78dadeeac8b74917d23147d290359e7d4cdb4` |
+| Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `520d0b5ed24f8a1e41b63117469354ce182c6ba53f642e826de773b2f23081ea`; `GestaltHardware.pef` `769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
+| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `af44b0207a9bda232cac9582b7457c69c154ca02f4bbcca06f48d54cda122f73` |
+| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `aa14d2685202fc037632265b3ea9bd3b0f3995b1de9113226c9f6527e5172746` |
 | Emulated memory | 128 MB (the scripts' default) |
 
 **What "exact" means here.** The disk images, ROMs, firmware settings, emulator source code and test

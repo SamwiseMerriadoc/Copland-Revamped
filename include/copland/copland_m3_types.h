@@ -39,7 +39,10 @@ enum {
     kSIHAcceptFunctionLevel = 2
 };
 
-/* Kernel & Synchronization primitives imported by M3 libraries */
+/* Kernel & Synchronization primitives imported by M3 libraries. These are early guesses; a translation
+ * unit that defines COPLAND_D11E4_KERNEL_ABI uses the call-site-verified signatures in
+ * d11e4_kernel_abi.h instead (PageAllocator, G1 2026-12-05). */
+#ifndef COPLAND_D11E4_KERNEL_ABI
 extern AddressSpaceID  CurrentAddressSpaceID(void);
 extern KernelProcessID CurrentKernelProcessID(void);
 extern uint32_t        CurrentExecutionLevel(void);
@@ -83,5 +86,6 @@ extern void            SerialPutStr(const char *msg);
 
 #define COPLAND_ASSERT(expr, file, line) \
     do { if (!(expr)) { DebugAssert(#expr, (file), (line)); } } while (0)
+#endif /* COPLAND_D11E4_KERNEL_ABI */
 
 #endif /* COPLAND_M3_TYPES_H */
