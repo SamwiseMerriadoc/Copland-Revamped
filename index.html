@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copland Revamped — restoring Apple's Mac OS Copland (D11E4)</title>
+<meta name="description" content="A research project that patches Apple's unreleased Mac OS Copland developer release D11E4 (1996) so it runs properly in emulation, and eventually on real hardware.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf7,#14161a);--ink:light-dark(#16181c,#e8e9ec);--mute:light-dark(#555c66,#a2a9b4);--line:light-dark(#dcd8cf,#2c3038);--soft:light-dark(#f1eee7,#1c1f25);--accent:light-dark(#3a4fb8,#9fb0ff)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:clamp(28px,6vw,72px) 22px 64px}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.1;margin:0 0 14px;letter-spacing:-.01em}
+h2{font-size:21px;margin:44px 0 10px}
+p,li{max-width:68ch}
+p{margin:0 0 12px}
+.lede{font-size:19px;color:var(--mute);margin-bottom:26px}
+a{color:var(--accent)}
+.buttons{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 8px}
+.buttons a{display:inline-block;padding:10px 16px;border:1px solid var(--line);border-radius:6px;text-decoration:none;color:var(--ink);background:var(--soft);font-weight:600}
+.buttons a.primary{background:var(--accent);border-color:var(--accent);color:light-dark(#fff,#14161a)}
+.note{border-left:4px solid var(--accent);background:var(--soft);padding:14px 18px;border-radius:0 6px 6px 0;margin:18px 0}
+.note p:last-child{margin:0}
+table{border-collapse:collapse;width:100%;margin:8px 0 12px;font-size:16px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600;font-size:14px}
+code{font:15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--soft);padding:1px 5px;border-radius:4px}
+ul{padding-left:22px}
+footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:var(--mute);font-size:14px}
+@media(max-width:560px){table{font-size:14px}}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Copland Revamped</h1>
+<p class="lede">Restoring Apple's unreleased Mac OS “Copland” — developer release D11E4, June 1996 — so that it runs properly in emulation today, and eventually on real Power Macintosh hardware.</p>
+
+<div class="buttons">
+  <a class="primary" href="https://github.com/SamwiseMerriadoc/Copland-Revamped">View the code on GitHub</a>
+  <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/documentation/README.md">Read the documentation</a>
+  <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/issues">Report a problem</a>
+</div>
+
+<h2>What this is</h2>
+<p>Copland was Apple's planned successor to System 7, cancelled in 1996. Developer releases were handed out, but they crash often and run on only a few machines. This project studies how D11E4 works, finds out why it fails, and fixes those failures with small, documented patches. It also extends the <a href="https://github.com/dingusdev/dingusppc">DingusPPC</a> emulator so the machines Copland expects can be emulated.</p>
+<p>The aim is a Copland that runs as Apple intended, including the classic 68K applications it was meant to support, while changing as little of Apple's original code as possible.</p>
+
+<div class="note">
+<p><b>Built with heavy use of AI.</b> Much of the analysis, code and documentation was produced with AI assistance and then checked by testing. Mistakes are possible. If you find one, please <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/issues">open an issue</a>.</p>
+</div>
+
+<h2>Where it stands</h2>
+<p>The project works in milestones. The Alpha stages and Beta B2 are finished. The current milestone, <b>Beta B3 “Piedmont”</b>, is about running System 7.5.5-era 68K applications as they would run on a real Mac; that work is still in progress.</p>
+<table>
+<thead><tr><th>Emulated machine</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>Power Macintosh 7500</td><td>Copland boots to the Finder desktop with the project's patches and passes the project's stress test suite.</td></tr>
+<tr><td>Beige Power Macintosh G3</td><td>Copland boots to the Finder desktop with the project's patches and passes the same suite.</td></tr>
+</tbody>
+</table>
+<p>For the full, dated record, see <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/documentation/progress/current-status.md">Current Status</a> and the <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/documentation/research/Copland_Project_Chronological_History.md">project history</a>. Each failure the project has fixed is written up in detail under <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/tree/develop/documentation/research/findings">documentation/research/findings</a>.</p>
+
+<h2>What is in the repository</h2>
+<ul>
+<li><b>Patching and analysis tools</b> that apply the project's fixes to a Copland disk image.</li>
+<li><b>C99 sources</b> for replacement and add-on Copland libraries, built for the PowerPC 601.</li>
+<li><b>Emulator changes</b> for DingusPPC, as a patch file (<code>tools/scripts/dingusppc_copland.patch</code>).</li>
+<li><b>Test suites</b> that boot the emulated Macs and check Copland's behaviour automatically.</li>
+<li><b>Documentation</b>: architecture notes, decision records, failure reports and setup guides.</li>
+</ul>
+
+<div class="note">
+<p><b>No Apple software is included.</b> Apple's ROMs, Copland disk images and other Apple files are not part of this repository and are not distributed here. The project's own code and documentation are released under the <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/LICENSE">MIT License</a>.</p>
+</div>
+
+<h2>Getting started</h2>
+<p>To build the project's tools and libraries, start with the <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/README.md">README</a>. Then follow the guide for your system:</p>
+<ul>
+<li><a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/documentation/platforms/debian.md">Debian 12</a></li>
+<li><a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/documentation/platforms/fedora.md">Fedora Linux</a></li>
+<li><a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/documentation/platforms/windows-11.md">Windows 11</a></li>
+</ul>
+<p>On Linux, <code>make check</code> builds everything and runs the host tests.</p>
+
+<h2>Contributing</h2>
+<p>Corrections, test reports and questions are welcome. Please read <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/CONTRIBUTING.md">CONTRIBUTING.md</a> and the <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/CODE_OF_CONDUCT.md">Code of Conduct</a> first. Security issues are covered in <a href="https://github.com/SamwiseMerriadoc/Copland-Revamped/blob/develop/SECURITY.md">SECURITY.md</a>.</p>
+
+<footer>
+<p>Copland Revamped is a personal, non-commercial research project. It is not affiliated with or endorsed by Apple Inc. Mac OS and Copland are names belonging to Apple Inc.</p>
+</footer>
+
+</main>
+</body>
+</html>
