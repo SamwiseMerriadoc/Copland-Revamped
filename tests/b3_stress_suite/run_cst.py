@@ -7,7 +7,8 @@ One reproducible run =
   2. copy the golden image to a scratch image in the run directory (Rule 15: never in place) and
      install "CST Runner" (+ an optional "CST Plan") into ":Mac OS Folder:Startup Items:",
   3. boot DingusPPC; at the Open Firmware "0 >" prompt run the firmware layer (CST-01, CST-02,
-     IEEE 1275 Forth from firmware/cst_firmware.fs), then boot Copland D11E4,
+     IEEE 1275 Forth from firmware/cst_firmware.fs), then boot Copland D11E4 (pm7100: no Open
+     Firmware in ROM, so the image boots unattended and CST-01/02 are reported not applicable),
   4. stream every "[CST]" line from the guest (LLDebugStr -> TLLNub 0x0451) until "SUITE END",
   5. classify Low-Level Nub traffic (Rule 14): CST telemetry, expected task halts inside the
      guest's EXPECT windows, and anything else (unexpected exceptions),
@@ -45,6 +46,14 @@ import hfs_install_app  # noqa: E402
 DEFAULT_IMAGES = {
     "pm7500": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
     "pmg3dt": REPO / "assets/disk-images/copland_b3_piedmont_256mb_gossamer.img",
+    # Local 7100 variant of the pm7500 golden (7100 image builder; see CST_Suite_Specification.md, "Machines").
+    "pm7100": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7100.img",
+}
+# CST-01/02 run in Open Firmware at the "0 >" prompt. The 7100's PDM ROM has no Open Firmware (the
+# Mac OS Loader's embedded OF 2.0 runs later, with its own console on serial port B), so on these
+# machines both are reported as not applicable and are not expected.
+FIRMWARE_NOT_APPLICABLE = {
+    "pm7100": "no Open Firmware in the PDM ROM; the ROM boots the disk directly",
 }
 STARTUP_ITEMS = ":Mac OS Folder:Startup Items:"
 RESULT_RE = re.compile(r"^\[CST\] (CST-\d\d) RESULT (PASS|FAIL|SKIP)\b(.*)$")
@@ -261,7 +270,9 @@ def main(argv: list[str] | None = None) -> int:
         build_guest()
     if not args.only or 15 in args.only:
         build_helper()
-    fw = FirmwarePhase(args.ram_mb, not args.no_firmware)
+    no_fw_reason = FIRMWARE_NOT_APPLICABLE.get(args.machine)
+    skip_firmware = args.no_firmware or no_fw_reason is not None
+    fw = FirmwarePhase(args.ram_mb, not skip_firmware)
     E.RUNTIME_OVERRIDES.clear()
     E.RUNTIME_OVERRIDES.update({"machine": args.machine, "auto_continue_llnub": True,
                                 "decline_task_exceptions": True, "task_exception_reply": args.task_exception_reply,
@@ -279,6 +290,10 @@ def main(argv: list[str] | None = None) -> int:
     report: dict = {"suite": "CST", "standard": "B3 Piedmont 15-test suite", "machine": args.machine,
                     "ram_mb": args.ram_mb, "golden_image": str(golden), "plan": args.only, "run_dir": str(s.run_dir),
                     "task_exception_reply": args.task_exception_reply}
+    if no_fw_reason:
+        report["not_applicable"] = {"CST-01": no_fw_reason, "CST-02": no_fw_reason}
+    if args.machine == "pm7100":
+        report["ram_note"] = f"{args.ram_mb} MB in SIMMs + 8 MB on the board"
     suite_end = False
     alert_check: dict | None = None
     try:
@@ -312,7 +327,9 @@ def main(argv: list[str] | None = None) -> int:
         m = RESULT_RE.match(line)
         if m:
             results[m.group(1)] = {"verdict": m.group(2), "detail": m.group(3).strip()}
-    if "CST-15" in results:   # revised CST-15 (2026-12-01): part (ii) is completed by the host alert check
+    # revised CST-15 (2026-12-01): part (ii) is completed by the host alert check.
+    # A CST-15 that was not in the plan (--only) is SKIP and stays SKIP.
+    if "CST-15" in results and results["CST-15"]["verdict"] != "SKIP":
         report["cst15_alert_check"] = alert_check
         if not alert_check or alert_check["verdict"] != "PASS":
             results["CST-15"]["verdict"] = "FAIL"
@@ -321,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     report["results"] = dict(sorted(results.items()))
     report["suite_end_seen"] = suite_end
     report["results_file"] = read_results_file(s.scratch_img)
-    expected_ids = ([] if args.no_firmware else ["CST-01", "CST-02"]) + [f"CST-{n:02d}" for n in range(3, 16)
+    expected_ids = ([] if skip_firmware else ["CST-01", "CST-02"]) + [f"CST-{n:02d}" for n in range(3, 16)
                                                                          if not args.only or n in args.only]
     missing = [i for i in expected_ids if i not in results]
     failed = [i for i, r in results.items() if r["verdict"] == "FAIL"]
@@ -333,6 +350,8 @@ def main(argv: list[str] | None = None) -> int:
     if s.scratch_img.exists():
         s.scratch_img.unlink()
     log("------------------------------------------------------------------")
+    for i, why in report.get("not_applicable", {}).items():
+        log(f"{i} N/A ({why})")
     for i, r in report["results"].items():
         log(f"{i} {r['verdict']} {r['detail']}")
     log(f"task halts reported to LL nub: {cls['task_halts_reported']} (passed to task handler "

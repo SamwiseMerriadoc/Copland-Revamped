@@ -3,6 +3,7 @@
 # Base commit: 8dcac6fb160adfd8860c2252fba321d412b2c8a6 (mist64/dingusppc branch copland-boot)
 # Includes: Copland instrumentation, Beige G3 SCSI/MESH/Reset fixes, and PciOhci (--pci_A1=OhciUsb, --usb_msc_img)
 # B3 (2026-12-01): 53C94 DMA-mode SELECT buffers command bytes from DMA (Drive Setup bus scan no longer hangs)
+# B3 (2026-12-06, owner option 1): Power Mac 7100 - AMIC native interrupt mode (Copland NgaioPDMMotherboard writes Int_Ctrl 0x80) and PDM SIMM slot layout (pm7100 only)
 
 diff --git a/cpu/ppc/ppcexec.cpp b/cpu/ppc/ppcexec.cpp
 index e089312d..9c70aa53 100644
@@ -760,10 +761,60 @@ index 00000000..0b4efbd7
 +
 +#endif /* PCI_OHCI_H */
 diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
-index 0f7c2c5a..8be5882f 100644
 --- a/devices/ioctrl/amic.cpp
 +++ b/devices/ioctrl/amic.cpp
-@@ -785,6 +785,7 @@ void AmicScsiDma::xfer_from_device() {
+@@ -386,9 +386,20 @@
+                 LOG_F(5, "AMIC: CPU INT latch cleared");
+             }
+         }
+-        // keep interrupt mode bit
+-        // and discard read-only IQR state bits
+-        this->int_ctrl |= value & CPU_INT_MODE;
++        // Copland: the interrupt mode bit is writable both ways (discard read-only IRQ state bits).
++        // The PDM ROM runs in 68K mode (bit 6 = 1); Copland's NgaioPDMMotherboard driver
++        // (initializeInterruptTree) writes 0x80 and so selects native mode (bit 6 = 0): no latch,
++        // the CPU interrupt follows the OR of the active source lines.
++        {
++            bool was_native = !(this->int_ctrl & CPU_INT_MODE);
++            this->int_ctrl = (this->int_ctrl & ~CPU_INT_MODE) | (value & CPU_INT_MODE);
++            if (!(this->int_ctrl & CPU_INT_MODE)) {
++                if (!was_native)
++                    LOG_F(INFO, "AMIC: switched to native interrupt mode, lines=0x%02x", this->dev_irq_lines);
++                this->int_ctrl &= ~CPU_INT_FLAG;
++                this->update_native_cpu_int();
++            }
++        }
+         break;
+     case AMICReg::DMA_Base_Addr_0:
+     case AMICReg::DMA_Base_Addr_1:
+@@ -581,8 +592,24 @@
+             LOG_F(5, "AMIC: CPU INT already latched");
+         }
+ 
+-    } else {
+-        ABORT_F("AMIC: native interrupt mode not implemented");
++    } else { // native interrupt mode (Copland)
++        if (irq_line_state)
++            this->dev_irq_lines |= cpu_int;
++        else
++            this->dev_irq_lines &= ~cpu_int;
++        this->update_native_cpu_int();
++    }
++}
++
++// Copland: native interrupt mode, level-triggered CPU interrupt
++void AMIC::update_native_cpu_int() {
++    bool want = (this->dev_irq_lines & 0x3F) != 0;
++    if (want != this->native_int_asserted) {
++        this->native_int_asserted = want;
++        if (want)
++            ppc_assert_int();
++        else
++            ppc_release_int();
+     }
+ }
+ 
+@@ -785,6 +812,7 @@
      MapDmaResult res = mmu_map_dma_mem(this->addr_ptr, len, false);
  
      int got_bytes = this->dev_obj->xfer_from(this, res.host_va, len);
@@ -771,6 +822,71 @@ index 0f7c2c5a..8be5882f 100644
      if (got_bytes > 0) {
          this->addr_ptr += got_bytes;
      }
+diff --git a/devices/ioctrl/amic.h b/devices/ioctrl/amic.h
+--- a/devices/ioctrl/amic.h
++++ b/devices/ioctrl/amic.h
+@@ -373,6 +373,8 @@
+     void ack_slot_int(uint8_t slot_int, uint8_t irq_line_state);
+     void ack_via2_int(uint8_t via2_int, uint8_t irq_line_state);
+     void ack_cpu_int(uint8_t cpu_int, uint8_t irq_line_state);
++    void update_native_cpu_int();  // Copland: native interrupt mode
++    bool native_int_asserted = false; // Copland: native interrupt mode
+     void update_via2_irq();
+ 
+ private:
+diff --git a/devices/memctrl/hmc.cpp b/devices/memctrl/hmc.cpp
+--- a/devices/memctrl/hmc.cpp
++++ b/devices/memctrl/hmc.cpp
+@@ -134,6 +134,27 @@
+     this->bank_b_start  = -1;
+     this->bank_b_size   = bank_b_size;
+ 
++    // Copland (Power Mac 7100): place the SIMM RAM as banks of up to 32 MB at the slot addresses
++    // the PDM ROM's bank table uses (0x01000000 + n * 0x04000000), without the bank A alias/mirror.
++    // With the alias layout the ROM builds an overlapping 104 MB bank table for 64 + 64 MB, and
++    // Copland faults on the aliased addresses.
++    if (this->pdm_slot_layout) {
++        uint32_t left = bank_a_size + bank_b_size;
++        for (int k = 0; left && k < 8; k++) {
++            uint32_t sz = left > BANK_SIZE_32MB ? BANK_SIZE_32MB : left;
++            if (!this->add_ram_region(0x01000000 + k * 0x04000000, sz)) {
++                LOG_F(ERROR, "%s: could not allocate PDM slot %d", this->name.c_str(), k);
++                return -1;
++            }
++            LOG_F(INFO, "%s: PDM slot %d at 0x%X, %u MB", this->name.c_str(), k,
++                  0x01000000 + k * 0x04000000, sz >> 20);
++            left -= sz;
++        }
++        this->bank_a_size = 0;
++        this->bank_b_size = 0;
++        return 0;
++    }
++
+     if (bank_a_size) {
+         // create alias for RAM bank A (required for memory sizing)
+         if (!this->add_ram_region(BANK_A_ALIAS, bank_a_size)) {
+diff --git a/devices/memctrl/hmc.h b/devices/memctrl/hmc.h
+--- a/devices/memctrl/hmc.h
++++ b/devices/memctrl/hmc.h
+@@ -98,6 +98,9 @@
+ 
+     int install_ram(uint32_t mb_bank_size, uint32_t bank_a_size, uint32_t bank_b_size);
+ 
++    // Copland: SIMM banks at the PDM ROM's slot addresses instead of the bank A alias layout
++    void set_pdm_slot_layout(bool on) { this->pdm_slot_layout = on; }
++
+     uint64_t get_control_reg(void) const {
+         return this->ctrl_reg;
+     }
+@@ -117,6 +120,8 @@
+     uint32_t    mb_bank_size    = 0;
+     uint32_t    bank_a_size     = 0;
+     uint32_t    bank_b_size     = 0;
++
++    bool        pdm_slot_layout = false;
+ };
+ 
+ #endif // HMC_H
 diff --git a/devices/serial/escc.cpp b/devices/serial/escc.cpp
 index 2154c48a..aac6703d 100644
 --- a/devices/serial/escc.cpp
@@ -875,3 +991,16 @@ index b3dbfb7f..e8cd0896 100644
      {"mon_id",          "specifies which monitor to emulate"},
      {"pci_GPU",         "specifies PCI device for Beige G3 grackle device @12"},
      {"pci_J12",         "insert a PCI device into 32-bit 66MHz slot J12"},
+diff --git a/machines/machinepdm.cpp b/machines/machinepdm.cpp
+--- a/machines/machinepdm.cpp
++++ b/machines/machinepdm.cpp
+@@ -126,6 +126,9 @@
+         return -1;
+     }
+ 
++    // Copland: the 7100 uses the PDM ROM's slot layout for its SIMM banks
++    hmc_obj->set_pdm_slot_layout(id == "pm7100");
++
+     if (hmc_obj->install_ram(BANK_SIZE_8MB, bank_a_size << 20, bank_b_size << 20)) {
+         LOG_F(ERROR, "Failed to allocate RAM!");
+         return -1;

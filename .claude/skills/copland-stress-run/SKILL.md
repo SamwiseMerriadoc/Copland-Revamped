@@ -1,6 +1,6 @@
 ---
 name: copland-stress-run
-description: Launch and interpret Copland D11E4 emulator test runs on DingusPPC — the B3 Copland Stress Suite (CST-01..15, run_cst.py) and the B2-S stress batteries (STRESS-01..13) — on pm7500 (Power Mac 7500, OF 1.0.5) and pmg3dt (Beige G3, OF 2.0f1) with the correct golden image, then read verdicts, LLNub events and screenshots. Use whenever the user asks to run, re-run, reproduce or verify a test, stress case, CST item or F-series failure on either machine, check whether a fix holds, compare machines, or read a run directory / result.json / cst_report.json — even if they only say "run it on both machines" or "does it still crash".
+description: Launch and interpret Copland D11E4 emulator test runs on DingusPPC — the B3 Copland Stress Suite (CST-01..15, run_cst.py) and the B2-S stress batteries (STRESS-01..13) — on pm7500 (Power Mac 7500, OF 1.0.5), pmg3dt (Beige G3, OF 2.0f1) and pm7100 (Power Mac 7100/80, no OF) with the correct golden image, then read verdicts, LLNub events and screenshots. Use whenever the user asks to run, re-run, reproduce or verify a test, stress case, CST item or F-series failure on either machine, check whether a fix holds, compare machines, or read a run directory / result.json / cst_report.json — even if they only say "run it on all current builds" (= all three machines), "run it on both machines" or "does it still crash".
 ---
 
 # Copland stress and CST runs
@@ -17,14 +17,22 @@ Run everything from the workspace root or `copland-os/`; paths below are relativ
 Booting the wrong image is the most common invalid run: the pm7500 image on pmg3dt ends in
 `IO System startup failure` (run `20261130_173559`). Use:
 
-| Suite | pm7500 | pmg3dt |
-|---|---|---|
-| B3 CST (`run_cst.py`, defaults built in) | `assets/disk-images/copland_b3_piedmont_256mb_pm7500.img` | `assets/disk-images/copland_b3_piedmont_256mb_gossamer.img` |
-| B2-S stress (default) | `assets/disk-images/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` | `assets/disk-images/copland_b2s_256mb_gossamer.img` (auto-selected for pmg3dt since 2026-11-30) |
-| B2-S stress on B3 images | pass the B3 image with `--golden-img` | same |
+| Suite | pm7500 | pmg3dt | pm7100 |
+|---|---|---|---|
+| B3 CST (`run_cst.py`, defaults built in) | `assets/disk-images/copland_b3_piedmont_256mb_pm7500.img` | `assets/disk-images/copland_b3_piedmont_256mb_gossamer.img` | `assets/disk-images/copland_b3_piedmont_256mb_pm7100.img` |
+| B2-S stress (default) | `assets/disk-images/copland_b2s_256mb_ram256_tm_qd_copy_wm_navfix.img` | `assets/disk-images/copland_b2s_256mb_gossamer.img` (auto-selected for pmg3dt since 2026-11-30) | none (B2-S closed before the 7100 was added; untested there) |
+| B2-S stress on B3 images | pass the B3 image with `--golden-img` | same | the 7100 image is the default |
 
 If a golden is missing, it is rebuilt with `tools/image-analysis/b2s_golden_patcher.py` (see
 `tests/b2s_stress_env/README.md`, "Local Setup") — never patch an existing golden in place.
+The pm7100 image is not a patcher output: it is derived from the current pm7500 golden by
+`bash build/pm7100_tools/build_pm7100.sh <pm7500 golden> assets/disk-images/copland_b3_piedmont_256mb_pm7100.img`
+(local, Apple-derived inputs, never committed). Rebuild it whenever the pm7500 golden is promoted.
+
+**"All current builds" means pm7500, pmg3dt and pm7100.** When the owner asks for a run "on all
+current builds", run all three, chained one after another in one background command, and report
+each machine separately. The batch passes only if every machine passes. The list lives in
+`documentation/testing/CST_Suite_Specification.md` §3.1; machines added there join the batch.
 
 ## Commands
 
@@ -32,6 +40,8 @@ If a golden is missing, it is rebuilt with `tools/image-analysis/b2s_golden_patc
 # B3 Copland Stress Suite: CST-01/02 (Open Firmware Forth) + CST-03..15 (CST Runner app)
 python3 tests/b3_stress_suite/run_cst.py --machine pm7500
 python3 tests/b3_stress_suite/run_cst.py --machine pmg3dt --only 15        # single in-guest test
+python3 tests/b3_stress_suite/run_cst.py --machine pm7100   # no Open Firmware: CST-01/02 reported N/A
+#   pm7100 --ram-mb is the SIMM total, 64 or 128 (default 128 = 64+64; 8 MB on the board is added)
 #   --no-firmware skips CST-01/02; --no-build reuses build/cst/CSTRunner.bin; --timeout (s, 1200)
 
 # B2-S batteries (all share --machine --golden-img --ram-mb --nvram-seed --desktop-wait
@@ -49,7 +59,7 @@ fallback file `/tmp/frame.bmp` (hard-coded in DingusPPC) and second-resolution r
 On 2026-11-30 this produced two invalid runs: two runs started in the same second shared
 `20261130_181429`, and an `import` screenshot hung the X server for about 20 minutes, ending CST
 run `20261130_184951` before it wrote `cst_report.json`. To run several, chain them in one
-background command (`for m in pm7500 pmg3dt; do …; done`).
+background command (`for m in pm7500 pmg3dt pm7100; do …; done`).
 
 Triage a PrintfMsg/assert to its caller with `--capture-assert-context 'REGEX'` (with
 `--auto-continue-llnub`). It reads registers, the back chain and symbols over the nub before

@@ -425,6 +425,95 @@ class FSCommonTrashClosedBuffersTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">I", new[site : site + 4])[0], 0x4800000C)
 
 
+class FontObjectsKeepFamilySetTests(unittest.TestCase):
+    """ResEdit text (Option 1): NewFontFamilySet keeps the replaced family record instead of freeing it."""
+
+    FONTOBJECTS = REPO_ROOT / "build/ghidra/bin/Mac_OS_Folder__System_Libraries__FontObjectsBundle.pef"
+
+    def test_words(self):
+        self.assertEqual(patcher.FONTOBJECTS_FREE_OLD[:1], b"\x48")   # bl (MemDbgDisposeVariable)
+        self.assertEqual(patcher.FONTOBJECTS_FREE_OLD[4:], bytes.fromhex("80410014"))   # lwz r2,20(r1)
+        self.assertEqual(patcher.FONTOBJECTS_FREE_NEW, bytes.fromhex("60000000") * 2)
+
+    def test_refuses_unknown_fontobjects(self):
+        with self.assertRaises(ValueError):
+            patcher.fontobjects_keep_family_set_pef(b"Joy!peffpwpc" + bytes(200))
+
+    @unittest.skipUnless(FONTOBJECTS.exists(), "D11E4 FontObjectsBundle not extracted (local only)")
+    def test_real_fontobjects(self):
+        old = self.FONTOBJECTS.read_bytes()
+        new = patcher.fontobjects_keep_family_set_pef(old)
+        self.assertEqual(len(new), len(old))
+        diff = [i for i in range(len(old)) if old[i] != new[i]]
+        code_off = struct.unpack(">I", old[60:64])[0]
+        site = code_off + patcher.FONTOBJECTS_FREE_SITE
+        self.assertTrue(diff and min(diff) >= site and max(diff) < site + 8)
+        self.assertEqual(new[site : site + 8], patcher.FONTOBJECTS_FREE_NEW)
+
+
+class FBB8InterruptWrapperTests(unittest.TestCase):
+    """FBB-8: SoundBundle and Retrace interrupt wrappers save/restore all 17 emulator registers (mask -1)."""
+
+    BIN = REPO_ROOT / "build/ghidra/bin"
+    CASES = [("System_Libraries__SoundBundle.pef", "soundbundle_full_context_pef", "SOUNDBUNDLE_MASK_SITES"),
+             ("System_Libraries__Retrace.pef", "retrace_full_context_pef", "RETRACE_MASK_SITES")]
+
+    def test_words(self):
+        self.assertEqual(patcher.WRAPPER_MASK_OLD, bytes.fromhex("38604f0f"))   # li r3,0x4F0F
+        self.assertEqual(patcher.WRAPPER_MASK_NEW, bytes.fromhex("3860ffff"))   # li r3,-1
+
+    def test_refuses_unknown(self):
+        for _, fn, _ in self.CASES:
+            with self.assertRaises(ValueError):
+                getattr(patcher, fn)(b"Joy!peffpwpc" + bytes(200))
+
+    def test_real(self):
+        for name, fn, k in self.CASES:
+            path = self.BIN / name
+            if not path.exists():
+                self.skipTest(f"{name} not extracted (local only)")
+            old = path.read_bytes()
+            new = getattr(patcher, fn)(old)
+            code_off = struct.unpack(">I", old[60:64])[0]
+            sites = [code_off + s for s in getattr(patcher, k)]
+            diff = [i for i in range(len(old)) if old[i] != new[i]]
+            self.assertEqual(len(new), len(old))
+            self.assertTrue(diff and all(any(s <= i < s + 4 for s in sites) for i in diff))
+            for s in sites:
+                self.assertEqual(new[s : s + 4], patcher.WRAPPER_MASK_NEW)
+
+
+class F26F27NativeFixTests(unittest.TestCase):
+    """F-26 (InputDevicesServer entry names) and F-27 (Devices refNum 0 -> badUnitErr), ported from the 7100 builder."""
+
+    BIN = REPO_ROOT / "build/ghidra/bin"
+    CASES = [("Hardware_Support__InputDevicesServer.pef", "inputdevices_name_from_record_pef", "INPUTDEVICES_NAME"),
+             ("System_Libraries__Devices.pef", "devices_refnum0_badunit_pef", "DEVICES_REFNUM0")]
+
+    def test_same_size_replacements(self):
+        for _, _, k in self.CASES:
+            self.assertEqual(len(getattr(patcher, k + "_OLD")), len(getattr(patcher, k + "_NEW")))
+
+    def test_refuses_unknown(self):
+        for _, fn, _ in self.CASES:
+            with self.assertRaises(ValueError):
+                getattr(patcher, fn)(b"Joy!peffpwpc" + bytes(200))
+
+    def test_real(self):
+        for name, fn, k in self.CASES:
+            path = self.BIN / name
+            if not path.exists():
+                self.skipTest(f"{name} not extracted (local only)")
+            old = path.read_bytes()
+            new = getattr(patcher, fn)(old)
+            site = struct.unpack(">I", old[60:64])[0] + getattr(patcher, k + "_SITE")
+            span = len(getattr(patcher, k + "_NEW"))
+            diff = [i for i in range(len(old)) if old[i] != new[i]]
+            self.assertEqual(len(new), len(old))
+            self.assertTrue(diff and min(diff) >= site and max(diff) < site + span)
+            self.assertEqual(new[site : site + span], getattr(patcher, k + "_NEW"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -256,6 +256,33 @@ DEFAULT_G3_ROM_PATH = _first_existing([
     WORKSPACE_ROOT / "artifacts/copland_emu/roms/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM",
 ])
 
+# Power Mac 7100/80 (pm7100, PDM board, added 2026-12-07). It boots a local 7100 variant of the B3
+# pm7500 golden, made by the 7100 image builder (build/pm7100_tools/build_pm7100.sh; Apple-derived
+# inputs, never committed); see documentation/testing/CST_Suite_Specification.md §3.1
+# ("all current builds").
+DEFAULT_PM7100_GOLDEN_IMG = REPO_ROOT / "assets/disk-images/copland_b3_piedmont_256mb_pm7100.img"
+DEFAULT_PM7100_ROM_PATH = _first_existing([
+    REPO_ROOT / "assets/rom/1995-01 - 9B7A3AAD - Power Mac 7100 (newer).ROM",
+    WORKSPACE_ROOT / "Old_World_Mac_Roms/4MB ROMs/1995-01 - 9B7A3AAD - Power Mac 7100 (newer).ROM",
+])
+# Machines without Open Firmware in ROM: no "0 >" prompt, the image boots unattended (the 7100
+# image's Mac OS Loader carries its own boot settings), and the CST firmware layer does not apply.
+NO_OPEN_FIRMWARE_MACHINES = {"pm7100"}
+
+
+def pdm_ram_bank_args(ram_mb: int) -> list[str]:
+    """pm7100: 8 MB on the board plus two equal SIMM banks (each SIMM <= 32 MB in its own 64 MB window,
+    dingusppc_copland.patch). ram_mb is the SIMM total; 128 (64 + 64, 136 MB in all, the real 7100/80
+    maximum) is the verified configuration. 16 + 16 stops in the loader ("Fatal Error #14 ... permanent
+    pool")."""
+    mapping = {
+        64: ["--rambank1_size", "32", "--rambank2_size", "32"],
+        128: ["--rambank1_size", "64", "--rambank2_size", "64"],
+    }
+    if ram_mb not in mapping:
+        raise ValueError(f"Unsupported pm7100 RAM size {ram_mb} MB (supported SIMM totals: {sorted(mapping)})")
+    return mapping[ram_mb]
+
 
 def ram_mb_to_bank_args(ram_mb: int) -> list[str]:
     """Map requested total RAM (MB) to valid pm7500 Hammerhead DIMM bank CLI arguments."""
@@ -440,7 +467,7 @@ RUNTIME_OVERRIDES: dict[str, Any] = {}
 
 def add_common_stress_args(ap: Any) -> None:
     """Register shared machine/image/NVRAM overrides on a stress runner CLI parser."""
-    ap.add_argument("--machine", default="pm7500", choices=["pm7500", "pmg3dt"], help="Target DingusPPC machine")
+    ap.add_argument("--machine", default="pm7500", choices=["pm7500", "pmg3dt", "pm7100"], help="Target DingusPPC machine")
     ap.add_argument("--golden-img", type=Path, default=None, help="Override golden/scratch-source disk image")
     ap.add_argument("--ram-mb", type=int, default=None, help="Override guest RAM size (MB) for all selected tests")
     ap.add_argument("--nvram-seed", type=Path, default=None, help="Optional OF nvram.bin seed path")
@@ -563,15 +590,21 @@ class StressEnvConfig:
             self.cpu = "750"
             if self.golden_img == DEFAULT_GOLDEN_IMG and "golden_img" not in RUNTIME_OVERRIDES:
                 self.golden_img = DEFAULT_GOSSAMER_GOLDEN_IMG
+        elif self.machine == "pm7100":
+            self.cpu = "601"
+            if self.golden_img == DEFAULT_GOLDEN_IMG and "golden_img" not in RUNTIME_OVERRIDES:
+                self.golden_img = DEFAULT_PM7100_GOLDEN_IMG
 
     def resolved_rom_path(self) -> Path:
         if self.rom_path is not None:
             return self.rom_path
+        if self.machine == "pm7100":
+            return DEFAULT_PM7100_ROM_PATH
         return DEFAULT_G3_ROM_PATH if self.machine == "pmg3dt" else DEFAULT_ROM_PATH
 
 
 class CoplandStressSession:
-    """Isolated single-boot DingusPPC session (pm7500 or pmg3dt) for standardized stress testing."""
+    """Isolated single-boot DingusPPC session (pm7500, pmg3dt or pm7100) for standardized stress testing."""
 
     def __init__(self, cfg: StressEnvConfig):
         self.cfg = cfg
@@ -612,8 +645,8 @@ class CoplandStressSession:
         return wids[-1] if wids else ""
 
     def _seed_nvram_files(self) -> None:
-        if self.cfg.wipe_nvram:
-            return
+        if self.cfg.wipe_nvram or self.cfg.machine == "pm7100":
+            return   # pm7100: the seeds are pm7500 files; the verified 7100 boots start without them
         if self.cfg.nvram_seed is not None and self.cfg.nvram_seed.exists():
             shutil.copyfile(self.cfg.nvram_seed, self.run_dir / "nvram.bin")
             pram_sibling = self.cfg.nvram_seed.parent / "pram.bin"
@@ -687,6 +720,19 @@ class CoplandStressSession:
                 "--setenv", "output-device=ttya",
                 "-r",
             ]
+        elif self.cfg.machine == "pm7100":
+            cmd = [
+                str(self.cfg.dingus_bin),
+                "-m", "pm7100",
+                "-b", str(rom_path),
+                "-w", ".",
+                "--hdd_img", str(self.scratch_img),
+                "--serial_backend", "socket",   # ESCC channel A: the TLLNub
+                *pdm_ram_bank_args(self.cfg.ram_mb),
+                "--mon_id", "HiRes12-14in",
+                "--swap-command-option",
+                "-r",
+            ]
         else:
             raise ValueError(f"Unsupported machine {self.cfg.machine!r}")
 
@@ -721,13 +767,18 @@ class CoplandStressSession:
         if self.sock is None:
             return False
 
-        pbuf = self.drain(12.0, stop_pat=b"0 > ", handle_llnub=False)
-        if b"0 > " not in pbuf:
-            return False
-        if self.cfg.pre_boot_hook is not None:
-            self.cfg.pre_boot_hook(self)
+        if self.cfg.machine in NO_OPEN_FIRMWARE_MACHINES:
+            pass   # no firmware prompt and no boot words: the ROM boots the disk on its own
+        else:
+            pbuf = self.drain(12.0, stop_pat=b"0 > ", handle_llnub=False)
+            if b"0 > " not in pbuf:
+                return False
+            if self.cfg.pre_boot_hook is not None:
+                self.cfg.pre_boot_hook(self)
 
-        if self.cfg.machine == "pmg3dt":
+        if self.cfg.machine in NO_OPEN_FIRMWARE_MACHINES:
+            pass
+        elif self.cfg.machine == "pmg3dt":
             shim_lines = [
                 ln.strip()
                 for ln in self.cfg.gossamer_shim.read_text(encoding="utf-8").splitlines()

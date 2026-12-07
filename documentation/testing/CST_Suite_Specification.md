@@ -4,8 +4,8 @@
 | --- | --- |
 | Document ID | `CST-SPEC-1.0` |
 | Milestone | Beta B3 "Piedmont" (first deliverable) |
-| Date | 2026-11-30 |
-| Target | Copland D11E4 (June 1996) on DingusPPC `pm7500` (OF 1.0.5) and `pmg3dt` (OF 2.0f1) |
+| Date | 2026-11-30 (revised 2026-12-07: `pm7100` added, §3.1) |
+| Target | Copland D11E4 (June 1996) on DingusPPC `pm7500` (OF 1.0.5), `pmg3dt` (OF 2.0f1) and `pm7100` (no Open Firmware) — together **"all current builds"** (§3.1) |
 | Implementation | `tests/b3_stress_suite/` (guest: C99 + PowerPC + 68K machine code; firmware: IEEE 1275 Forth) |
 | Status | Implemented; live verification record in §7 |
 
@@ -80,6 +80,7 @@ Prerequisites (local, never committed): the D11E4 B3 golden images
 # full suite (firmware + 13 in-guest tests), one boot
 python3 tests/b3_stress_suite/run_cst.py --machine pm7500
 python3 tests/b3_stress_suite/run_cst.py --machine pmg3dt
+python3 tests/b3_stress_suite/run_cst.py --machine pm7100   # CST-01/02 reported N/A (§3.1)
 # isolation run of selected in-guest tests (writes a "CST Plan" file into Startup Items)
 python3 tests/b3_stress_suite/run_cst.py --machine pm7500 --only 14 15 --no-firmware
 ```
@@ -88,6 +89,38 @@ The run directory (`build/b2s_stress_env/runs/<timestamp>_cst_<machine>_<plan>/`
 `cst_report.json` (verdict, per-test results, Rule-14 classification of nub traffic, firmware
 transcript, and the guest-written `CST Results` file read back from the scratch image), the harness
 `result.json`, and a final screenshot. The golden image is never modified (Rule 15).
+
+### 3.1 Machines covered — "all current builds"
+
+When the project owner asks for a CST run (or any test batch) on **"all current builds"**, the batch
+covers **every machine in this table**, one full `run_cst.py` run per machine. It is one machine at a
+time (never two emulators at once). A batch passes only if every machine's run ends `VERDICT PASS`.
+When a machine is added to the project, add it here; from then on it is part of "all current builds".
+
+| `--machine` | Emulated Mac | Default image (local, never committed) | ROM | RAM at `--ram-mb 128` | CST-01/02 |
+| --- | --- | --- | --- | --- | --- |
+| `pm7500` | Power Macintosh 7500 (TNT, MPC601, OF 1.0.5) | `assets/disk-images/copland_b3_piedmont_256mb_pm7500.img` | `1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM` | 128 MB | run (Forth at `0 >`) |
+| `pmg3dt` | Beige Power Macintosh G3 (Gossamer, MPC750, OF 2.0f1) | `assets/disk-images/copland_b3_piedmont_256mb_gossamer.img` | `1997-11 - 79D68D63 - Power Mac G3 desktop.ROM` | 128 MB | run (Forth at `0 >`) |
+| `pm7100` (added 2026-12-07) | Power Macintosh 7100/80 (PDM, MPC601, NuBus) | `assets/disk-images/copland_b3_piedmont_256mb_pm7100.img` | `1995-01 - 9B7A3AAD - Power Mac 7100 (newer).ROM` (from `assets/rom/` or the workspace `Old_World_Mac_Roms/4MB ROMs/`) | 64 + 64 MB SIMMs + 8 MB on the board = 136 MB (the real 7100/80 maximum) | **N/A** — the PDM ROM has no Open Firmware |
+
+**pm7100 specifics.**
+
+* **Image.** The pm7100 image is not produced by the golden patcher. It is derived from the current
+  `pm7500` golden by the local 7100 image builder:
+  `bash build/pm7100_tools/build_pm7100.sh assets/disk-images/copland_b3_piedmont_256mb_pm7500.img assets/disk-images/copland_b3_piedmont_256mb_pm7100.img`.
+  The builder adds an `Apple_Driver43` SCSI driver partition, the Mac OS Loader NVRAM template
+  settings, and the F-26/F-27 fixes (see the F-26/F-27 deep dives). Its inputs are Apple-derived,
+  so it lives in the git-ignored `build/` tree and is never committed. **Rebuild the pm7100 image
+  every time the `pm7500` golden is promoted**, before the "all current builds" CST batch; otherwise
+  the 7100 runs an older Copland than the other two machines.
+* **Boot.** The ROM boots the disk directly (SCSI driver → boot blocks → Mac OS Loader). The harness
+  therefore does not wait for an Open Firmware prompt, sends no boot words, and goes straight to the
+  desktop wait. `run_cst.py` marks CST-01/02 `N/A` in `cst_report.json` (`not_applicable`) and does
+  not count them as missing; a pm7100 run passes on CST-03..15 alone.
+* **RAM.** `--ram-mb` is the SIMM total and must be 64 (32 + 32) or 128 (64 + 64); the board's
+  8 MB is always added. Other values are refused.
+* **Emulator.** Needs the patched DingusPPC with the permanent pm7100 fixes in
+  `tools/scripts/dingusppc_copland.patch` (AMIC native interrupt mode, PDM SIMM slot layout).
 
 **Determinism.** All in-guest workloads use a fixed-seed xorshift32 PRNG; sizes, contents and
 offsets are identical on every run. Timing values are reported, and only coarse bounds are
@@ -155,6 +188,14 @@ Results are recorded only from completed runs; nothing in this document is proje
 | `pmg3dt` | B3 + F-24 promoted (`6d8c77ce…`), **CST-15 revised** | `20261201_164506` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
 | `pm7500` | B3 promoted 2026-12-06 (`af44b020…`: 68K compatibility, F-25, BlockStorageServer rebuild, type-select fix) | `20261206_121521` | PASS | **PASS** | 72 (72 propagated) | 0 |
 | `pmg3dt` | B3 promoted 2026-12-06 (`aa14d268…`) | `20261206_121714` | PASS | **PASS** | 72 (72 propagated) | 0 |
+| `pm7100` | pm7100 image from the `af44b020…` pm7500 golden (`052b894f…`), **harness check `--only 3`, not a full run** | `20261207_012042` | CST-01/02 N/A; CST-03 PASS; CST-04..14 not run | not run (SKIP) | 0 (0) | 0 |
+| `pm7500` | B3 promoted 2026-12-07 (`cd70858f…`: FBB-7, FBB-8, F-26/F-27, ResEdit refNum shim) | `20261207_093753` | PASS | **PASS** | 72 (72 propagated) | 0 |
+| `pmg3dt` | B3 promoted 2026-12-07 (`ba449fb4…`) | `20261207_093943` | PASS | **PASS** | 72 (72 propagated) | 0 |
+| `pm7100` | pm7100 image from the `cd70858f…` pm7500 golden (`6a74dfa9…`), **first full run** | `20261207_094132` | CST-01/02 N/A; CST-03..14 PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+
+The first `pm7100` row (`20261207_012042`) checked the harness only (boot without Open Firmware,
+telemetry, N/A handling, results read-back). The 2026-12-07 batch (`20261207_093753`,
+`20261207_093943`, `20261207_094132`) is the first full CST on all current builds.
 
 Reports: `build/b2s_stress_env/runs/<run>/cst_report.json`. Earlier bring-up runs are listed in
 `documentation/progress/development-log.md` (2026-11-30).

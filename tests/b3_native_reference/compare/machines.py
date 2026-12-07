@@ -476,10 +476,92 @@ class Copland(Machine):
             print(f"[compare] pointer seek to ({x},{y}) failed again; clicking open-loop", flush=True)
         return ok
 
+    def _arrow_cands(self) -> list:
+        """Arrow-cursor tip candidates (tools/s755-reference/ppc/macpoint.py): rows of 1..8 black pixels
+        under the tip, each followed by a light pixel, with a light outline above and to the left."""
+        import numpy as np
+        f = np.asarray(self.s._grab_frame().convert("L"), dtype=np.int16)
+        blk, light = f < 70, f > 150
+        h, w = f.shape
+        ok = np.ones((h - 10, w - 10), bool)
+        for r in range(8):
+            for c in range(r + 1):
+                ok &= blk[r:r + h - 10, c:c + w - 10]
+            ok &= light[r:r + h - 10, r + 1:r + 1 + w - 10]
+        score = np.zeros(ok.shape, np.int16)
+        score[1:, 1:] += light[0:h - 11, 1:w - 10]
+        for r in range(8):
+            score[1:, 1:] += light[1 + r:h - 10 + r, 0:w - 11]
+        ys, xs = np.nonzero(ok & (score >= 6))
+        return list(zip(xs.tolist(), ys.tolist()))
+
+    def _arrow_locate(self):
+        c1 = self._arrow_cands()
+        if len(c1) <= 1:
+            return c1[0] if c1 else None
+        hx, hy = self.s.cur_x, self.s.cur_y   # several arrow-shaped matches: keep the one that moves
+        self.s._host_step_to(min(639, hx + 5), min(479, hy + 5), step=5)
+        self.s.drain(0.2, handle_llnub=True)
+        c2 = self._arrow_cands()
+        self.s._host_step_to(hx, hy, step=5)
+        self.s.drain(0.2, handle_llnub=True)
+        moved = [p for p in c2 if p not in c1]
+        if not moved:
+            return c1[0]
+        c3 = self._arrow_cands()
+        return min(c3, key=lambda p: (p[0] - moved[0][0]) ** 2 + (p[1] - moved[0][1]) ** 2) if c3 else None
+
+    def _arrow_seek(self, x: int, y: int, settle: float = 0.3) -> bool:
+        ratio = 1.0
+        for _ in range(14):
+            pos = self._arrow_locate()
+            if pos is None:
+                self.s._host_step_to(min(639, self.s.cur_x + 5), min(479, self.s.cur_y + 5), step=5)
+                self.s.drain(0.2, handle_llnub=True)
+                continue
+            ex, ey = x - pos[0], y - pos[1]
+            if abs(ex) <= 1 and abs(ey) <= 1:
+                return True
+            dx = max(-self.s.cur_x, min(639 - self.s.cur_x, int(round(ex / ratio))))
+            dy = max(-self.s.cur_y, min(479 - self.s.cur_y, int(round(ey / ratio))))
+            if dx == 0 and dy == 0:
+                self.s.home_pointer()          # pinned at a window edge: re-zero the offset
+                continue
+            self.s._host_step_to(self.s.cur_x + dx, self.s.cur_y + dy, step=2)
+            self.s.drain(settle, handle_llnub=True)
+            after = self._arrow_locate()
+            if after:
+                moved = abs(after[0] - pos[0]) + abs(after[1] - pos[1])
+                if moved:
+                    ratio = max(0.15, min(1.5, moved / (abs(dx) + abs(dy))))
+        return False
+
     def click(self, x: int, y: int, how: str = "click") -> None:
         from copland_stress_env import xdo
         if how == "click":
             self._seek(x, y)
+            xdo(self.s.cfg.display, "mousedown", "1")
+            self.s.drain(0.3, handle_llnub=True)
+            xdo(self.s.cfg.display, "mouseup", "1")
+            self.s.drain(1.0, handle_llnub=True)
+        elif how == "home":
+            # open-loop click that does not need to find the cursor (programs that draw their own, e.g.
+            # Lemmings): pin the guest cursor to (0,0) against the screen edges, then walk to the target in
+            # small, unaccelerated steps
+            self.s.home_pointer()
+            self.s._host_step_to(x, y, step=2)
+            self.s.drain(0.3, handle_llnub=True)
+            xdo(self.s.cfg.display, "mousedown", "1")
+            self.s.drain(0.3, handle_llnub=True)
+            xdo(self.s.cfg.display, "mouseup", "1")
+            self.s.drain(1.0, handle_llnub=True)
+        elif how == "arrow":
+            # closed-loop click that finds the classic arrow cursor by its shape, as the 7.5.5 reference's
+            # macpoint.py does; the frame-difference seek (seek_pointer) misses it in Lemmings, whose title
+            # screen keeps redrawing under the cursor (2026-12-06)
+            # a guest slowed by assert halts can lag the host pointer: retry once with a longer settle
+            if not self._arrow_seek(x, y) and not self._arrow_seek(x, y, settle=1.0):
+                print(f"[compare] arrow seek to ({x},{y}) missed; clicking where the cursor is", flush=True)
             xdo(self.s.cfg.display, "mousedown", "1")
             self.s.drain(0.3, handle_llnub=True)
             xdo(self.s.cfg.display, "mouseup", "1")

@@ -189,7 +189,32 @@ SCENARIOS: dict[str, list[dict]] = {
         {"name": "hcq3", "steps": [("open", ["<HD>", "HyperCard 2", "HyperCard"]), ("key", "cmd+3"), ("settle", 30, 2),
                                    ("key", "cmd+q"),
                                    *[s for k in range(20) for s in (("wait", 2), ("shot", f"hcq3_t{2 * (k + 1):02d}"))]]},
-    ],    # X-TP: the truncate-and-rewrite candidate -- GestaltProbe built with _SetEOF(0) before each log rewrite
+    ],
+    # X-KLAT: input latency in HyperCard (the X-HCQ3 trace showed each key reaching WaitNextEvent ~10 s late):
+    # Cmd-3 (next card), Cmd-1 (first card), then a click on the Home stack's next-card arrow, each followed by a
+    # screenshot every second for 14 s; the first frame that shows the new card dates the event's delivery.
+    "X-KLAT": [
+        {"name": "klat", "steps": [("open", ["<HD>", "HyperCard 2", "HyperCard"]), ("settle", 40, 3), ("shot", "klat_base"),
+                                   ("key", "cmd+3"), *[s for k in range(14) for s in (("wait", 1), ("shot", f"klat_a{k + 1:02d}"))],
+                                   ("key", "cmd+1"), *[s for k in range(14) for s in (("wait", 1), ("shot", f"klat_b{k + 1:02d}"))],
+                                   ("click", 555, 386), *[s for k in range(14) for s in (("wait", 1), ("shot", f"klat_c{k + 1:02d}"))],
+                                   ("key", "cmd+q"), ("settle", 40, 2), ("shot", "klat_end")]},
+    ],
+    # X-LEMM: Lemmings' title screen with clicks that do not depend on locating the cursor (A-08's closed-loop
+    # seek fails on Lemmings' own cursor and clicks wherever the cursor was left) -- does "Let's Go" start Level 1?
+    # The first click waits 45 s: on Copland the title screen is up before Lemmings finishes starting, and its
+    # start-up FlushEvents(everyEvent) discarded a click sent at 20 s in some runs (2026-12-06, run 20261206_152147).
+    # Clicks use the arrow-shape seek ("arrow"): the open-loop "home" click landed anywhere from the screen centre
+    # to "New Level" (whose level-code dialog, DITL 2001, was first misread as a copy check).
+    "X-LEMM": [
+        {"name": "lemm", "steps": [("open", TP + ["Lemmings 1", "Lemmings"]), ("wait", 45), ("shot", "lemm_a"),
+                                   ("click", 140, 350, "arrow"), ("wait", 8), ("shot", "lemm_b"),
+                                   ("click", 140, 350, "arrow"), ("wait", 10), ("shot", "lemm_c"),
+                                   ("click", 320, 240, "arrow"), ("wait", 15), ("shot", "lemm_d"), ("wait", 30),
+                                   ("shot", "lemm_e"), ("key", "cmd+q"), ("wait", 5), ("key", "ret"), ("settle", 40, 2),
+                                   ("shot", "lemm_closed")]},
+    ],
+    # X-TP: the truncate-and-rewrite candidate -- GestaltProbe built with _SetEOF(0) before each log rewrite
     # (_Open, _SetEOF(0), _Write from start, _Close, _FlushVol); the log read back after shutdown.
     "X-TP": [
         {"name": "tp", "install": [("truncprobe", ":BusErrProbe:", None)],
@@ -207,6 +232,17 @@ SCENARIOS: dict[str, list[dict]] = {
                                   ("key", "cmd+a"), ("text", "Second save, short."), ("key", "cmd+s"), ("settle", 30, 2),
                                   ("shot", "rsv_saved2"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "rsv_closed")],
          "extract": [":ClarisWorks 4.0 Folder:CW Resave", ":*:CW Resave"]},
+    ],
+    # X-RE2: ResEdit opening a resource file WITHOUT fonts (A-06 control). BusErrProbe is installed next to ResEdit
+    # as "Probe Copy" (resource types CODE, SIZE, ...; no FOND/NFNT/sfnt). If ResEdit's type window shows its type
+    # names here but not for the 7.5.5 "System Copy" (A-06), the missing text comes from the fonts registered when
+    # a file with FONDs is opened (FontObjects FORegisterFontsInFile), not from ResEdit's file access.
+    "X-RE2": [
+        {"name": "re2", "install": [("busprobe", RE_FOLDER, "Probe Copy")],
+         "steps": [("open", TP + ["ResEdit 2", "ResEdit", "ResEdit"]), ("click", 320, 240), ("wait", 4),
+                   ("shot", "re2_open_dialog"), ("text", "Probe"), ("key", "ret"), ("settle", 60, 2),
+                   ("shot", "re2_types"), ("key", "cmd+w"), ("settle", 20, 1), ("key", "cmd+q"), ("settle", 30, 2),
+                   ("shot", "re2_closed")]},
     ],
     # X-TS: the Open dialog's type-select candidate. In ClarisWorks' Open dialog (its folder holds "HTML Primer", the
     # only item starting with H), type "H" three times: at once, after Tab, and after a click in the list's empty

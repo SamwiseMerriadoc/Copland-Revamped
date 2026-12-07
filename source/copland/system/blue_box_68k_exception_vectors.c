@@ -82,6 +82,7 @@ static volatile uintptr_t gLowMemoryBase = 0;
 
 static void HideApplicationLayer(void);   /* FBB-6, see the end of this file */
 static void DisposeProcessGXClients(void); /* D13, see below */
+static void ForgetProcessWindows(void);    /* FBB-4 Windows lookups, see CallWindows1 */
 
 /* Set once this application instance has started its exception exit. CFM gives every classic application
  * its own instance of this library, so the flag is per application. If the cleanup below takes a second
@@ -101,6 +102,7 @@ static void BlueBox68KExceptionExit(OSStatus errorNumber)
         gExceptionExitStarted = 1;
         HideApplicationLayer();
         DisposeProcessGXClients();
+        ForgetProcessWindows();
     }
     for (;;) {
         (void)ExitTask(0, errorNumber);   /* does not return for the current task */
@@ -144,6 +146,7 @@ static void InstallQuickTimeTrapsUnimplemented(void);
 static void InstallStandardFileFolder(void);
 static void InstallClassicDialogFocus(void);
 static void InstallLayerDispatchFrontEnd(void);
+static void InstallResourceRefNumIO(void);
 
 OSStatus BlueBox68K_InitializeVectors(void *initBlock)
 {
@@ -155,6 +158,7 @@ OSStatus BlueBox68K_InitializeVectors(void *initBlock)
     InstallNilTarget();                 /* D4, see below */
     InstallQuickTimeTrapsUnimplemented();   /* QuickTimeLibDIL, see below (before the mirror copies) */
     InstallLayerDispatchFrontEnd();     /* FBB-4, see the end of this file (before the mirror copies) */
+    InstallResourceRefNumIO();          /* ResEdit refNum shim, see below (before the mirror copies) */
     InstallTrapTableMirror();           /* D3 remainder (HyperCard), see the end of this file */
     InstallStandardFileFolder();        /* D8, see below */
     InstallClassicDialogFocus();        /* classic dialog keyboard focus, see the end of this file */
@@ -684,6 +688,273 @@ static void InstallStandardFileFolder(void)
     *(volatile uint32_t *)(gLowMemoryBase + kCurDirStore) = parID;
 }
 
+/* ---------------------------------------------------------------------------------------------------
+ * Resource Manager refNums in 68K File Manager calls (owner decision 2026-12-06: option 1, Blue Box
+ * read-only shim).
+ *
+ * On System 7.5.5 the refNum that OpenResFile/CurResFile return is an ordinary file control block refNum,
+ * so a program may pass it to _GetEOF, _GetFPos, _SetFPos and _Read. ResEdit does: it opens a file with
+ * OpenResFile and calls _GetEOF on the refNum it got (trace, run 20261206_234056: _eOpenResFile returns
+ * 0x000B, PBGetEOFSync(0x000B) = -51, then CloseResFile(0x000B)) and reports "Error getting/setting end
+ * of file. [-51]". In D11E4 resource forks belong to CoreResources and have no file control block, so
+ * Files rejects such a refNum with rfNumErr (-51).
+ *
+ * Where the file is found: Files and Resources have one data instance per classic application, and a
+ * 68K trap runs in the current application's instances. This library's native code runs in the instance
+ * that installed the stubs, whose Resources does not know the application's files (run 20261207_002330:
+ * ResEdit's OpenResFile ran with Resources r2 = 039F0CC0, a native PBGetFCBInfo from here reached
+ * Resources r2 = 0144ACC0 and RsrcFile_FindByRefNum(0x000B) returned -193). So the 68K stub itself issues
+ * _GetFCBInfo (MOVEQ #8,D0; _HFSDispatch) for the refNum, in the application's context, and passes the
+ * result to the native routine. (Stubs on the Resource Manager's open traps, to record files when they are
+ * opened, break D11E4 even when they only jump on to D11E4's routine: builds p45-p48.)
+ *
+ * Each of the four traps gets a 68K stub that calls D11E4's own routine first. Only when that returns
+ * rfNumErr on a synchronous call (trap word in D1 without the async bit) does the stub look the refNum up
+ * and hand its result to the native routine here. If the lookup found a resource fork, the native routine
+ * opens the same resource fork read-only (fsRdPerm), performs the one operation there and closes it
+ * again, so no file stays open across calls. The file mark of each such refNum is kept here (16 slots,
+ * keyed by kernel process, refNum and file), starting at 0. Writes (_Write, _SetEOF) on these refNums
+ * still fail, and native programs are untouched. D10 is not covered.
+ *     move.l  a0,-(sp)            2F08
+ *     move.w  d1,-(sp)            3F01
+ *     jsr     <D11E4 RD>          4EB9 hhhh llll
+ *     move.w  (sp)+,d1            321F
+ *     movea.l (sp)+,a0            205F
+ *     cmpi.w  #-51,d0             0C40 FFCD
+ *     bne.s   done                6642
+ *     btst    #10,d1              0801 000A     (async bit of the trap word)
+ *     bne.s   done                663C
+ *     movem.l d1-d2/a0-a1,-(sp)   48E7 60C0     (an OS trap preserves D1, D2, A0 and A1)
+ *     lea     -148(sp),sp         4FEF FF6C     (block: caller PB pointer, FCB PB [80], name [64])
+ *     move.l  a0,(sp)             2E88
+ *     lea     4(sp),a0            41EF 0004
+ *     moveq   #19,d2              7413
+ *     movea.l a0,a1               2248
+ * clear:
+ *     clr.l   (a1)+               4299
+ *     dbra    d2,clear            51CA FFFC
+ *     lea     80(a0),a1           43E8 0050
+ *     move.l  a1,18(a0)           2149 0012     (ioNamePtr)
+ *     movea.l (sp),a1             2257
+ *     move.w  24(a1),24(a0)       3169 0018 0018 (ioRefNum; ioFCBIndx and ioVRefNum stay 0)
+ *     moveq   #8,d0               7008
+ *     _HFSDispatch                A260          (PBGetFCBInfoSync)
+ *     movea.l sp,a0               204F
+ *     jsr     <our RD>            4EB9 hhhh llll
+ *     lea     148(sp),sp          4FEF 0094
+ *     movem.l (sp)+,d1-d2/a0-a1   4CDF 0306
+ * done:
+ *     tst.w   d0                  4A40
+ *     rts                         4E75
+ * --------------------------------------------------------------------------------------------------- */
+extern int16_t PBHOpenRFSync(void *paramBlock);   /* Files */
+extern int16_t PBGetEOFSync(void *paramBlock);    /* Files */
+extern int16_t PBReadSync(void *paramBlock);      /* Devices */
+extern int16_t PBCloseSync(void *paramBlock);     /* Devices */
+extern uint32_t CurrentKernelProcessID(void);     /* Kernel */
+
+enum {
+    kResForkTraps = 4,
+    kReadTrapIndex = 0x02, kGetEOFTrapIndex = 0x11, kGetFPosTrapIndex = 0x18, kSetFPosTrapIndex = 0x44,
+    kRfNumErr = -51, kEofErr = -39, kPosErr = -40,
+    kIOResult = 16, kIONamePtr = 18, kIOVRefNum = 22, kIOPermssn = 27, kIOMisc = 28, kIOBuffer = 32,
+    kIOReqCount = 36, kIOActCount = 40, kIOPosMode = 44, kIOPosOffset = 46, kIODirID = 48,
+    kIOFCBFlags = 36, kFCBResourceFork = 0x0200,
+    kHPBSize = 108, kFsRdPerm = 1,
+    kFsAtMark = 0, kFsFromStart = 1, kFsFromLEOF = 2, kFsFromMark = 3,
+    kResForkMarkSlots = 16, kResForkNameSize = 64,
+    kResForkBlockFCB = 4, kResForkBlockName = 84,          /* offsets in the stub's stack block */
+    /* kRegisterBased; 4-byte result in D0; one 4-byte parameter in A0 (MixedMode.h encoding) */
+    kProcInfoRegA0ToD0 = 2 | (3 << 4) | (0 << 6) | (3 << 11) | (4 << 13),
+    kResForkStubWords = 45, kResForkTheirs = 3, kResForkOurs = 37
+};
+
+static uint32_t Get32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static int16_t Get16(const uint8_t *p) { return (int16_t)((p[0] << 8) | p[1]); }
+static void Put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+static void Put16(uint8_t *p, int16_t v) { p[0] = (uint8_t)((uint16_t)v >> 8); p[1] = (uint8_t)v; }
+static void ZeroBytes(uint8_t *p, unsigned n) { for (unsigned i = 0; i < n; i++) { ((volatile uint8_t *)p)[i] = 0; } }
+
+static struct {
+    uint32_t process;
+    int16_t refNum, vRefNum;
+    uint32_t parID, mark;
+    uint8_t name[kResForkNameSize];
+} gResForkMarks[kResForkMarkSlots];
+static uint32_t gResForkNext;
+
+static int NamesEqual(const uint8_t *a, const uint8_t *b)
+{
+    for (unsigned k = 0; k <= a[0]; k++) {
+        if (a[k] != b[k]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The mark of (refNum, file); a new entry starts at 0. */
+static uint32_t *ResForkMark(int16_t refNum, const uint8_t *name, int16_t vRefNum, uint32_t parID)
+{
+    const uint32_t process = CurrentKernelProcessID();
+    for (unsigned i = 0; i < kResForkMarkSlots; i++) {
+        if (gResForkMarks[i].process == process && gResForkMarks[i].refNum == refNum &&
+            gResForkMarks[i].vRefNum == vRefNum && gResForkMarks[i].parID == parID &&
+            NamesEqual(name, gResForkMarks[i].name)) {
+            return &gResForkMarks[i].mark;
+        }
+    }
+    unsigned slot = gResForkNext++ % kResForkMarkSlots;
+    gResForkMarks[slot].process = process;
+    gResForkMarks[slot].refNum = refNum;
+    gResForkMarks[slot].vRefNum = vRefNum;
+    gResForkMarks[slot].parID = parID;
+    gResForkMarks[slot].mark = 0;
+    for (unsigned k = 0; k <= name[0]; k++) {
+        gResForkMarks[slot].name[k] = name[k];
+    }
+    return &gResForkMarks[slot].mark;
+}
+
+/* Serve one call (trap index) on a Resource Manager refNum through a read-only path to the same fork.
+ * block: the 68K stub's stack block (caller's PB pointer, then the PBGetFCBInfo result and its name). */
+static int32_t ResForkIO(uint8_t *block, unsigned trap)
+{
+    uint8_t *callerPB = (uint8_t *)(uintptr_t)Get32(block);
+    const uint8_t *fcb = block + kResForkBlockFCB;
+    uint8_t name[kResForkNameSize];
+    for (unsigned k = 0; k < kResForkNameSize; k++) {
+        name[k] = block[kResForkBlockName + k];
+    }
+    const int16_t vRefNum = Get16(fcb + kIOFCBVRefNum);
+    const uint32_t parID = Get32(fcb + kIOFCBParID);
+    if (Get16(fcb + kIOResult) != 0 || (Get16(fcb + kIOFCBFlags) & kFCBResourceFork) == 0 ||
+        name[0] == 0 || name[0] >= kResForkNameSize || vRefNum >= 0 || parID == 0) {
+        return kRfNumErr;               /* not a resource fork we can find: the original result stands */
+    }
+    uint32_t *mark = ResForkMark(Get16(callerPB + kIORefNum), name, vRefNum, parID);
+    uint32_t pbWords[kHPBSize / 4];
+    uint8_t *pb = (uint8_t *)pbWords;
+    ZeroBytes(pb, kHPBSize);
+    Put32(pb + kIONamePtr, (uint32_t)(uintptr_t)name);
+    Put16(pb + kIOVRefNum, vRefNum);
+    pb[kIOPermssn] = kFsRdPerm;
+    Put32(pb + kIODirID, parID);
+    if (PBHOpenRFSync(pb) != 0) {
+        return kRfNumErr;
+    }
+    const int16_t path = Get16(pb + kIORefNum);
+    ZeroBytes(pb, kHPBSize);
+    Put16(pb + kIORefNum, path);
+    int16_t err = PBGetEOFSync(pb);
+    const uint32_t eof = Get32(pb + kIOMisc);
+    if (err == 0) {
+        const uint16_t posMode = (uint16_t)Get16(callerPB + kIOPosMode);
+        const int32_t offset = (int32_t)Get32(callerPB + kIOPosOffset);
+        int32_t base = 0;
+        switch (posMode & 3u) {
+        case kFsAtMark:    base = (int32_t)*mark; break;
+        case kFsFromStart: base = 0; break;
+        case kFsFromLEOF:  base = (int32_t)eof; break;
+        default:           base = (int32_t)*mark; break;   /* kFsFromMark */
+        }
+        const int32_t position = (posMode & 3u) == kFsAtMark ? base : base + offset;
+        if (trap == kGetEOFTrapIndex) {
+            Put32(callerPB + kIOMisc, eof);
+        } else if (trap == kGetFPosTrapIndex) {
+            Put32(callerPB + kIOPosOffset, *mark);   /* Inside Macintosh: Files, PBGetFPos */
+            Put16(callerPB + kIOPosMode, 0);
+            Put32(callerPB + kIOReqCount, 0);
+            Put32(callerPB + kIOActCount, 0);
+        } else if (position < 0) {
+            err = kPosErr;                              /* mark unchanged */
+            if (trap == kReadTrapIndex) {
+                Put32(callerPB + kIOActCount, 0);
+            }
+        } else if (trap == kSetFPosTrapIndex) {
+            if ((uint32_t)position > eof) {
+                *mark = eof;
+                err = kEofErr;
+            } else {
+                *mark = (uint32_t)position;
+            }
+            Put32(callerPB + kIOPosOffset, *mark);
+        } else {                                        /* _Read: newline-mode bits pass through */
+            ZeroBytes(pb, kHPBSize);
+            Put16(pb + kIORefNum, path);
+            Put32(pb + kIOBuffer, Get32(callerPB + kIOBuffer));
+            Put32(pb + kIOReqCount, Get32(callerPB + kIOReqCount));
+            Put16(pb + kIOPosMode, (int16_t)((posMode & ~3u) | kFsFromStart));
+            Put32(pb + kIOPosOffset, (uint32_t)position);
+            err = PBReadSync(pb);
+            const uint32_t actual = Get32(pb + kIOActCount);
+            *mark = (uint32_t)position + actual;
+            Put32(callerPB + kIOActCount, actual);
+            Put32(callerPB + kIOPosOffset, *mark);
+        }
+    }
+    ZeroBytes(pb, kHPBSize);
+    Put16(pb + kIORefNum, path);
+    (void)PBCloseSync(pb);
+    Put16(callerPB + kIOResult, err);
+    return err;
+}
+
+int32_t BlueBox68K_ResForkRead(uint8_t *block)    { return ResForkIO(block, kReadTrapIndex); }
+int32_t BlueBox68K_ResForkGetEOF(uint8_t *block)  { return ResForkIO(block, kGetEOFTrapIndex); }
+int32_t BlueBox68K_ResForkGetFPos(uint8_t *block) { return ResForkIO(block, kGetFPosTrapIndex); }
+int32_t BlueBox68K_ResForkSetFPos(uint8_t *block) { return ResForkIO(block, kSetFPosTrapIndex); }
+
+#define RESFORK_RD(fn, trap) { kMixedModeMagic, kRoutineDescriptorVersion, 0, 0, 0, 0, 0, \
+                 { { kProcInfoRegA0ToD0, 0, kPowerPCISA, kUseNativeISA, (void (*)(void))(fn), 0xA000 | (trap), 0 } } }
+
+static RoutineDescriptor gResForkDescriptors[kResForkTraps] = {
+    RESFORK_RD(BlueBox68K_ResForkRead, kReadTrapIndex),
+    RESFORK_RD(BlueBox68K_ResForkGetEOF, kGetEOFTrapIndex),
+    RESFORK_RD(BlueBox68K_ResForkGetFPos, kGetFPosTrapIndex),
+    RESFORK_RD(BlueBox68K_ResForkSetFPos, kSetFPosTrapIndex),
+};
+static const uint8_t kResForkTrapIndex[kResForkTraps] = {
+    kReadTrapIndex, kGetEOFTrapIndex, kGetFPosTrapIndex, kSetFPosTrapIndex
+};
+static uint16_t gResForkStubs[kResForkTraps][kResForkStubWords] = {
+#define RESFORK_STUB { 0x2F08, 0x3F01, 0x4EB9, 0, 0, 0x321F, 0x205F, 0x0C40, 0xFFCD, 0x6642, \
+                       0x0801, 0x000A, 0x663C, 0x48E7, 0x60C0, 0x4FEF, 0xFF6C, 0x2E88, 0x41EF, 0x0004, \
+                       0x7413, 0x2248, 0x4299, 0x51CA, 0xFFFC, 0x43E8, 0x0050, 0x2149, 0x0012, 0x2257, \
+                       0x3169, 0x0018, 0x0018, 0x7008, 0xA260, 0x204F, 0x4EB9, 0, 0, 0x4FEF, \
+                       0x0094, 0x4CDF, 0x0306, 0x4A40, 0x4E75 }
+    RESFORK_STUB, RESFORK_STUB, RESFORK_STUB, RESFORK_STUB
+#undef RESFORK_STUB
+};
+
+static void InstallResourceRefNumIO(void)
+{
+    void **osTable = GetTrapTableBase(0);
+    if (osTable == 0) {
+        return;
+    }
+    for (unsigned i = 0; i < kResForkTraps; i++) {
+        void *original = osTable[kResForkTrapIndex[i]];
+        if (original == 0 || original == (void *)gResForkStubs[i] || ((uintptr_t)original & 1u) != 0 ||
+            *(volatile uint16_t *)original != kMixedModeMagic) {
+            continue;                   /* already installed (a later instance) or not D11E4's descriptor */
+        }
+        uint32_t theirs = (uint32_t)(uintptr_t)original;
+        uint32_t ours = (uint32_t)(uintptr_t)&gResForkDescriptors[i];
+        gResForkStubs[i][kResForkTheirs] = (uint16_t)(theirs >> 16);
+        gResForkStubs[i][kResForkTheirs + 1] = (uint16_t)theirs;
+        gResForkStubs[i][kResForkOurs] = (uint16_t)(ours >> 16);
+        gResForkStubs[i][kResForkOurs + 1] = (uint16_t)ours;
+        osTable[kResForkTrapIndex[i]] = (void *)gResForkStubs[i];
+    }
+}
+
+/* Diagnostic export: the four 68K stubs (_Read, _GetEOF, _GetFPos, _SetFPos). */
+void *BlueBox68K_GetResForkStubs(void)
+{
+    return gResForkStubs;
+}
+
 /* Diagnostic export: the FixMath descriptors (Fix2X, X2Fix, Frac2X, X2Frac). */
 RoutineDescriptor *BlueBox68K_GetFixMathDescriptors(void)
 {
@@ -794,6 +1065,7 @@ void BlueBox68K_ExitToShellCleanup(void)
 {
     HideApplicationLayer();   /* FBB-6: before GX is cleaned up, while the application's A5 is valid */
     DisposeProcessGXClients();
+    ForgetProcessWindows();   /* the process's cached Windows lookups (see CallWindows1) */
 }
 
 /* Dispose every GX graphics client that the current (quitting or faulting) process created. Called from
@@ -1093,36 +1365,102 @@ enum {
     kProcInfoPtrFromPtr = (3 << 4) | (3 << 6)
 };
 
-/* Look a Windows routine up through CFM and call it with one argument. Kept out of line: the exported
- * glue below is entered through elf2pef's CFM thunk, whose build check rejects any r1-relative access
- * above the function's own frame, which CallTVector1's inline nested frame would look like. */
-__attribute__((noinline)) static uint32_t CallWindows1(const uint8_t *name, uint32_t arg)
+/* Windows lookups, one per kernel process (2026-12-06, HyperCard quit delay). On D11E4 every
+ * GetSharedLibrary(kReferenceCFrag) prepares a new closure for the calling process, and nothing here
+ * closed it. HyperCard calls selectors 3 and 6 from its idle loop (about 85 calls/s), so it collected
+ * one closure per call. At quit, ProcessInit's StartApplication calls CFragReleaseProcess, which
+ * terminates them one by one (TerminateConnections -> SendHighLevelNotifications -> Frank's
+ * MyCFMNotifyProc). That took about 10 s after a short session (run 20261206_144516). Closing each
+ * connection after the call would cost a prepare and a terminate per call, so each process keeps one
+ * connection and its transition vectors. CFM releases that connection with the process. The table
+ * is keyed by kernel process ID, because which instance of this library a trap-table routine descriptor
+ * reaches does not decide which process's Windows instance the call needs. A process's entry is dropped
+ * when it quits (ExitToShell hook) or dies (68K exception exit). */
+extern uint32_t CurrentKernelProcessID(void);   /* Kernel */
+
+enum {
+    kWindowsCacheSlots = 8,
+    kWinPrimaryLayer = 0,               /* Windows:GetContextPrimaryLayer */
+    kWinLayerWindowList,                /* Windows:GetLayerWindowList */
+    kWinHideLayer,                      /* Windows:HideLayer */
+    kWinRoutineCount
+};
+static struct {
+    uint32_t process;                   /* 0: free */
+    const void *tv[kWinRoutineCount];
+} gWindowsCache[kWindowsCacheSlots];
+static uint32_t gWindowsCacheNext;
+
+static void ForgetProcessWindows(void)
+{
+    uint32_t process = CurrentKernelProcessID();
+    for (uint32_t i = 0; i < kWindowsCacheSlots; i++) {
+        if (gWindowsCache[i].process == process) {
+            gWindowsCache[i].process = 0;
+        }
+    }
+}
+
+/* Look the Windows routines up (once per process) and call routine `which` with one argument. Kept out
+ * of line: the exported glue below is entered through elf2pef's CFM thunk, whose build check rejects any
+ * r1-relative access above the function's own frame, which CallTVector1's inline nested frame would look
+ * like. */
+__attribute__((noinline)) static uint32_t CallWindows1(int which, uint32_t arg)
 {
     static const uint8_t kWindows[] = "\x07" "Windows";
-    ConnectionID conn = 0;
-    void *mainAddr = 0;
-    if ((int16_t)GetSharedLibrary(kWindows, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
-        return 0;
+    static const uint8_t kGetContextPrimaryLayer[] = "\x16" "GetContextPrimaryLayer";
+    static const uint8_t kGetLayerWindowList[] = "\x12" "GetLayerWindowList";
+    static const uint8_t kHideLayer[] = "\x09" "HideLayer";
+    uint32_t process = CurrentKernelProcessID();
+    uint32_t slot = kWindowsCacheSlots;
+    for (uint32_t i = 0; process != 0 && i < kWindowsCacheSlots; i++) {
+        if (gWindowsCache[i].process == process) {
+            slot = i;
+            break;
+        }
     }
-    const void *tv = LookUp(conn, name);
-    return tv == 0 ? 0 : (uint32_t)CallTVector1(tv, arg);
+    if (slot == kWindowsCacheSlots) {
+        ConnectionID conn = 0;
+        void *mainAddr = 0;
+        const void *tv[kWinRoutineCount];
+        int complete = 1;
+        if ((int16_t)GetSharedLibrary(kWindows, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
+            return 0;
+        }
+        for (int r = 0; r < kWinRoutineCount; r++) {
+            tv[r] = LookUp(conn, r == kWinPrimaryLayer ? kGetContextPrimaryLayer
+                                 : r == kWinLayerWindowList ? kGetLayerWindowList : kHideLayer);
+            complete &= tv[r] != 0;
+        }
+        if (!complete || process == 0) {
+            return tv[which] == 0 ? 0 : (uint32_t)CallTVector1(tv[which], arg);   /* not cached */
+        }
+        for (slot = 0; slot < kWindowsCacheSlots && gWindowsCache[slot].process != 0; slot++) {
+        }
+        if (slot == kWindowsCacheSlots) {
+            slot = gWindowsCacheNext++ % kWindowsCacheSlots;
+        }
+        for (int r = 0; r < kWinRoutineCount; r++) {
+            gWindowsCache[slot].tv[r] = tv[r];
+        }
+        gWindowsCache[slot].process = process;
+    }
+    return (uint32_t)CallTVector1(gWindowsCache[slot].tv[which], arg);
 }
 
 void *BlueBox68K_GetCurLayer(void)
 {
-    static const uint8_t kGetContextPrimaryLayer[] = "\x16" "GetContextPrimaryLayer";
-    return (void *)(uintptr_t)CallWindows1(kGetContextPrimaryLayer, 0);
+    return (void *)(uintptr_t)CallWindows1(kWinPrimaryLayer, 0);
 }
 
 void *BlueBox68K_GetSubWindows(void *parent)
 {
-    static const uint8_t kGetLayerWindowList[] = "\x12" "GetLayerWindowList";
     uintptr_t p = (uintptr_t)parent;
     /* Only a Windows layer (what selector 3 returns); anything else would assert in GetLayerWindowList. */
     if (p == 0 || (p & 3u) != 0 || p < 0x10000u || *(const volatile uint32_t *)(p + 0x40) != kLayerSignature) {
         return 0;
     }
-    return (void *)(uintptr_t)CallWindows1(kGetLayerWindowList, (uint32_t)p);
+    return (void *)(uintptr_t)CallWindows1(kWinLayerWindowList, (uint32_t)p);
 }
 
 #define LAYER_RD(info, fn) { kMixedModeMagic, kRoutineDescriptorVersion, 0, 0, 0, 0, 0, \
@@ -1181,17 +1519,15 @@ static void InstallLayerDispatchFrontEnd(void)
  * =================================================================================================== */
 static void HideApplicationLayer(void)
 {
-    static const uint8_t kGetContextPrimaryLayer[] = "\x16" "GetContextPrimaryLayer";
-    static const uint8_t kHideLayer[] = "\x09" "HideLayer";
     static volatile int hidden;   /* per context: CFM gives every classic application its own instance */
     if (hidden) {
         return;
     }
     hidden = 1;
-    uintptr_t layer = (uintptr_t)CallWindows1(kGetContextPrimaryLayer, 0);
+    uintptr_t layer = (uintptr_t)CallWindows1(kWinPrimaryLayer, 0);
     if (layer == 0 || (layer & 3u) != 0 || layer < 0x10000u ||
         *(const volatile uint32_t *)(layer + 0x40) != kLayerSignature) {
         return;
     }
-    (void)CallWindows1(kHideLayer, (uint32_t)layer);
+    (void)CallWindows1(kWinHideLayer, (uint32_t)layer);
 }

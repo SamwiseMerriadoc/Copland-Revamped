@@ -3,12 +3,17 @@
   "out_pef": "build/pef/68kExceptionVectors.pef",
   "imports": {
     "ExitTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
     "GetTrapTableBase": "TrapTable",
     "str2dec": "MathLib",
     "dec2str": "MathLib",
     "GetSharedLibrary": "CodeFragments",
     "FindSymbol": "CodeFragments",
-    "PBGetFCBInfoSync": "Files"
+    "PBGetFCBInfoSync": "Files",
+    "PBHOpenRFSync": "Files",
+    "PBGetEOFSync": "Files",
+    "PBReadSync": "Devices",
+    "PBCloseSync": "Devices"
   },
   "exports": [
     "BlueBox68K_InitializeVectors",
@@ -35,7 +40,12 @@
     "BlueBox68K_TrapTableChanged",
     "BlueBox68K_GetTrapMirrorSlots",
     "BlueBox68K_GetCurLayer",
-    "BlueBox68K_GetSubWindows"
+    "BlueBox68K_GetSubWindows",
+    "BlueBox68K_ResForkRead",
+    "BlueBox68K_ResForkGetEOF",
+    "BlueBox68K_ResForkGetFPos",
+    "BlueBox68K_ResForkSetFPos",
+    "BlueBox68K_GetResForkStubs"
   ],
   "init": "BlueBox68K_InitializeVectors"
 }

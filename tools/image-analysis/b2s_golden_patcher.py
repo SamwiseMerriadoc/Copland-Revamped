@@ -955,7 +955,7 @@ def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: byt
 
 
 CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
-CANONICAL_68K_VECTORS_SHA256 = "520d0b5ed24f8a1e41b63117469354ce182c6ba53f642e826de773b2f23081ea"   # tracked build input
+CANONICAL_68K_VECTORS_SHA256 = "2dddd6dd3cf077f0ba86911fb45a7bdba73dca4f620eecbd4d71e0a8abb4252e"   # tracked build input
 CANONICAL_GESTALT_HW_PEF = REPO_ROOT / "config/pef/canonical/GestaltHardware.pef"
 CANONICAL_GESTALT_HW_SHA256 = "769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383"   # tracked build input
 
@@ -2811,6 +2811,162 @@ def install_fscommon_trash_closed_buffers(img: bytearray) -> dict:
             "site": f"code+0x{FSCOMMON_TRASH_EXIT:x}", "sha256": hashlib.sha256(new).hexdigest()}
 
 
+# ResEdit's missing text with the 7.5.5 "System Copy" open (owner-chosen Option 1, 2026-12-07). Opening a file
+# that holds fonts registers them; for a family that already exists (Geneva, Chicago, ...) FontObjectsBundle's
+# NewFontFamilySet builds a larger family record and frees the one it replaces, while every process's font
+# cache still points at the freed record, so text drawing then finds no font (VERIFIED, trace run
+# 20261207_024118). The fix keeps the replaced record: the free call and its TOC reload become no-ops. It leaks
+# a few dozen bytes per duplicate family each time such a file is opened, until restart.
+FONTOBJECTS_PATH = ":System Libraries:FontObjectsBundle"
+FONTOBJECTS_SHA256 = "3695f54e541f056aa4d757276531b21a126a1c7cc6043e68b7d0fe6d7460d332"   # D11E4 original
+FONTOBJECTS_FREE_SITE = 0x8B54                  # NewFontFamilySet: bl MemDbgDisposeVariable ; lwz r2,20(r1)
+FONTOBJECTS_FREE_OLD = bytes.fromhex("4800589580410014")
+FONTOBJECTS_FREE_NEW = bytes.fromhex("6000000060000000")   # nop ; nop
+
+
+def fontobjects_keep_family_set_pef(old: bytes) -> bytes:
+    """The Option 1 transform on FontObjectsBundle's bytes (same size; two instructions)."""
+    if hashlib.sha256(old).hexdigest() != FONTOBJECTS_SHA256:
+        raise ValueError("FontObjectsBundle is not the known D11E4 original; refusing the family-set patch")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    site = code_off + FONTOBJECTS_FREE_SITE
+    if old[site : site + 8] != FONTOBJECTS_FREE_OLD:
+        raise ValueError("unexpected NewFontFamilySet bytes")
+    new = bytearray(old)
+    new[site : site + 8] = FONTOBJECTS_FREE_NEW
+    return bytes(new)
+
+
+def install_fontobjects_keep_family_set(img: bytearray) -> dict:
+    """Keep the replaced font family record (see fontobjects_keep_family_set_pef)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, FONTOBJECTS_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new = fontobjects_keep_family_set_pef(old)
+    write_fork(img, vol, ent.d_exts, new + bytes(ent.d_py_len - len(new)))
+    return {"id": "FontObjectsBundle-NewFontFamilySet-keep-replaced-set", "file": ent.path, "size": len(new),
+            "site": f"code+0x{FONTOBJECTS_FREE_SITE:x}", "sha256": hashlib.sha256(new).hexdigest()}
+
+
+# F-26 (owner option 1, 2026-12-06: from the local 7100 builder into the golden patcher at the next promotion).
+# InputDevicesServer named each device's registry entry InputDev-%X from gDeviceCount, which is incremented only
+# after the write lock is released; two devices added together both got InputDev-0, RegCreateEntry failed
+# (-2558) and the server returned still holding the lock (no input on the 7100). The name now comes from the
+# device record's own address ((rec >> 3) & 0xFFFFFF), which is unique while the device exists.
+INPUTDEVICES_PATH = ":Hardware Support:InputDevicesServer"
+INPUTDEVICES_SHA256 = "49c538b0183a03bdf669928c240a5b94c4f61b26e80ce767f8d1b0d505bcf562"   # D11E4 original
+INPUTDEVICES_NAME_SITE = 0x6EC                  # code offset: lwz r3,-64(r2) ; lwz r5,0(r3)  (gDeviceCount)
+INPUTDEVICES_NAME_OLD = bytes.fromhex("8062ffc080a30000")
+INPUTDEVICES_NAME_NEW = bytes.fromhex("80a100ac54a5ea3e")   # lwz r5,172(r1) ; rlwinm r5,r5,29,8,31
+
+# F-27 (same owner decision). Devices:Io_Common: Read/Write/Control/Status with ioRefNum 0 now return badUnitErr
+# (-21), as the classic Device Manager does; D11E4's Lookup_Driver otherwise searched the unit table by
+# ioNamePtr, which the Finder's Get Info "Where" Control (refNum = vcbDRefNum = 0) never sets.
+DEVICES_PATH = ":System Libraries:Devices"
+DEVICES_SHA256 = "226117a9a88f07989d771e95adfd87afb9fd604820f8aa2d70fbdeec16775f23"   # D11E4 original
+DEVICES_REFNUM0_SITE = 0x69C4                   # code offset in Io_Common
+DEVICES_REFNUM0_OLD = bytes.fromhex("8061007c80810078b064000680610078388100384bffed5d60000000b061003ca881003c2c040000")
+DEVICES_REFNUM0_NEW = bytes.fromhex("b0830006a80300183860ffeb2c0000004182001080610078388100384bffed55b061003c2c030000")
+
+
+def _code_site_patch_pef(old: bytes, name: str, sha256: str, site: int, old_bytes: bytes, new_bytes: bytes) -> bytes:
+    """Replace old_bytes with new_bytes at code offset `site` of a pinned D11E4 PEF (same size)."""
+    if hashlib.sha256(old).hexdigest() != sha256:
+        raise ValueError(f"{name} is not the known D11E4 original; refusing the patch")
+    at = struct.unpack(">I", old[40 + 20 : 40 + 24])[0] + site
+    if old[at : at + len(old_bytes)] != old_bytes:
+        raise ValueError(f"unexpected {name} bytes at code+0x{site:x}")
+    new = bytearray(old)
+    new[at : at + len(new_bytes)] = new_bytes
+    return bytes(new)
+
+
+def inputdevices_name_from_record_pef(old: bytes) -> bytes:
+    """F-26 transform on InputDevicesServer's bytes (same size; two instructions)."""
+    return _code_site_patch_pef(old, "InputDevicesServer", INPUTDEVICES_SHA256, INPUTDEVICES_NAME_SITE,
+                                INPUTDEVICES_NAME_OLD, INPUTDEVICES_NAME_NEW)
+
+
+def devices_refnum0_badunit_pef(old: bytes) -> bytes:
+    """F-27 transform on Devices' bytes (same size; ten instructions reordered around the refNum-0 test)."""
+    return _code_site_patch_pef(old, "Devices", DEVICES_SHA256, DEVICES_REFNUM0_SITE,
+                                DEVICES_REFNUM0_OLD, DEVICES_REFNUM0_NEW)
+
+
+def _install_pef_transform(img: bytearray, path: str, transform, patch_id: str, site: int) -> dict:
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, path)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new = transform(old)
+    write_fork(img, vol, ent.d_exts, new + bytes(ent.d_py_len - len(new)))
+    return {"id": patch_id, "file": ent.path, "size": len(new), "site": f"code+0x{site:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+def install_inputdevices_name_from_record(img: bytearray) -> dict:
+    """F-26 (see inputdevices_name_from_record_pef)."""
+    return _install_pef_transform(img, INPUTDEVICES_PATH, inputdevices_name_from_record_pef,
+                                  "F-26-InputDevicesServer-name-from-record", INPUTDEVICES_NAME_SITE)
+
+
+def install_devices_refnum0_badunit(img: bytearray) -> dict:
+    """F-27 (see devices_refnum0_badunit_pef)."""
+    return _install_pef_transform(img, DEVICES_PATH, devices_refnum0_badunit_pef,
+                                  "F-27-Devices-IoCommon-refnum0-badUnitErr", DEVICES_REFNUM0_SITE)
+
+
+# FBB-8 (owner Option A, 2026-12-07): D11E4 runs a 68K program's sound callbacks (SoundBundle
+# SoundCooperativeTaskWrapper) and VBL tasks (Retrace ContextWrapper) on the Processes cooperative interrupt task
+# while the program's own task is held, on the program's shared emulator context. Both wrappers saved and restored
+# only D0-D3/A0-A3/A6 (GetEmulatorRegisterMultiple/SetEmulatorRegisterMultiple mask 0x4F0F), so the program
+# resumed with the handler's A4/A5/A7/D4-D7/PC: Lemmings executed at 68K PC 014BBC86 (the interrupt task's Mixed
+# Mode return frame) and quit with "error of type 3" (VERIFIED, runs 20261207_063744, _065820). Mask -1 saves and
+# restores all 17 emulator registers. Also provisionally clears FBB-9 (TattleTech 68K exceptions at quit with a
+# wrong A5; 15/15 clean runs on scratch p58).
+WRAPPER_MASK_OLD = bytes.fromhex("38604f0f")    # li r3,0x4F0F
+WRAPPER_MASK_NEW = bytes.fromhex("3860ffff")    # li r3,-1 (all 17 emulator registers)
+SOUNDBUNDLE_PATH = ":System Libraries:SoundBundle"
+SOUNDBUNDLE_SHA256 = "2b1fc13e696016349d1dfd9a7eda4fc1cb35e90db11cb295e8d566e4fdf2e321"   # D11E4 original
+SOUNDBUNDLE_MASK_SITES = (0xE9CC, 0xE9EC)       # SoundCooperativeTaskWrapper: Get ... Set
+RETRACE_PATH = ":System Libraries:Retrace"
+RETRACE_SHA256 = "40553330409a5abf527fd30fab27eddbe680a37f280d6c5419c24a07bd4e7e37"   # D11E4 original
+RETRACE_MASK_SITES = (0xC0C, 0xC3C)             # ContextWrapper: Get ... Set
+
+
+def _wrapper_full_context_pef(old: bytes, name: str, sha256: str, sites: tuple[int, ...]) -> bytes:
+    """FBB-8 transform: every listed `li r3,0x4F0F` becomes `li r3,-1` (same size)."""
+    if hashlib.sha256(old).hexdigest() != sha256:
+        raise ValueError(f"{name} is not the known D11E4 original; refusing the FBB-8 patch")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    new = bytearray(old)
+    for site in sites:
+        at = code_off + site
+        if old[at : at + 4] != WRAPPER_MASK_OLD:
+            raise ValueError(f"unexpected {name} bytes at code+0x{site:x}")
+        new[at : at + 4] = WRAPPER_MASK_NEW
+    return bytes(new)
+
+
+def soundbundle_full_context_pef(old: bytes) -> bytes:
+    return _wrapper_full_context_pef(old, "SoundBundle", SOUNDBUNDLE_SHA256, SOUNDBUNDLE_MASK_SITES)
+
+
+def retrace_full_context_pef(old: bytes) -> bytes:
+    return _wrapper_full_context_pef(old, "Retrace", RETRACE_SHA256, RETRACE_MASK_SITES)
+
+
+def install_interrupt_wrappers_full_context(img: bytearray) -> list[dict]:
+    """FBB-8 (see the comment above SOUNDBUNDLE_PATH)."""
+    return [_install_pef_transform(img, SOUNDBUNDLE_PATH, soundbundle_full_context_pef,
+                                   "FBB-8-SoundCooperativeTaskWrapper-full-context", SOUNDBUNDLE_MASK_SITES[0]),
+            _install_pef_transform(img, RETRACE_PATH, retrace_full_context_pef,
+                                   "FBB-8-Retrace-ContextWrapper-full-context", RETRACE_MASK_SITES[0])]
+
+
 def build_golden_image(
     src: Path,
     dst: Path | None,
@@ -2895,6 +3051,11 @@ def build_golden_image(
         compat_notes.append(install_navigation_default_location(img))
         compat_notes.append(install_navigation_putname_select(img))
         compat_notes.append(install_fscommon_trash_closed_buffers(img))
+        compat_notes.append(install_fontobjects_keep_family_set(img))
+        compat_notes.extend(install_interrupt_wrappers_full_context(img))
+        # F-26/F-27 are native fixes, applied with the B3 set (the 7100 builder skips them when present)
+        compat_notes.append(install_inputdevices_name_from_record(img))
+        compat_notes.append(install_devices_refnum0_badunit(img))
 
     gestalt_notes: list[dict] = []
     gestalt_pef = gestalt_hardware_pef.read_bytes() if gestalt_hardware_pef is not None else None
