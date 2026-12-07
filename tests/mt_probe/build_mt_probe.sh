@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Build the multitasking probe (research, 2026-12-07): the CST in-guest runtime and worker code with
+# mt_probe.c in place of cst_suite.c -> PEF -> CFM app. Output: build/mt_probe/MTProbe.bin.
+# To run it use tests/mt_probe/run_mt_probe.sh <machine> (swaps it in for one run_cst.py session).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+OUT=build/mt_probe
+mkdir -p "$OUT"
+if command -v powerpc-linux-gnu-gcc >/dev/null 2>&1; then CC=powerpc-linux-gnu-gcc; LD=powerpc-linux-gnu-ld; ARCH=""; LDEMU=""
+else CC=powerpc64-linux-gnu-gcc; LD=powerpc64-linux-gnu-ld; ARCH="-m32"; LDEMU="-m elf32ppc"; fi
+CFLAGS="$ARCH -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 \
+ -fno-pic -ffreestanding -fno-builtin -fno-jump-tables -O2 -std=c99 -Wall -Wextra -Werror -fno-asynchronous-unwind-tables"
+objs=()
+for src in tests/b3_stress_suite/guest/*.c tests/mt_probe/mt_probe.c; do
+  case "$(basename "$src")" in cst_hello.c|cst_suite.c) continue ;; esac
+  obj="$OUT/$(basename "${src%.c}").ppc.o"
+  $CC $CFLAGS -c "$src" -o "$obj"
+  objs+=("$obj")
+done
+$LD $LDEMU -r "${objs[@]}" -o "$OUT/mt_probe_all.ppc.o"
+python3 tools/binary-analysis/elf2pef.py tests/mt_probe/mt_probe.json
+python3 tools/packaging/make_cfm_app.py "$OUT/MTProbe.pef" --name "CST Runner" --size-kb 6144 --out "$OUT/MTProbe.bin"
