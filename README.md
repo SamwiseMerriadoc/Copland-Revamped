@@ -2,31 +2,53 @@
 
 Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and reproducible DingusPPC emulation for **Apple Mac OS Copland (D11E4, June 1996)**.
 
+> Apple ROMs, Copland disk images and other Apple binaries are **not** part of this repository. You need your own copies to run anything in the emulator.
+
 ## Current Status
-- **Stage:** **Beta Milestone B2 ("Outer Banks") — COMPLETE & CLOSED (2026-11-22)**; **Beta Milestone B2-S — CLOSED (2026-11-30, [ADR-0008](documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md))**; **Beta B3 ("Piedmont") — OPEN** ([closure gates](documentation/progress/blockers.md))
-- **Verified Capabilities (Rule 16 Separation):**
-  - **Patched Apple Copland D11E4 Binaries (Live Emulation):** `copland_b2_outer_banks_winref_fix.img` (`List.cp`, `FSObject.cp`, `Copy.cp:1463`, `WindowReference.c:328` patched) survived **5/5 consolidated 145 s escalating stress runs** (`601`, `604e`, `750` G3) with `0` `TLLNub` faults, `5/5` MDB convergence, and `694 -> 752..754` HFS catalog growth. Also booted cleanly on `pm7500` alongside DingusPPC's new PCI `OhciUsb` card (`0` faults).
-  - **DingusPPC Hardware Emulation Extensions:** Beige G3 (`pmg3dt`, OF `2.0f1`) SCSI/DBDMA/Reset fixes + `gossamer_of20f1_boot_shim.fs` reaching Copland's `Tertiary Loader`; new PCI OHCI 1.0 USB host controller (`OhciUsb`, `1045:C861`, Class `0x0C0310`) with `--usb_msc_img` host-backed write-through persistence (`13/13` live checks PASS on `pmg3dt`).
-  - **Host-Verified C99 Modules & PEF Toolchain (`9/9` PEFs with `-Werror`):** `elf2pef.py v3.1` (56-byte Self-Restoring CFM Trampoline with a 64-byte frame + per-TVect CFM entry thunks; [ADR-0007](documentation/decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md)); `LocalDiagnostics.pef`, `B2S_Drivers.pef` (`17/17` exports: MACE Ethernet, USB 1.0–3.1 Host Bridge, Flash FTL), and `BlockStorageServer` Mapping Plug-In (`'BSIO'`) verified via `3/3` host CTests + synthetic HFS/PEF CI fixture tests.
-  - **ABI-Shape Stubs (Not Yet Live-Replaced in NuKernel):** `PageAllocator`, `PoolAllocator`, `ServerMgr`, `ProcessServer`, `FrameBufferServer`, `DeviceManagerServer`, `CodeFragmentServer`, `HFSFileSystem`, and `NameRegistryServer` remain freestanding C99 ABI reconstructions pending live D11E4 CFM import-table verification.
+
+- **Stage:** Beta B2 ("Outer Banks") and Beta B2-S are closed ([ADR-0008](documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md)). **Beta B3 ("Piedmont") — OPEN**: 68K compatibility and System 7.5.5 applications ([closure gates](documentation/progress/blockers.md)). Next: Beta B4 ("Appalachia") — see the [roadmap](documentation/mvp/roadmap.md).
+- **Latest details:** [Current Status](documentation/progress/current-status.md) · [Development Log](documentation/progress/development-log.md) · [Failure Ledger](documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md)
+
+### Verified capabilities
+
+**Patched Apple Copland D11E4 binaries (live emulation):**
+
+- **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-07.
+- **Blue Box (classic 68K environment):** System 7.5.5-era programs are compared side by side with two native System 7.5.5 reference machines (DingusPPC Power Mac 7500 and QEMU Quadra 800). A crashing 68K program now ends with the native "unexpectedly quit" alert, as on 7.5.5 ([F-24](documentation/research/findings/Copland_B3_Failure_F24_Deep_Dive.md)). ResEdit, Lemmings and TattleTech run; other programs are still being fixed (`FBB-*` failures in the ledger).
+- **In progress:** more Power Mac models (6100, 8100, 7200, 8500, 9500) and machines with more than ~340 MB of RAM (failure F-28, being fixed).
+
+**The project's own code:**
+
+- **C99 PowerPC 601 PEF toolchain:** `elf2pef.py` v3.5 (CFM entry thunks, [ADR-0007](documentation/decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md)) builds **11** PEF libraries, among them `68kExceptionVectors` (68K exception handlers for the Blue Box), `GestaltHardware`, a rebuilt `BlockStorageServer`, `B2S_Drivers` and `LocalDiagnostics`.
+- **DingusPPC extensions** ([tools/scripts/dingusppc_copland.patch](tools/scripts/dingusppc_copland.patch)): Beige G3 boot fixes, a PCI OHCI USB controller, and the Power Mac 7100 memory layout and interrupt mode.
+- **ABI-shape stubs not yet live-replaced in NuKernel:** `PageAllocator`, `PoolAllocator`, `ServerMgr`, `ProcessServer`, `FrameBufferServer`, `DeviceManagerServer` and others remain freestanding C99 reconstructions pending live verification.
 
 ## Supported Host Platforms
+
 | Platform | Host C99 Build & CTest | PPC601 PEF Cross-Build | Live DingusPPC Emulation | Guide |
 | --- | --- | --- | --- | --- |
-| **Debian 12 (`x86_64`)** | **VERIFIED** | **VERIFIED (`9/9`)** | **VERIFIED** | [Debian Guide](documentation/platforms/debian.md) |
-| **Fedora Linux** | Documented (CI container) | Container / cross-GCC | Documented | [Fedora Guide](documentation/platforms/fedora.md) |
-| **Windows 11 (MSVC)** | **VERIFIED** (`2026-11-22`, VS2022 `/W4 /WX`, CMake 4.4.3) | WSL2 | Not yet supported | [Windows 11 Guide](documentation/platforms/windows-11.md) |
+| **Fedora 45 (`x86_64`)** | **VERIFIED** (main development host) | **VERIFIED** (`powerpc64-linux-gnu-gcc -m32`) | **VERIFIED** | [Fedora Guide](documentation/platforms/fedora.md) |
+| **Debian 12 (`x86_64`)** | **VERIFIED** (2026-11-22) | **VERIFIED** | **VERIFIED** | [Debian Guide](documentation/platforms/debian.md) |
+| **Windows 11** | **VERIFIED** (MSVC, 2026-11-22) | Under WSL 2 | Under WSL 2 (Ubuntu 24.04) | [Beta B3 Windows Setup Guide](documentation/platforms/Beta_B3_Windows_Setup_Guide.md) · [MSVC notes](documentation/platforms/windows-11.md) |
 
 ## Quick Start
+
 ```bash
-make info     # Check installed CMake, GCC, powerpc-linux-gnu-gcc, Python
-make check    # Build Release host libraries, run CTest + synthetic HFS/PEF fixture, build 9 PEFs, lint, check docs
-make debug    # Build Debug configuration
-make clean    # Remove build/ outputs safely
+make info     # Check installed CMake, GCC, the PowerPC cross-compiler and Python
+make check    # Build host libraries, run CTest and unit tests, build the 11 PEFs, lint, check docs
+make debug    # Build the Debug configuration
+make clean    # Remove build/ outputs
+```
+
+With your own ROMs and images in `assets/` (see the [build instructions](documentation/development/build-instructions.md)), the stress suite runs one machine at a time:
+
+```bash
+python3 tests/b3_stress_suite/run_cst.py --machine pm7500
 ```
 
 ## Documentation & Contribution
+
 - **Documentation Index:** [documentation/README.md](documentation/README.md)
 - **Architecture & ADRs:** [Architecture Overview](documentation/architecture/overview.md) | [ADRs](documentation/decisions/architecture-decision-records/README.md)
-- **MVP & Progress:** [MVP Roadmap](documentation/mvp/roadmap.md) | [Current Status](documentation/progress/current-status.md)
+- **Roadmap & Progress:** [Roadmap](documentation/mvp/roadmap.md) | [Current Status](documentation/progress/current-status.md)
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) | [AGENTS.md](AGENTS.md)
