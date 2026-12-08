@@ -53,3 +53,7 @@ python3 tests/b3_stress_suite/run_cst.py --machine pm7500
 - **Architecture & ADRs:** [Architecture Overview](documentation/architecture/overview.md) | [ADRs](documentation/decisions/architecture-decision-records/README.md)
 - **Roadmap & Progress:** [Roadmap](documentation/mvp/roadmap.md) | [Current Status](documentation/progress/current-status.md)
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) | [AGENTS.md](AGENTS.md)
+
+## License
+
+The project's own code and documentation are released under the [MIT License](LICENSE). Third-party software the project builds on (for example the DingusPPC emulator, see [third_party/README.md](third_party/README.md)) keeps its own licence. Apple ROMs, Copland disk images and other Apple software are not part of this repository and are not covered by this licence.

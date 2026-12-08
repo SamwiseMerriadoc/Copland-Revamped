@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased] - 2026-12-07 (late night) — Standard MIT Licence
+### Changed
+- `LICENSE` now holds the standard MIT License text (owner decision), including the "IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE…" paragraph, so GitHub can detect it. Its custom grant scope moved to the README's new License section: third-party code keeps its own licence, and Apple software is not part of the repository or covered by the licence.
+
 ## [Unreleased] - 2026-12-07 (night) — F-28 and F-29 in the Golden Patcher; B3 Images Promoted
 ### Promoted
 - B3 golden images after a full CST pass on all current builds (`20261207_222520`, `20261207_222714`, `20261207_222904`, UNEXPECTED 0): `copland_b3_piedmont_256mb_pm7500.img` `83b9a155…`, `copland_b3_piedmont_256mb_gossamer.img` `38e47c13…`, local `pm7100` image `4a639a07…`. Canonical `config/pef/canonical/GestaltHardware.pef` updated to the per-model build (`5fa73677…`); fingerprints updated in `tests/b2s_stress_env/README.md`, the Windows setup guide and the CST specification.
