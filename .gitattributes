@@ -5,3 +5,5 @@
 *.rom binary
 *.ROM binary
 *.img binary
+# The DingusPPC patch must keep the CRLF lines of the CRLF upstream files it touches (main.cpp, ppcemu.h)
+tools/scripts/dingusppc_copland.patch -text

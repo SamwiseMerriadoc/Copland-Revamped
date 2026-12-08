@@ -48,12 +48,21 @@ DEFAULT_IMAGES = {
     "pmg3dt": REPO / "assets/disk-images/copland_b3_piedmont_256mb_gossamer.img",
     # Local 7100 variant of the pm7500 golden (7100 image builder; see CST_Suite_Specification.md, "Machines").
     "pm7100": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7100.img",
+    # Machine-model work (2026-12-07): the other PDM boards boot the 7100 image, the other
+    # Open Firmware 1.0.5 machines the pm7500 image.
+    "pm6100": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7100.img",
+    "pm8100": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7100.img",
+    "pm7200": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
+    "pm8500": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
+    "pm9500": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
 }
 # CST-01/02 run in Open Firmware at the "0 >" prompt. The 7100's PDM ROM has no Open Firmware (the
 # Mac OS Loader's embedded OF 2.0 runs later, with its own console on serial port B), so on these
 # machines both are reported as not applicable and are not expected.
 FIRMWARE_NOT_APPLICABLE = {
     "pm7100": "no Open Firmware in the PDM ROM; the ROM boots the disk directly",
+    "pm6100": "no Open Firmware in the PDM ROM; the ROM boots the disk directly",
+    "pm8100": "no Open Firmware in the PDM ROM; the ROM boots the disk directly",
 }
 STARTUP_ITEMS = ":Mac OS Folder:Startup Items:"
 RESULT_RE = re.compile(r"^\[CST\] (CST-\d\d) RESULT (PASS|FAIL|SKIP)\b(.*)$")
@@ -248,8 +257,14 @@ def classify(events: list[dict]) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run the Copland Stress Suite (CST-01..CST-15)")
     ap.add_argument("--machine", choices=sorted(DEFAULT_IMAGES), default="pm7500")
+    ap.add_argument("--model", choices=sorted(E.MODEL_PROFILES), default=None,
+                    help="named Power Macintosh model: sets --machine, --cpu and --cpu-mhz from MODEL_PROFILES")
     ap.add_argument("--image", type=Path, help="golden source image (default: B3 Piedmont image for the machine)")
     ap.add_argument("--ram-mb", type=int, default=128)
+    ap.add_argument("--cpu-mhz", type=float, default=None,
+                    help="emulated CPU clock (DingusPPC --cpu-mhz; default: DingusPPC's own timing)")
+    ap.add_argument("--cpu", default=None, help="DingusPPC --cpu for Open Firmware machines (601/604/604e/750)")
+    ap.add_argument("--rom", type=Path, default=None, help="BootROM file (default: the machine's usual ROM)")
     ap.add_argument("--only", type=int, nargs="*", help="in-guest test numbers to run (3..15); writes a CST Plan")
     ap.add_argument("--no-firmware", action="store_true", help="skip CST-01/02 (Open Firmware layer)")
     ap.add_argument("--no-build", action="store_true", help="use the existing build/cst/CSTRunner.bin")
@@ -262,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--task-exception-reply", choices=["propagate", "decline"], default="propagate",
                     help="how first-chance task exceptions are passed to the test's handler (see module doc)")
     args = ap.parse_args(argv)
+    if args.model:
+        args.machine, model_cpu, model_mhz, _, _ = E.MODEL_PROFILES[args.model]
+        args.cpu = args.cpu or model_cpu
+        args.cpu_mhz = args.cpu_mhz or model_mhz
 
     golden = (args.image or DEFAULT_IMAGES[args.machine]).resolve()
     if not golden.exists():
@@ -279,7 +298,10 @@ def main(argv: list[str] | None = None) -> int:
                                 "capture_halts_after": args.capture_halts_after,
                                 "capture_reads": tuple((int(a, 16), int(n, 16)) for a, n in
                                                        (x.split(":") for x in args.capture_reads.split(",") if x)),
-                                "keep_scratch": True, "pre_boot_hook": fw})
+                                "keep_scratch": True, "pre_boot_hook": fw,
+                                **({"cpu_mhz": args.cpu_mhz} if args.cpu_mhz else {}),
+                                **({"cpu": args.cpu} if args.cpu else {}),
+                                **({"rom_path": args.rom.resolve()} if args.rom else {})})
     tag = "all" if not args.only else "only_" + "_".join(str(n) for n in args.only)
     s = CoplandStressSession(StressEnvConfig(run_name=f"cst_{args.machine}_{tag}", ram_mb=args.ram_mb))
     prepared = s.run_dir / "cst_source.img"
@@ -288,11 +310,14 @@ def main(argv: list[str] | None = None) -> int:
     log(f"run dir {s.run_dir}")
     log(f"machine {args.machine}, {args.ram_mb} MiB, source {golden.name} -> {prepared.name}")
     report: dict = {"suite": "CST", "standard": "B3 Piedmont 15-test suite", "machine": args.machine,
+                    "model": args.model,
                     "ram_mb": args.ram_mb, "golden_image": str(golden), "plan": args.only, "run_dir": str(s.run_dir),
                     "task_exception_reply": args.task_exception_reply}
     if no_fw_reason:
         report["not_applicable"] = {"CST-01": no_fw_reason, "CST-02": no_fw_reason}
-    if args.machine == "pm7100":
+    if args.cpu_mhz:
+        report["cpu_mhz"] = args.cpu_mhz
+    if args.machine in E.PDM_MACHINES:
         report["ram_note"] = f"{args.ram_mb} MB in SIMMs + 8 MB on the board"
     suite_end = False
     alert_check: dict | None = None

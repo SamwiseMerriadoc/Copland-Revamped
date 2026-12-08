@@ -85,7 +85,7 @@ debug:
 	$(MAKE) -C $(CURDIR) BUILD_TYPE=Debug build
 
 pef: $(PEF_TARGETS)
-	@echo "All 9 PowerPC 601 CFM PEF binaries built in $(PEF_DIR)/."
+	@echo "All $(words $(PEF_TARGETS)) PowerPC 601 CFM PEF binaries built in $(PEF_DIR)/."
 
 $(PEF_DIR):
 	mkdir -p $(CURDIR)/$(PEF_DIR)

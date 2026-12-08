@@ -382,8 +382,8 @@ sha256sum assets/disk-images/*.img
 
 | File | Fingerprint must start with |
 | --- | --- |
-| `copland_b3_piedmont_256mb_gossamer.img` | `ba449fb4df13a678` |
-| `copland_b3_piedmont_256mb_pm7500.img` | `cd70858fe15f12c9` |
+| `copland_b3_piedmont_256mb_gossamer.img` | `38e47c134b4300d7` |
+| `copland_b3_piedmont_256mb_pm7500.img` | `83b9a15513a04b0a` |
 
 If both match, your disk images are **byte-for-byte identical** to the project's Beta B3 images.
 If they do not match, see Part 13.
@@ -562,8 +562,8 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | `nvram.bin` (Power Mac 7500 firmware settings) | SHA-256 `894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678` |
 | `pram.bin` | SHA-256 `9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f` |
 | Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `2dddd6dd3cf077f0ba86911fb45a7bdba73dca4f620eecbd4d71e0a8abb4252e`; `GestaltHardware.pef` `769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
-| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `cd70858fe15f12c9b900dd3149999ebdaa9e37453e3daaf3c926a6f03896e9c9` |
-| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `ba449fb4df13a678388096878d1f84baa5f5c678a0dc7aa513ac4498ac927320` |
+| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `83b9a15513a04b0ab75a4e4dfe311f8796ff6daea03afb15a518b99d7b5dfd8b` |
+| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `38e47c134b4300d711688fe88f199ffb829747eae086fa062ca93e0ea30f6407` |
 | Emulated memory | 128 MB (the scripts' default) |
 
 **What "exact" means here.** The disk images, ROMs, firmware settings, emulator source code and test

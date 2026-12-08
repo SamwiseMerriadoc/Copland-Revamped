@@ -54,6 +54,7 @@ def main() -> int:
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env={**os.environ, "COPLAND_PC_SAMPLE": "1"},  # [PC] samples are opt-in in the patched DingusPPC
     )
 
     for _ in range(30):

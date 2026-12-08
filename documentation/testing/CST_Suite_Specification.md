@@ -192,6 +192,9 @@ Results are recorded only from completed runs; nothing in this document is proje
 | `pm7500` | B3 promoted 2026-12-07 (`cd70858f…`: FBB-7, FBB-8, F-26/F-27, ResEdit refNum shim) | `20261207_093753` | PASS | **PASS** | 72 (72 propagated) | 0 |
 | `pmg3dt` | B3 promoted 2026-12-07 (`ba449fb4…`) | `20261207_093943` | PASS | **PASS** | 72 (72 propagated) | 0 |
 | `pm7100` | pm7100 image from the `cd70858f…` pm7500 golden (`6a74dfa9…`), **first full run** | `20261207_094132` | CST-01/02 N/A; CST-03..14 PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm7500` | B3 promoted 2026-12-07 night (`83b9a155…`: F-28 4+3 MB, F-29, per-model GestaltHardware; emulator `88503546…` from the updated patch) | `20261207_222520` | PASS | **PASS** | 72 (72 propagated) | 0 |
+| `pmg3dt` | B3 promoted 2026-12-07 night (`38e47c13…`: F-28 3+2 MB, F-29) | `20261207_222714` | PASS | **PASS** | 72 (72 propagated) | 0 |
+| `pm7100` | pm7100 image from the `83b9a155…` pm7500 golden (`4a639a07…`, F-28 stripped, F-29 kept) | `20261207_222904` | CST-01/02 N/A; CST-03..14 PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
 
 The first `pm7100` row (`20261207_012042`) checked the harness only (boot without Open Firmware,
 telemetry, N/A handling, results read-back). The 2026-12-07 batch (`20261207_093753`,

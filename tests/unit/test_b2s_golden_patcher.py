@@ -12,6 +12,7 @@ synthetic files carrying the target PPC/PEF byte sequences, then verifies:
 from __future__ import annotations
 
 import shutil
+import hashlib
 import struct
 import subprocess
 import sys
@@ -95,11 +96,18 @@ def _make_synthetic_mem_allocator_globals() -> bytes:
     return bytes(pef)
 
 
-def _make_synthetic_mem_allocators() -> bytes:
-    """Build a minimal valid PEF container with 5 `lis rX, 4` instructions in sec[0]."""
+def _make_synthetic_mem_allocators(real_sites: bool = False) -> bytes:
+    """Build a minimal valid PEF container with 5 `lis rX, 4` instructions in sec[0] (packed, or at the D11E4
+    code offsets with real_sites: lis r6 / lis r10 at the F-28 early-pool sites 0x440C / 0x442C)."""
     sec0_off = 128
     opcodes = [0x3D000004, 0x3CC00004, 0x3D400004, 0x3CE00004, 0x3D600004]
-    code = b"".join(struct.pack(">I", w) for w in opcodes)
+    if real_sites:
+        code = bytearray(0x4700)
+        for site, w in zip((0x908, 0x440C, 0x442C, 0x44C8, 0x44E8), opcodes):
+            struct.pack_into(">I", code, site, w)
+        code = bytes(code)
+    else:
+        code = b"".join(struct.pack(">I", w) for w in opcodes)
     pef = bytearray(sec0_off + len(code))
     pef[0:40] = struct.pack(">8s4sIIIIIHHI", b"Joy!peff", b"pwpc", 1, 0, 0, 0, 0, 2, 0, 0)
     pef[40:68] = struct.pack(">iIIIIIBBBB", -1, 0, len(code), len(code), len(code), sec0_off, 0, 4, 4, 0)
@@ -162,7 +170,7 @@ def _pack_ct_file_rec(
     return bytes(rec)
 
 
-def _build_synthetic_copland_disk() -> bytes:
+def _build_synthetic_copland_disk(mem_allocators: bytes | None = None) -> bytes:
     """Construct a valid 512 KiB APM + classic HFS disk image with synthetic Copland target files."""
     total_secs = 1024  # 512 KiB
     hfs_start = 16
@@ -209,7 +217,7 @@ def _build_synthetic_copland_disk() -> bytes:
             + bytes.fromhex("3c8000013ca0000138e00040"),
         ),
         (20, "MemAllocatorGlobals", 102, _make_synthetic_mem_allocator_globals()),
-        (20, "MemAllocators", 103, _make_synthetic_mem_allocators()),
+        (20, "MemAllocators", 103, mem_allocators or _make_synthetic_mem_allocators()),
         (20, "Quickdraw", 104, bytes.fromhex("80610068280300004182000848000034") + b"\x00" * 8 + F24Q_BEFORE),
         (
             10,
@@ -353,7 +361,7 @@ class B2SGoldenPatcherTests(unittest.TestCase):
             src.write_bytes(_build_synthetic_copland_disk())
             src_before = src.read_bytes()
 
-            report = patcher.build_golden_image(src=src, dst=dst, expand_mb=1, gossamer=False)
+            report = patcher.build_golden_image(src=src, dst=dst, expand_mb=1, gossamer=False, keepsake=False)
 
             self.assertEqual(src.read_bytes(), src_before)
             self.assertEqual(report["expand"]["old_size_bytes"], 512 * 1024)
@@ -396,7 +404,7 @@ class B2SGoldenPatcherTests(unittest.TestCase):
             # Idempotency check: re-patching an already patched golden image fails loudly
             dst2 = Path(td) / "dst_again.img"
             with self.assertRaises(ValueError):
-                patcher.build_golden_image(src=dst, dst=dst2, expand_mb=0, gossamer=False)
+                patcher.build_golden_image(src=dst, dst=dst2, expand_mb=0, gossamer=False, keepsake=False)
 
 
 class FSCommonTrashClosedBuffersTests(unittest.TestCase):
@@ -513,9 +521,6 @@ class F26F27NativeFixTests(unittest.TestCase):
             self.assertTrue(diff and min(diff) >= site and max(diff) < site + span)
             self.assertEqual(new[site : site + span], getattr(patcher, k + "_NEW"))
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class HIListsMenuProcGuardTests(unittest.TestCase):
@@ -1454,3 +1459,139 @@ class NavigationPutNameSelectTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">I", new[site : site + 4])[0],
                          patcher._ppc_branch(patcher.NAV_PUTNAME_CALL, at, True))
         self.assertEqual(new[code_off + at : code_off + at + 68], patcher._navigation_putname_select(at))
+
+
+class EarlyKernelPoolTests(unittest.TestCase):
+    """F-28: the kernel-resident pool's static early buffers (MemAllocatorGlobals) and the matching sizes in
+    MemAllocators _eMemAllocatorsInitializeEarly are resized together, from any current layout."""
+
+    def _b2s_image(self) -> bytearray:
+        img = bytearray(_build_synthetic_copland_disk(_make_synthetic_mem_allocators(real_sites=True)))
+        patcher.apply_b2s_patches(img)
+        return img
+
+    @staticmethod
+    def _forks(img: bytearray) -> tuple[bytes, bytes]:
+        vol = patcher.parse_hfs_volume(img)
+        _, files = patcher._parse_catalog_raw(patcher.read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+        out = []
+        for path in (patcher.MAG_PATH, patcher.MA_PATH):
+            e = next(f for f in files if f.path.endswith(path.split(":")[-1]))
+            out.append(bytes(patcher.read_fork(img, vol, e.d_exts, e.d_lg_len)))
+        return out[0], out[1]
+
+    @staticmethod
+    def _ma_word(ma: bytes, site: int) -> int:
+        code = struct.unpack(">I", ma[60:64])[0]
+        return struct.unpack(">I", ma[code + site : code + site + 4])[0]
+
+    def test_b2s_layout_is_four_one_mb_buffers(self) -> None:
+        mag, _ = self._forks(self._b2s_image())
+        self.assertEqual(patcher.early_pool_layout(mag), (1, 1, 1, 1))
+
+    def test_stock_layout_is_refused(self) -> None:        # 4 x 256 KB: not whole MB, B2-S baseline missing
+        with self.assertRaises(ValueError):
+            patcher.early_pool_layout(_make_synthetic_mem_allocator_globals())
+
+    def test_enlarge_kernel_buffers(self) -> None:
+        img = self._b2s_image()
+        note = patcher.set_early_pool_layout(img, 4, 3)
+        mag, ma = self._forks(img)
+        self.assertEqual(patcher.early_pool_layout(mag), (4, 3, 1, 1))
+        self.assertEqual(struct.unpack(">I", mag[48:52])[0], 0x900008)
+        self.assertEqual(note["section_total"], "0x900008")
+        self.assertEqual(self._ma_word(ma, 0x440C), 0x3CC00040)          # lis r6,0x40 (4 MB)
+        self.assertEqual(self._ma_word(ma, 0x442C), 0x3D400030)          # lis r10,0x30 (3 MB)
+        for site in (0x908, 0x44C8, 0x44E8):                              # resident pool + other users unchanged
+            self.assertEqual(self._ma_word(ma, site) & 0xFFFF, 0x0010)
+
+    def test_strip_restores_b2s_bytes(self) -> None:      # the 7100 (NuBus) builder strips F-28 this way
+        img = self._b2s_image()
+        before = self._forks(img)
+        patcher.set_early_pool_layout(img, 4, 4)
+        self.assertNotEqual(self._forks(img), before)
+        patcher.set_early_pool_layout(img, 1, 1)
+        self.assertEqual(self._forks(img), before)
+
+    def test_mismatched_memallocators_is_refused(self) -> None:
+        img = bytearray(_build_synthetic_copland_disk(_make_synthetic_mem_allocators(real_sites=True)))
+        patcher.apply_b2s_patches(img)
+        vol = patcher.parse_hfs_volume(img)
+        _, files = patcher._parse_catalog_raw(patcher.read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+        e = next(f for f in files if f.path.endswith("MemAllocators"))
+        ma = bytearray(patcher.read_fork(img, vol, e.d_exts, e.d_lg_len))
+        struct.pack_into(">I", ma, 128 + 0x442C, 0x3D400020)              # MemAllocators says 2 MB, globals 1 MB
+        patcher.write_fork(img, vol, e.d_exts, ma)
+        with self.assertRaises(ValueError):
+            patcher.set_early_pool_layout(img, 4, 4)
+
+    def test_size_bounds(self) -> None:
+        for bad in ((0, 1), (1, 16)):
+            with self.assertRaises(ValueError):
+                patcher.set_early_pool_layout(self._b2s_image(), *bad)
+
+    def test_ceiling_picks_smallest_tested_layout(self) -> None:
+        for ceiling in (512, 768, 1024, 1280, 1536):
+            img = self._b2s_image()
+            note = patcher.install_early_pool_for_ceiling(img, ceiling)
+            fit = min(c for c in patcher.F28_LAYOUTS if c >= min(ceiling, 1280))
+            self.assertEqual(note["ram_ceiling_mb"], fit)
+            mag, _ = self._forks(img)
+            self.assertEqual(patcher.early_pool_layout(mag)[:2], patcher.F28_LAYOUTS[fit])
+
+    def test_default_ceilings_have_layouts(self) -> None:
+        for ceiling in patcher.F28_DEFAULT_CEILING.values():
+            self.assertIn(ceiling, patcher.F28_LAYOUTS)
+
+
+class KernelCoreEvntMaxTests(unittest.TestCase):
+    """F-29: KernelCore's 'EVNT' ID category maximum 32,767 -> 131,072 (one instruction)."""
+
+    KERNELCORE = REPO_ROOT / "build/ghidra/bin/KernelCore.pef"
+
+    def test_refuses_unknown_kernelcore(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.kernelcore_evnt_max_pef(b"Joy!peffpwpc" + bytes(200))
+
+    def test_new_instruction(self) -> None:
+        self.assertEqual(struct.unpack(">I", patcher.KERNELCORE_EVNT_MAX_OLD)[0], 0x38807FFF)   # li r4,32767
+        w = struct.unpack(">I", patcher.KERNELCORE_EVNT_MAX_NEW)[0]
+        self.assertEqual((w >> 26, (w >> 21) & 31, (w >> 16) & 31), (15, 4, 0))              # addis r4,0,imm
+        self.assertEqual((w & 0xFFFF) << 16, 131072)
+
+    @unittest.skipUnless(KERNELCORE.exists(), "D11E4 KernelCore not extracted locally (Apple binary, not tracked)")
+    def test_real_kernelcore(self) -> None:
+        old = self.KERNELCORE.read_bytes()
+        if hashlib.sha256(old).hexdigest() != patcher.KERNELCORE_SHA256:
+            self.skipTest("extracted KernelCore is not the D11E4 original")
+        new = patcher.kernelcore_evnt_max_pef(old)
+        at = struct.unpack(">I", old[60:64])[0] + patcher.KERNELCORE_EVNT_MAX_SITE
+        self.assertEqual(new[at : at + 4], patcher.KERNELCORE_EVNT_MAX_NEW)
+        self.assertEqual(sum(a != b for a, b in zip(old, new)), 3)            # 38807fff -> 3c800002
+        self.assertEqual(len(new), len(old))
+        with self.assertRaises(ValueError):                                     # already patched: refused
+            patcher.kernelcore_evnt_max_pef(new)
+
+
+class KeepsakeTests(unittest.TestCase):
+    """The tracked PICT build input matches its pinned hash and is a valid PICT v2 file."""
+
+    def test_pict_is_pinned_input(self):
+        data = patcher.KEEPSAKE_PICT.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), patcher.KEEPSAKE_SHA256)
+
+    def test_pict_v2_header(self):
+        data = patcher.KEEPSAKE_PICT.read_bytes()
+        pic = data[512:]                                             # skip the 512-byte file header
+        top, left, bottom, right = struct.unpack(">hhhh", pic[2:10])
+        self.assertEqual((bottom - top, right - left), (765, 1024))
+        self.assertEqual(pic[10:16], bytes.fromhex("001102ff0c00"))  # version op 2, header op
+
+    def test_macbinary_entry(self):
+        mb = patcher._macbinary(patcher.KEEPSAKE_NAME, b"PICT", b"ttxt", b"x" * 3, b"", 0, 0)
+        self.assertEqual(mb[2 : 2 + mb[1]].decode("mac_roman"), "Bikes In Beaufort")
+        self.assertEqual(mb[65:73], b"PICTttxt")
+
+
+if __name__ == "__main__":
+    unittest.main()

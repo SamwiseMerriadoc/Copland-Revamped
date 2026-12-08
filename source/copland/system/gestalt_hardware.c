@@ -12,8 +12,10 @@
  * InstallOrphanSelectors call GestaltHardware_OrphanTable(table) first; a non-nil result replaces the
  * table pointer for that one walk. Values come from:
  *   - Kernel GetSystemInformation: processorVersionNumber (PVR) -> 'cput'; pageSize -> 'pgsz';
- *   - the Name Registry (Devices:device-tree): the root "compatible" list -> 'mach'; the root
- *     "clock-frequency" -> 'bclk'; the cpu node's "clock-frequency" -> 'pclk'.
+ *   - the Name Registry (Devices:device-tree): the root "compatible" list and the cpu clock -> 'mach'
+ *     (MachineFromTree; before the Power Surge machines Apple gave each clock speed its own code); the
+ *     root "clock-frequency" -> 'bclk' (not on PDM machines, whose ROM leaves it 0xFFFFFFFF); the cpu
+ *     node's "clock-frequency" -> 'pclk'.
  * Values that cannot be derived are only set where a native reference shows them for the same machine:
  * the Power Macintosh 7500 ('rom ' 3 MB, 'hdwr' 0x49680011, 'micn' -16396; PPC reference run
  * 20261203_200901). On any other machine those keep D11E4's values. Every step that fails leaves the
@@ -82,9 +84,22 @@ enum {
     kSelBusClock = 0x62636C6B,          /* 'bclk' */
     kSelProcClock = 0x70636C6B,         /* 'pclk' */
 
-    kMachinePowerMac7500 = 68,          /* gestaltPowerMac7500 */
+    /* machine types, from D11E4's Gestalt.h; the Performa 611x report gestaltPowerMac6100_60 */
+    kMachinePowerMac6100_60 = 75,
+    kMachinePowerMac6100_66 = 100,
+    kMachinePowerMac7100_66 = 112,
+    kMachinePowerMac7100_80 = 47,
+    kMachinePowerMac8100_80 = 65,
+    kMachinePowerMac8100_100 = 55,
+    kMachinePowerMac8100_110 = 40,
+    kMachinePowerMac7200 = 108,
+    kMachinePowerMac7500 = 68,
+    kMachinePowerMac8500 = 69,
+    kMachinePowerMac9500 = 67,
     kMachinePowerMacG3 = 510            /* gestaltPowerMacG3 (Beige G3, "AAPL,Gossamer") */
 };
+
+#define kUnknownClock 0xFFFFFFFFu       /* PDM ROMs leave the root clock-frequency at -1 */
 
 static OrphanEntry gTable[kTableCapacity];
 static uint32_t gCount;
@@ -160,6 +175,44 @@ static int IsCPUNode(const RegEntryRef *entry)
     return size >= 3 && type[0] == 'c' && type[1] == 'p' && type[2] == 'u' && (size == 3 || type[3] == 0);
 }
 
+/* Machine type for a root "compatible" list and a cpu clock in Hz (0 if unknown); 0 = not known here.
+ * Speed bins sit between the shipped clocks (6100 60/66, 7100 66/80, 8100 80/100/110 MHz). */
+static uint32_t MachineFromTree(const char *compatible, uint32_t size, uint32_t cpuHz)
+{
+    uint32_t mhz = cpuHz / 1000000u;
+    if (StringListContains(compatible, size, "AAPL,6100")) {
+        return mhz != 0 && mhz > 63 ? kMachinePowerMac6100_66 : kMachinePowerMac6100_60;
+    }
+    if (StringListContains(compatible, size, "AAPL,7100")) {
+        return mhz != 0 && mhz > 73 ? kMachinePowerMac7100_80 : kMachinePowerMac7100_66;
+    }
+    if (StringListContains(compatible, size, "AAPL,8100")) {
+        if (mhz != 0 && mhz > 105) {
+            return kMachinePowerMac8100_110;
+        }
+        return mhz != 0 && mhz > 90 ? kMachinePowerMac8100_100 : kMachinePowerMac8100_80;
+    }
+    /* The 1995-08 7200/7500/8500/9500 ROM (9630C68B) names a Catalyst (7200) board "AAPL,7300"; it
+     * has no "AAPL,7200" string (VERIFIED, ROM string table). D11E4's Gestalt.h has no 7300 code. */
+    if (StringListContains(compatible, size, "AAPL,7200") ||
+        StringListContains(compatible, size, "AAPL,7300")) {
+        return kMachinePowerMac7200;
+    }
+    if (StringListContains(compatible, size, "AAPL,7500")) {
+        return kMachinePowerMac7500;
+    }
+    if (StringListContains(compatible, size, "AAPL,8500")) {
+        return kMachinePowerMac8500;
+    }
+    if (StringListContains(compatible, size, "AAPL,9500")) {
+        return kMachinePowerMac9500;
+    }
+    if (StringListContains(compatible, size, "AAPL,Gossamer")) {
+        return kMachinePowerMacG3;
+    }
+    return 0;
+}
+
 static void ApplyDeviceTree(void)
 {
     static char compatible[256];
@@ -167,40 +220,42 @@ static void ApplyDeviceTree(void)
     if (RegLookupEntry(kRegNilTransaction, 0, "Devices:device-tree", &root) != 0) {
         return;
     }
+    uint32_t clock = 0;
+    if (GetWord(&root, "clock-frequency", &clock) && clock != 0 && clock != kUnknownClock) {
+        SetValue(kSelBusClock, clock);
+    }
+    uint32_t cpuHz = 0;
+    RegEntryIterator it = 0;
+    if (RegCreateEntryIterator(kRegNilTransaction, &root, kRegIterateEmbeddedEntries, 0, 0, 0, &it) == 0) {
+        RegEntryRef entry;
+        uint8_t changed = 0;
+        for (int n = 0; n < kMaxRegistryEntries; n++) {
+            if (RegIterateEntries(kRegNilTransaction, it, &entry, &changed) != 0) {
+                break;
+            }
+            if (IsCPUNode(&entry)) {
+                if (GetWord(&entry, "clock-frequency", &clock) && clock != 0) {
+                    cpuHz = clock;
+                    SetValue(kSelProcClock, clock);
+                }
+                break;
+            }
+        }
+        RegDisposeEntryIterator(kRegNilTransaction, it);
+    }
     uint32_t size = sizeof compatible;
     if (RegGetProperty(kRegNilTransaction, &root, "compatible", kRegNilPropertyInstance, compatible, &size) == 0 &&
         size <= sizeof compatible) {
-        if (StringListContains(compatible, size, "AAPL,7500")) {
-            SetValue(kSelMachine, kMachinePowerMac7500);
+        uint32_t machine = MachineFromTree(compatible, size, cpuHz);
+        if (machine != 0) {
+            SetValue(kSelMachine, machine);
+        }
+        if (machine == kMachinePowerMac7500) {      /* native 7.5.5 reference values (run 20261203_200901) */
             SetValue(kSelROMSize, 0x00300000u);
             SetValue(kSelHardware, 0x49680011u);
             SetValue(kSelMachineIcon, 0xFFFFBFF4u);
-        } else if (StringListContains(compatible, size, "AAPL,Gossamer")) {
-            SetValue(kSelMachine, kMachinePowerMacG3);
         }
     }
-    uint32_t clock = 0;
-    if (GetWord(&root, "clock-frequency", &clock) && clock != 0) {
-        SetValue(kSelBusClock, clock);
-    }
-    RegEntryIterator it = 0;
-    if (RegCreateEntryIterator(kRegNilTransaction, &root, kRegIterateEmbeddedEntries, 0, 0, 0, &it) != 0) {
-        return;
-    }
-    RegEntryRef entry;
-    uint8_t changed = 0;
-    for (int n = 0; n < kMaxRegistryEntries; n++) {
-        if (RegIterateEntries(kRegNilTransaction, it, &entry, &changed) != 0) {
-            break;
-        }
-        if (IsCPUNode(&entry)) {
-            if (GetWord(&entry, "clock-frequency", &clock) && clock != 0) {
-                SetValue(kSelProcClock, clock);
-            }
-            break;
-        }
-    }
-    RegDisposeEntryIterator(kRegNilTransaction, it);
 }
 
 /* Called by Gestalt's InstallOrphanSelectors (patched entry) with D11E4's table; returns the table to

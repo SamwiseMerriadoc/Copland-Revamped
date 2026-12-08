@@ -868,6 +868,61 @@ def add_blue_box_68k_vectors_file(image: Path, vectors_pef: bytes) -> dict:
     return note
 
 
+def _folder_records(ct: bytes | bytearray, folder_id: int) -> list[int]:
+    """Catalog byte offsets of the folder record(s) whose dirDirID is `folder_id`."""
+    out = []
+    for node_idx in range(len(ct) // 512):
+        node = ct[node_idx * 512 : (node_idx + 1) * 512]
+        if node[8] != 0xFF:
+            continue
+        for ri in range(struct.unpack(">H", node[10:12])[0]):
+            ro = struct.unpack(">H", node[512 - 2 * (ri + 1) : 512 - 2 * ri])[0]
+            klen = node[ro]
+            if klen == 0:
+                continue
+            doff = ro + 1 + klen + ((1 + klen) % 2)
+            if node[doff] == 1 and struct.unpack(">I", node[doff + 6 : doff + 10])[0] == folder_id:
+                out.append(node_idx * 512 + doff)
+    return out
+
+
+def _hcopy_macbinary_keep_dates(image: Path, folder: str, folder_id: int, mb: bytes, label: str) -> None:
+    """On the written output image (never the source): copy MacBinary `mb` into the HFS folder `folder`
+    (absolute path ending in ':') with hfsutils, then restore the timestamps hfsutils sets from the clock
+    (MDB drLsMod in the primary and alternate MDB, and the folder's dirMdDat) so builds stay
+    bit-reproducible."""
+    img = bytearray(image.read_bytes())
+    vol = parse_hfs_volume(img)
+    ct = read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz)
+    recs = _folder_records(ct, folder_id)
+    if not recs:
+        raise ValueError(f"folder record of {label} not found")
+    folder_md = struct.unpack(">I", ct[recs[-1] + 14 : recs[-1] + 18])[0]
+    mdb_off = vol.hfs_base + 1024
+    alt_off = vol.hfs_base + vol.hfs_part_secs * 512 - 1024
+    ls_mod = img[mdb_off + 6 : mdb_off + 10]
+    with tempfile.TemporaryDirectory(prefix="bbvec_") as home:
+        env_vars = dict(os.environ, HOME=home)
+        mbp = Path(home) / "vec.bin"
+        mbp.write_bytes(mb)
+        # hfsutils compares raw Mac Roman names, so the HFS path goes in as Mac Roman bytes
+        for cmd in (["hmount", str(image), "1"], ["hcopy", "-m", str(mbp), folder.encode("mac_roman")],
+                    ["humount"]):
+            r = subprocess.run(cmd, env=env_vars, capture_output=True)
+            if r.returncode != 0:
+                raise RuntimeError(f"{cmd!r}: {r.stderr.decode('mac_roman', 'replace').strip()}")
+    img = bytearray(image.read_bytes())
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    for off in _folder_records(ct, folder_id):
+        struct.pack_into(">I", ct, off + 14, folder_md)
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    img[mdb_off + 6 : mdb_off + 10] = ls_mod
+    if img[alt_off : alt_off + 2] == b"BD":
+        img[alt_off + 6 : alt_off + 10] = ls_mod
+    image.write_bytes(bytes(img))
+
+
 def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: bytes) -> dict:
     """On the written output image (never the source): add a project-built shared library `lib_name`
     (type 'shlb', creator 'maxx', a cfrg derived from the sibling's) to the folder of the existing file
@@ -899,65 +954,49 @@ def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: byt
     folder_id = env.par_id
     mb = _macbinary(lib_name, b"shlb", b"maxx", vectors_pef,
                     _resource_fork_single(b"cfrg", 0, library_cfrg(cfrg_tmpl, lib_name)), cr_dat, md_dat)
-    folder_rec = None
-    for node_idx in range(len(ct) // 512):
-        node = ct[node_idx * 512 : (node_idx + 1) * 512]
-        if node[8] != 0xFF:
-            continue
-        for ri in range(struct.unpack(">H", node[10:12])[0]):
-            ro = struct.unpack(">H", node[512 - 2 * (ri + 1) : 512 - 2 * ri])[0]
-            klen = node[ro]
-            if klen == 0:
-                continue
-            doff = ro + 1 + klen + ((1 + klen) % 2)
-            if node[doff] == 1 and struct.unpack(">I", node[doff + 6 : doff + 10])[0] == folder_id:
-                folder_rec = (node_idx, doff)
-    if folder_rec is None:
-        raise ValueError(f"folder record of {sibling_path} not found")
-    folder_md = struct.unpack(">I", ct[folder_rec[0] * 512 + folder_rec[1] + 14 : folder_rec[0] * 512 + folder_rec[1] + 18])[0]
-    mdb_off = vol.hfs_base + 1024
-    alt_off = vol.hfs_base + vol.hfs_part_secs * 512 - 1024
-    ls_mod = img[mdb_off + 6 : mdb_off + 10]
-    with tempfile.TemporaryDirectory(prefix="bbvec_") as home:
-        env_vars = dict(os.environ, HOME=home)
-        mbp = Path(home) / "vec.bin"
-        mbp.write_bytes(mb)
-        folder = env.path.rsplit(":", 1)[0] + ":"        # absolute HFS path ("Volume:...:68kEnvironment:")
-        for cmd in (["hmount", str(image), "1"], ["hcopy", "-m", str(mbp), folder], ["humount"]):
-            r = subprocess.run(cmd, env=env_vars, capture_output=True, text=True)
-            if r.returncode != 0:
-                raise RuntimeError(f"{' '.join(cmd)}: {r.stderr.strip()}")
+    folder = env.path.rsplit(":", 1)[0] + ":"        # absolute HFS path ("Volume:...:68kEnvironment:")
+    _hcopy_macbinary_keep_dates(image, folder, folder_id, mb, sibling_path)
     img = bytearray(image.read_bytes())
     vol = parse_hfs_volume(img)
-    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
-    dirs2, files2 = _parse_catalog_raw(ct)
+    _, files2 = _parse_catalog_raw(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
     new_entry = _find_catalog_file(files2, sibling_path.rsplit(":", 1)[0] + ":" + lib_name)
-    for node_idx in range(len(ct) // 512):
-        node = ct[node_idx * 512 : (node_idx + 1) * 512]
-        if node[8] != 0xFF:
-            continue
-        for ri in range(struct.unpack(">H", node[10:12])[0]):
-            ro = struct.unpack(">H", node[512 - 2 * (ri + 1) : 512 - 2 * ri])[0]
-            klen = node[ro]
-            if klen == 0:
-                continue
-            doff = ro + 1 + klen + ((1 + klen) % 2)
-            if node[doff] == 1 and struct.unpack(">I", node[doff + 6 : doff + 10])[0] == folder_id:
-                struct.pack_into(">I", ct, node_idx * 512 + doff + 14, folder_md)
-    write_fork(img, vol, vol.ct_exts, bytes(ct))
-    img[mdb_off + 6 : mdb_off + 10] = ls_mod
-    if img[alt_off : alt_off + 2] == b"BD":
-        img[alt_off + 6 : alt_off + 10] = ls_mod
-    image.write_bytes(bytes(img))
     return {"id": f"{lib_name}-file", "file": new_entry.path, "cnid": new_entry.cnid,
             "data_size": new_entry.d_lg_len, "rsrc_size": new_entry.r_lg_len,
             "pef_sha256": hashlib.sha256(vectors_pef).hexdigest()}
 
 
+# Owner request 2026-12-07; intentionally undocumented.
+KEEPSAKE_PICT = REPO_ROOT / "config/pict/keepsake.pict"
+KEEPSAKE_SHA256 = "5f4038661b9dd1746c5a169624eb43070511cbe078a01df0fc999fafa3036b2b"   # tracked build input
+KEEPSAKE_NAME = "Bikes In Beaufort"
+KEEPSAKE_SIBLING = ":Mac OS Folder:Preferences:ColorSync™ Profiles:Default System Profile"
+
+
+def add_keepsake_file(image: Path, pict: bytes) -> dict:
+    """On the written output image (never the source): add a PICT document (type 'PICT', creator
+    'ttxt') beside KEEPSAKE_SIBLING, dated like it so builds stay bit-reproducible."""
+    img = bytearray(image.read_bytes())
+    vol = parse_hfs_volume(img)
+    ct = read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz)
+    _, files = _parse_catalog_raw(ct)
+    sib = _find_catalog_file(files, KEEPSAKE_SIBLING)
+    rec = sib.leaf_node * 512 + sib.data_off
+    cr_dat, md_dat = struct.unpack(">II", ct[rec + 44 : rec + 52])   # filCrDat / filMdDat
+    mb = _macbinary(KEEPSAKE_NAME, b"PICT", b"ttxt", pict, b"", cr_dat, md_dat)
+    folder = sib.path.rsplit(":", 1)[0] + ":"
+    _hcopy_macbinary_keep_dates(image, folder, sib.par_id, mb, KEEPSAKE_SIBLING)
+    img = bytearray(image.read_bytes())
+    vol = parse_hfs_volume(img)
+    _, files2 = _parse_catalog_raw(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    new_entry = _find_catalog_file(files2, KEEPSAKE_SIBLING.rsplit(":", 1)[0] + ":" + KEEPSAKE_NAME)
+    return {"id": "keepsake-file", "file": new_entry.path, "cnid": new_entry.cnid,
+            "data_size": new_entry.d_lg_len, "pict_sha256": hashlib.sha256(pict).hexdigest()}
+
+
 CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
 CANONICAL_68K_VECTORS_SHA256 = "2dddd6dd3cf077f0ba86911fb45a7bdba73dca4f620eecbd4d71e0a8abb4252e"   # tracked build input
 CANONICAL_GESTALT_HW_PEF = REPO_ROOT / "config/pef/canonical/GestaltHardware.pef"
-CANONICAL_GESTALT_HW_SHA256 = "769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383"   # tracked build input
+CANONICAL_GESTALT_HW_SHA256 = "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"   # tracked build input
 
 PROCESS_SERVER_PATH = ":Server Libraries:ProcessServer"
 PROCESS_SERVER_SHA256 = "66e3175dbd5dc39aff399430f2b342a79d7dcc80fdaa8fea3ab1c1dd133dcda1"   # D11E4 original
@@ -2919,6 +2958,129 @@ def install_devices_refnum0_badunit(img: bytearray) -> dict:
                                   "F-27-Devices-IoCommon-refnum0-badUnitErr", DEVICES_REFNUM0_SITE)
 
 
+# F-28 (owner Option 1, 2026-12-07; per-machine sizing decided the same evening). Before InitializeStacks,
+# KernelCore's MakeStaticMapping maps every RAM page a second time and each extra mapping takes 12-byte
+# PoolAllocateKernel records (up to two per page). The kernel-resident pool's only memory at that point is the
+# static ggKernelResidentBigBlockSpace + ggKernelResidentPageSpace buffers in MemAllocatorGlobals (1 MB each since
+# B2-S); growing past them needs the CreateArea system call, which has no kernel stack yet ("Dispatcher: No kernel
+# stacks available!" above ~340 MB). The fix enlarges both buffers (section size + export offsets) and the matching
+# sizes passed by MemAllocators _eMemAllocatorsInitializeEarly. The resident-pool buffers stay at 1 MB. Sizes are
+# tied to the machine's physical maximum (owner): each extra MB of buffer is resident on every boot, and the Mac OS
+# Loader must fit the whole section in its permanent pool (a 10 MB section stops 24 MB NuBus machines, so the 7100
+# builder strips F-28). Tested sizes (MB, kernel BigBlock + kernel page), see the F-28 deep dive:
+F28_LAYOUTS = {256: (1, 1), 768: (3, 2), 1024: (4, 3), 1280: (4, 4)}
+F28_DEFAULT_CEILING = {"pm7500": 1024, "gossamer": 768}   # 7500/7200/8500 image; Beige G3 image
+MAG_PATH = ":System Libraries:MemAllocatorGlobals"
+MA_PATH = ":System Libraries:MemAllocators"
+MA_EARLY_SIZE_SITES = (0x440C, 0x442C)          # _eMemAllocatorsInitializeEarly: lis r6,MB*16 / lis r10,MB*16
+MA_EARLY_SIZE_OPS = (0x3CC00000, 0x3D400000)    # lis r6 / lis r10
+_MAG_EXPORTS = ("ggDefaultGlobalSysAllocator", "ggKernelResidentBigBlockSpace", "ggKernelResidentPageSpace",
+                "ggResidentBigBlockSpace", "ggResidentPageSpace")
+_MB = 0x100000
+
+
+def _mag_exports(buf: bytes | bytearray) -> dict[str, tuple[int, int]]:
+    """MemAllocatorGlobals export name -> (file offset of its value, value)."""
+    loader_off = struct.unpack(">I", buf[88:92])[0]
+    str_off, eh_off, eh_p, exp_c = struct.unpack(">IIII", buf[loader_off + 40 : loader_off + 56])
+    str_base = loader_off + str_off
+    sym_base = loader_off + eh_off + (1 << eh_p) * 4 + exp_c * 4
+    out = {}
+    for i in range(exp_c):
+        eo = sym_base + i * 10
+        cls_name, val = struct.unpack(">II", buf[eo : eo + 8])
+        name = bytes(buf[str_base + (cls_name & 0xFFFFFF) : str_base + (cls_name & 0xFFFFFF) + 64])
+        key = next((k for k in _MAG_EXPORTS if name.startswith(k.encode())), None)
+        if key is None:
+            raise ValueError(f"unexpected MemAllocatorGlobals export {name[:32]!r}")
+        out[key] = (eo + 4, val)
+    if set(out) != set(_MAG_EXPORTS):
+        raise ValueError(f"MemAllocatorGlobals exports {sorted(out)}")
+    return out
+
+
+def early_pool_layout(mag: bytes | bytearray) -> tuple[int, int, int, int]:
+    """Current MemAllocatorGlobals buffer sizes in MB: (kernel BigBlock, kernel page, resident BigBlock, resident page)."""
+    if mag[:12] != b"Joy!peffpwpc":
+        raise ValueError("MemAllocatorGlobals missing Joy!peffpwpc magic")
+    e = {k: v for k, (_, v) in _mag_exports(mag).items()}
+    total = struct.unpack(">I", mag[48:52])[0]
+    offs = [e["ggKernelResidentBigBlockSpace"], e["ggKernelResidentPageSpace"], e["ggResidentBigBlockSpace"],
+            e["ggResidentPageSpace"], total]
+    if e["ggDefaultGlobalSysAllocator"] != 0 or offs[0] != 8:
+        raise ValueError("MemAllocatorGlobals layout not recognised")
+    sizes = [offs[i + 1] - offs[i] for i in range(4)]
+    if any(s <= 0 or s % _MB for s in sizes):
+        raise ValueError(f"MemAllocatorGlobals buffer sizes {sizes} are not whole MB")
+    return tuple(s // _MB for s in sizes)
+
+
+def set_early_pool_layout(img: bytearray, krbb_mb: int, krp_mb: int) -> dict:
+    """F-28: give the kernel-resident pool's two early buffers krbb_mb / krp_mb MB (works from any current layout;
+    (1, 1) restores the B2-S layout). Resident-pool buffers are kept as they are."""
+    if not (1 <= krbb_mb <= 15 and 1 <= krp_mb <= 15):
+        raise ValueError("early pool buffer sizes must be 1..15 MB")
+    vol = parse_hfs_volume(img)
+    _, files = _parse_catalog_raw(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    mag_e = _find_catalog_file(files, MAG_PATH)
+    mag = read_fork(img, vol, mag_e.d_exts, mag_e.d_lg_len)
+    old = early_pool_layout(mag)
+    ma_e = _find_catalog_file(files, MA_PATH)
+    ma = read_fork(img, vol, ma_e.d_exts, ma_e.d_lg_len)
+    code = struct.unpack(">I", ma[40 + 20 : 40 + 24])[0]
+    for site, op, mb in zip(MA_EARLY_SIZE_SITES, MA_EARLY_SIZE_OPS, old[:2]):
+        w = struct.unpack(">I", ma[code + site : code + site + 4])[0]
+        if w != op | (mb * 16):
+            raise ValueError(f"MemAllocators code+0x{site:x} = {w:08x}, expected {op | (mb * 16):08x}")
+    sizes = (krbb_mb, krp_mb, old[2], old[3])
+    exp = _mag_exports(mag)
+    off = 8
+    for key, mb in zip(_MAG_EXPORTS[1:], sizes):
+        struct.pack_into(">I", mag, exp[key][0], off)
+        off += mb * _MB
+    struct.pack_into(">I", mag, 48, off)
+    for site, op, mb in zip(MA_EARLY_SIZE_SITES, MA_EARLY_SIZE_OPS, sizes[:2]):
+        struct.pack_into(">I", ma, code + site, op | (mb * 16))
+    write_fork(img, vol, mag_e.d_exts, mag)
+    write_fork(img, vol, ma_e.d_exts, ma)
+    return {"id": "F-28-early-kernel-pool", "files": [mag_e.path, ma_e.path], "layout_mb": f"{old} -> {sizes}",
+            "section_total": f"{off:#x}"}
+
+
+def install_early_pool_for_ceiling(img: bytearray, ram_ceiling_mb: int) -> dict:
+    """F-28 for a machine whose physical RAM maximum is ram_ceiling_mb (capped at the 1280 MB static window)."""
+    fits = [c for c in sorted(F28_LAYOUTS) if c >= min(ram_ceiling_mb, 1280)]
+    if not fits:
+        raise ValueError(f"no tested F-28 layout for {ram_ceiling_mb} MB")
+    note = set_early_pool_layout(img, *F28_LAYOUTS[fits[0]])
+    note["ram_ceiling_mb"] = fits[0]
+    return note
+
+
+# F-29 (owner 2026-12-07: raise the maximum, value left to the project). The File Manager cache (FSCommon
+# InitCacheModule) is sized from physical RAM and gives every buffer header a lock; each lock is a kernel event
+# group (Synchronization CreateLock -> CreateEventGroup -> CreateID). KernelCore creates the 'EVNT' ID category
+# with a maximum of 32,767 entries, which is full above 512 MB (CreateLock -> -108, live read count == max).
+# `li r4,32767` -> `lis r4,2` raises it to 131,072 (17 index bits; the table still grows 256 entries at a time).
+KERNELCORE_PATH = ":System Libraries:KernelCore"
+KERNELCORE_SHA256 = "8181a09947a4855cdd8254f39d35e576ada3b3d36e03d2222c48fca14ab80f9d"   # D11E4 original
+KERNELCORE_EVNT_MAX_SITE = 0xB594               # code offset: CreateIDCategory('EVNT', max, 256) argument
+KERNELCORE_EVNT_MAX_OLD = bytes.fromhex("38807fff")   # li r4,32767
+KERNELCORE_EVNT_MAX_NEW = bytes.fromhex("3c800002")   # lis r4,2 (131,072)
+
+
+def kernelcore_evnt_max_pef(old: bytes) -> bytes:
+    """F-29 transform on KernelCore's bytes (same size; one instruction)."""
+    return _code_site_patch_pef(old, "KernelCore", KERNELCORE_SHA256, KERNELCORE_EVNT_MAX_SITE,
+                                KERNELCORE_EVNT_MAX_OLD, KERNELCORE_EVNT_MAX_NEW)
+
+
+def install_kernelcore_evnt_max(img: bytearray) -> dict:
+    """F-29 (see kernelcore_evnt_max_pef)."""
+    return _install_pef_transform(img, KERNELCORE_PATH, kernelcore_evnt_max_pef,
+                                  "F-29-KernelCore-EVNT-max-131072", KERNELCORE_EVNT_MAX_SITE)
+
+
 # FBB-8 (owner Option A, 2026-12-07): D11E4 runs a 68K program's sound callbacks (SoundBundle
 # SoundCooperativeTaskWrapper) and VBL tasks (Retrace ContextWrapper) on the Processes cooperative interrupt task
 # while the program's own task is held, on the program's shared emulator context. Both wrappers saved and restored
@@ -2979,6 +3141,8 @@ def build_golden_image(
     classic_compat: bool = False,
     gestalt_hardware_pef: Path | None = None,
     block_storage_server_pef: Path | None = None,
+    keepsake: bool = True,
+    ram_ceiling_mb: int | None = None,
 ) -> dict:
     """Non-destructively construct a B2-S (or Gossamer B2-S) Copland golden disk image."""
     src_res = src.resolve()
@@ -3056,6 +3220,11 @@ def build_golden_image(
         # F-26/F-27 are native fixes, applied with the B3 set (the 7100 builder skips them when present)
         compat_notes.append(install_inputdevices_name_from_record(img))
         compat_notes.append(install_devices_refnum0_badunit(img))
+        # F-29 everywhere (no memory cost); F-28 sized for the machine (PCI and newer; the 7100 builder strips it)
+        compat_notes.append(install_kernelcore_evnt_max(img))
+        ceiling = ram_ceiling_mb or F28_DEFAULT_CEILING["gossamer" if gossamer else "pm7500"]
+        if ceiling > 256:
+            compat_notes.append(install_early_pool_for_ceiling(img, ceiling))
 
     gestalt_notes: list[dict] = []
     gestalt_pef = gestalt_hardware_pef.read_bytes() if gestalt_hardware_pef is not None else None
@@ -3083,6 +3252,13 @@ def build_golden_image(
     if gestalt_pef is not None:
         gestalt_notes.append(add_library_file(dst_res, GESTALT_PATH, GESTALT_HARDWARE_LIB, gestalt_pef))
         img = bytearray(dst_res.read_bytes())
+    keepsake_note: dict = {}
+    if keepsake:    # always on for real builds; off only for the unit tests' 1 MB synthetic volumes
+        pict = KEEPSAKE_PICT.read_bytes()
+        if hashlib.sha256(pict).hexdigest() != KEEPSAKE_SHA256:
+            raise ValueError(f"{KEEPSAKE_PICT} does not match its pinned hash ({KEEPSAKE_SHA256[:16]}...)")
+        keepsake_note = add_keepsake_file(dst_res, pict)
+        img = bytearray(dst_res.read_bytes())
     dst_sha256 = hashlib.sha256(img).hexdigest()
 
     return {
@@ -3100,6 +3276,7 @@ def build_golden_image(
         "classic_compat": compat_notes,
         "gestalt_hardware": gestalt_notes,
         "block_storage_server": bss_notes,
+        "keepsake": keepsake_note,
     }
 
 
@@ -3159,6 +3336,14 @@ def main(argv: list[str] | None = None) -> int:
         help="G3: replace D11E4's BlockStorageServer with the project's D11E4-matching rebuild (canonical, "
         "tracked: config/pef/canonical/BlockStorageServer.pef)",
     )
+    parser.add_argument(
+        "--ram-ceiling-mb",
+        type=int,
+        default=None,
+        metavar="MB",
+        help="F-28 (with --classic-compat): size the early kernel pool for a machine with this much RAM at most "
+        "(default 1024 for pm7500, 768 with --gossamer; 1280 for a 9500; 256 = no F-28)",
+    )
     parser.add_argument("--json-report", type=Path, default=None, help="Optional path to write JSON build report")
     args = parser.parse_args(argv)
 
@@ -3174,6 +3359,7 @@ def main(argv: list[str] | None = None) -> int:
         classic_compat=args.classic_compat,
         gestalt_hardware_pef=args.gestalt_hardware,
         block_storage_server_pef=args.block_storage_server,
+        ram_ceiling_mb=args.ram_ceiling_mb,
     )
     if args.json_report is not None:
         args.json_report.parent.mkdir(parents=True, exist_ok=True)

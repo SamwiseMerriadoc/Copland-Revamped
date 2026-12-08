@@ -4,23 +4,175 @@
 # Includes: Copland instrumentation, Beige G3 SCSI/MESH/Reset fixes, and PciOhci (--pci_A1=OhciUsb, --usb_msc_img)
 # B3 (2026-12-01): 53C94 DMA-mode SELECT buffers command bytes from DMA (Drive Setup bus scan no longer hangs)
 # B3 (2026-12-06, owner option 1): Power Mac 7100 - AMIC native interrupt mode (Copland NgaioPDMMotherboard writes Int_Ctrl 0x80) and PDM SIMM slot layout (pm7100 only)
+# B3 (2026-12-07): CPU clock-speed emulation (--cpu-mhz, --cpu-ns-per-mhz): virtual time per instruction in 16.16 fixed point; without the options timing is unchanged (16 ns per instruction)
+# B3 (2026-12-07): Power Mac 6100/8100 - PDM RAM layout per model (7100/8100 32 MB slot windows, 6100 upstream banks; COPLAND_PDM_LAYOUT=slots|banks overrides) and the 8100 internal Fast SCSI chip at AMIC +0x11000 (bus ScsiFast, interrupt on pseudo-VIA2 bit 6)
+# B3 (2026-12-07): diagnostics are opt-in: COPLAND_PC_SAMPLE=1 ([PC]/[SLEEP] samples on stderr), COPLAND_SERIAL_LOG=<dir> (serial byte logs), COPLAND_SERIAL_B=1|both (serial backend on ESCC channel B); unset = no extra output or files
+# Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
+diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
+index af75394e..446d0475 100644
+--- a/cpu/ppc/ppcemu.h
++++ b/cpu/ppc/ppcemu.h
+@@ -724,6 +724,9 @@ void set_reg(std::string reg_name, uint64_t val); /* set reg_name to val */
+ extern int increment_icnt_factor();
+ extern int decrement_icnt_factor();
+ extern int get_icnt_factor();
++/* Copland: CPU clock-speed emulation (see ppcexec.cpp) */
++extern void ppc_set_cpu_mhz(double mhz, double ns_per_mhz);
++extern double ppc_get_cpu_mhz();
+ 
+ /* toggle_g_realtime */
+ extern bool toggle_g_realtime();
 diff --git a/cpu/ppc/ppcexec.cpp b/cpu/ppc/ppcexec.cpp
-index e089312d..9c70aa53 100644
+index e089312d..692a24c8 100644
 --- a/cpu/ppc/ppcexec.cpp
 +++ b/cpu/ppc/ppcexec.cpp
-@@ -462,9 +462,10 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
+@@ -19,6 +19,7 @@ You should have received a copy of the GNU General Public License
+ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+ 
++#include <cstdlib>
+ #include <core/timermanager.h>
+ #include <loguru.hpp>
+ #include "ppcemu.h"
+@@ -351,12 +352,34 @@ static long long cpu_now_ns() {
+ #endif
+ }
+ 
++// Copland diagnostics (opt-in): COPLAND_PC_SAMPLE=1 prints a "[PC]" sample (PC, r1, r16-r27) to stderr every
++// 4,194,304 instructions and the first five "[SLEEP]" PCs. Off by default (no output, as upstream).
++static const bool g_copland_pc_sample = std::getenv("COPLAND_PC_SAMPLE") != nullptr;
++
++// Copland: CPU clock-speed emulation. Virtual time per executed instruction in
++// 1/65536 ns (16.16 fixed point). Upstream used 1 << icnt_factor ns; the default
++// below keeps that (icnt_factor 4 = 16 ns). ppc_set_cpu_mhz() sets other speeds.
++static uint64_t g_ns_per_icycle_q16 = 16ULL << 16;
++static double   g_cpu_mhz = 0.0;     // 0 = not set (upstream icnt_factor timing)
++
++static inline uint64_t icycles_to_ns(uint64_t cycles)
++{
++    return (cycles >> 16) * g_ns_per_icycle_q16 +
++           (((cycles & 0xFFFFULL) * g_ns_per_icycle_q16) >> 16);
++}
++
++static inline uint64_t ns_to_icycles(uint64_t ns)
++{
++    return (ns / g_ns_per_icycle_q16) * 65536ULL +
++           ((ns % g_ns_per_icycle_q16) * 65536ULL) / g_ns_per_icycle_q16;
++}
++
+ uint64_t get_virt_time_ns()
+ {
+     if (g_realtime) {
+         return cpu_now_ns() - g_nanoseconds_base;
+     } else {
+-        return g_icycles << icnt_factor;
++        return icycles_to_ns(g_icycles);
+     }
+ }
+ 
+@@ -365,7 +388,7 @@ void set_virt_time_ns(uint64_t time_now)
+     if (g_realtime) {
+         g_nanoseconds_base = cpu_now_ns() - time_now - 5000;
+     } else {
+-        g_icycles = time_now >> icnt_factor;
++        g_icycles = ns_to_icycles(time_now);
+     }
+     uint64_t time_new = get_virt_time_ns();
+     if (g_realtime && time_new > time_now) {
+@@ -384,7 +407,7 @@ static uint64_t process_events()
+         // if there are no pending timers
+         return g_icycles + 25000;
+     }
+-    return g_icycles + (slice_ns >> icnt_factor) + 1;
++    return g_icycles + ns_to_icycles(slice_ns) + 1;
+ }
+ 
+ static void force_cycle_counter_reload()
+@@ -397,6 +420,7 @@ int increment_icnt_factor()
+ {
+     uint64_t time_now = get_virt_time_ns();
+     icnt_factor += 1;
++    g_ns_per_icycle_q16 <<= 1;
+     set_virt_time_ns(time_now);
+     force_cycle_counter_reload();
+     return icnt_factor;
+@@ -404,9 +428,10 @@ int increment_icnt_factor()
+ 
+ int decrement_icnt_factor()
+ {
+-    if (icnt_factor > 0) {
++    if (icnt_factor > 0 && g_ns_per_icycle_q16 >= (2ULL << 16)) {
+         uint64_t time_now = get_virt_time_ns();
+         icnt_factor -= 1;
++        g_ns_per_icycle_q16 >>= 1;
+         set_virt_time_ns(time_now);
+         force_cycle_counter_reload();
+     }
+@@ -418,6 +443,31 @@ int get_icnt_factor()
+     return icnt_factor;
+ }
+ 
++// Copland: emulate a CPU clock of `mhz`. One instruction takes
++// ns_per_mhz / mhz ns of virtual time, where ns_per_mhz is the instruction
++// time that makes the firmware's clock measurement read 1 MHz (calibrated per
++// machine family; 1000.0 = one instruction per cycle). Call after ppc_cpu_init.
++void ppc_set_cpu_mhz(double mhz, double ns_per_mhz)
++{
++    if (mhz <= 0.0 || ns_per_mhz <= 0.0)
++        return;
++    uint64_t time_now = get_virt_time_ns();
++    double q16 = ns_per_mhz / mhz * 65536.0;
++    if (q16 < 1.0)
++        q16 = 1.0;
++    g_ns_per_icycle_q16 = (uint64_t)(q16 + 0.5);
++    g_cpu_mhz = mhz;
++    set_virt_time_ns(time_now);
++    force_cycle_counter_reload();
++    LOG_F(INFO, "CPU clock emulation: %.3f MHz, %.4f ns per instruction (calibration %.3f ns/MHz)",
++          mhz, (double)g_ns_per_icycle_q16 / 65536.0, ns_per_mhz);
++}
++
++double ppc_get_cpu_mhz()
++{
++    return g_cpu_mhz;
++}
++
+ bool toggle_g_realtime()
+ {
+     uint64_t time_now = get_virt_time_ns();
+@@ -462,9 +512,10 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
          ppc_main_opcode(opcode_grabber, opcode);
          if (g_icycles++ >= max_cycles || exec_timer) [[unlikely]]
              max_cycles = process_events();
-+        if ((g_icycles & 0x3fffff) == 0) fprintf(stderr, "[PC] 0x%08x ic=%llu\n", ppc_state.pc, (unsigned long long)g_icycles);
++        if (g_copland_pc_sample && (g_icycles & 0x3fffff) == 0) [[unlikely]] fprintf(stderr, "[PC] 0x%08x ic=%llu r1=%08x r16=%08x r17=%08x r18=%08x r19=%08x r20=%08x r21=%08x r22=%08x r23=%08x r24=%08x r25=%08x r26=%08x r27=%08x\n", ppc_state.pc, (unsigned long long)g_icycles, ppc_state.gpr[1], ppc_state.gpr[16], ppc_state.gpr[17], ppc_state.gpr[18], ppc_state.gpr[19], ppc_state.gpr[20], ppc_state.gpr[21], ppc_state.gpr[22], ppc_state.gpr[23], ppc_state.gpr[24], ppc_state.gpr[25], ppc_state.gpr[26], ppc_state.gpr[27]);
  
          if (exec_flags) {
 -            if ((exec_flags & EXEF_SLEEP) && !(exec_flags & EXEF_EXCEPTION)) [[unlikely]] {
-+            if ((exec_flags & EXEF_SLEEP) && !(exec_flags & EXEF_EXCEPTION)) [[unlikely]] { static int sc=0; if (sc++<5) fprintf(stderr, "[SLEEP] pc=0x%08x\n", ppc_state.pc);
++            if ((exec_flags & EXEF_SLEEP) && !(exec_flags & EXEF_EXCEPTION)) [[unlikely]] { static int sc=0; if (g_copland_pc_sample && sc++<5) fprintf(stderr, "[SLEEP] pc=0x%08x\n", ppc_state.pc);
                  while (power_on && (exec_flags & EXEF_SLEEP)) {
                      max_cycles = process_events();
                      if (!(exec_flags & EXEF_SLEEP)) {
+@@ -1048,6 +1099,7 @@ void ppc_cpu_init(MemCtrlBase* mem_ctrl, uint32_t cpu_version, bool do_include_6
+ //  icnt_factor =  6; // 1 instruction =   64 ns =   15.625 MHz // 00D3E6F5 =    13.887221 MHz =   72.008 ns // (10..60] = 50, (60..73] = 66, (73..100] = 80 MHz
+ //  icnt_factor =  5; // 1 instruction =   32 ns =   31.250 MHz // 01A7B672 =    27.768434 MHz =   36.012 ns //
+     icnt_factor =  4; // 1 instruction =   16 ns =   62.500 MHz // 034F0F0F =    55.512847 MHz =   18.013 ns // 6100/60 in Apple System Profiler
++    g_ns_per_icycle_q16 = 1ULL << (16 + icnt_factor);
+ //  icnt_factor =  3; // 1 instruction =    8 ns =  125.000 MHz // 069E1E1E =   111.025694 MHz =    9.006 ns // (100...) MHz = invalid clock for PDM gestalt calculation
+ //  icnt_factor =  2; // 1 instruction =    4 ns =  250.000 MHz // 0D3C3C3C =   222.051388 MHz =    4.503 ns // (100...) MHz = invalid clock for PDM gestalt calculation
+ //  icnt_factor =  1; // 1 instruction =    2 ns =  500.000 MHz // 1A611A7B =   442.571387 MHz =    2.259 ns // (100...) MHz = invalid clock for PDM gestalt calculation
+diff --git a/devices/common/hwinterrupt.h b/devices/common/hwinterrupt.h
+index c9ceb68e..9079d89d 100644
+--- a/devices/common/hwinterrupt.h
++++ b/devices/common/hwinterrupt.h
+@@ -94,6 +94,7 @@ enum IntSrc : uint32_t {
+     SLOT_VDS,
+     VBL,
+     VALKYRIE,
++    SCSI_FAST,      // Copland: PDM 8100 internal Fast SCSI chip
+ };
+ 
+ /** Base class for interrupt controllers. */
 diff --git a/devices/common/scsi/mesh.cpp b/devices/common/scsi/mesh.cpp
 index fd8356ca..688d8534 100644
 --- a/devices/common/scsi/mesh.cpp
@@ -137,10 +289,34 @@ index fd8356ca..688d8534 100644
          this->check_parity = true;
          break;
 diff --git a/devices/common/scsi/sc53c94.cpp b/devices/common/scsi/sc53c94.cpp
-index 1f9cefa5..ccde5088 100644
+index 1f9cefa5..4d1402b7 100644
 --- a/devices/common/scsi/sc53c94.cpp
 +++ b/devices/common/scsi/sc53c94.cpp
-@@ -281,6 +281,7 @@ void Sc53C94::update_command_reg(uint8_t cmd)
+@@ -43,15 +43,20 @@ Sc53C94::Sc53C94(uint8_t chip_id, uint8_t my_id) : ScsiPhysDevice("SC53C94", my_
+ 
+ int Sc53C94::device_postinit()
+ {
+-    ScsiBus* bus = dynamic_cast<ScsiBus*>(gMachineObj->get_comp_by_name("ScsiCurio"));
++    ScsiBus* bus = dynamic_cast<ScsiBus*>(gMachineObj->get_comp_by_name(this->bus_name));
+     if (bus) {
+         bus->register_device(7, static_cast<ScsiPhysDevice*>(this));
+-        bus->attach_scsi_devices("");
++        if (this->bus_name == "ScsiCurio")
++            bus->attach_scsi_devices("");
+     }
+ 
++    if (!this->want_irq) {
++        this->int_ctrl = nullptr;
++        return 0;
++    }
+     this->int_ctrl = dynamic_cast<InterruptCtrl*>(
+         gMachineObj->get_comp_by_type(HWCompType::INT_CTRL));
+-    this->irq_id = this->int_ctrl->register_dev_int(IntSrc::SCSI_CURIO);
++    this->irq_id = this->int_ctrl->register_dev_int(this->irq_src);
+ 
+     return 0;
+ }
+@@ -281,6 +286,7 @@ void Sc53C94::update_command_reg(uint8_t cmd)
  void Sc53C94::exec_command()
  {
      uint8_t cmd = this->cur_cmd = this->cmd_fifo[0] & CMD_OPCODE;
@@ -148,7 +324,17 @@ index 1f9cefa5..ccde5088 100644
  
      this->is_dma_cmd = !!(this->cmd_fifo[0] & CMD_ISDMA);
  
-@@ -836,6 +837,28 @@ int Sc53C94::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
+@@ -687,7 +693,8 @@ void Sc53C94::update_irq()
+     if (new_irq != this->irq) {
+         this->irq = new_irq;
+         this->status = (this->status & ~STAT_INT) | (new_irq << 7);
+-        this->int_ctrl->ack_int(this->irq_id, new_irq);
++        if (this->int_ctrl)
++            this->int_ctrl->ack_int(this->irq_id, new_irq);
+     }
+ }
+ 
+@@ -836,6 +843,28 @@ int Sc53C94::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
  int Sc53C94::xfer_to(DmaChannel *ch_obj, uint8_t *buf, int len) {
      int bytes_moved = 0;
  
@@ -177,8 +363,85 @@ index 1f9cefa5..ccde5088 100644
      if (!this->xfer_count || !this->is_dma_xfer) {
          LOG_F(9, "%s: ignoring DMA data transfer request", this->name.c_str());
          return 0;
+@@ -886,8 +915,17 @@ static const std::vector<std::string> Sc53C94_Subdevices = {
+     "ScsiCurio"
+ };
+ 
++static const std::vector<std::string> Sc53C94Fast_Subdevices = {
++    "ScsiFast"
++};
++
++static const DeviceDescription Sc53C94Fast_Descriptor = {
++    Sc53C94::create_fast, Sc53C94Fast_Subdevices, {}, HWCompType::SCSI_HOST | HWCompType::SCSI_DEV
++};
++
+ static const DeviceDescription Sc53C94_Descriptor = {
+     Sc53C94::create, Sc53C94_Subdevices, Sc53C94_properties, HWCompType::SCSI_HOST | HWCompType::SCSI_DEV
+ };
+ 
+ REGISTER_DEVICE(Sc53C94, Sc53C94_Descriptor);
++REGISTER_DEVICE(Sc53C94Fast, Sc53C94Fast_Descriptor);
+diff --git a/devices/common/scsi/sc53c94.h b/devices/common/scsi/sc53c94.h
+index 789582ad..3367b59f 100644
+--- a/devices/common/scsi/sc53c94.h
++++ b/devices/common/scsi/sc53c94.h
+@@ -34,6 +34,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ 
+ #include <cinttypes>
+ #include <functional>
++#include <string>
++#include <devices/common/hwinterrupt.h>
+ #include <memory>
+ 
+ class InterruptCtrl;
+@@ -205,6 +207,17 @@ public:
+         return std::unique_ptr<Sc53C94>(new Sc53C94());
+     }
+ 
++    // Copland: second chip on the Power Mac 8100's internal Fast SCSI bus (AMIC offset 0x11000,
++    // interrupt on pseudo-VIA2 bit 6). No devices are attached to its bus.
++    static std::unique_ptr<HWComponent> create_fast() {
++        auto chip = std::unique_ptr<Sc53C94>(new Sc53C94());
++        chip->bus_name = "ScsiFast";
++        chip->set_name("SC53C94F");
++        chip->want_irq = true;
++        chip->irq_src  = IntSrc::SCSI_FAST;
++        return chip;
++    }
++
+     // HWComponent methods
+     int device_postinit() override;
+ 
+@@ -296,6 +309,11 @@ private:
+ 
+     // DMA related stuff
+     DrqCb               drq_cb = nullptr;
++
++    // Copland: bus binding and interrupt use (see create_fast)
++    std::string bus_name = "ScsiCurio";
++    bool        want_irq = true;
++    IntSrc      irq_src  = IntSrc::SCSI_CURIO;
+ };
+ 
+ #endif // SC_53C94_H
+diff --git a/devices/common/scsi/scsi.h b/devices/common/scsi/scsi.h
+index e0268717..a495bca7 100644
+--- a/devices/common/scsi/scsi.h
++++ b/devices/common/scsi/scsi.h
+@@ -385,6 +385,11 @@ public:
+         return std::unique_ptr<ScsiBus>(new ScsiBus("ScsiCurio"));
+     }
+ 
++    // Copland: the Power Mac 8100's internal Fast SCSI bus (second 53C94-family chip at AMIC +0x11000)
++    static std::unique_ptr<HWComponent> create_ScsiFast() {
++        return std::unique_ptr<ScsiBus>(new ScsiBus("ScsiFast"));
++    }
++
+     void attach_scsi_devices(const std::string bus_suffix);
+ 
+     // low-level state management
 diff --git a/devices/common/scsi/scsibus.cpp b/devices/common/scsi/scsibus.cpp
-index 4e341fa0..a6d6bfee 100644
+index 4e341fa0..c236521e 100644
 --- a/devices/common/scsi/scsibus.cpp
 +++ b/devices/common/scsi/scsibus.cpp
 @@ -89,6 +89,7 @@ void ScsiBus::assert_ctrl_line(int initiator_id, uint16_t mask)
@@ -189,6 +452,17 @@ index 4e341fa0..a6d6bfee 100644
          change_bus_phase(initiator_id);
      }
  }
+@@ -373,5 +374,10 @@ static const DeviceDescription ScsiMesh_Descriptor = {
+     ScsiBus::create_ScsiMesh, {}, {}, HWCompType::SCSI_BUS
+ };
+ 
++static const DeviceDescription ScsiFast_Descriptor = {
++    ScsiBus::create_ScsiFast, {}, {}, HWCompType::SCSI_BUS
++};
++
+ REGISTER_DEVICE(ScsiCurio, ScsiCurio_Descriptor);
++REGISTER_DEVICE(ScsiFast,  ScsiFast_Descriptor);
+ REGISTER_DEVICE(ScsiMesh,  ScsiMesh_Descriptor);
 diff --git a/devices/common/scsi/scsibusctrl.cpp b/devices/common/scsi/scsibusctrl.cpp
 index fd694606..04b47b42 100644
 --- a/devices/common/scsi/scsibusctrl.cpp
@@ -761,9 +1035,50 @@ index 00000000..0b4efbd7
 +
 +#endif /* PCI_OHCI_H */
 diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
+index 0f7c2c5a..6ce44c1c 100644
 --- a/devices/ioctrl/amic.cpp
 +++ b/devices/ioctrl/amic.cpp
-@@ -386,9 +386,20 @@
+@@ -104,6 +104,9 @@ AMIC::~AMIC()
+ 
+ int AMIC::device_postinit()
+ {
++    // Copland: optional second SCSI chip (Power Mac 8100 internal Fast SCSI, AMIC +0x11000)
++    this->scsi_fast = dynamic_cast<Sc53C94*>(gMachineObj->get_comp_by_name_optional("Sc53C94Fast"));
++
+     MemCtrlBase *mem_ctrl = dynamic_cast<MemCtrlBase *>
+                            (gMachineObj->get_comp_by_type(HWCompType::MEM_CTRL));
+ 
+@@ -150,6 +153,13 @@ uint32_t AMIC::read(uint32_t rgn_start, uint32_t offset, int size)
+         } else {
+             return this->scsi->read((offset >> 4) & 0xF);
+         }
++    case 0x11: // Copland: second SCSI chip (8100 internal Fast SCSI), if present
++        if (this->scsi_fast) {
++            if (offset & 0x100)
++                return this->scsi_fast->pseudo_dma_read();
++            return this->scsi_fast->read((offset >> 4) & 0xF);
++        }
++        break;
+     case 0x14: // Sound registers
+         switch (offset) {
+         case AMICReg::Snd_Ctrl_0:
+@@ -269,6 +279,15 @@ void AMIC::write(uint32_t rgn_start, uint32_t offset, uint32_t value, int size)
+         else
+             this->scsi->write((offset >> 4) & 0xF, value);
+         return;
++    case 0x11: // Copland: second SCSI chip (8100 internal Fast SCSI), if present
++        if (this->scsi_fast) {
++            if (offset & 0x100)
++                this->scsi_fast->pseudo_dma_write(value);
++            else
++                this->scsi_fast->write((offset >> 4) & 0xF, value);
++            return;
++        }
++        break;
+     case 0x14: // Sound registers
+         switch(offset) {
+         case AMICReg::Snd_Ctrl_0:
+@@ -386,9 +405,20 @@ void AMIC::write(uint32_t rgn_start, uint32_t offset, uint32_t value, int size)
                  LOG_F(5, "AMIC: CPU INT latch cleared");
              }
          }
@@ -787,7 +1102,28 @@ diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
          break;
      case AMICReg::DMA_Base_Addr_0:
      case AMICReg::DMA_Base_Addr_1:
-@@ -581,8 +592,24 @@
+@@ -506,6 +536,7 @@ uint64_t AMIC::register_dev_int(IntSrc src_id) {
+     case IntSrc::VBL           : return SLOT_INT_VBL      << SLOT_INT_SHIFT;
+ 
+     case IntSrc::DMA_DAVBUS_Tx : return DMA1_INT_SOUND    << DMA1_INT_SHIFT;
++    case IntSrc::SCSI_FAST     : return FAST_SCSI_IRQ_ID; // Copland: 8100 Fast SCSI
+     default:
+         ABORT_F("AMIC: unknown interrupt source %d", src_id);
+     }
+@@ -523,6 +554,12 @@ void AMIC::ack_int(uint64_t irq_id, uint8_t irq_line_state) {
+     // - AA -> CPU interrupts
+     // - BB -> pseudo VIA2 interrupts
+     // - CC -> slot interrupts
++    if (irq_id == FAST_SCSI_IRQ_ID) {
++        // Copland: the 8100 ROM enables and services the internal Fast SCSI chip's
++        // interrupt on pseudo-VIA2 bit 6 (IER 0x7A; runs 20261207_113540/113623).
++        this->ack_via2_int(VIA2_INT_FAST_SCSI_IRQ, irq_line_state);
++        return;
++    }
+     if (irq_id >> SLOT_INT_SHIFT) {
+         this->ack_slot_int(irq_id >> SLOT_INT_SHIFT, irq_line_state);
+     } else if (irq_id >> VIA2_INT_SHIFT) {
+@@ -581,8 +618,24 @@ void AMIC::ack_cpu_int(uint8_t cpu_int, uint8_t irq_line_state) {
              LOG_F(5, "AMIC: CPU INT already latched");
          }
  
@@ -814,7 +1150,7 @@ diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
      }
  }
  
-@@ -785,6 +812,7 @@
+@@ -785,6 +838,7 @@ void AmicScsiDma::xfer_from_device() {
      MapDmaResult res = mmu_map_dma_mem(this->addr_ptr, len, false);
  
      int got_bytes = this->dev_obj->xfer_from(this, res.host_va, len);
@@ -823,9 +1159,30 @@ diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
          this->addr_ptr += got_bytes;
      }
 diff --git a/devices/ioctrl/amic.h b/devices/ioctrl/amic.h
+index 43641fdd..bb6b198a 100644
 --- a/devices/ioctrl/amic.h
 +++ b/devices/ioctrl/amic.h
-@@ -373,6 +373,8 @@
+@@ -65,6 +65,7 @@ enum : uint64_t {
+     VIA2_INT_SCSI_IRQ   = 1 << 3, // (R) SCSI IRQ interrupt
+     VIA2_INT_SOUND      = 1 << 4, // (R) sound chip (AWACS) interrupt
+     VIA2_INT_SWIM3      = 1 << 5, // (R) floppy disk controller interrupt
++    VIA2_INT_FAST_SCSI_IRQ = 1 << 6, // Copland: (R) 8100 internal Fast SCSI IRQ
+     VIA2_INT_IRQ        = 1 << 7, // (R) all VIA2 interrupts are signalled here
+ };
+ 
+@@ -86,6 +87,11 @@ enum : uint64_t {
+         DMA1_INT_SOUND  = 1 << 1,
+ };
+ 
++// Copland: pseudo IRQ ID for the 8100 Fast SCSI chip (routed in ack_int)
++enum : uint64_t {
++    FAST_SCSI_IRQ_ID    = 1ULL << 48,
++};
++
+ /** AMIC sound buffers are located at fixed offsets from DMA base. */
+ #define AMIC_SND_BUF0_OFFS  0x10000
+ #define AMIC_SND_BUF1_OFFS  0x12000
+@@ -373,6 +379,8 @@ protected:
      void ack_slot_int(uint8_t slot_int, uint8_t irq_line_state);
      void ack_via2_int(uint8_t via2_int, uint8_t irq_line_state);
      void ack_cpu_int(uint8_t cpu_int, uint8_t irq_line_state);
@@ -834,10 +1191,19 @@ diff --git a/devices/ioctrl/amic.h b/devices/ioctrl/amic.h
      void update_via2_irq();
  
  private:
+@@ -415,6 +423,7 @@ private:
+ 
+     // AMIC subdevice instances
+     Sc53C94*            scsi;
++    Sc53C94*            scsi_fast = nullptr;   // Copland: 8100 internal Fast SCSI chip (optional)
+     EsccController*     escc;
+     MaceController*     mace;
+     ViaCuda*            viacuda;
 diff --git a/devices/memctrl/hmc.cpp b/devices/memctrl/hmc.cpp
+index 91d38861..0bfdae45 100644
 --- a/devices/memctrl/hmc.cpp
 +++ b/devices/memctrl/hmc.cpp
-@@ -134,6 +134,27 @@
+@@ -134,6 +134,27 @@ int HMC::install_ram(uint32_t mb_bank_size, uint32_t bank_a_size, uint32_t bank_
      this->bank_b_start  = -1;
      this->bank_b_size   = bank_b_size;
  
@@ -866,9 +1232,10 @@ diff --git a/devices/memctrl/hmc.cpp b/devices/memctrl/hmc.cpp
          // create alias for RAM bank A (required for memory sizing)
          if (!this->add_ram_region(BANK_A_ALIAS, bank_a_size)) {
 diff --git a/devices/memctrl/hmc.h b/devices/memctrl/hmc.h
+index bef98ea1..f64f1eec 100644
 --- a/devices/memctrl/hmc.h
 +++ b/devices/memctrl/hmc.h
-@@ -98,6 +98,9 @@
+@@ -98,6 +98,9 @@ public:
  
      int install_ram(uint32_t mb_bank_size, uint32_t bank_a_size, uint32_t bank_b_size);
  
@@ -878,7 +1245,7 @@ diff --git a/devices/memctrl/hmc.h b/devices/memctrl/hmc.h
      uint64_t get_control_reg(void) const {
          return this->ctrl_reg;
      }
-@@ -117,6 +120,8 @@
+@@ -117,6 +120,8 @@ private:
      uint32_t    mb_bank_size    = 0;
      uint32_t    bank_a_size     = 0;
      uint32_t    bank_b_size     = 0;
@@ -887,16 +1254,65 @@ diff --git a/devices/memctrl/hmc.h b/devices/memctrl/hmc.h
  };
  
  #endif // HMC_H
+diff --git a/devices/serial/chario.cpp b/devices/serial/chario.cpp
+index 611bab3e..19e547dc 100644
+--- a/devices/serial/chario.cpp
++++ b/devices/serial/chario.cpp
+@@ -271,7 +271,8 @@ CharIoSocket::CharIoSocket()
+ {
+     int rc;
+ 
+-    path = "dingussocket";
++    // Copland: a second socket instance (ESCC channel B with COPLAND_SERIAL_B=both) uses dingussocket_b
++    { static int copland_sock_n = 0; path = (copland_sock_n++ == 0) ? "dingussocket" : "dingussocket_b"; }
+ 
+     do {
+         rc = unlink(path);
 diff --git a/devices/serial/escc.cpp b/devices/serial/escc.cpp
-index 2154c48a..aac6703d 100644
+index 2154c48a..a80a7d4f 100644
 --- a/devices/serial/escc.cpp
 +++ b/devices/serial/escc.cpp
-@@ -390,6 +390,11 @@ uint8_t EsccChannel::read_reg(int reg_num)
+@@ -30,6 +30,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <machines/machineproperties.h>
+ 
+ #include <cinttypes>
++#include <cstdlib>
+ #include <memory>
+ #include <string>
+ #include <vector>
+@@ -50,15 +51,18 @@ EsccController::EsccController()
+     // attach backends
+     std::string backend_name = GET_STR_PROP("serial_backend");
+ 
+-    this->ch_a->attach_backend(
+-        (backend_name == "stdio") ? CHARIO_BE_STDIO :
++    // Copland (opt-in): COPLAND_SERIAL_B=1 attaches the serial backend to channel B (printer port) instead of A;
++    // COPLAND_SERIAL_B=both attaches it to both (A = dingussocket, B = dingussocket_b). Unset: upstream behaviour.
++    bool copland_b = getenv("COPLAND_SERIAL_B") != nullptr;
++    int be = (backend_name == "stdio") ? CHARIO_BE_STDIO :
+ #ifdef _WIN32
+ #else
+         (backend_name == "socket") ? CHARIO_BE_SOCKET :
+ #endif
+-        CHARIO_BE_NULL
+-    );
+-    this->ch_b->attach_backend(CHARIO_BE_NULL);
++        CHARIO_BE_NULL;
++    bool copland_both = copland_b && std::string(getenv("COPLAND_SERIAL_B")) == "both"; // A=dingussocket, B=dingussocket_b
++    this->ch_a->attach_backend((copland_b && !copland_both) ? CHARIO_BE_NULL : be);
++    this->ch_b->attach_backend(copland_b ? be : CHARIO_BE_NULL);
+ 
+     this->master_int_cntrl = 0;
+     this->reset();
+@@ -390,6 +394,14 @@ uint8_t EsccChannel::read_reg(int reg_num)
  
  void EsccChannel::send_byte(uint8_t value)
  {
-+    static FILE *fa = fopen("/tmp/serial_a.log", "wb");
-+    static FILE *fb = fopen("/tmp/serial_b.log", "wb");
++    // Copland diagnostics (opt-in): COPLAND_SERIAL_LOG=<dir> copies every transmitted byte to
++    // <dir>/serial_a.log and <dir>/serial_b.log. Off by default (no files written).
++    static const char *log_dir = std::getenv("COPLAND_SERIAL_LOG");
++    static FILE *fa = log_dir ? fopen((std::string(log_dir) + "/serial_a.log").c_str(), "wb") : nullptr;
++    static FILE *fb = log_dir ? fopen((std::string(log_dir) + "/serial_b.log").c_str(), "wb") : nullptr;
 +    if (this->name == "ESCC_A" && fa) { fputc(value, fa); fflush(fa); }
 +    if (this->name == "ESCC_B" && fb) { fputc(value, fb); fflush(fb); }
 +
@@ -992,15 +1408,97 @@ index b3dbfb7f..e8cd0896 100644
      {"pci_GPU",         "specifies PCI device for Beige G3 grackle device @12"},
      {"pci_J12",         "insert a PCI device into 32-bit 66MHz slot J12"},
 diff --git a/machines/machinepdm.cpp b/machines/machinepdm.cpp
+index 443a7752..a92f9947 100644
 --- a/machines/machinepdm.cpp
 +++ b/machines/machinepdm.cpp
-@@ -126,6 +126,9 @@
+@@ -34,6 +34,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <devices/deviceregistry.h>
+ #include <devices/memctrl/hmc.h>
+ #include <loguru.hpp>
++
++#include <cstdlib>
++#include <string>
+ #include <machines/machine.h>
+ #include <machines/machinebase.h>
+ #include <machines/machinefactory.h>
+@@ -126,6 +129,16 @@ int MachinePdm::initialize(const std::string &id) {
          return -1;
      }
  
-+    // Copland: the 7100 uses the PDM ROM's slot layout for its SIMM banks
-+    hmc_obj->set_pdm_slot_layout(id == "pm7100");
++    // Copland: the 7100 and 8100 ROM paths size SIMMs in 32 MB slot windows (0x01000000 + n * 64 MB;
++    // verified on the 7100 2026-12-06). The 6100 path probes one contiguous range above the board
++    // bank, which is the upstream bank model (2026-12-07). COPLAND_PDM_LAYOUT=slots|banks overrides.
++    {
++        bool slots = (id != "pm6100");
++        const char *ov = getenv("COPLAND_PDM_LAYOUT");
++        if (ov) slots = std::string(ov) == "slots";
++        hmc_obj->set_pdm_slot_layout(slots);
++    }
 +
      if (hmc_obj->install_ram(BANK_SIZE_8MB, bank_a_size << 20, bank_b_size << 20)) {
          LOG_F(ERROR, "Failed to allocate RAM!");
          return -1;
+@@ -174,8 +187,13 @@ static const DeviceDescription MachinePdm7100_descriptor = {
+     MachinePdm::create7100, pm6100_devices, pm6100_settings
+ };
+ 
++// Copland: the 8100 also has the internal Fast SCSI chip at AMIC +0x11000 (its ROM waits for it)
++static std::vector<std::string> pm8100_devices = {
++    "HMC", "Amic", "Sc53C94Fast"
++};
++
+ static const DeviceDescription MachinePdm8100_descriptor = {
+-    MachinePdm::create8100, pm6100_devices, pm6100_settings
++    MachinePdm::create8100, pm8100_devices, pm6100_settings
+ };
+ 
+ REGISTER_DEVICE(MachinePdm6100, MachinePdm6100_descriptor);
+diff --git a/main.cpp b/main.cpp
+index 1d2752e0..f1211a42 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -50,6 +50,20 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #endif
+ using namespace std;
+ 
++// Copland: CPU clock-speed emulation options (--cpu-mhz, --cpu-ns-per-mhz)
++static double g_opt_cpu_mhz = 0.0;
++static double g_opt_cpu_ns_per_mhz = 0.0;
++
++// Instruction time (ns) that makes each firmware's clock measurement read 1 MHz.
++// Calibrated on DingusPPC, see copland-os documentation (machine profiles).
++static double default_cpu_ns_per_mhz(const std::string& machine)
++{
++    // PDM ROM: 16 ns/instruction measures 55.51 MHz (upstream table in ppcexec.cpp).
++    // OF 1.0.5 (TNT): with 888.2 it reports exactly 75/100 MHz (601) and 120/132 MHz (604).
++    (void)machine;
++    return 888.2;
++}
++
+ extern bool g_auto_grab_mouse;
+ extern bool g_swap_command_option;
+ 
+@@ -185,6 +199,10 @@ int main(int argc, char** argv) {
+     CLI::Option* machine_opt = emu->add_option("-m,--machine",
+         machine_str, "Specify machine ID");
+ 
++    emu->add_option("--cpu-mhz", g_opt_cpu_mhz,
++        "Copland: emulate this CPU clock in MHz (default: upstream 16 ns per instruction)");
++    emu->add_option("--cpu-ns-per-mhz", g_opt_cpu_ns_per_mhz,
++        "Copland: override the per-machine clock calibration (ns per instruction at 1 MHz)");
+     emu->add_flag("--auto-grab-mouse", g_auto_grab_mouse,
+         "The guest cursor causes mouse to be grabbed");
+     emu->add_flag("--swap-command-option", g_swap_command_option,
+@@ -386,6 +404,12 @@ void run_machine(std::string machine_str, char* rom_data,
+         return;
+     }
+ 
++    if (g_opt_cpu_mhz > 0.0) {
++        double cal = g_opt_cpu_ns_per_mhz > 0.0 ? g_opt_cpu_ns_per_mhz
++                                                : default_cpu_ns_per_mhz(machine_str);
++        ppc_set_cpu_mhz(g_opt_cpu_mhz, cal);
++    }
++
+     if (!env_vars.empty()) {
+         OfConfigUtils ofnvram;
+         if (!ofnvram.init()) {

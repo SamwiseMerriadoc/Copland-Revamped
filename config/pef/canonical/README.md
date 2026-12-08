@@ -7,7 +7,7 @@ source to different bytes. Owner decision, 2026-12-01.
 | File | Source | SHA-256 | Built with |
 | --- | --- | --- | --- |
 | `68kExceptionVectors.pef` (22,272 B) | `source/copland/system/blue_box_68k_exception_vectors.c` + `config/pef/blue_box_68k_exception_vectors.json` (F-24 R1 + FBB-1…FBB-4, FBB-6 A, GX cleanup, ResEdit resource-fork refNum shim; updated 2026-12-07, was `520d0b5e…` at the 2026-12-06 promotion) | `2dddd6dd3cf077f0ba86911fb45a7bdba73dca4f620eecbd4d71e0a8abb4252e` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, `elf2pef.py` v3.5 |
-| `GestaltHardware.pef` (3,280 B) | `source/copland/system/gestalt_hardware.c` + its manifest in `config/pef/` (D12, added 2026-12-06) | `769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, `elf2pef.py` v3.5 |
+| `GestaltHardware.pef` (3,808 B) | `source/copland/system/gestalt_hardware.c` + its manifest in `config/pef/` (D12, added 2026-12-06; per-model Gestalt values for the machine-model work, updated 2026-12-07, was `769f19a0…`) | `5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, `elf2pef.py` v3.5 |
 | `BlockStorageServer.pef` (37,152 B) | `source/copland/drivers/block_storage_server_d11e4.c` + `config/pef/block_storage_server_d11e4.json` (D11E4-matching rebuild, owner decisions 2026-12-06) | `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32 -fno-jump-tables`, `elf2pef.py` v3.5 |
 
 Measured difference (2026-12-01, for the earlier 1,840-byte build `00148f22…`): Ubuntu 24.04

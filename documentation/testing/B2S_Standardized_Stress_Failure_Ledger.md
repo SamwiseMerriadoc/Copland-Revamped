@@ -455,6 +455,50 @@
   * `pm7100_b3_v4.img` `d16d5426…` (`20261206_231831_pm7100_gi2`): **PASS**. The Info window opens with "Where: Copland HD, unknown drive" and 0 nub events. This is identical to the unpatched 7500 golden (`20261206_232102_pm7500_getinfo`).
   * Not yet run on `pm7500`/`pmg3dt` (adoption via the full CST at the next promotion).
 
+#### Failure F-28 — PCI Power Macs above ~340 MB: early kernel pool exhausted by the static RAM mapping before `InitializeStacks` → `CreateArea` system call → "Dispatcher: No kernel stacks available!"
+* **Status:** **DISSECTED AND CLEARED LIVE (`VERIFIED`, 2026-12-07)**. Numbered by the owner on 2026-12-07 ("F-28, go with Option 1"); sizing per image decided the same evening (pool size tied to the machine's physical maximum; PCI and newer only; 1536 MB out of scope). In `b2s_golden_patcher.py --classic-compat`; stripped by the 7100 builder. Full CST on all current builds PASS with the updated emulator patch (`88503546…`): `20261207_222520` (`pm7500`), `20261207_222714` (`pmg3dt`), `20261207_222904` (`pm7100`), CST-15 included, UNEXPECTED 0; promoted. See the [F-28 Deep Dive](../research/findings/Copland_PCI_Failure_F28_Deep_Dive.md).
+* **Debug Codes & Signals:**
+  * 7500/100 on the staged image: 336 MB passes (`20261207_175945`); 344 MB fails (`20261207_180045`).
+  * About 2.2 s into the kernel: `0x0451` `Dispatcher: No kernel stacks available!`, PC/LR `KernelDispatcher` 0xC0005790, CTR `CreateArea` 0xC01D18F8 (run `20261207_174336`).
+  * Then a `ExceptionHandling: No kernel stacks available!` loop (24,000+ halts).
+  * PDM machines boot at their 264 MB maximum (below the threshold).
+* **Dissection & Disproven Hypotheses:**
+  * *Disproven:* a 256 MB limit (288/320/336 MB pass) and a PDM failure (invalid runs on the wrong image).
+  * *Disproven:* a too-small stack pool. A gdb hardware watchpoint shows `InitializeStacks` never runs at 384 MB; at 320 MB its first write is at pc 0xC0018E40.
+  * *Disproven:* Option 1 by changing the size constant only (test A, 8 MB: DSI at `FormatChunk`+0x198, at 320 and 384 MB; test C, 2 MB: `inAllocator->magic` assert storm).
+  * *Disproven:* the pools' 10 MB growth cap as the 1024 MB limit (tests F/G).
+  * **Verified mechanism:**
+    * `MakeStaticMapping` maps every RAM page a second time. `AddPageMapping` keeps a page's first mapping inline; further mappings use 12-byte `PoolAllocateKernel` records (up to two per page from `PreallocatePageMappings`).
+    * This runs before `InitializeStacks`.
+    * The kernel-resident pool's early memory is two fixed 1 MB static buffers in `MemAllocatorGlobals` (data section 0x400008; four 1 MB buffers at offsets 8, 0x100008, 0x200008, 0x300008). D11E4 ships 4 × 256 KB; the B2-S baseline raised them to 1 MB after the same message stopped 128 MB boots, so F-28 is that limit met again.
+    * Growing past them needs `CreateArea`, a system call, and there are no kernel stacks yet. 2 MB ÷ 24 B per page ≈ 341 MB.
+* **Fix & Verification:**
+  * Candidate 4/4/1/1 MB: `MemAllocatorGlobals` section `totalSize` 0x400008 → 0xA00008 and export offsets moved; `MemAllocators` code 0x440C/0x442C `lis …,0x10` → `0x40`.
+  * Candidate image `f28i_pm7500.img` (`0a3b821a…`, also carries the experimental `EVNT` maximum below). **PASS** (hardware probe 3/3, 0 unexpected): 7500 at 32, 256, 384, 512 and 1024 MB; 7200 at 512 MB; 8500 at 1024 MB; 9500 at 1280 MB.
+  * 1+4, 2+4 and 3+3 MB all fail at 1280 MB with the original signature.
+  * Regression: the same patches on the 7100-builder image stop PDM machines at 24 MB with `FATAL Error: Memory allocation failed (10485792) permanent pool` (`20261207_203255`, `203855`); 40 MB passes (`204632`). PDM hardware cannot reach the threshold, so the recommendation is PCI images only.
+  * **Per-image sizes (smallest tested, VERIFIED):** 1024 MB → 4+3 MB (7500 at 1024 `20261207_215427` PASS; 3/3 `214833` and 3/4 `215525` FAIL); 768 MB → 3+2 MB (Beige G3 at 768 `20261207_221304` PASS; 2/3 `220711` FAIL; the unpatched Gossamer golden fails at 768 with F-28, `220119`); 1280 MB → 4+4 MB.
+  * **Golden patcher:** `set_early_pool_layout`, `install_early_pool_for_ceiling`, `F28_LAYOUTS`, default ceiling 1024 MB (`pm7500` image) / 768 MB (`--gossamer`), `--ram-ceiling-mb`; unit tests `EarlyKernelPoolTests`. Reproduces the candidate byte for byte; staged `st_pm7500.img` (`83b9a155…`) = the 1024 MB sizing image. `st_gossamer.img` `38e47c13…`; `st_pm7100.img` `4a639a07…` (F-28 stripped by builder step 8).
+  * Full CST PASS on all current builds (`20261207_222520`, `222714`, `222904`); promoted (previous kept as `*.pre_f28.img`).
+* **Further limits isolated (not F-28):**
+  * Above ~600 MB the File Manager cache's locks fill the kernel `EVNT` ID category: **F-29** (below).
+  * 1536 MB does not fit the static RAM window (base 0x70000000, ending at kernel code 0xC0000000; 1280 MB measured ceiling). Out of scope (owner, 2026-12-07).
+
+#### Failure F-29 — Above ~600 MB of RAM: File Manager cache locks fill the kernel `'EVNT'` ID category (maximum 32,767) → `CreateLock` −108 → "CreateFSLock: CreateLock returned error."
+* **Status:** **DISSECTED AND CLEARED LIVE (`VERIFIED`, 2026-12-07)**. Numbered by the owner on 2026-12-07; fix approach "raise the maximum", value left to the project (131,072). In `b2s_golden_patcher.py --classic-compat` for every image. Full CST PASS on all current builds; promoted. See the [F-29 Deep Dive](../research/findings/Copland_PCI_Failure_F29_Deep_Dive.md).
+* **Debug Codes & Signals:**
+  * With F-28 fixed, 7500/100 at 1024 MB: `0x0451` `CreateFSLock: CreateLock returned error.` (`20261207_185717`); no Finder.
+  * Error word in `CreateFSLock`'s frame (0x63B25D04) = 0xFFFFFF94 (−108) (`20261207_191831`).
+* **Dissection & Disproven Hypotheses:**
+  * *Disproven:* F-28 again (different signature) and the pools' 10 MB growth cap (tests F/G, same failure).
+  * *Disproven:* 65,536 as enough (test H fails at 1280 MB; live read count = max = 0x10000, `20261207_193728`).
+  * **Verified chain:** `InitCacheModule → CreateBufferHeaders → FillPageWithHeaders → CreateFSLock` (FSCommon `d77e5afe…`) → `CreateLock` (Synchronization `8a64dbed…`) → `CreateEventGroup` → KernelCore `_scCreateEventGroup` → `CreateID` → −108 when the category is full. Category created at KernelCore static 0x1000B580 with `li r4,32767` (code 0xB594); live read at 1024 MB: count = max = 0x7FFF (`20261207_192703`).
+* **Fix & Verification:**
+  * KernelCore (`8181a099…`) code 0xB594 `38807FFF` → `3C800002` (`lis r4,2`, 131,072); patched `c254b84d…`. `kernelcore_evnt_max_pef` refuses any other KernelCore; unit tests `KernelCoreEvntMaxTests`.
+  * **PASS** (probe 3/3, 0 unexpected): 9500 at 1280 MB (`20261207_193855`), 8500 at 1024 (`200925`), 7500 at 1024 (`215427`, staged image), Beige G3 at 768 (`221304`).
+  * Headroom: a booted 1280 MB system holds 67,840 of 131,072 IDs (`20261207_214735`), ≈ 53 per MB.
+  * Full CST PASS on all current builds (`20261207_222520`, `222714`, `222904`), UNEXPECTED 0.
+
 ---
 
 ### B3 Native Comparison A-01..A-10 (plan B3-NATIVE-CMP-01, 2026-12-01/02) — FBB Sub-Series (68K Runtime)

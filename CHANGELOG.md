@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased] - 2026-12-07 (night) — F-28 and F-29 in the Golden Patcher; B3 Images Promoted
+### Promoted
+- B3 golden images after a full CST pass on all current builds (`20261207_222520`, `20261207_222714`, `20261207_222904`, UNEXPECTED 0): `copland_b3_piedmont_256mb_pm7500.img` `83b9a155…`, `copland_b3_piedmont_256mb_gossamer.img` `38e47c13…`, local `pm7100` image `4a639a07…`. Canonical `config/pef/canonical/GestaltHardware.pef` updated to the per-model build (`5fa73677…`); fingerprints updated in `tests/b2s_stress_env/README.md`, the Windows setup guide and the CST specification.
+### Added
+- `b2s_golden_patcher.py` (`--classic-compat`): F-28 early kernel pool sized per image (`set_early_pool_layout`, `install_early_pool_for_ceiling`, `F28_LAYOUTS`; default 1024 MB for the `pm7500` image, 768 MB with `--gossamer`; new `--ram-ceiling-mb`, 256 = off) and F-29 KernelCore `'EVNT'` ID maximum 32,767 → 131,072 (`install_kernelcore_evnt_max`, pinned to the D11E4 KernelCore).
+- Unit tests `EarlyKernelPoolTests` and `KernelCoreEvntMaxTests`; the synthetic disk can place `MemAllocators` sites at their real code offsets.
+- Test harness: the Beige G3 (`pmg3dt`) boots at 512 and 768 MB (`gossamer_ram_bank_args`).
+### Fixed
+- `make pef` reported "All 9" PEFs; it now counts `PEF_TARGETS` (11).
+### Changed
+- `tools/scripts/dingusppc_copland.patch` brought up to date with the emulator used for B3 machine-model work: CPU clock-speed emulation (`--cpu-mhz`, `--cpu-ns-per-mhz`), PDM RAM layout per model and the Power Mac 8100's internal Fast SCSI chip. Its diagnostics are now opt-in (`COPLAND_PC_SAMPLE`, `COPLAND_SERIAL_LOG`, `COPLAND_SERIAL_B`); by default the emulator no longer prints `[PC]` samples or writes `/tmp/serial_*.log`. `.gitattributes` keeps the patch byte-exact (`-text`), because it carries CRLF lines from two upstream files. `tools/boot/run_gossamer_shim_boot.py` opts in to `[PC]` samples.
+### Documented
+- [F-29 Deep Dive](documentation/research/findings/Copland_PCI_Failure_F29_Deep_Dive.md); [F-28 Deep Dive](documentation/research/findings/Copland_PCI_Failure_F28_Deep_Dive.md) updated (owner decisions, per-image sizes, B2-S buffer history corrected). Fedora guide PEF count corrected.
+
+## [Unreleased] - 2026-12-07 (late evening) — B4 68K Toolchain Plan Adopted
+### Documented
+- [B4 68K Toolchain Research Brief](documentation/development/B4_68K_Toolchain_Research_Brief.md) revised after a feasibility review and adopted by the owner: Track 1 with GNU binutils and a C99 `stub2h` emitter (byte-exact, stubs stay writable); Track 2 `gcc-m68k-linux-gnu` first, Retro68 only if needed; CFM-68K capability checked before Target B. Roadmap B4 row, current status and development log updated.
+
+## [Unreleased] - 2026-12-07 (evening) — Failure F-28 Dissected (PCI Boot above ~340 MB)
+### Documented
+- [F-28 Deep Dive](documentation/research/findings/Copland_PCI_Failure_F28_Deep_Dive.md): the static RAM mapping exhausts the kernel pool's fixed 1 MB early buffers in `MemAllocatorGlobals` before `InitializeStacks`. The owner chose Option 1. The fix (resized buffers plus matching `MemAllocators` constants) is verified on a local candidate image at 32–1280 MB. It is not yet in `b2s_golden_patcher.py` and no golden image changed. A separate `EVNT` ID-category limit above 512 MB is isolated, and 1280 MB is measured as the ceiling. Ledger, history Stage 38, status, development log and README updated. No repository code changed.
+
+## [Unreleased] - 2026-12-07 (afternoon) — Golden Patcher Test Coverage
+### Changed
+- `b2s_golden_patcher.py`: the hfsutils copy with timestamp restore is now `_hcopy_macbinary_keep_dates` (used by `add_library_file`); HFS paths are passed to hfsutils as Mac Roman bytes. The build still reproduces the promoted `pm7500` golden `cd70858f…` (verified).
+### Fixed
+- `tests/unit/test_b2s_golden_patcher.py` called `unittest.main()` part-way through the file, so the 66 tests defined after it never ran under `make check`. It now sits at the end; all tests run and pass.
+
 ## [Unreleased] - 2026-12-07 — CST Harness Supports the Power Mac 7100; "All Current Builds" Defined
 ### Added
 - `run_cst.py --machine pm7100` and `copland_stress_env.py` machine `pm7100` (Power Mac 7100/80, PDM, MPC601): default image `assets/disk-images/copland_b3_piedmont_256mb_pm7100.img` (made locally from the pm7500 golden by `build/pm7100_tools/build_pm7100.sh`; never committed), ROM `9B7A3AAD` (7100 "newer"), `--ram-mb` as SIMM total (64 → 32+32, 128 → 64+64; 8 MB on the board added), serial socket backend, no NVRAM seeds. Machines without Open Firmware boot unattended: no `0 >` wait, no boot words, straight to the desktop wait. CST-01/02 are reported `N/A` (`not_applicable` in `cst_report.json`) and not counted as missing. Harness check run `20261207_012042` (`--only 3`): boot, telemetry, CST-03 PASS, 0 unexpected halts.
