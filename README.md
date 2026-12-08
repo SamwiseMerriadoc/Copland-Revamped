@@ -15,7 +15,8 @@ Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and repro
 
 - **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-07.
 - **Blue Box (classic 68K environment):** System 7.5.5-era programs are compared side by side with two native System 7.5.5 reference machines (DingusPPC Power Mac 7500 and QEMU Quadra 800). A crashing 68K program now ends with the native "unexpectedly quit" alert, as on 7.5.5 ([F-24](documentation/research/findings/Copland_B3_Failure_F24_Deep_Dive.md)). ResEdit, Lemmings and TattleTech run; other programs are still being fixed (`FBB-*` failures in the ledger).
-- **In progress:** more Power Mac models (6100, 8100, 7200, 8500, 9500) and machines with more than ~340 MB of RAM (failure F-28, being fixed).
+- **More RAM (2026-12-07):** the images boot with up to 1024 MB (Power Mac 7500/7200/8500 image) and 768 MB (Beige G3 image), the machines' maximums ([F-28](documentation/research/findings/Copland_PCI_Failure_F28_Deep_Dive.md), [F-29](documentation/research/findings/Copland_PCI_Failure_F29_Deep_Dive.md)).
+- **In progress:** more Power Mac models (6100, 8100, 7200, 8500, 9500).
 
 **The project's own code:**
 
