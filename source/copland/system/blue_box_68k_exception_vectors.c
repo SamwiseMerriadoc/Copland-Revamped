@@ -81,6 +81,7 @@ enum {
 static volatile uintptr_t gLowMemoryBase = 0;
 
 static void HideApplicationLayer(void);   /* FBB-6, see the end of this file */
+static void MarkReleasedStackForWindows(void);   /* FBB-11, see the end of this file */
 static void DisposeProcessGXClients(void); /* D13, see below */
 static void ForgetProcessWindows(void);    /* FBB-4 Windows lookups, see CallWindows1 */
 
@@ -100,6 +101,7 @@ static void BlueBox68KExceptionExit(OSStatus errorNumber)
     *(volatile int16_t *)(gLowMemoryBase + kDSErrCode) = (int16_t)errorNumber;
     if (!gExceptionExitStarted) {
         gExceptionExitStarted = 1;
+        MarkReleasedStackForWindows();
         HideApplicationLayer();
         DisposeProcessGXClients();
         ForgetProcessWindows();
@@ -1063,6 +1065,7 @@ static void InstallExitToShellCleanup(void)
 /* Called by Processes:_eExitToShell (through the hook) in the quitting application's context. */
 void BlueBox68K_ExitToShellCleanup(void)
 {
+    MarkReleasedStackForWindows();   /* FBB-11: before any Windows walk of the quitting application */
     HideApplicationLayer();   /* FBB-6: before GX is cleaned up, while the application's A5 is valid */
     DisposeProcessGXClients();
     ForgetProcessWindows();   /* the process's cached Windows lookups (see CallWindows1) */
@@ -1401,11 +1404,11 @@ static void ForgetProcessWindows(void)
     }
 }
 
-/* Look the Windows routines up (once per process) and call routine `which` with one argument. Kept out
- * of line: the exported glue below is entered through elf2pef's CFM thunk, whose build check rejects any
+/* Look the Windows routines up (once per process); CallWindows1 calls routine `which` with one argument.
+ * Kept out of line: the exported glue below is entered through elf2pef's CFM thunk, whose build check rejects any
  * r1-relative access above the function's own frame, which CallTVector1's inline nested frame would look
  * like. */
-__attribute__((noinline)) static uint32_t CallWindows1(int which, uint32_t arg)
+__attribute__((noinline)) static const void *WindowsRoutine(int which)
 {
     static const uint8_t kWindows[] = "\x07" "Windows";
     static const uint8_t kGetContextPrimaryLayer[] = "\x16" "GetContextPrimaryLayer";
@@ -1433,7 +1436,7 @@ __attribute__((noinline)) static uint32_t CallWindows1(int which, uint32_t arg)
             complete &= tv[r] != 0;
         }
         if (!complete || process == 0) {
-            return tv[which] == 0 ? 0 : (uint32_t)CallTVector1(tv[which], arg);   /* not cached */
+            return tv[which];                                                     /* not cached */
         }
         for (slot = 0; slot < kWindowsCacheSlots && gWindowsCache[slot].process != 0; slot++) {
         }
@@ -1445,7 +1448,13 @@ __attribute__((noinline)) static uint32_t CallWindows1(int which, uint32_t arg)
         }
         gWindowsCache[slot].process = process;
     }
-    return (uint32_t)CallTVector1(gWindowsCache[slot].tv[which], arg);
+    return gWindowsCache[slot].tv[which];
+}
+
+__attribute__((noinline)) static uint32_t CallWindows1(int which, uint32_t arg)
+{
+    const void *tv = WindowsRoutine(which);
+    return tv == 0 ? 0 : (uint32_t)CallTVector1(tv, arg);
 }
 
 void *BlueBox68K_GetCurLayer(void)
@@ -1530,4 +1539,73 @@ static void HideApplicationLayer(void)
         return;
     }
     (void)CallWindows1(kWinHideLayer, (uint32_t)layer);
+}
+
+/* ===================================================================================================
+ * FBB-11 (owner 2026-12-08: option B): windows whose record lies in the quitting application's stack.
+ *
+ * MacDraw Pro keeps its first-launch personalization DialogRecord in a 68K stack frame and calls
+ * ExitToShell with the dialog still linked. Before this library's hook runs, the native ExitToShell
+ * path has already reused that stack memory, so the record holds native frames: the FBB-6 hide
+ * (ShowHideLayer -> SetEmptyRgn of the record's visRgn) and D11E4's own TERM_Windows (TerminateAction,
+ * UnlinkWindow -> SET_NextWindowData writing record+0x90) read and write it. On System 7.5.5 the record
+ * is still intact when the Window Manager closes the window.
+ *
+ * The image builder (install_windows_dead_stack_windows) gives Windows two zero-filled data words, a
+ * [low, high) address range, and makes ShowHideLayer's hide loop, CalculateLayerAggregate,
+ * TerminateAction, SET_NextWindowData and the validated GET_NextWindowData skip every window whose port
+ * lies in that range. While the range is zero nothing is skipped. Here, on the two ways out of a classic
+ * application (ExitToShell and the 68K exception exit), the range is set to the current task's stack:
+ * the application is ending, its stack frames are released or about to be, and a record in them is no
+ * longer the application's to give. Windows' data is per context, so only this application's instance
+ * is marked. Nothing is written unless Windows carries the patch (a branch at ShowHideLayer's loop,
+ * HideLayer + 0x1C0) and the current stack pointer lies inside the range the kernel reports.
+ * =================================================================================================== */
+typedef uint32_t TaskID;
+typedef struct TaskInformation {      /* Kernel.h (D11E4), kTaskInformationVersion 1 */
+    uint32_t name;
+    uint32_t owningKernelProcess;
+    uint32_t options;
+    uint32_t priority;
+    uint32_t taskState;
+    uint32_t swiState;
+    uint8_t isTerminating;
+    uint8_t reserved2[3];
+    uint32_t softwareInterrupts;
+    uint32_t stackLimit;
+    uint32_t stackSize;
+    uint32_t creationTime[2];
+    uint32_t cpuTime[2];
+    void *reserved;
+} TaskInformation;
+extern TaskID CurrentTaskID(void);                                                   /* Kernel */
+extern OSStatus GetTaskInformation(TaskID theTask, uint32_t version, TaskInformation *taskInfo);   /* Kernel */
+
+enum {
+    kWindowsDeadRangeTocDisp = 0x8E90,  /* Windows data+0x94D4 (zero-filled words) - TOC data+0x644 */
+    kShowHideLoopFromHideLayer = 0x1C0  /* ShowHideLayer +0xBC (code +0x36AC) - HideLayer (code +0x34EC) */
+};
+
+static void MarkReleasedStackForWindows(void)
+{
+    const uint32_t *hideLayer = (const uint32_t *)WindowsRoutine(kWinHideLayer);
+    if (hideLayer == 0) {
+        return;
+    }
+    uint32_t loopWord = *(const volatile uint32_t *)(uintptr_t)(hideLayer[0] + kShowHideLoopFromHideLayer);
+    if ((loopWord >> 26) != 18) {       /* not a branch: this Windows has no FBB-11 patch */
+        return;
+    }
+    TaskInformation info;
+    if (GetTaskInformation(CurrentTaskID(), 1, &info) != 0 || info.stackSize == 0) {
+        return;
+    }
+    uint32_t low = info.stackLimit, high = info.stackLimit + info.stackSize;
+    uint32_t sp = (uint32_t)(uintptr_t)__builtin_frame_address(0);
+    if (sp < low || sp >= high || high < low) {
+        return;
+    }
+    volatile uint32_t *range = (volatile uint32_t *)(uintptr_t)(hideLayer[1] + kWindowsDeadRangeTocDisp);
+    range[0] = low;
+    range[1] = high;
 }

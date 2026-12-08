@@ -923,9 +923,11 @@ def _hcopy_macbinary_keep_dates(image: Path, folder: str, folder_id: int, mb: by
     image.write_bytes(bytes(img))
 
 
-def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: bytes) -> dict:
+def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: bytes,
+                     file_type: bytes = b"shlb") -> dict:
     """On the written output image (never the source): add a project-built shared library `lib_name`
-    (type 'shlb', creator 'maxx', a cfrg derived from the sibling's) to the folder of the existing file
+    (type `file_type`, default 'shlb'; 'ndrv' for a Hardware Support plug-in such as the Block Storage
+    plug-ins; creator 'maxx', a cfrg derived from the sibling's) to the folder of the existing file
     `sibling_path`, with hfsutils; then restore the timestamps hfsutils sets from the clock (MDB drLsMod
     in the primary and alternate MDB, and the folder's dirMdDat) so builds stay bit-reproducible."""
     vectors_pef = lib_pef
@@ -952,7 +954,7 @@ def add_library_file(image: Path, sibling_path: str, lib_name: str, lib_pef: byt
     rec = env.leaf_node * 512 + env.data_off
     cr_dat, md_dat = struct.unpack(">II", ct[rec + 44 : rec + 52])   # filCrDat / filMdDat
     folder_id = env.par_id
-    mb = _macbinary(lib_name, b"shlb", b"maxx", vectors_pef,
+    mb = _macbinary(lib_name, file_type, b"maxx", vectors_pef,
                     _resource_fork_single(b"cfrg", 0, library_cfrg(cfrg_tmpl, lib_name)), cr_dat, md_dat)
     folder = env.path.rsplit(":", 1)[0] + ":"        # absolute HFS path ("Volume:...:68kEnvironment:")
     _hcopy_macbinary_keep_dates(image, folder, folder_id, mb, sibling_path)
@@ -994,7 +996,7 @@ def add_keepsake_file(image: Path, pict: bytes) -> dict:
 
 
 CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
-CANONICAL_68K_VECTORS_SHA256 = "2dddd6dd3cf077f0ba86911fb45a7bdba73dca4f620eecbd4d71e0a8abb4252e"   # tracked build input
+CANONICAL_68K_VECTORS_SHA256 = "e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f"   # tracked build input
 CANONICAL_GESTALT_HW_PEF = REPO_ROOT / "config/pef/canonical/GestaltHardware.pef"
 CANONICAL_GESTALT_HW_SHA256 = "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"   # tracked build input
 
@@ -1592,6 +1594,292 @@ def install_resources_term_close(img: bytearray) -> dict:
     write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
     return {"id": "D5-Resources-TERM-close-open-forks", "file": ent.path, "size": len(new),
             "call": f"code+0x{RESOURCES_TERM_DISPOSE_CALL:x} -> RsrcFile_Close code+0x{RESOURCES_RSRCFILE_CLOSE:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+RESOURCES_D5_SHA256 = "565643b3192e430a1634bf917fe63f4aa9e512f3e6ddd3f0d260da5c975c76eb"   # after the D5 fix
+RESOURCES_SHADOW_STORES = 0xA9C0      # NewFile: the shadow map's attribute/offset/type-count stores (14 words)
+RESOURCES_SHADOW_OLD = bytes.fromhex(
+    "81010038" "81280010" "81490000" "b16a0018"     # lwz r8..r10 (map); sth r11(=0),0x18(r10)  typeListOffset
+    "81810038" "806c0010" "80a30000" "b165001a"     # lwz r12..r5 (map); sth r11(=0),0x1A(r5)   nameListOffset
+    "80c10038" "80860010" "80e40000"                # lwz r6..r7 (map)
+    "3900ffff" "3d080001" "b107001c")               # r8 = 0x0000FFFF; sth r8,0x1C(r7)          type count - 1
+RESOURCES_SHADOW_NEW = b"".join(struct.pack(">I", w) for w in (
+    0x81010038, 0x81280010, 0x81490000,              # lwz r8,0x38(r1); lwz r9,0x10(r8); lwz r10,0(r9): map
+    0x3980001C, 0xB18A0018,                          # li r12,28; sth r12,0x18(r10)   typeListOffset = 28
+    0x3980001E, 0xB18A001A,                          # li r12,30; sth r12,0x1A(r10)   nameListOffset = 30
+    0x3980FFFF, 0xB18A001C,                          # li r12,-1; sth r12,0x1C(r10)   type count - 1 = -1
+    0x916A0000, 0x916A0004, 0x916A0008, 0x916A000C,  # stw r11(=0),0..12(r10)        header copy = 0
+    0x60000000))                                     # nop
+
+
+def resources_shadow_map_pef(old: bytes) -> bytes:
+    """Disinfectant A-09 transform on the Resources fragment bytes (original or after D5): 14 words, no growth."""
+    if hashlib.sha256(old).hexdigest() not in (RESOURCES_SHA256, RESOURCES_D5_SHA256):
+        raise ValueError("Resources is not the known D11E4 original or its D5 form; refusing the shadow-map fix")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    at = code_off + RESOURCES_SHADOW_STORES
+    if old[at : at + len(RESOURCES_SHADOW_OLD)] != RESOURCES_SHADOW_OLD:
+        raise ValueError("unexpected NewFile bytes at the shadow-map stores")
+    new = bytearray(old)
+    new[at : at + len(RESOURCES_SHADOW_NEW)] = RESOURCES_SHADOW_NEW
+    return bytes(new)
+
+
+def install_resources_shadow_map(img: bytearray) -> dict:
+    """Disinfectant full scan (A-09, closure pass 2026-12-08): Resources' NewFile builds every open file's
+    classic in-memory ("shadow") resource map as a 0x38-byte NewHandleSys block with refNum, next map and
+    attributes set, typeListOffset = 0, nameListOffset = 0 and 0xFFFF (an empty type list's count - 1) at +28,
+    and leaves the 16-byte header copy uninitialised. On 7.5.5 the in-memory map is the file's real map, with
+    typeListOffset 28. Programs that walk the map themselves from TopMapHndl (Disinfectant) take the
+    uninitialised header as the type count and scan heap memory; whether they fault depends on heap layout.
+    The fix stores typeListOffset 28 and nameListOffset 30 and zeroes the header copy, so every shadow map is
+    a valid empty map. D11E4's own shadow-map code reads only the next-map field (RsrcShadow_Check,
+    RsrcShadow_DoubleCheck, RecreateShadow)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, RESOURCES_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new = resources_shadow_map_pef(old)
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    return {"id": "A09-Resources-NewFile-valid-empty-shadow-map", "file": ent.path, "size": len(new),
+            "stores": f"code+0x{RESOURCES_SHADOW_STORES:x}..+0x{RESOURCES_SHADOW_STORES + 0x34:x}",
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+def pidata_encode(image: bytes) -> bytes:
+    """Encode bytes as a PEF pattern-initialized data stream: Zero runs (8 bytes or more) and BlockCopy for
+    the rest. pef_dump.unpack_pidata(pidata_encode(x), len(x)) == x."""
+    def op(code: int, count: int) -> bytes:
+        if 0 < count < 32:
+            return bytes([code << 5 | count])
+        groups = []
+        while True:
+            groups.append(count & 0x7F)
+            count >>= 7
+            if not count:
+                break
+        groups.reverse()
+        return bytes([code << 5]) + bytes(g | 0x80 for g in groups[:-1]) + bytes([groups[-1]])
+    out, i, lit = bytearray(), 0, bytearray()
+    while i < len(image):
+        j = i
+        while j < len(image) and image[j] == 0:
+            j += 1
+        if j - i >= 8:
+            if lit:
+                out += op(1, len(lit)) + lit
+                lit = bytearray()
+            out += op(0, j - i)
+            i = j
+        else:
+            lit.append(image[i])
+            i += 1
+    if lit:
+        out += op(1, len(lit)) + lit
+    return bytes(out)
+
+
+def pef_replace_last_pidata(pef: bytes, image: bytes) -> bytes:
+    """Re-encode the pattern-initialized data section (which must be the last section stored in the file)
+    from its new initialized image; totalSize (zero-filled tail) is kept."""
+    nsec = struct.unpack(">H", pef[32:34])[0]
+    di = [i for i in range(nsec) if pef[40 + 28 * i + 24] == 2][0]
+    h = 40 + 28 * di
+    total, unpacked, packed, off = struct.unpack(">IIII", pef[h + 8 : h + 24])
+    if len(image) != unpacked:
+        raise ValueError("new data image must keep the initialized size")
+    if any(struct.unpack(">I", pef[40 + 28 * i + 20 : 40 + 28 * i + 24])[0] > off for i in range(nsec)):
+        raise ValueError("data section is not the last section in the file")
+    enc = pidata_encode(image)
+    out = bytearray(pef[:off]) + enc
+    struct.pack_into(">I", out, h + 16, len(enc))
+    return bytes(out)
+
+
+WINDOWS_PATH = ":System Libraries:Windows:Windows"
+WINDOWS_B2S_SHA256 = "8770c5ad17df46b658e3b63e76d985e6daff582a390400cf8c8c903952f92241"   # after the F-23 patches
+WINDOWS_TOC = 0x644                   # data-section offset of the TOC (HideLayer transition vector word 1)
+WINDOWS_DEAD_RANGE_DISP = 0x8E90      # the two new data words (low, high) at TOC + this (68kExceptionVectors)
+# (site, replaced words, dead target, live target, port load, scratch): each site branches to a stub that
+# repeats the replaced words, loads the window's port from its WindowData and skips the window if the port
+# lies in [low, high).
+WINDOWS_DEAD_SITES = (
+    ("TerminateAction",         0x09F8, "8121003881490008", 0x0A44, 0x09FC, (10, 9), 11),
+    ("ShowHideLayer-hide-loop", 0x36AC, "8061003c4800fb81", 0x36FC, 0x36B0, (12, 3), 11),
+    ("CalculateLayerAggregate", 0x31B4, "80c1003c80e60008", 0x31E4, 0x31BC, (7, 6), 11),
+    ("SET_NextWindowData-next", 0x59E0, "81410058816a0008", 0x5A04, 0x59E8, (11, 10), 9),
+    ("SET_NextWindowData-nil",  0x59F4, "8061005880830008", 0x5A04, 0x59FC, (4, 3), 5),
+    ("GET_NextWindowData-valid", 0x5958, "80610058480000d5", 0x594C, 0x595C, (12, 3), 11),
+)
+
+
+def _windows_dead_stub(stub: int, first_word: int, port: tuple[int, int], tmp: int, dead: int, live: int,
+                       disp: int) -> bytes:
+    """The replaced first word, then: port = WindowData+8; if low <= port < high goto dead else goto live.
+    low/high are at r2 + disp (+4), beyond a 16-bit displacement, so each is addis + lwz."""
+    preg, wreg = port
+    ha = lambda d: ((d + 0x8000) >> 16) & 0xFFFF            # noqa: E731
+    w = [first_word, _ppc("lwz", preg, 8, wreg)]
+    for k, cond in ((0, 0x41800000), (4, 0x40800000)):       # blt live (low); bge live (high)
+        w += [0x3C000000 | tmp << 21 | 2 << 16 | ha(disp + k), _ppc("lwz", tmp, (disp + k) & 0xFFFF, tmp),
+              0x7C000040 | preg << 16 | tmp << 11]           # addis tmp,r2,ha; lwz tmp,lo(tmp); cmplw port,tmp
+        w.append(cond)                                       # target filled below
+    w.append(_ppc_branch(stub + 4 * len(w), dead, False))
+    live_at = stub + 4 * len(w)
+    w.append(_ppc_branch(live_at, live, False))
+    for i in (5, 9):
+        w[i] |= (live_at - (stub + 4 * i)) & 0xFFFC
+    return b"".join(struct.pack(">I", x) for x in w)
+
+
+def windows_dead_stack_pef(old: bytes) -> tuple[bytes, int, list[dict]]:
+    """FBB-11 (option B, owner 2026-12-08) transform on Windows after the F-23 patches.
+    Returns (new_pef, dead_range_data_offset, sites)."""
+    if hashlib.sha256(old).hexdigest() != WINDOWS_B2S_SHA256:
+        raise ValueError("Windows is not the known F-23-patched D11E4 form; refusing the FBB-11 patch")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    for name, site, words, *_ in WINDOWS_DEAD_SITES:
+        if old[code_off + site : code_off + site + 8] != bytes.fromhex(words):
+            raise ValueError(f"unexpected Windows bytes at {name} (code+0x{site:x})")
+    new, slot = pef_grow_data_zero_fill(old, 8)
+    if slot - WINDOWS_TOC != WINDOWS_DEAD_RANGE_DISP:
+        raise ValueError(f"dead-range slot data+0x{slot:x} is not TOC+0x{WINDOWS_DEAD_RANGE_DISP:x}")
+    code_len = struct.unpack(">I", new[40 + 8 : 40 + 12])[0]
+    blobs, at, sites = [], code_len, []
+    for name, site, words, dead, live, port, tmp in WINDOWS_DEAD_SITES:
+        first = struct.unpack(">I", bytes.fromhex(words[:8]))[0]
+        blob = _windows_dead_stub(at, first, port, tmp, dead, live, WINDOWS_DEAD_RANGE_DISP)
+        blobs.append(blob)
+        sites.append({"site": name, "at": f"code+0x{site:x}", "stub": f"code+0x{at:x}"})
+        at += len(blob)
+    new, start = pef_grow_code_section(new, b"".join(blobs))
+    if start != code_len:
+        raise AssertionError("code growth offset mismatch")
+    code_off = struct.unpack(">I", new[40 + 20 : 40 + 24])[0]
+    out = bytearray(new)
+    at = start
+    for (name, site, *_), blob in zip(WINDOWS_DEAD_SITES, blobs):
+        struct.pack_into(">I", out, code_off + site, _ppc_branch(site, at, False))
+        at += len(blob)
+    return bytes(out), slot, sites
+
+
+def install_windows_dead_stack_windows(img: bytearray) -> dict:
+    """FBB-11 (MacDraw Pro Cancel crash, owner 2026-12-08: option B). MacDraw Pro keeps a DialogRecord in a
+    68K stack frame and quits with it linked; the native ExitToShell path reuses that stack before any
+    Window Manager cleanup, so ShowHideLayer, CalculateLayerAggregate, TerminateAction and
+    SET/GET_NextWindowData read (and SET_NextWindowData writes) native frames. Windows gets a zero-filled
+    [low, high) range in its data and skips every window whose port lies in it at those six places;
+    68kExceptionVectors sets the range to the quitting application's task stack at ExitToShell and at the
+    68K exception exit. While the range is zero (every application that has not started to quit),
+    Windows behaves as before."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, WINDOWS_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, slot, sites = windows_dead_stack_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"Windows grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "FBB-11-Windows-skip-dead-stack-windows", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "dead_range": f"data+0x{slot:x}", "sites": sites,
+            "sha256": hashlib.sha256(new).hexdigest()}
+
+
+PSMOTHERBOARD_PATH = ":Hardware Support:PSMotherboard"
+PSMOTHERBOARD_GOSSAMER_SHA256 = "e803f28586e3ab5d0af2c5dc317109825411755a3f344612df07af00f973e9aa"  # after F-15A/F-21/F-22
+PSMOTHERBOARD_BOX0_STORE = 0x6CEC     # notificationHandler: no root "compatible" match -> box = 0
+PSMOTHERBOARD_BOX0_OLD = bytes.fromhex("38c20a38" "38e00000" "90e60000")   # addi r6,r2,0xA38; li r7,0; stw r7,0(r6)
+PSMOTHERBOARD_RESUME = 0x6CF8         # correctDeviceTree(root) follows the box store
+PSMOTHERBOARD_GOSSAMER_NAME = b"AAPL,Gossamer\0"
+# TheFamilyDescription (data +0x5F0): family name, then 5 Str31 machine names that DFM matches against the
+# root "compatible" before it loads the family; the AAPL,7300 entry (no 7300 runs the Gossamer image) is
+# replaced with AAPL,Gossamer.
+PSMOTHERBOARD_FAMILY_7300 = 0x6B0
+PSMOTHERBOARD_FAMILY_7300_OLD = b"\x09AAPL,7300".ljust(32, b"\0")
+
+
+def _psmotherboard_gossamer_stub(stub: int) -> bytes:
+    """Compare the root "compatible" buffer (first string, at 0x40(r1)) with "AAPL,Gossamer"; box 4 on a
+    match, else box 0 as before; then resume at correctDeviceTree. The name is stored inline after a bl."""
+    name = PSMOTHERBOARD_GOSSAMER_NAME + b"\0" * (-len(PSMOTHERBOARD_GOSSAMER_NAME) % 4)
+    after = 8 + len(name)                                     # code offset (from stub) of mflr r4
+    w = [_ppc("addi", 3, 1, 0x40), _ppc_branch(stub + 4, stub + after, True)]
+    head = b"".join(struct.pack(">I", x) for x in w) + name
+    loop = after + 8
+    body = [
+        0x7C8802A6,                                           # mflr r4          -> name
+        _ppc("li", 7, 0),                                     # li r7,0          box 0 unless matched
+        0x88A30000, 0x88C40000,                               # loop: lbz r5,0(r3); lbz r6,0(r4)
+        0x7C053000,                                           # cmpw r5,r6
+        0x40820000 | 0x18,                                    # bne done (+0x18: the box store)
+        _ppc("cmpwi", 6, 0),                                  # end of name?
+        _ppc("addi", 3, 3, 1), _ppc("addi", 4, 4, 1),
+        0x40820000 | ((loop - (after + 0x24)) & 0xFFFC),      # bne loop
+        _ppc("li", 7, 4),                                     # match: box 4 (the type the G3 had as "AAPL,7200")
+        _ppc("addi", 6, 2, 0xA38), _ppc("stw", 7, 0, 6),      # done: box = r7
+    ]
+    body.append(_ppc_branch(stub + after + 4 * len(body), PSMOTHERBOARD_RESUME, False))
+    return head + b"".join(struct.pack(">I", x) for x in body)
+
+
+def psmotherboard_gossamer_pef(old: bytes) -> tuple[bytes, int]:
+    """G3 identity (option B, owner 2026-12-08) transform on the Gossamer-patched PSMotherboard.
+    Returns (new_pef, stub_offset_in_code)."""
+    if hashlib.sha256(old).hexdigest() != PSMOTHERBOARD_GOSSAMER_SHA256:
+        raise ValueError("PSMotherboard is not the known Gossamer-patched form; refusing the G3 identity patch")
+    code_off = struct.unpack(">I", old[40 + 20 : 40 + 24])[0]
+    at = code_off + PSMOTHERBOARD_BOX0_STORE
+    if old[at : at + 12] != PSMOTHERBOARD_BOX0_OLD:
+        raise ValueError("unexpected notificationHandler bytes at the box-0 store")
+    sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+    import pef_dump  # noqa: E402
+    nsec = struct.unpack(">H", old[32:34])[0]
+    di = [i for i in range(nsec) if old[40 + 28 * i + 24] == 2][0]
+    unpacked = struct.unpack(">I", old[40 + 28 * di + 12 : 40 + 28 * di + 16])[0]
+    data = bytearray(pef_dump.section_image(old, di)[:unpacked])
+    slot = PSMOTHERBOARD_FAMILY_7300
+    if data[slot : slot + 32] != PSMOTHERBOARD_FAMILY_7300_OLD:
+        raise ValueError("unexpected TheFamilyDescription entry for AAPL,7300")
+    name = PSMOTHERBOARD_GOSSAMER_NAME.rstrip(b"\0")
+    data[slot : slot + 32] = (bytes([len(name)]) + name).ljust(32, b"\0")
+    probe = _psmotherboard_gossamer_stub(0)
+    grown, stub = pef_grow_code_section(old, b"\0" * len(probe))
+    new = bytearray(grown)
+    new[code_off + stub : code_off + stub + len(probe)] = _psmotherboard_gossamer_stub(stub)
+    struct.pack_into(">I", new, at, _ppc_branch(PSMOTHERBOARD_BOX0_STORE, stub, False))
+    new = bytearray(pef_replace_last_pidata(bytes(new), bytes(data)))
+    if pef_dump.section_image(bytes(new), di)[:unpacked] != bytes(data):
+        raise AssertionError("re-encoded PSMotherboard data does not unpack to the patched image")
+    return bytes(new), stub
+
+
+def install_psmotherboard_gossamer_compatible(img: bytearray) -> dict:
+    """Beige G3 identity (option B, owner 2026-12-08). D11E4's PSMotherboard notificationHandler reads the
+    root "compatible" and compares its first string (CStrCmp) with AAPL,9500/8500/7500/7300/7200 (box 1, 2,
+    3, 4, 4); anything else gives box 0 and "IO System startup failure" (F-10). The Gossamer shim used to
+    rename the root to "AAPL,7200", so Gestalt and every later reader saw a Power Mac 7200. With this patch
+    the board keeps its own root "compatible": PSMotherboard's family description (which DFM matches before it
+    loads the family) lists "AAPL,Gossamer" in place of "AAPL,7300", and notificationHandler also accepts
+    "AAPL,Gossamer" as box 4, the type the G3 already ran as. Gossamer image only; the full fix is a project motherboard expert (B4)."""
+    vol = parse_hfs_volume(img)
+    ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    _, files = _parse_catalog_raw(ct)
+    ent = _find_catalog_file(files, PSMOTHERBOARD_PATH)
+    old = bytes(read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+    new, stub = psmotherboard_gossamer_pef(old)
+    if len(new) > ent.d_py_len:
+        raise ValueError(f"PSMotherboard grows to {len(new)} B, beyond its {ent.d_py_len} B allocation")
+    write_fork(img, vol, ent.d_exts, bytes(new) + bytes(ent.d_py_len - len(new)))
+    struct.pack_into(">I", ct, ent.leaf_node * 512 + ent.data_off + 26, len(new))
+    write_fork(img, vol, vol.ct_exts, bytes(ct))
+    return {"id": "G3-PSMotherboard-accept-AAPL-Gossamer", "file": ent.path, "old_size": len(old),
+            "new_size": len(new), "stub": f"code+0x{stub:x}", "branch": f"code+0x{PSMOTHERBOARD_BOX0_STORE:x}",
             "sha256": hashlib.sha256(new).hexdigest()}
 
 
@@ -3175,6 +3463,11 @@ def build_golden_image(
 
     b2s_notes = apply_b2s_patches(img, perm_pool_2mb=perm_pool_2mb)
 
+    # G3 identity option B (owner 2026-12-08): the Beige G3 keeps its own root "compatible"
+    gossamer_identity = None
+    if gossamer:
+        gossamer_identity = install_psmotherboard_gossamer_compatible(img)
+
     menu_title_note = None
     if finder_menu_title is not None:
         # Milestone codename shown as a Finder menu title (fmnu 512/518), e.g. Beta B3 "Piedmont"
@@ -3201,6 +3494,8 @@ def build_golden_image(
         compat_notes.append(install_hfsfs_mapped_append(img))
         compat_notes.append(install_processes_exit_hook(img))
         compat_notes.append(install_resources_term_close(img))
+        compat_notes.append(install_resources_shadow_map(img))
+        compat_notes.append(install_windows_dead_stack_windows(img))
         compat_notes.append(install_aelib_coercion_fix(img))
         compat_notes.append(install_mixedmode_zero_fill(img))
         compat_notes.append(install_textcommon_nil_out_guard(img))
@@ -3269,6 +3564,7 @@ def build_golden_image(
         "gossamer": gossamer,
         "perm_pool_2mb": perm_pool_2mb,
         "gossamer_patches": gossamer_notes,
+        "gossamer_identity": gossamer_identity,
         "expand": expand_info,
         "b2s_patches": b2s_notes,
         "finder_menu_title": menu_title_note,

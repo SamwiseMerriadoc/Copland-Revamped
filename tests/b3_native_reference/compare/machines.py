@@ -246,7 +246,10 @@ class Ref68K(Machine):
         self._sh("type68.py", s)
 
     def click(self, x: int, y: int, how: str = "click") -> None:
-        self._sh("mp68.py", str(x), str(y), how)
+        # mp68.py always seeks the arrow cursor, so Copland's "arrow" mode is its plain click; an "@x,y"
+        # waypoint suffix is for the PPC reference's seek only
+        how = how.split("@")[0]
+        self._sh("mp68.py", str(x), str(y), "click" if how == "arrow" else how)
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
         self._sh("mp68.py", str(x1), str(y1), "down")
@@ -346,7 +349,12 @@ class RefPPC(Machine):
         self._sh("type.sh", s)
 
     def click(self, x: int, y: int, how: str = "click") -> None:
-        self._sh("macpoint.py", str(x), str(y), how)
+        # macpoint.py always seeks the arrow cursor, so Copland's "arrow" mode is its plain click.
+        # "how@vx,vy": approach the target through waypoint (vx, vy), for targets whose straight path from
+        # (0,0) crosses text fields (the I-beam cursor hides the arrow from macpoint's seek)
+        how, _, via = how.partition("@")
+        args = [str(x), str(y), "click" if how == "arrow" else how] + (via.split(",") if via else [])
+        self._sh("macpoint.py", *args)
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
         self._sh("macpoint.py", str(x1), str(y1), "down")
@@ -538,6 +546,7 @@ class Copland(Machine):
 
     def click(self, x: int, y: int, how: str = "click") -> None:
         from copland_stress_env import xdo
+        how = how.split("@")[0]   # "@x,y" waypoints are for the PPC reference's seek only
         if how == "click":
             self._seek(x, y)
             xdo(self.s.cfg.display, "mousedown", "1")

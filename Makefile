@@ -35,6 +35,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/DeviceManagerServer.pef \
 	$(PEF_DIR)/LocalDiagnostics.pef \
 	$(PEF_DIR)/B2S_Drivers.pef \
+	$(PEF_DIR)/BSUSBMassStorage.pef \
 	$(PEF_DIR)/68kExceptionVectors.pef \
 	$(PEF_DIR)/GestaltHardware.pef
 
@@ -144,6 +145,11 @@ $(PEF_DIR)/b2s_drivers.ppc.o: source/copland/drivers/b2s_drivers.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/B2S_Drivers.pef: $(PEF_DIR)/b2s_drivers.ppc.o config/pef/b2s_drivers.json $(ELF2PEF)
 	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/b2s_drivers.json
+
+$(PEF_DIR)/bs_usb_mass_storage.ppc.o: source/copland/drivers/bs_usb_mass_storage.c include/copland/block_storage_server_d11e4.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BSUSBMassStorage.pef: $(PEF_DIR)/bs_usb_mass_storage.ppc.o config/pef/bs_usb_mass_storage.json $(ELF2PEF)
+	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/bs_usb_mass_storage.json
 
 test: test-unit
 

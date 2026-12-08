@@ -143,8 +143,12 @@ def main() -> int:
                 patch_ram256=True,
                 target="1gb",
             )
-        usb_img = work / "ndrv_usb_64k.img"
-        usb_img.write_bytes(b"\x00" * (128 * 512))
+        # B2S_NDRV_USB_IMG: attach this USB-MSC medium instead of a blank 128-sector one (USB storage
+        # publication test, 2026-12-08). The file is used in place, so guest writes land in it.
+        usb_img = Path(os.environ["B2S_NDRV_USB_IMG"]) if os.environ.get("B2S_NDRV_USB_IMG") else work / "ndrv_usb_64k.img"
+        if not os.environ.get("B2S_NDRV_USB_IMG"):
+            usb_img.write_bytes(b"\x00" * (128 * 512))
+        print(f"usb-msc medium: {usb_img} ({usb_img.stat().st_size // 512} sectors)")
 
         sock_path = work / "dingussocket"
         bmp_path = Path("/tmp/frame.bmp")
@@ -217,7 +221,20 @@ def main() -> int:
             else:
                 print("control: no driver property attached")
 
-            shim_lines = [ln.strip() for ln in SHIM.read_text().splitlines() if ln.strip() and not ln.strip().startswith("\\")]
+            # B2S_NDRV_NATIVE_ROOT=1: keep the native G3 root "compatible" (images whose PSMotherboard accepts
+            # AAPL,Gossamer, G3 identity option B) by leaving out the shim's LEGACY-ROOT-7200 block.
+            raw_lines = SHIM.read_text().splitlines()
+            if os.environ.get("B2S_NDRV_NATIVE_ROOT") == "1":
+                kept, skipping = [], False
+                for ln in raw_lines:
+                    if "BEGIN LEGACY-ROOT-7200" in ln:
+                        skipping = True
+                    elif "END LEGACY-ROOT-7200" in ln:
+                        skipping = False
+                    elif not skipping:
+                        kept.append(ln)
+                raw_lines = kept
+            shim_lines = [ln.strip() for ln in raw_lines if ln.strip() and not ln.strip().startswith("\\")]
             for ln in shim_lines[:-1]:
                 send_str(s, ln + "\r")
                 drain(s, 3.0 if ln.startswith("load ") else 0.4, wait_prompt=True)
@@ -228,6 +245,9 @@ def main() -> int:
             wait_s = float(os.environ.get("B2S_NDRV_WAIT", "25"))
             _, events = drain(s, wait_s, wait_prompt=False, handle_llnub=True)
             frame_ok = bmp_path.exists() and bmp_path.stat().st_size > 100000
+            if frame_ok and os.environ.get("B2S_NDRV_FRAME_OUT"):
+                shutil.copyfile(bmp_path, os.environ["B2S_NDRV_FRAME_OUT"])
+            msc_node = any(e[2].startswith("B2S_Drivers USB-MSC node published") for e in events)
             for seq, ptype, msg in events:
                 print(f"  llnub seq={seq} type=0x{ptype:04x}" + (f" msg={msg!r}" if msg else ""))
             for seq, hx in exc_payloads:
@@ -240,7 +260,8 @@ def main() -> int:
             ohci = any(e[2].startswith("B2S_Drivers OHCI rev=") for e in events)
             ok = len(faults) == 0 and frame_ok
             print(f"[B2S_Drivers NDRV AUTO-LOAD] pmg3dt {os.environ.get('B2S_NDRV_RAM', '256')}MB: {'PASS' if ok else 'FAIL'} "
-                  f"(llnub={len(events)}, faults={len(faults)}, bound={bound}, ohci_probe={ohci}, frame_ok={frame_ok})")
+                  f"(llnub={len(events)}, faults={len(faults)}, bound={bound}, ohci_probe={ohci}, msc_node={msc_node}, "
+                  f"frame_ok={frame_ok})")
             return 0 if ok else 1
         finally:
             if s is not None:

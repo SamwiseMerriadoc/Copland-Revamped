@@ -382,8 +382,8 @@ sha256sum assets/disk-images/*.img
 
 | File | Fingerprint must start with |
 | --- | --- |
-| `copland_b3_piedmont_256mb_gossamer.img` | `38e47c134b4300d7` |
-| `copland_b3_piedmont_256mb_pm7500.img` | `83b9a15513a04b0a` |
+| `copland_b3_piedmont_256mb_gossamer.img` | `055017bcbc8b54b9` |
+| `copland_b3_piedmont_256mb_pm7500.img` | `aa291f150bacd51f` |
 
 If both match, your disk images are **byte-for-byte identical** to the project's Beta B3 images.
 If they do not match, see Part 13.
@@ -561,9 +561,9 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Source disk image `copland_b2_outer_banks.img` | SHA-256 `0405747399943ade7c786b0933dc106cef3345d274137726bd6432c93cef4c78` |
 | `nvram.bin` (Power Mac 7500 firmware settings) | SHA-256 `894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678` |
 | `pram.bin` | SHA-256 `9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f` |
-| Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `2dddd6dd3cf077f0ba86911fb45a7bdba73dca4f620eecbd4d71e0a8abb4252e`; `GestaltHardware.pef` `769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
-| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `83b9a15513a04b0ab75a4e4dfe311f8796ff6daea03afb15a518b99d7b5dfd8b` |
-| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `38e47c134b4300d711688fe88f199ffb829747eae086fa062ca93e0ea30f6407` |
+| Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f`; `GestaltHardware.pef` `769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
+| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7` |
+| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `055017bcbc8b54b91083a85ce1a917403fb9710239a968a4e555af486d31d6a9` |
 | Emulated memory | 128 MB (the scripts' default) |
 
 **What "exact" means here.** The disk images, ROMs, firmware settings, emulator source code and test

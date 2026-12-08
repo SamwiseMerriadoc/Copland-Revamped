@@ -713,6 +713,16 @@ extern OSStatus RegistryPropertyGet(const B2SRegEntryID *entryID,
 extern OSStatus RegistryPropertyGetSize(const B2SRegEntryID *entryID,
                                         const char *propertyName,
                                         uint32_t *propertySize);
+extern OSStatus RegistryCStrEntryCreate(const B2SRegEntryID *parentEntry,
+                                        const char *name,
+                                        B2SRegEntryID *newEntry);
+extern OSStatus RegistryPropertyCreate(const B2SRegEntryID *entryID,
+                                       const char *propertyName,
+                                       const void *propertyValue,
+                                       uint32_t propertySize);
+/* DeviceNotify.h: DevNNotifyEvents(whatHappened, whichDevice, adminMessageObj, notRef, parm). */
+extern uint32_t DevNNotifyEvents(uint32_t whatHappened, B2SRegEntryID *whichDevice,
+                                 uint32_t adminMessageObj, uint32_t *notRef, void *parm);
 extern void LLDebugStr(const unsigned char *debuggerMsg);
 
 static void b2s_ndrv_log_hex(const char *prefix, uint32_t val) {
@@ -757,6 +767,51 @@ static int16_t       gB2SRefNum;
 static uint32_t      gB2SBound;
 static uint32_t      gB2SAaplAddress;
 
+/*
+ * USB mass-storage publication (B3, owner 2026-12-08). The medium becomes a Block Storage device the
+ * way D11E4's SCSIServer publishes a SCSI target (VERIFIED from SCSIServer, 2026-12-08): a child entry
+ * of the bus device with a "name" property, then DevNNotifyEvents(kDevNAdded). DeviceNotification
+ * (VERIFIED, DevNNotifyEvents code +0xE20) asks DFM for the node's service categories
+ * (DFMResolveServiceCategories: DFM matches the "name" against the plug-ins' descriptions and records
+ * them in "driver-ptr") and notifies each category's subscribers; Block Storage subscribes to 'blok'.
+ * The matching plug-in is BSUSBMassStorage (bs_usb_mass_storage.c), which reads the two B2S
+ * properties and does the sector I/O itself. The admin object is only used for soft (permission)
+ * requests, so an added event passes 0.
+ */
+#define kB2SMscNodeName "BSUSBMassStorage"
+#define kB2SDevNAdded   0u
+#define kB2SNrPropertyAlreadyExists (-2553)
+
+static void b2s_publish_msc_node(uint32_t base, uint32_t sectors) {
+    B2SRegEntryID node;
+    uint32_t ref = 0u;
+    OSStatus err;
+
+    (void)RegistryEntryIDInit(&node);
+    err = RegistryCStrEntryCreate(&gB2SDeviceEntry, kB2SMscNodeName, &node);
+    if (err == 0) {
+        /* Entry creation already sets "name" to the entry's name (live, 2026-12-08: creating it again returned
+         * nrPropertyAlreadyExists, -2553); an older NameRegistry without it gets the property here. */
+        err = RegistryPropertyCreate(&node, "name", kB2SMscNodeName, sizeof(kB2SMscNodeName));
+        if (err == kB2SNrPropertyAlreadyExists) {
+            err = 0;
+        }
+    }
+    if (err == 0) {
+        err = RegistryPropertyCreate(&node, "B2S,msc-base", &base, sizeof(base));
+    }
+    if (err == 0) {
+        err = RegistryPropertyCreate(&node, "B2S,msc-blocks", &sectors, sizeof(sectors));
+    }
+    if (err != 0) {
+        b2s_ndrv_log_hex("B2S_Drivers USB-MSC node err=", (uint32_t)err);
+        return;
+    }
+    b2s_ndrv_log_hex("B2S_Drivers USB-MSC node published ", 0u);
+    uint32_t resp = DevNNotifyEvents(kB2SDevNAdded, &node, 0u, &ref, NULL);
+    b2s_ndrv_log_hex("B2S_Drivers USB-MSC DevN resp=", resp);
+}
+
 static OSStatus b2s_ndrv_bind(const uint8_t *initInfo) {
     uint32_t aapl_addrs[4] = {0u, 0u, 0u, 0u};
     uint32_t prop_sz = (uint32_t)sizeof(aapl_addrs);
@@ -784,6 +839,9 @@ static OSStatus b2s_ndrv_bind(const uint8_t *initInfo) {
                 b2s_ndrv_log_hex("B2S_Drivers OHCI rev=", rev);
                 b2s_ndrv_log_hex("B2S_Drivers OHCI ports=", ndp);
                 b2s_ndrv_log_hex("B2S_Drivers USB-MSC sectors=", sectors);
+                if (sectors != 0u) {
+                    b2s_publish_msc_node(aapl_addrs[0], sectors);
+                }
             } else {
                 b2s_ndrv_log_hex("B2S_Drivers OHCI probe err=", (uint32_t)perr);
             }

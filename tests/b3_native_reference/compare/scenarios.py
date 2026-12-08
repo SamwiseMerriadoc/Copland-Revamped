@@ -29,7 +29,7 @@ PROGRAMS: dict[str, dict] = {
     "mdp": {"name": "MacDraw Pro 1.5", "open": ["<HD>", "MacDraw Pro F", "MacDraw Pro"],
             # 2026-12-03 (owner): click the Name field before typing (Copland's dialog has no initial caret;
             # see the ledger) and let the splash close by itself instead of clicking it.
-            "first": [("shot", "launch"), ("click", 410, 192), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 20), ("settle", 90, 3),
+            "first": [("shot", "launch"), ("click", 410, 192), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334, "arrow"), ("wait", 20), ("settle", 90, 3),
                       ("shot", "document"), ("click", 15, 103), ("drag", 150, 150, 300, 250), ("settle", 20, 1),
                       ("shot", "rectangle"), ("key", "cmd+q"), ("settle", 30, 2), ("shot", "quit_prompt"),
                       ("click", 219, 219), ("settle", 30, 2), ("shot", "closed")],
@@ -44,7 +44,7 @@ PROGRAMS: dict[str, dict] = {
            "first": [("shot", "launch"), ("click", 320, 240), ("wait", 4), ("shot", "open_dialog"), ("key", "esc"),
                      ("wait", 2), ("key", "cmd+q"), ("settle", 40, 2), ("shot", "closed")]},
     "lem": {"name": "Lemmings 1.5.2", "open": TP + ["Lemmings 1", "Lemmings"],
-            "first": [("shot", "launch"), ("click", 140, 350), ("wait", 8), ("shot", "go"), ("click", 140, 350),
+            "first": [("shot", "launch"), ("click", 140, 350, "arrow"), ("wait", 8), ("shot", "go"), ("click", 140, 350, "arrow"),
                       ("wait", 10), ("shot", "level"), ("key", "cmd+q"), ("wait", 5), ("shot", "quit_prompt"),
                       ("key", "ret"), ("settle", 40, 2), ("shot", "closed")]},
 }
@@ -52,11 +52,13 @@ ORDER = ["cw", "hc", "mdp", "disinf", "tt", "re", "lem"]
 # Dropped by the owner on 2026-12-02: Glider PRO; the classic control panels After Dark and SoundMaster (and A-07).
 
 # ------------------------------------------------------------------------------------------ A-03 .. A-10
+# Lemmings clicks use "arrow" (B3 closure pass, 2026-12-07): Copland's plain click is blind and misses under its
+# pointer acceleration; the reference tools always seek the arrow cursor, so "arrow" is a plain click there.
 # Each scenario: a list of boots; each boot = {"name", "steps", optional "install": [(asset, mac folder, new name)],
 # optional "extract": [mac path, ...]} (files read back from the disk after shutdown; the folder may contain "*").
 CW_FIRST = [("text", "B3 Reference"), ("click", 488, 325), ("settle", 90, 3), ("click", 383, 331), ("settle", 60, 2),
             ("key", "ret"), ("settle", 60, 2)]                      # personalize -> registration Never -> new WP doc
-MDP_FIRST = [("click", 410, 192), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334), ("wait", 20), ("settle", 90, 3)]
+MDP_FIRST = [("click", 410, 192), ("text", "B3 Reference"), ("wait", 2), ("click", 489, 334, "arrow"), ("wait", 20), ("settle", 90, 3)]
 RE_FOLDER = ":Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ:"
 BEP = ["<HD>", "BusErrProbe", "BusErrProbe"]
 HC_MSG = ['set the userLevel to 5', 'create stack "HC Roundtrip"', 'doMenu "New Field"',
@@ -111,8 +113,8 @@ SCENARIOS: dict[str, list[dict]] = {
                    ("shot", "re_closed")]},
     ],
     "A-08": [
-        {"name": "lem", "steps": [("open", TP + ["Lemmings 1", "Lemmings"]), ("click", 140, 350), ("wait", 8),
-                                  ("click", 140, 350), ("wait", 10), ("shot", "lem_t0"), ("wait", 15), ("shot", "lem_t15"),
+        {"name": "lem", "steps": [("open", TP + ["Lemmings 1", "Lemmings"]), ("click", 140, 350, "arrow"), ("wait", 8),
+                                  ("click", 140, 350, "arrow"), ("wait", 10), ("shot", "lem_t0"), ("wait", 15), ("shot", "lem_t15"),
                                   ("wait", 15), ("shot", "lem_t30"), ("wait", 30), ("shot", "lem_t60"), ("key", "cmd+q"),
                                   ("wait", 5), ("key", "ret"), ("settle", 40, 2), ("shot", "lem_closed")]},
     ],
@@ -258,5 +260,18 @@ SCENARIOS: dict[str, list[dict]] = {
                                  ("text", "H"), ("wait", 3), ("shot", "ts_h_after_click"),
                                  ("key", "esc"), ("settle", 30, 2), ("key", "cmd+q"), ("settle", 30, 2),
                                  ("shot", "ts_closed")]},
+    ],
+    # X-MDPC: MacDraw Pro's personalise dialog answered with Cancel (B3 closure pass, 2026-12-07). On 2026-12-03
+    # Cancel pressed through a button focus (Space) crashed 'dPro' (run 20261203_162019); the classic dialog
+    # focus fix has since removed button focus, so Cancel is clicked. Then MacDraw is launched again and
+    # personalised normally, to show the system is still usable. Cancel uses the arrow-shape seek like MDP_FIRST's OK
+    # (2026-12-08): on pmg3dt the frame-difference seek lost the cursor over the dialog's blue Claris panel twice
+    # (runs 20261208_111524, 20261208_112619) and the open-loop click brought the Finder forward instead.
+    "X-MDPC": [
+        {"name": "mdpc", "steps": [("open", ["<HD>", "MacDraw Pro F", "MacDraw Pro"]), ("shot", "mdpc_dialog"),
+                                   ("click", 323, 334, "arrow@200,334"), ("settle", 30, 2), ("shot", "mdpc_cancelled"),
+                                   ("open", ["<HD>", "MacDraw Pro F", "MacDraw Pro"]), *MDP_FIRST,
+                                   ("shot", "mdpc_document"), ("key", "cmd+q"), ("settle", 30, 2),
+                                   ("shot", "mdpc_closed")]},
     ],
 }

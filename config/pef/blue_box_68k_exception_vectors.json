@@ -4,6 +4,8 @@
   "imports": {
     "ExitTask": "Kernel",
     "CurrentKernelProcessID": "Kernel",
+    "CurrentTaskID": "Kernel",
+    "GetTaskInformation": "Kernel",
     "GetTrapTableBase": "TrapTable",
     "str2dec": "MathLib",
     "dec2str": "MathLib",

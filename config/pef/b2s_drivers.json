@@ -33,6 +33,9 @@
     "RegistryCStrEntryLookup": "NameRegistryLib",
     "RegistryPropertyGet": "NameRegistryLib",
     "RegistryPropertyGetSize": "NameRegistryLib",
+    "RegistryCStrEntryCreate": "NameRegistryLib",
+    "RegistryPropertyCreate": "NameRegistryLib",
+    "DevNNotifyEvents": "DeviceNotification",
     "LLDebugStr": "Debugger"
   }
 }

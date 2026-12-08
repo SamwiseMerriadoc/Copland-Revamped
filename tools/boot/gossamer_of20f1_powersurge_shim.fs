@@ -9,11 +9,18 @@
 : +i encode-int encode+ ;
 0 value pci-reg
 
-\ 1. Expose PowerSurge root compatible ("AAPL,7200", box=4: skips chaos & 2nd bandit).
+\ 1. Root "compatible". D11E4's PSMotherboard compares only the first string of the root "compatible" with
+\    AAPL,9500/8500/7500/7300/7200 (box 1/2/3/4/4); "AAPL,7200" (box 4) skips chaos & the 2nd bandit.
+\    Images built with b2s_golden_patcher --gossamer since 2026-12-08 (G3 identity option B) patch
+\    PSMotherboard to accept the board's own "AAPL,Gossamer" as box 4, so the root keeps its native
+\    "compatible". The harness (copland_stress_env.py) leaves out the LEGACY-ROOT-7200 block for those
+\    images; older images (B2-S, B2 tester) need the block and get it, as do scripts that send this file whole.
 \    No synthetic /platinum node is exposed (pmg3dt has no Platinum hardware; F-21 skips it).
+\ BEGIN LEGACY-ROOT-7200
 dev /
 " compatible" delete-property
 " AAPL,7200" encode-string " compatible" property
+\ END LEGACY-ROOT-7200
 
 \ 2. Rename /pci/mac-io (Heathrow @ 0xF3000000) to "gc", delete pre-existing AAPL,address
 \    so PSMotherboard::updateDeviceTree RegCreateProperty("AAPL,address") succeeds, and

@@ -703,6 +703,174 @@ class ResourcesTermCloseTests(unittest.TestCase):
         self.assertEqual(new[rc : rc + 4], bytes.fromhex("7c0802a6"))           # RsrcFile_Close entry
 
 
+class ResourcesShadowMapTests(unittest.TestCase):
+    """Disinfectant A-09: Resources NewFile builds valid empty shadow maps (typeListOffset 28, nameListOffset 30)."""
+
+    RESOURCES = ResourcesTermCloseTests.RESOURCES
+
+    def test_refuses_unknown_resources(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.resources_shadow_map_pef(HIListsMenuProcGuardTests._synthetic_pef())
+
+    def test_replacement_is_same_length_and_keeps_r11_zero(self) -> None:
+        self.assertEqual(len(patcher.RESOURCES_SHADOW_NEW), len(patcher.RESOURCES_SHADOW_OLD))
+        self.assertEqual(len(patcher.RESOURCES_SHADOW_NEW), 14 * 4)
+        words = struct.unpack(">14I", patcher.RESOURCES_SHADOW_NEW)
+        # r11 (0, reused by the stores after the block) is only ever a source: no instruction targets it
+        self.assertFalse(any(((w >> 21) & 31) == 11 and (w >> 26) in (14, 15, 32) for w in words))
+        self.assertIn(0xB18A0018, words)   # sth r12,0x18(r10): typeListOffset
+        self.assertIn(0xB18A001A, words)   # sth r12,0x1A(r10): nameListOffset
+
+    @unittest.skipUnless(RESOURCES.exists(), "D11E4 Resources not extracted locally (Apple binary, not tracked)")
+    def test_real_resources_original_and_after_d5(self) -> None:
+        old = self.RESOURCES.read_bytes()
+        code_off = struct.unpack(">I", old[60:64])[0]
+        at = code_off + patcher.RESOURCES_SHADOW_STORES
+        for base in (old, patcher.resources_term_close_pef(old)):
+            new = patcher.resources_shadow_map_pef(base)
+            self.assertEqual(len(new), len(base))
+            diff = [i for i in range(len(base)) if base[i] != new[i]]
+            self.assertTrue(diff and all(at <= i < at + 56 for i in diff))
+            self.assertEqual(new[at : at + 56], patcher.RESOURCES_SHADOW_NEW)
+        both = patcher.resources_shadow_map_pef(patcher.resources_term_close_pef(old))
+        self.assertEqual(hashlib.sha256(both).hexdigest()[:16], "5103af733b0e8674")   # = scratch prototype
+        with self.assertRaises(ValueError):
+            patcher.resources_shadow_map_pef(both)                                    # not re-applied
+
+
+class PSMotherboardGossamerTests(unittest.TestCase):
+    """G3 identity option B: DFM loads PSMotherboard for the Beige G3's own root "compatible" ("AAPL,Gossamer"),
+    and PSMotherboard accepts it as box 4."""
+
+    PSMB = REPO_ROOT / "build/ghidra/bin/Mac_OS_Folder__Hardware_Support__PSMotherboard.pef"
+
+    @staticmethod
+    def _target(word: int, at: int) -> int:
+        if word >> 26 == 18:                                   # b / bl
+            disp = word & 0x03FFFFFC
+            return at + (disp - 0x04000000 if disp & 0x02000000 else disp)
+        disp = word & 0xFFFC                                   # bc
+        return at + (disp - 0x10000 if disp & 0x8000 else disp)
+
+    def test_refuses_unknown_psmotherboard(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.psmotherboard_gossamer_pef(HIListsMenuProcGuardTests._synthetic_pef())
+
+    def test_stub_layout(self) -> None:
+        stub = 0x77A8
+        code = patcher._psmotherboard_gossamer_stub(stub)
+        name = patcher.PSMOTHERBOARD_GOSSAMER_NAME
+        self.assertEqual(code[8 : 8 + len(name)], name)                       # inline name after the bl
+        words = {stub + i: struct.unpack(">I", code[i : i + 4])[0] for i in range(0, len(code), 4)}
+        self.assertEqual(self._target(words[stub + 4], stub + 4), stub + 0x18)  # bl -> mflr r4 (LR = name)
+        self.assertEqual(words[stub + 4] & 1, 1)
+        self.assertEqual(words[stub + 0x18], 0x7C8802A6)                       # mflr r4
+        self.assertEqual(self._target(words[stub + 0x2C], stub + 0x2C), stub + 0x44)   # bne done
+        self.assertEqual(self._target(words[stub + 0x3C], stub + 0x3C), stub + 0x20)   # bne loop
+        self.assertEqual(words[stub + 0x40], 0x38E00004)                       # li r7,4 on a match
+        self.assertEqual(words[stub + 0x44], 0x38C20A38)                       # addi r6,r2,0xA38 (box)
+        self.assertEqual(words[stub + 0x48], 0x90E60000)                       # stw r7,0(r6)
+        last = stub + len(code) - 4
+        self.assertEqual(self._target(words[last], last), patcher.PSMOTHERBOARD_RESUME)
+
+    @unittest.skipUnless(PSMB.exists(), "PSMotherboard not extracted locally (Apple binary, not tracked)")
+    def test_real_gossamer_psmotherboard(self) -> None:
+        old = self.PSMB.read_bytes()
+        new, stub = patcher.psmotherboard_gossamer_pef(old)
+        code_off = struct.unpack(">I", old[60:64])[0]
+        code_len = struct.unpack(">I", old[48:52])[0]
+        self.assertEqual(stub, code_len)
+        diff = [i for i in range(code_off + code_len) if old[i] != new[i]]
+        at = code_off + patcher.PSMOTHERBOARD_BOX0_STORE
+        self.assertTrue(all(at <= i < at + 4 or i < 40 + 28 * 3 for i in diff))   # branch word + headers only
+        branch = struct.unpack(">I", new[at : at + 4])[0]
+        self.assertEqual(self._target(branch, patcher.PSMOTHERBOARD_BOX0_STORE), stub)
+        sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+        import pef_dump  # noqa: E402
+        a, b = pef_dump.section_image(old, 1), pef_dump.section_image(new, 1)
+        self.assertEqual(len(a), len(b))
+        slot = patcher.PSMOTHERBOARD_FAMILY_7300
+        self.assertTrue(all(slot <= i < slot + 32 for i in range(len(a)) if a[i] != b[i]))   # one family entry
+        self.assertEqual(b[slot : slot + 14], b"\x0dAAPL,Gossamer")
+        self.assertEqual(pef_dump.section_image(new, 2), pef_dump.section_image(old, 2))      # loader intact
+        with self.assertRaises(ValueError):
+            patcher.psmotherboard_gossamer_pef(new)                                    # not re-applied
+
+
+class WindowsDeadStackTests(unittest.TestCase):
+    """FBB-11: Windows skips windows whose port lies in the [low, high) range 68kExceptionVectors sets at quit."""
+
+    WINDOWS = REPO_ROOT / "build/ghidra/bin/Windows_golden_b3.pef"
+
+    def test_refuses_unknown_windows(self) -> None:
+        with self.assertRaises(ValueError):
+            patcher.windows_dead_stack_pef(HIListsMenuProcGuardTests._synthetic_pef())
+
+    def test_stub_shape(self) -> None:
+        stub = 0x22174
+        code = patcher._windows_dead_stub(stub, 0x81210038, (10, 9), 11, 0x0A44, 0x09FC, 0x8E90)
+        w = struct.unpack(">12I", code)
+        self.assertEqual(w[0], 0x81210038)                       # replaced word first
+        self.assertEqual(w[1], 0x81490008)                       # lwz r10,8(r9): the port
+        self.assertEqual((w[2], w[3]), (0x3D620001, 0x816B8E90))  # addis r11,r2,1; lwz r11,-0x7170(r11): low
+        self.assertEqual((w[6], w[7]), (0x3D620001, 0x816B8E94))  # high
+        self.assertEqual(w[4], 0x7C0A5840)                       # cmplw r10,r11
+        target = lambda i: stub + 4 * i + ((w[i] & 0xFFFC) - (0x10000 if w[i] & 0x8000 else 0))  # noqa: E731
+        self.assertEqual((w[5] >> 16, target(5)), (0x4180, stub + 0x2C))    # blt live
+        self.assertEqual((w[9] >> 16, target(9)), (0x4080, stub + 0x2C))    # bge live
+        b = lambda i: stub + 4 * i + ((w[i] & 0x03FFFFFC) - (0x04000000 if w[i] & 0x02000000 else 0))  # noqa: E731
+        self.assertEqual(b(10), 0x0A44)                          # dead
+        self.assertEqual(b(11), 0x09FC)                          # live
+
+    @unittest.skipUnless(WINDOWS.exists(), "Windows not extracted locally (Apple binary, not tracked)")
+    def test_real_windows(self) -> None:
+        old = self.WINDOWS.read_bytes()
+        new, slot, sites = patcher.windows_dead_stack_pef(old)
+        self.assertEqual(slot - patcher.WINDOWS_TOC, patcher.WINDOWS_DEAD_RANGE_DISP)
+        self.assertEqual(len(sites), len(patcher.WINDOWS_DEAD_SITES))
+        code_off = struct.unpack(">I", old[60:64])[0]
+        code_len = struct.unpack(">I", old[48:52])[0]
+        changed = [i for i in range(code_off, code_off + code_len) if old[i] != new[i]]
+        site_words = {code_off + s[1] + k for s in patcher.WINDOWS_DEAD_SITES for k in range(4)}
+        self.assertTrue(set(changed) <= site_words)              # only the six branch words in old code
+        nsec = struct.unpack(">H", new[32:34])[0]
+        data_total = [struct.unpack(">I", new[40 + 28 * i + 8 : 40 + 28 * i + 12])[0] for i in range(nsec)
+                      if new[40 + 28 * i + 24] in (1, 2)][0]
+        self.assertEqual(data_total, slot + 8)
+        with self.assertRaises(ValueError):
+            patcher.windows_dead_stack_pef(new)                  # not re-applied
+
+
+class PidataEncodeTests(unittest.TestCase):
+    """pidata_encode round-trips through pef_dump.unpack_pidata, including long runs (multi-byte counts)."""
+
+    def test_round_trip(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "tools/binary-analysis"))
+        import pef_dump  # noqa: E402
+        for x in (b"", b"\x01", bytes(7), bytes(8), bytes(300) + b"ab" + bytes(5) + b"c" * 200,
+                  bytes(range(256)) * 9 + bytes(20000)):
+            self.assertEqual(pef_dump.unpack_pidata(patcher.pidata_encode(x), len(x)), x)
+
+
+class GossamerShimLinesTests(unittest.TestCase):
+    """The harness drops the shim's LEGACY-ROOT-7200 block for images with the G3 identity patch."""
+
+    SHIM = REPO_ROOT / "tools/boot/gossamer_of20f1_powersurge_shim.fs"
+
+    def test_legacy_block_kept_or_dropped(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "tests/b2s_stress_env"))
+        import copland_stress_env as env  # noqa: E402
+
+        legacy = env.gossamer_shim_lines(self.SHIM, keep_legacy_root=True)
+        native = env.gossamer_shim_lines(self.SHIM, keep_legacy_root=False)
+        root = ['dev /', '" compatible" delete-property', '" AAPL,7200" encode-string " compatible" property']
+        i = legacy.index(root[0])
+        self.assertEqual(legacy[i : i + 3], root)
+        self.assertEqual(legacy[:i] + legacy[i + 3 :], native)
+        self.assertNotIn(root[2], native)
+        self.assertEqual(native[-1], "go")
+
+
 class DialogsClassicFocusTests(unittest.TestCase):
     """Classic dialog keyboard focus: IsKeyboardSelectableItem editText rule behind a per-process flag."""
 

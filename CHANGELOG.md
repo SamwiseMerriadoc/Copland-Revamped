@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased] - 2026-12-08 (afternoon) — Beta B3 "Piedmont" Closed
+### Changed
+- Canonical `config/pef/canonical/68kExceptionVectors.pef` promoted to the FBB-11 build with `MarkReleasedStackForWindows()` (`e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f`, 22,672 B); `CANONICAL_68K_VECTORS_SHA256` in `b2s_golden_patcher.py` updated to match.
+- Golden images promoted (`assets/disk-images/`): `pm7500` `aa291f15…`, Gossamer `055017bc…`, local `pm7100` `c617c994…` (rebuilt from the new 7500 golden); the previous images are kept as `*.pre_b3c.img`.
+### Verified
+- Regression re-runs on the release candidates, both machines, all PASS against the 2026-12-07/08 baselines: `pm7500` `20261208_121729`/`130215`/`130730`, `pmg3dt` `20261208_153948`/`162505`/`163056`. G3 boot proof A-04 `pmg3dt` `20261208_163402`: TattleTech General "Machine = Power Mac G3 (510)".
+- Full CST on all current builds PASS: `20261208_164256` (`pm7500`), `20261208_164450` (`pmg3dt`, `"native_g3_root": true`), `20261208_164642` (`pm7100`, CST-01/02 N/A) — 0 unexpected.
+### Documented
+- B3 closed under the owner's permission (closure condition "no tests fail" met 2026-12-08): [ADR-0010](documentation/decisions/architecture-decision-records/ADR-0010-b3-closure-and-b4-carry-forward.md) accepted; ledger closure re-runs and boot proof; FBB-11 deep dive closed; history Stage 41; roadmap, current status, development log, setup guide and blockers updated. Carry-forwards into B4 "Appalachia": G3 motherboard expert (option D), F-28 on a future 9500 image, the option-3 dead-stack gap, and ADR-0009 (Python removal) as the B4 exit gate.
+
+## [Unreleased] - 2026-12-08 — B3 Closure Pass; FBB-10, FBB-11, G3 Identity (Option B), USB Storage Publication
+### Added
+- `b2s_golden_patcher.py` (`--classic-compat`): `install_windows_dead_stack_windows` (**FBB-11**, owner option B). `Windows` skips windows whose port lies in a `[low, high)` range at six quit-time walk sites (`TerminateAction`, `ShowHideLayer` hide loop, `CalculateLayerAggregate`, `SET_NextWindowData` ×2, `GET_NextWindowData`); the range is a new zero-filled data slot at TOC + `0x8E90`. Unit tests `WindowsDeadStackTests`.
+- `68kExceptionVectors` (R1): `MarkReleasedStackForWindows()` sets that range to the quitting task's stack (`GetTaskInformation`) at `ExitToShell` and at the 68K exception exit (FBB-11); imports `CurrentTaskID`, `GetTaskInformation`.
+- `b2s_golden_patcher.py` (`--gossamer`): `install_psmotherboard_gossamer_compatible` (G3 identity, owner option B). D11E4 `PSMotherboard` also accepts a root `compatible` of "AAPL,Gossamer" as board type 4 (stub at the box-0 store `+0x6CEC`) and its `TheFamilyDescription` lists "AAPL,Gossamer" in place of "AAPL,7300"; new `pidata_encode` / `pef_replace_last_pidata` helpers. Unit tests `PSMotherboardGossamerTests`, `PidataEncodeTests`.
+- USB-MSC storage publication (B3, owner 2026-12-08): new C99 Block Storage mapping plug-in `BSUSBMassStorage` (`source/copland/drivers/bs_usb_mass_storage.c`, `config/pef/bs_usb_mass_storage.json`, Makefile target); `B2S_Drivers` publishes a "BSUSBMassStorage" child entry and calls `DevNNotifyEvents(kDevNAdded)`. `add_library_file` takes a `file_type` (`'ndrv'` for Hardware Support plug-ins).
+- Harnesses: `run_b2s_ndrv_autoload.py` `B2S_NDRV_USB_IMG`, `B2S_NDRV_NATIVE_ROOT`, `B2S_NDRV_FRAME_OUT`; the stress environment leaves out the G3 shim's `LEGACY-ROOT-7200` block for images whose `PSMotherboard` accepts Gossamer (`native_g3_root` in result.json); X-MDPC's Cancel click uses the arrow-shape seek.
+- `b2s_golden_patcher.py` (`--classic-compat`): `install_resources_shadow_map` (owner-approved 2026-12-08). D11E4 `Resources` `NewFile` now builds every file's classic in-memory resource map as a valid empty map (`typeListOffset` 28, `nameListOffset` 30, header copy zeroed; 14 words at code `+0xA9C0`, no size change), so Disinfectant's full scan no longer reads heap memory as a type list. Unit tests `ResourcesShadowMapTests`.
+- Comparison harness: register-relative and frame-code halt captures (`capture_reg_reads`, `capture_frame_code`); `macpoint.py` waypoint (`X Y act VIAX VIAY`) and the `"click@x,y"` click suffix for the PPC reference; X-MDPC probe (MacDraw Pro Cancel); Lemmings and MacDraw dialog clicks seek the arrow first.
+### Fixed
+- The Beige G3 reported Gestalt `'mach'` 108 (Power Mac 7200), because the G3 boot shim renamed the root `compatible` to "AAPL,7200" for `PSMotherboard`. With option B the shim keeps the native root ("AAPL,Gossamer", "MacRISC"; its rename is now the `LEGACY-ROOT-7200` block, used only for older images), and the unchanged `GestaltHardware` maps "AAPL,Gossamer" to 510. An earlier `GestaltHardware` CPU-type rule was reverted.
+- **FBB-10** Disinfectant full scan crash on `pm7500` (`install_resources_shadow_map`, above).
+- **FBB-11** MacDraw Pro Cancel crash on both machines (above).
+### Documented
+- Failure ledger: B3 closure-pass section (A-01…A-10 on the final images, both machines; D-series status refresh; Disinfectant and MacDraw Pro Cancel dissections). Draft [ADR-0010](documentation/decisions/architecture-decision-records/ADR-0010-b3-closure-and-b4-carry-forward.md) (B3 closure); owner decision on gates G1/G2 recorded in `blockers.md`.
+- [FBB-10](documentation/research/findings/Copland_B3_Failure_FBB10_Deep_Dive.md) and [FBB-11](documentation/research/findings/Copland_B3_Failure_FBB11_Deep_Dive.md) deep dives; [USB-MSC Block Storage Publication](documentation/research/findings/USB_MSC_Block_Storage_Publication.md); ledger rows FBB-10/FBB-11; blockers item 2 (USB publication done); ADR-0010 updated.
+
 ## [Unreleased] - 2026-12-07 (late night) — Standard MIT Licence
 ### Changed
 - `LICENSE` now holds the standard MIT License text (owner decision), including the "IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE…" paragraph, so GitHub can detect it. Its custom grant scope moved to the README's new License section: third-party code keeps its own licence, and Apple software is not part of the repository or covered by the licence.

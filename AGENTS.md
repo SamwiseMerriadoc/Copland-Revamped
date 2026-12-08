@@ -4,7 +4,7 @@ Read this file before modifying any code or documentation in `copland-os/`.
 
 ## 1. Project Objective & Current State
 - **Goal:** Get Apple Mac OS Copland D11E4 operational through reverse engineering, C99 PowerPC 601 PEF reconstruction, and reproducible DingusPPC emulation.
-- **Current Stage:** Beta Milestone B3 ("Piedmont") — **OPEN (2026-11-30)**; first deliverable is the standardized 15-stage stress test suite. Beta B2 ("Outer Banks") closed 2026-11-22; Beta B2-S closed 2026-11-30 by decision (`documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md`), with its B3 closure gates listed in `documentation/progress/blockers.md`.
+- **Current Stage:** Beta Milestone B4 ("Appalachia") — **OPEN (2026-12-08)**; evidence-gathering first, and its exit gate is ADR-0009 completed in full (owner, 2026-12-02). Beta B3 ("Piedmont") closed 2026-12-08 by decision (`documentation/decisions/architecture-decision-records/ADR-0010-b3-closure-and-b4-carry-forward.md`); Beta B2 ("Outer Banks") closed 2026-11-22; Beta B2-S closed 2026-11-30 by decision (`documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md`). B3 closure gates and the B4 carry-forward list: `documentation/progress/blockers.md` and ADR-0010.
 
 ## 2. Repository Map
 - `include/copland/` & `source/copland/`: Freestanding C99 PowerPC 601 modules (`kernel/`, `system/`, `drivers/`).

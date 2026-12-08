@@ -1,0 +1,24 @@
+{
+  "elf": "build/pef/bs_usb_mass_storage.ppc.o",
+  "out_pef": "build/pef/BSUSBMassStorage.pef",
+  "exports": [
+    "BlockStorageMappingPIOps",
+    "TheDriverDescription"
+  ],
+  "imports": {
+    "BSStoreGetNumComponents": "BlockStorageServer",
+    "BSStoreGetComponent": "BlockStorageServer",
+    "BSGetMappingPIPrivateData": "BlockStorageServer",
+    "BSSetMappingPIPrivateData": "BlockStorageServer",
+    "BSBlockListDescriptorGetExtent": "BlockStorage",
+    "MemListDescriptorDataCopyToMemory": "IOMemoryLists",
+    "MemListDescriptorDataCopyFromMemory": "IOMemoryLists",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "PoolAllocateResident": "DriverSupport",
+    "PoolDeallocate": "DriverSupport",
+    "CreateLock": "Synchronization",
+    "DeleteLock": "Synchronization",
+    "BeginLockedSection": "Synchronization",
+    "EndLockedSection": "Synchronization"
+  }
+}

@@ -515,6 +515,41 @@ def frame_saturation(png_path: Path) -> float:
     return round(sum(max(p) - min(p) for p in px) / (255.0 * len(px)), 4)
 
 
+def psmotherboard_accepts_gossamer(img_path: Path) -> bool:
+    """True if the image's PSMotherboard carries the G3 identity patch (option B, owner 2026-12-08:
+    b2s_golden_patcher install_psmotherboard_gossamer_compatible), i.e. accepts the Beige G3's own root
+    "compatible" ("AAPL,Gossamer"). D11E4's own PSMotherboard has no such string; older images need the
+    shim's LEGACY-ROOT-7200 block. Reads the image without writing it."""
+    sys.path.insert(0, str(REPO_ROOT / "tools/image-analysis"))
+    import b2s_golden_patcher as gp  # noqa: E402
+
+    img = img_path.read_bytes()
+    vol = gp.parse_hfs_volume(img)
+    _, files = gp._parse_catalog_raw(gp.read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+    try:
+        ent = gp._find_catalog_file(files, gp.PSMOTHERBOARD_PATH)
+    except ValueError:
+        return False
+    return gp.PSMOTHERBOARD_GOSSAMER_NAME in bytes(gp.read_fork(img, vol, ent.d_exts, ent.d_lg_len))
+
+
+def gossamer_shim_lines(shim: Path, keep_legacy_root: bool) -> list[str]:
+    """The shim's Forth lines without comments; drops the LEGACY-ROOT-7200 block unless keep_legacy_root."""
+    out: list[str] = []
+    skipping = False
+    for raw in shim.read_text(encoding="utf-8").splitlines():
+        ln = raw.strip()
+        if ln.startswith("\\ BEGIN LEGACY-ROOT-7200"):
+            skipping = not keep_legacy_root
+            continue
+        if ln.startswith("\\ END LEGACY-ROOT-7200"):
+            skipping = False
+            continue
+        if ln and not ln.startswith("\\") and not skipping:
+            out.append(ln)
+    return out
+
+
 def hfs_catalog_summary(img_path: Path) -> dict[str, Any]:
     """Read the guest volume's MDB counters and Catalog B-tree from a (stopped) scratch image.
 
@@ -670,6 +705,10 @@ class StressEnvConfig:
     # Extra (address, length) reads added to every capture, e.g. the 68K vector table.
     capture_reads: tuple[tuple[int, int], ...] = ()
     capture_pc_window: int = 0              # also read this many bytes centred on the halted PC (and LR)
+    # (gpr, offset, length): read length bytes at GPR[gpr] + offset of the halted context (68K dissection:
+    # the emulator keeps 68K registers in GPRs, so this reads the 68K code/stack/frames as they were).
+    capture_reg_reads: tuple[tuple[int, int, int], ...] = ()
+    capture_frame_code: int = 0             # also read this many bytes centred on each back-chain frame's saved LR
     capture_symbols: tuple[int, ...] = ()   # also look up the embedded symbol at each of these addresses
     capture_resource_chain: bool = False    # walk the halted context's Resource Manager map chain (F-24)
     # Optional callable(session) run at the Open Firmware "0 >" prompt, before any boot words are
@@ -713,6 +752,7 @@ class CoplandStressSession:
         self.scratch_img = self.run_dir / "scratch.img"
         self.sock_path = self.run_dir / "dingussocket"
         self.bmp_path = Path("/tmp/frame.bmp")
+        self.native_g3_root: bool = False   # pmg3dt: image accepts the native root "compatible" (G3 option B)
 
         self.xproc: subprocess.Popen | None = None
         self.proc: subprocess.Popen | None = None
@@ -768,6 +808,8 @@ class CoplandStressSession:
         rom_path = self.cfg.resolved_rom_path()
         if not rom_path.exists():
             raise FileNotFoundError(f"ROM missing: {rom_path}")
+        if self.cfg.machine == "pmg3dt":
+            self.native_g3_root = psmotherboard_accepts_gossamer(self.cfg.golden_img)
         shutil.copyfile(self.cfg.golden_img, self.scratch_img)
         self._seed_nvram_files()
         if self.sock_path.exists():
@@ -883,11 +925,7 @@ class CoplandStressSession:
         if self.cfg.machine in NO_OPEN_FIRMWARE_MACHINES:
             pass
         elif self.cfg.machine == "pmg3dt":
-            shim_lines = [
-                ln.strip()
-                for ln in self.cfg.gossamer_shim.read_text(encoding="utf-8").splitlines()
-                if ln.strip() and not ln.strip().startswith("\\")
-            ]
+            shim_lines = gossamer_shim_lines(self.cfg.gossamer_shim, keep_legacy_root=not self.native_g3_root)
             for ln in shim_lines:
                 self.send_bytes((ln + "\r").encode("ascii"), 0.002)
                 if ln == "go":
@@ -977,6 +1015,22 @@ class CoplandStressSession:
                 data = ins.read_memory(pid, addr, n) if addr is not None else None
                 reads[key] = data.hex() if data is not None else None
             bt["reads"] = reads
+        if self.cfg.capture_reg_reads and "process_id" in bt and "error" not in bt and bt.get("gpr"):
+            pid = bytes.fromhex(bt["process_id"])
+            reg_reads = {}
+            for reg, off, n in self.cfg.capture_reg_reads:
+                a = (int(bt["gpr"][reg], 16) + off) & 0xFFFFFFFF
+                data = ins.read_memory(pid, a, n)
+                reg_reads[f"r{reg}{off:+#x}=0x{a:08x}"] = data.hex() if data is not None else None
+            bt["reg_reads"] = reg_reads
+        if self.cfg.capture_frame_code and "process_id" in bt and "error" not in bt:
+            pid = bytes.fromhex(bt["process_id"])
+            n = self.cfg.capture_frame_code
+            for fr in bt.get("frames") or []:
+                lr = int(fr.get("saved_lr_in_frame") or "0", 16)
+                if lr >= 0x1000:
+                    data = ins.read_memory(pid, (lr & ~3) - n // 2, n)
+                    fr["code_around_lr"] = data.hex() if data is not None else None
         if self.cfg.capture_symbols and "process_id" in bt and "error" not in bt:
             pid = bytes.fromhex(bt["process_id"])
             bt["symbols_extra"] = {f"0x{a:08x}": ins.symbol(pid, a) for a in self.cfg.capture_symbols}
@@ -1357,6 +1411,7 @@ class CoplandStressSession:
             "ram_mb": self.cfg.ram_mb,
             "cpu": self.cfg.cpu,
             "golden_img": str(self.cfg.golden_img),
+            "native_g3_root": self.native_g3_root,
             "verdict": verdict,
             "fault_count": len(faults),
             "faults": faults,

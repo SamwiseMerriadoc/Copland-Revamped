@@ -173,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         ov = json.loads(a.copland_overrides)
         if "capture_reads" in ov:
             ov["capture_reads"] = tuple(tuple(x) for x in ov["capture_reads"])
+        if "capture_reg_reads" in ov:
+            ov["capture_reg_reads"] = tuple(tuple(x) for x in ov["capture_reg_reads"])
         m.extra_overrides = ov
     result = {"scenario": sid, "machine": a.machine, "programs": {}, "run_dir": str(run_dir),
               "started": time.strftime("%Y-%m-%d %H:%M:%S")}

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""macpoint.py X Y [click|down|up|double|none]: closed-loop pointer control for the 7.5.5 reference Mac.
+"""macpoint.py X Y [click|down|up|double|none] [VIAX VIAY]: closed-loop pointer control for the 7.5.5 reference Mac.
 Finds the classic arrow cursor by template (rows of 1..8 black pixels under the tip with a light
-pixel after each run), then moves the host pointer in 6-px steps by the measured guest/host ratio."""
+pixel after each run), then moves the host pointer in 6-px steps by the measured guest/host ratio.
+With VIAX VIAY the pointer first goes to that waypoint (for targets whose straight path crosses text
+fields, where the cursor becomes an I-beam and the arrow template loses it)."""
 import os, subprocess, sys, time, tempfile
 import numpy as np
 from PIL import Image
@@ -56,33 +58,38 @@ def move(dx, dy):
         sh("xdotool", "mousemove", "--window", wid, str(hx + dx * i // n), str(hy + dy * i // n)); time.sleep(0.015)
     hx += dx; hy += dy
     # re-centre the host pointer without moving the guest: not possible, so keep host inside the window
-tx, ty = int(sys.argv[1]), int(sys.argv[2])
 ratio = 0.47
-ok = False
-for it in range(14):
-    pos = locate()
-    if pos is None: move(5, 5); continue
-    ex, ey = tx - pos[0], ty - pos[1]
-    if abs(ex) <= 1 and abs(ey) <= 1: ok = True; break
-    dx, dy = int(round(ex / ratio)), int(round(ey / ratio))
-    # keep the host pointer inside the window; if it would leave, recentre (guest moves too, then re-measure)
-    if not (0 <= hx + dx <= 639 and 0 <= hy + dy <= 479) and STEP < 24:
-        STEP = 24; ratio = max(ratio, 1.0)    # faster steps -> Mac OS acceleration -> more reach
+def seek(tx, ty):
+    global ratio, STEP, hx, hy
+    ok = False
+    for it in range(14):
+        pos = locate()
+        if pos is None: move(5, 5); continue
+        ex, ey = tx - pos[0], ty - pos[1]
+        if abs(ex) <= 1 and abs(ey) <= 1: ok = True; break
         dx, dy = int(round(ex / ratio)), int(round(ey / ratio))
-    dx = max(-hx, min(639 - hx, dx)); dy = max(-hy, min(479 - hy, dy))   # stay inside the window
-    if dx == 0 and dy == 0 and (ex or ey):
-        # pinned at a window edge: ratchet -- fast sweep toward the target (Mac OS acceleration moves
-        # the guest far), slow return (guest moves little); repeat until free to move again
-        sx = 0 if ex == 0 else (1 if ex > 0 else -1); sy = 0 if ey == 0 else (1 if ey > 0 else -1)
-        cx, cy = 320 - sx * 200, 240 - sy * 200
-        sweep(hx, hy, cx, cy, 2); time.sleep(0.2)
-        sweep(cx, cy, 320 + sx * 200, 240 + sy * 200, 24); hx, hy = 320 + sx * 200, 240 + sy * 200
-        time.sleep(0.25); continue
-    before = pos; move(dx, dy); time.sleep(0.25)
-    after = locate()
-    if after and (dx or dy):
-        moved = abs(after[0] - before[0]) + abs(after[1] - before[1]); asked = abs(dx) + abs(dy)
-        if moved: ratio = max(0.15, min(1.5, moved / asked))
+        # keep the host pointer inside the window; if it would leave, recentre (guest moves too, then re-measure)
+        if not (0 <= hx + dx <= 639 and 0 <= hy + dy <= 479) and STEP < 24:
+            STEP = 24; ratio = max(ratio, 1.0)    # faster steps -> Mac OS acceleration -> more reach
+            dx, dy = int(round(ex / ratio)), int(round(ey / ratio))
+        dx = max(-hx, min(639 - hx, dx)); dy = max(-hy, min(479 - hy, dy))   # stay inside the window
+        if dx == 0 and dy == 0 and (ex or ey):
+            # pinned at a window edge: ratchet -- fast sweep toward the target (Mac OS acceleration moves
+            # the guest far), slow return (guest moves little); repeat until free to move again
+            sx = 0 if ex == 0 else (1 if ex > 0 else -1); sy = 0 if ey == 0 else (1 if ey > 0 else -1)
+            cx, cy = 320 - sx * 200, 240 - sy * 200
+            sweep(hx, hy, cx, cy, 2); time.sleep(0.2)
+            sweep(cx, cy, 320 + sx * 200, 240 + sy * 200, 24); hx, hy = 320 + sx * 200, 240 + sy * 200
+            time.sleep(0.25); continue
+        before = pos; move(dx, dy); time.sleep(0.25)
+        after = locate()
+        if after and (dx or dy):
+            moved = abs(after[0] - before[0]) + abs(after[1] - before[1]); asked = abs(dx) + abs(dy)
+            if moved: ratio = max(0.15, min(1.5, moved / asked))
+    return ok
+tx, ty = int(sys.argv[1]), int(sys.argv[2])
+if len(sys.argv) > 5: seek(int(sys.argv[4]), int(sys.argv[5]))
+ok = seek(tx, ty)
 act = sys.argv[3] if len(sys.argv) > 3 else "click"
 if act == "click": sh("xdotool", "mousedown", "1"); time.sleep(0.25); sh("xdotool", "mouseup", "1")
 elif act == "double":
