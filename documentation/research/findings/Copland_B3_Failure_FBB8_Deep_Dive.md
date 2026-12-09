@@ -4,7 +4,7 @@
 **Date:** 2026-12-07  
 **Target Platform:** Power Mac 7500 (`pm7500`, Open Firmware `1.0.5`, PowerPC `601`) under DingusPPC; checked by the full CST on `pm7500`, Beige G3 (`pmg3dt`, Open Firmware `2.0f1`) and Power Mac 7100/80 (`pm7100`). Native reference: System 7.5.5 on the emulated Power Mac 7500 and on the 68K reference machine (QEMU `q800`).  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B3 "Piedmont"), Blue Box (68K runtime). Evidence images are scratch builds of the comparison image with the test programs installed (`build/compare/scratch/p50_programs.img` … `p58_programs.img`).  
-**Status:** **FAILURE FBB-8 DISSECTED & CLEARED (`VERIFIED` on scratch image `p58`); IN THE PROMOTED B3 IMAGES OF 2026-12-07** (full CST PASS on all current builds, §4.1). Lemmings 1.5.2 plays Level 1 and quits with Command-Q. FBB-9 (TattleTech's exception at quit) is provisionally cleared by the same change ([FBB-9 Deep Dive](Copland_B3_Failure_FBB9_Deep_Dive.md)).
+**Status:** **FAILURE FBB-8 DISSECTED & CLEARED (`VERIFIED` on scratch image `p58`); IN THE PROMOTED B3 IMAGES OF 2026-12-07** (full CST PASS on all current builds, §4.1). Lemmings 1.5.2 plays Level 1 and quits with Command-Q. FBB-9 (TattleTech's exception at quit) is cleared by the same change — finalized CLEARED by the owner 2026-12-09 on the 30-run confirmation ([FBB-9 Deep Dive](Copland_B3_Failure_FBB9_Deep_Dive.md)).
 
 **Failure-series note:** FBB-8 belongs to the FBB sub-series of the Beta F-Series (68K-runtime failures found by the System 7.5.5 comparison). The owner gave the number on 2026-12-07 and chose the fix (Option A, the full-register mask). Her earlier choice, a `KernelCore` change (option 1), was shown not to work (§2.4).
 
@@ -104,6 +104,6 @@ The staged images are from `build/staging_2026-12-07/`, built from `copland_b2_o
 ## 5. Synchronized Documentation & Next Failure Isolation
 
 - Ledger: Lemmings section (FBB-8). History: Stage 37. Progress: `current-status.md`, `development-log.md` (2026-12-07). Index: `documentation/README.md`. `CHANGELOG.md` (Unreleased, 2026-12-07).
-- Related: [FBB-7 Deep Dive](Copland_B3_Failure_FBB7_Deep_Dive.md) (ResEdit fonts), [FBB-9 Deep Dive](Copland_B3_Failure_FBB9_Deep_Dive.md) (TattleTech quit, provisional), [F-24 Deep Dive](Copland_B3_Failure_F24_Deep_Dive.md) (R1 handler that reports the exception).
+- Related: [FBB-7 Deep Dive](Copland_B3_Failure_FBB7_Deep_Dive.md) (ResEdit fonts), [FBB-9 Deep Dive](Copland_B3_Failure_FBB9_Deep_Dive.md) (TattleTech quit, cleared 2026-12-09), [F-24 Deep Dive](Copland_B3_Failure_F24_Deep_Dive.md) (R1 handler that reports the exception).
 - **Open:** Lemmings' `PPostEvent is obsolete` asserts (thousands per level, `CEEvents.c:486`) are debug output only. Event posting works, as on the earlier images.
 - **Kept for later (owner, 2026-12-03):** whether the Blue Box can start only when a 68K program opens.

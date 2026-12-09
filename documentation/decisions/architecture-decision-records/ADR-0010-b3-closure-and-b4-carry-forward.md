@@ -30,7 +30,7 @@ Open defects found by the pass (numbers are the owner's to give):
 ### Carried forward (proposed)
 | Item | Proposal |
 | --- | --- |
-| FBB-9 (TattleTech quit) | Provisional fix; re-run at B4 start as the owner set. |
+| FBB-9 (TattleTech quit) | Provisional fix; re-run at B4 start as the owner set. **Done: the re-run executed 2026-12-08 (A-04 ×30 on the B4 image, 30/30 CLEAN, P ≈ 1.5%); the owner finalized it CLEARED 2026-12-09 ([FBB-9 Deep Dive](../../research/findings/Copland_B3_Failure_FBB9_Deep_Dive.md)).** |
 | HyperCard: System menu difference, late Finder repaint | Known differences; carry to B4. |
 | D10 (Disinfectant disk popup drawn as text) | Known difference (owner 2026-12-04). |
 | D11 (Osaka resource fork) | Not a defect: damaged in Apple's own D11E4 archive. |

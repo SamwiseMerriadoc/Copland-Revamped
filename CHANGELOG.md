@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased] - 2026-12-09 (morning) — FBB-9 Finalized CLEARED; Owner Decisions Recorded
+### Documented
+- FBB-9 (TattleTech 2.84 quit-time 68K exception) finalized CLEARED by the owner on the 30-run confirmation of 2026-12-08: A-04 ×30 on the B4 image `b4_pm7500_programs.img` (`3ac82237…`, derived from the promoted `pm7500` golden `aa291f15…`), 30/30 CLEAN — 0 exception exits, 0 task halts, no "unexpectedly quit" alerts; P(0 in 30 at the 18/138 historical rate) = 1.5%, below the deep dive's 5% "make it final" threshold. The cause stays `STRONGLY SUPPORTED`; the trace alternative remains unrun. Ledger row, [FBB-9 deep dive](documentation/research/findings/Copland_B3_Failure_FBB9_Deep_Dive.md), FBB-8 deep dive, `documentation/README.md`, current status, development log, history Stage 42 and ADR-0010 carry-forward synced; the 30 run screenshot directories and `screenshots/index.csv` rows committed as evidence.
+- Owner decisions recorded 2026-12-09 (decision memo `B4_FBB9_DECISION_MEMO.md`, outside the repo): Performa naming rule 12 — the generic "Power Mac [6100 | 6150] (75)" line satisfies "shows the machine"; CST §8.1 item 2 minimum-RAM boot tests retired, the test model saved for future use; remote `develop` fast-forwarded `6899163` → `cc3939a` on both GitHub remotes (done, verified); Option D (project-authored C99 Beige G3 motherboard expert) authorized as a prototype on scratch images, not committed, with deep web research of all G3/G4 Macintosh machine identifiers granted.
+
 ## [Unreleased] - 2026-12-08 (afternoon) — Beta B3 "Piedmont" Closed
 ### Changed
 - Canonical `config/pef/canonical/68kExceptionVectors.pef` promoted to the FBB-11 build with `MarkReleasedStackForWindows()` (`e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f`, 22,672 B); `CANONICAL_68K_VECTORS_SHA256` in `b2s_golden_patcher.py` updated to match.
