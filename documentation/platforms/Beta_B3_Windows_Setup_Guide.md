@@ -553,7 +553,7 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Project repository | `https://github.com/jrpflight/Copland-Restore`, at the Beta B3 image promotion of 6 December 2026 or later (branch `feat/f22-b2s-ndrv-live` until it is merged into `main`) |
 | Linux | Ubuntu 24.04 LTS under WSL 2 |
 | Emulator source | `https://github.com/mist64/dingusppc.git`, commit `8dcac6fb160adfd8860c2252fba321d412b2c8a6` (branch `copland-boot`) |
-| Emulator patch | `tools/scripts/dingusppc_copland.patch`, SHA-256 `5e59ee321ae56428b04663b622552bc9301bba41555ee63b6b39a9bbaaf0ce2d` |
+| Emulator patch | `tools/scripts/dingusppc_copland.patch`, SHA-256 `f39993536d036a4edc2d27e5a2128720d012ace4639c16a1cf85590949f855c9` |
 | Emulator helper libraries | git submodules pinned by that commit: `thirdparty/cubeb` `f8633c0c9217ed5499fdda391946d416c52e6809`, `thirdparty/capstone` `ab8892658790eb44f03b9047c6765bc3812d1ae1` |
 | Emulator build | CMake, `Release`, default options; ALSA sound backend |
 | Power Mac 7500 ROM | SHA-256 `098b588dbe12fdfa3d388636e431ccae69cd1c6e984801267b9b2602babbfd22` |
@@ -561,7 +561,7 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Source disk image `copland_b2_outer_banks.img` | SHA-256 `0405747399943ade7c786b0933dc106cef3345d274137726bd6432c93cef4c78` |
 | `nvram.bin` (Power Mac 7500 firmware settings) | SHA-256 `894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678` |
 | `pram.bin` | SHA-256 `9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f` |
-| Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f`; `GestaltHardware.pef` `769f19a037b39c36007d2b807c222a71f446265434951ecc0151872f7a252383`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
+| Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f`; `GestaltHardware.pef` `5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
 | Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7` |
 | Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `055017bcbc8b54b91083a85ce1a917403fb9710239a968a4e555af486d31d6a9` |
 | Emulated memory | 128 MB (the scripts' default) |
