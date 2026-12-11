@@ -38,7 +38,7 @@ Open defects found by the pass (numbers are the owner's to give):
 | USB-MSC store publication | **Moved back into B3** (owner 2026-12-08: done before moving to B4). **Done 2026-12-08 (`VERIFIED`, `pmg3dt`):** the USB volume mounts on the Finder desktop ([USB-MSC Block Storage Publication](../../research/findings/USB_MSC_Block_Storage_Publication.md)); opening/copying/eject and `pm7500` go to B4. |
 | 68K stub header location | B4 toolchain work (owner decision pending). |
 | Machine-model work (6100/8100/7200/8500/9500) | Continues in B4 (item 2). |
-| Beige G3 motherboard expert (G3 identity Option D) | B4 (owner 2026-12-08): own C99 expert replacing `PSMotherboard` on Gossamer; basis for later G3/G4 models. |
+| Beige G3 motherboard expert (G3 identity Option D) | **Removed from B4 — demoted to a side project (owner 2026-12-09): to be pursued should resources allow; not B4 scope; no implementation without owner re-authorization.** Was B4 (owner 2026-12-08): own C99 expert replacing `PSMotherboard` on Gossamer; basis for later G3/G4 models. |
 
 **Owner decision 2 — answered (2026-12-08):** accepted mostly as is; USB storage publication is done before moving to B4. The full CST must include the MacDraw (FBB-11) and Disinfectant (FBB-10) fixes.
 
