@@ -176,8 +176,14 @@ def main(argv: list[str] | None = None) -> int:
         if "capture_reg_reads" in ov:
             ov["capture_reg_reads"] = tuple(tuple(x) for x in ov["capture_reg_reads"])
         m.extra_overrides = ov
+    import copland_stress_env as E   # on sys.path via machines.py
     result = {"scenario": sid, "machine": a.machine, "programs": {}, "run_dir": str(run_dir),
-              "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+              "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+              # what was tested (review 2026-12-10); per-boot image/ROM/emulator hashes are in each
+              # Copland program's "boot" step
+              "provenance": {"copland_image": str(a.copland_image) if a.copland_image else None,
+                             "copland_image_sha256": E.sha256_file(a.copland_image),
+                             "git": E.git_provenance()}}
     log(f"run dir {run_dir}")
     try:
         SCENARIOS[a.scenario](m, programs, result)

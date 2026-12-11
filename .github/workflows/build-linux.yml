@@ -2,9 +2,9 @@ name: Build & Test (Linux - Debian & Fedora)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, develop, 'feat/**' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, develop ]
 
 jobs:
   debian-build:
@@ -15,7 +15,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake gcc g++ make gcc-powerpc-linux-gnu python3
-      - name: Build & Run Unit Tests + 9 PEF Cross-Builds
+      - name: Build, unit tests and PEF cross-builds (make check)
         run: make check
 
   fedora-container-build:

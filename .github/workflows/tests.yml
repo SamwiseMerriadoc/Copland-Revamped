@@ -2,9 +2,9 @@ name: Python Lint & Documentation Verification
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, develop, 'feat/**' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, develop ]
 
 jobs:
   lint-and-docs:

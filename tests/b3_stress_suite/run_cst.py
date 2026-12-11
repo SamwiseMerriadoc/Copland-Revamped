@@ -221,6 +221,29 @@ def read_results_file(image: Path) -> str | None:
             subprocess.run(["humount"], env=env, capture_output=True)
 
 
+SESSION_CLASSIFIER_NOTE = (
+    "B2-S session fault classifier (copland_stress_env). It does not know the CST's EXPECT windows, so "
+    "the suite's deliberate exceptions count as faults here. The CST verdict (cst_report.json) is the "
+    "verdict of this run.")
+
+
+def reconcile_session_report(run_dir: Path, cst_verdict: str) -> bool:
+    """Make the session's result.json carry the CST verdict, so a CST run directory never holds two
+    different verdicts (review 2026-12-10: PASS in cst_report.json, FATAL_EXCEPTION in result.json).
+    The B2-S classifier's own result is kept as session_classifier_verdict."""
+    path = run_dir / "result.json"
+    if not path.exists():
+        return False
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("verdict_source") != "cst_report.json":
+        data["session_classifier_verdict"] = data.get("verdict")
+        data["session_classifier_note"] = SESSION_CLASSIFIER_NOTE
+    data["verdict"] = cst_verdict
+    data["verdict_source"] = "cst_report.json"
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return True
+
+
 def classify(events: list[dict]) -> dict:
     """Rule 14: separate CST telemetry, expected halts and unexpected nub traffic."""
     telemetry, expected, unexpected, other = [], [], [], []
@@ -305,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
     tag = "all" if not args.only else "only_" + "_".join(str(n) for n in args.only)
     s = CoplandStressSession(StressEnvConfig(run_name=f"cst_{args.machine}_{tag}", ram_mb=args.ram_mb))
     prepared = s.run_dir / "cst_source.img"
+    source_sha256 = E.sha256_file(golden)
+    log(f"source image sha256 {source_sha256}")
     prepare_image(golden, prepared, args.only)
     s.cfg.golden_img = prepared
     log(f"run dir {s.run_dir}")
@@ -343,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         s.save_report({"probe": "cst"})
         s.close()
+    # provenance.image is the prepared copy (CST Runner installed); source_image is the image under test.
+    report["provenance"] = {**s.provenance, "source_image": str(golden), "source_image_sha256": source_sha256}
     report["firmware_lines"] = fw.lines
     report["firmware_transcript"] = fw.transcript
     cls = classify(s.events)
@@ -372,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     report["missing"], report["failed"] = missing, failed
     out = s.run_dir / "cst_report.json"
     out.write_text(json.dumps(report, indent=2) + "\n")
+    reconcile_session_report(s.run_dir, report["verdict"])
     if s.scratch_img.exists():
         s.scratch_img.unlink()
     log("------------------------------------------------------------------")

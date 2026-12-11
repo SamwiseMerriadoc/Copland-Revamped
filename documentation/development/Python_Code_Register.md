@@ -19,6 +19,9 @@ defined in the code.
 
 ## 2. Summary
 
+> **Recount 2026-12-10 (senior review §3.7).** The figures below are the register as compiled on 2026-11-30 and are kept as that baseline. Today the repository holds **62 Python files, 18 204 lines** (tracked, excluding `.claude/`): rows 50–68 were appended in later sections, two files were never registered (rows 69–70 below), and several registered files have grown, notably `tools/image-analysis/b2s_golden_patcher.py` (1 204 lines registered, 3 668 now) and `tests/b2s_stress_env/copland_stress_env.py` (now 1 518). By disposition, with today's line counts: PORT 26 files / 9 775 lines, KEEP 8 / 1 158, RETIRE 8 / 1 550 (plus four "RETIRE after …" rows), ARCHIVE 7 / 1 050, FOLD 4 / 655, REPLACE 1 / 60, the CST host runner 1 / 422, and 2 / 357 unclassified. The "42 % removable" estimate below is therefore out of date; recompute it when ADR-0009 phase planning starts.
+
+
 * **In the `copland-os` repository: 41 files, 10 113 lines** (34 tracked, 7 new in the current
   uncommitted B3 work).
 * **In the workspace outside the repository: 8 files, 2 323 lines** (5 archived Alpha toolchain
@@ -234,6 +237,15 @@ GUI automation of three machines (68K reference, PPC reference, Copland) running
 | 66 | `tests/b3_native_reference/compare/scenarios.py` | 143 | new | Recipes (steps, installs, files to read back) | data only | — | **FOLD** | data file for #64 | 4 |
 | 67 | `tests/b3_native_reference/compare/make_copland_programs_image.py` | 161 | new | Copies the reference's test programs onto a copy of a Copland image (Rule 15) | `h`, `collect`, `main` | — | **PORT** | C99 (`hfs.c`) | 4 |
 | 68 | `tests/b3_native_reference/compare/montage_compare.py` | 66 | new | Side-by-side screenshot sheets per scenario | `shot_order`, `main` | — | **KEEP** | reporting helper | - |
+
+### Not registered until 2026-12-10 (disposition for the owner to decide)
+
+Both files were committed on 2026-11-30 (commit `36959b5`, F-23 nub assert triage) but missed the register.
+
+| # | File | Lines | Git | Purpose | Functions / classes defined | Project deps | Disposition | Target | Phase |
+| --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| 69 | `tests/b2s_stress_env/llnub_inspect.py` | 204 | tracked | Reads a halted task's registers, memory and symbols over the TLLNub (assert triage, F-23) | `parse_0451_header`, `NubInspector`, `_protocol_string` | — (used by `copland_stress_env`) | **UNCLASSIFIED** | with #15 (`cstd`) if kept | - |
+| 70 | `tests/unit/test_llnub_inspect.py` | 153 | tracked | Asset-free tests for #69 against a fake nub | `FakeSession`, `FakeNub`, `LLNubInspectTests`, `KnownBenignPrintfTests` | #69 | **UNCLASSIFIED** | with #69 | - |
 
 ## 7. Notes on specific files
 

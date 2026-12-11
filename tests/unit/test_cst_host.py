@@ -67,5 +67,50 @@ class CstHostTests(unittest.TestCase):
         self.assertEqual(E.StressEnvConfig(run_name="t").task_exception_reply, "propagate")
 
 
+class RunRecordTests(unittest.TestCase):
+    """Review 2026-12-10: one verdict per CST run directory, and provenance by content."""
+
+    def test_reconcile_gives_result_json_the_cst_verdict(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            run_dir = Path(d)
+            (run_dir / "result.json").write_text(json.dumps({"verdict": "FATAL_EXCEPTION", "fault_count": 495}))
+            self.assertTrue(run_cst.reconcile_session_report(run_dir, "PASS"))
+            r = json.loads((run_dir / "result.json").read_text())
+            self.assertEqual(r["verdict"], "PASS")
+            self.assertEqual(r["verdict_source"], "cst_report.json")
+            self.assertEqual(r["session_classifier_verdict"], "FATAL_EXCEPTION")
+            self.assertEqual(r["fault_count"], 495)
+            # idempotent: a second reconcile keeps the classifier's original verdict
+            self.assertTrue(run_cst.reconcile_session_report(run_dir, "FAIL"))
+            r = json.loads((run_dir / "result.json").read_text())
+            self.assertEqual((r["verdict"], r["session_classifier_verdict"]), ("FAIL", "FATAL_EXCEPTION"))
+            self.assertFalse(run_cst.reconcile_session_report(run_dir / "missing", "PASS"))
+
+    def test_copy_and_provenance_hash_by_content(self):
+        import hashlib
+        import tempfile
+        E = run_cst.E
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, rom, emu = (Path(d) / n for n in ("src.img", "dst.img", "rom", "emu"))
+            data = bytes(range(256)) * 40000          # 10.24 MB: more than one 8 MiB copy chunk
+            src.write_bytes(data)
+            rom.write_bytes(b"rom")
+            emu.write_bytes(b"emu")
+            want = hashlib.sha256(data).hexdigest()
+            self.assertEqual(E.copy_with_sha256(src, dst), want)
+            self.assertEqual(dst.read_bytes(), data)
+            self.assertEqual(E.sha256_file(dst), want)
+            self.assertIsNone(E.sha256_file(Path(d) / "absent"))
+            self.assertIsNone(E.sha256_file(None))
+            p = E.run_provenance(src, rom, emu, want)
+            self.assertEqual(p["image_sha256"], want)
+            self.assertEqual(p["rom_sha256"], hashlib.sha256(b"rom").hexdigest())
+            self.assertEqual(p["emulator_sha256"], hashlib.sha256(b"emu").hexdigest())
+            self.assertEqual(set(p["git"]), {"commit", "branch", "dirty"})
+            self.assertIsNone(E.run_provenance(src, Path(d) / "no_rom", emu)["rom_sha256"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

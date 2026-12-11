@@ -1,11 +1,21 @@
 # Changelog
 
+## [Unreleased] - 2026-12-10 — Run Provenance, One Verdict per CST Run, Stale Public Docs Refreshed
+### Changed
+- **One verdict per CST run:** `run_cst.py` now rewrites the session's `result.json` after the CST verdict is known: `verdict` is the CST verdict (`verdict_source: "cst_report.json"`) and the B2-S classifier's own result is kept as `session_classifier_verdict`, with a note. Before this, every CST run directory held two disagreeing verdicts (`cst_report.json` PASS, `result.json` `FATAL_EXCEPTION`, because that classifier counts the suite's deliberate exceptions as faults). Runs made before 2026-12-10 are not rewritten: for them only `cst_report.json` decides.
+- **Run provenance:** `result.json` (stress environment and CST), `cst_report.json` and the comparison harness's `result.json` record a `provenance` block — SHA-256 of the disk image (computed while copying it to the scratch image, so no extra read), ROM, `dingusppc` binary and `dingusppc_copland.patch`, and the git commit, branch and dirty flag. `cst_report.json` adds `source_image_sha256`, the image under test. Golden image paths are reused at every promotion, so a path alone no longer identifies what was tested.
+- **CI** runs on pushes to `develop` and `feat/**` and on pull requests to `develop`, not only `main`.
+### Fixed
+- Stale public documents: README (stage B4 open, B3 closed; 12 PEF libraries; latest full pass 2026-12-08; Blue Box programs; the GPL-3.0 licence of the DingusPPC patch), landing page `index.html`, roadmap B4 row (OPEN since 2026-12-08), CONTRIBUTING (12 PEFs), `make help` (PEF count from `PEF_TARGETS`; `lint` described as the Python syntax check it is), `third_party/README.md` (DingusPPC is GPL-3.0, not GPL-2.0; both cross-compiler names), Python code register (recount note; two unregistered files added as rows 69–70), and the B3 closure CHANGELOG heading (`[beta-b3-closed]`).
+### Verified
+- Unit tests: `tests/unit/test_cst_host.py` 7/7 (new: verdict reconcile, copy-with-hash, provenance). Live check: CST-01..03 on `pm7500` (run `20261210_015842_cst_pm7500_only_3`) PASS; `result.json` and `cst_report.json` both say PASS; `source_image_sha256` `aa291f15…` matches the promoted `pm7500` golden.
+
 ## [Unreleased] - 2026-12-09 (morning) — FBB-9 Finalized CLEARED; Owner Decisions Recorded
 ### Documented
 - FBB-9 (TattleTech 2.84 quit-time 68K exception) finalized CLEARED by the owner on the 30-run confirmation of 2026-12-08: A-04 ×30 on the B4 image `b4_pm7500_programs.img` (`3ac82237…`, derived from the promoted `pm7500` golden `aa291f15…`), 30/30 CLEAN — 0 exception exits, 0 task halts, no "unexpectedly quit" alerts; P(0 in 30 at the 18/138 historical rate) = 1.5%, below the deep dive's 5% "make it final" threshold. The cause stays `STRONGLY SUPPORTED`; the trace alternative remains unrun. Ledger row, [FBB-9 deep dive](documentation/research/findings/Copland_B3_Failure_FBB9_Deep_Dive.md), FBB-8 deep dive, `documentation/README.md`, current status, development log, history Stage 42 and ADR-0010 carry-forward synced; the 30 run screenshot directories and `screenshots/index.csv` rows committed as evidence.
 - Owner decisions recorded 2026-12-09 (decision memo `B4_FBB9_DECISION_MEMO.md`, outside the repo): Performa naming rule 12 — the generic "Power Mac [6100 | 6150] (75)" line satisfies "shows the machine"; CST §8.1 item 2 minimum-RAM boot tests retired, the test model saved for future use; remote `develop` fast-forwarded `6899163` → `cc3939a` on both GitHub remotes (done, verified); Option D (project-authored C99 Beige G3 motherboard expert) authorized as a prototype on scratch images, not committed, with deep web research of all G3/G4 Macintosh machine identifiers granted.
 
-## [Unreleased] - 2026-12-08 (afternoon) — Beta B3 "Piedmont" Closed
+## [beta-b3-closed] - 2026-12-08 (afternoon) — Beta B3 "Piedmont" Closed
 ### Changed
 - Canonical `config/pef/canonical/68kExceptionVectors.pef` promoted to the FBB-11 build with `MarkReleasedStackForWindows()` (`e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f`, 22,672 B); `CANONICAL_68K_VECTORS_SHA256` in `b2s_golden_patcher.py` updated to match.
 - Golden images promoted (`assets/disk-images/`): `pm7500` `aa291f15…`, Gossamer `055017bc…`, local `pm7100` `c617c994…` (rebuilt from the new 7500 golden); the previous images are kept as `*.pre_b3c.img`.

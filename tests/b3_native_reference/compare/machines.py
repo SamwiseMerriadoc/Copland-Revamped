@@ -425,7 +425,8 @@ class Copland(Machine):
         self.s.cfg.golden_img = src
         booted = self.s.start_and_boot_desktop()
         self.s.drain(5.0, handle_llnub=True)
-        self.note(step="boot", image=str(self.image), booted=booted, stress_run=str(self.s.run_dir))
+        self.note(step="boot", image=str(self.image), booted=booted, stress_run=str(self.s.run_dir),
+                  image_sha256=E.sha256_file(self.image), provenance=self.s.provenance)
         if self.colors256:
             self.set_256_colors()
 

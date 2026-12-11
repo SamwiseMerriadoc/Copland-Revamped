@@ -593,6 +593,61 @@ def hfs_catalog_summary(img_path: Path) -> dict[str, Any]:
 
 RUNTIME_OVERRIDES: dict[str, Any] = {}
 
+# Run provenance (review 2026-12-10): every report records what was tested, by content, because the
+# golden image paths are reused at every promotion and a path alone no longer identifies an image.
+DINGUS_PATCH = REPO_ROOT / "tools/scripts/dingusppc_copland.patch"
+
+
+def sha256_file(path: Path | str | None, chunk: int = 1 << 20) -> str | None:
+    """SHA-256 of a file, or None when it does not exist."""
+    if path is None or not Path(path).is_file():
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def copy_with_sha256(src: Path, dst: Path, chunk: int = 8 << 20) -> str:
+    """Copy src to dst and return the SHA-256 of the bytes copied (one read of the source)."""
+    h = hashlib.sha256()
+    with open(src, "rb") as fi, open(dst, "wb") as fo:
+        for block in iter(lambda: fi.read(chunk), b""):
+            h.update(block)
+            fo.write(block)
+    return h.hexdigest()
+
+
+def git_provenance(repo: Path = REPO_ROOT) -> dict[str, Any]:
+    """Commit, branch and whether tracked files differ from it; None fields outside a git checkout."""
+    def git(*args: str) -> str | None:
+        try:
+            r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    status = git("status", "--porcelain", "--untracked-files=no")
+    return {"commit": git("rev-parse", "HEAD"), "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "dirty": None if status is None else bool(status)}
+
+
+def run_provenance(image: Path, rom: Path, emulator: Path, image_sha256: str | None = None) -> dict[str, Any]:
+    """What a run tested: disk image, ROM and emulator by SHA-256, plus the repository state."""
+    return {
+        "schema": 1,
+        "image": str(image),
+        "image_sha256": image_sha256 or sha256_file(image),
+        "rom": str(rom),
+        "rom_sha256": sha256_file(rom),
+        "emulator": str(emulator),
+        "emulator_sha256": sha256_file(emulator),
+        "emulator_patch_sha256": sha256_file(DINGUS_PATCH),
+        "git": git_provenance(),
+        "recorded": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
 
 def add_common_stress_args(ap: Any) -> None:
     """Register shared machine/image/NVRAM overrides on a stress runner CLI parser."""
@@ -770,6 +825,7 @@ class CoplandStressSession:
         self.snapshots: list[dict[str, Any]] = []
         self.fb_faults: list[dict[str, Any]] = []
         self.boot_t0: float = 0.0
+        self.provenance: dict[str, Any] = {}   # filled at boot (run_provenance)
 
     def _find_dingus_wid(self) -> str:
         env = os.environ.copy()
@@ -810,7 +866,8 @@ class CoplandStressSession:
             raise FileNotFoundError(f"ROM missing: {rom_path}")
         if self.cfg.machine == "pmg3dt":
             self.native_g3_root = psmotherboard_accepts_gossamer(self.cfg.golden_img)
-        shutil.copyfile(self.cfg.golden_img, self.scratch_img)
+        image_sha256 = copy_with_sha256(self.cfg.golden_img, self.scratch_img)
+        self.provenance = run_provenance(self.cfg.golden_img, rom_path, self.cfg.dingus_bin, image_sha256)
         self._seed_nvram_files()
         if self.sock_path.exists():
             self.sock_path.unlink()
@@ -1411,6 +1468,7 @@ class CoplandStressSession:
             "ram_mb": self.cfg.ram_mb,
             "cpu": self.cfg.cpu,
             "golden_img": str(self.cfg.golden_img),
+            "provenance": self.provenance,
             "native_g3_root": self.native_g3_root,
             "verdict": verdict,
             "fault_count": len(faults),

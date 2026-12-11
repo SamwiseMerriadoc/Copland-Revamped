@@ -78,8 +78,16 @@ Flags that change semantics — choose deliberately and record which you used:
 ## Where results land
 
 `build/b2s_stress_env/runs/<YYYYMMDD_HHMMSS>_<run name>/`:
-- `result.json` — `machine`, `cpu`, `ram_mb`, `golden_img`, `verdict`, `fault_count`, `faults`,
-  `events` (every TLLNub notification), `snapshots`, `fb_faults`, `probe`.
+- `result.json` — `machine`, `cpu`, `ram_mb`, `golden_img`, `provenance`, `verdict`, `fault_count`,
+  `faults`, `events` (every TLLNub notification), `snapshots`, `fb_faults`, `probe`.
+  In a CST run (since 2026-12-10) `verdict` is the CST verdict (`verdict_source: cst_report.json`);
+  the B2-S classifier's own result, which counts the suite's deliberate exceptions as faults, is kept
+  as `session_classifier_verdict`. CST runs before 2026-12-10 still show that classifier result
+  (often `FATAL_EXCEPTION`) as `verdict`: for them, only `cst_report.json` decides.
+- `provenance` (since 2026-12-10; also in `cst_report.json` and the compare harness's `result.json`)
+  — SHA-256 of the disk image, ROM, `dingusppc` binary and `dingusppc_copland.patch`, plus git
+  commit/branch/dirty. In `cst_report.json`, `source_image_sha256` is the image under test
+  (`image_sha256` is the prepared copy with CST Runner installed).
 - `cst_report.json` (CST only) — per-test `PASS/FAIL/SKIP` with detail, `missing`, overall
   `verdict`, and the guest's `CST Results` file read back from the scratch image.
 - `dingusppc.log`, `screenshots/` (also auto-copied to `screenshots/<date>/<run>_<machine>/` with a
