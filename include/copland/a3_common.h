@@ -9,7 +9,10 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#ifndef COPLAND_OSSTATUS_DEFINED   /* also declared by the other Copland headers; C99 forbids a repeated typedef */
+#define COPLAND_OSSTATUS_DEFINED
 typedef int32_t  OSStatus;
+#endif
 typedef uint32_t OptionBits;
 typedef uint32_t FourCharCode;
 typedef uint32_t ByteCount;

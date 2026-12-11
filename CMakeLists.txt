@@ -47,6 +47,9 @@ target_compile_definitions(copland_device_manager_server PRIVATE
     TheFamilyDescription=DeviceManager_TheFamilyDescription
 )
 
+# Host C99 tools (ADR-0009): libcoplandhost and the ports of the Python toolchain (elf2pef, ...).
+add_subdirectory(tools/host)
+
 if(COPLAND_BUILD_TESTS)
     enable_testing()
     add_executable(test_local_diag_host
@@ -70,4 +73,19 @@ if(COPLAND_BUILD_TESTS)
         copland_local_diag
     )
     add_test(NAME integration_usb_storage_os COMMAND test_usb_storage_os_integration)
+
+    add_executable(test_coplandhost tests/unit/test_coplandhost.c)
+    target_link_libraries(test_coplandhost PRIVATE coplandhost)
+    add_test(NAME unit_coplandhost COMMAND test_coplandhost)
+
+    # Synthetic-ELF cases of tests/unit/test_elf2pef_cfm_abi.py, run against the C99 elf2pef (ADR-0009 Phase 2)
+    add_executable(test_elf2pef_synthetic tests/unit/test_elf2pef_synthetic.c)
+    target_link_libraries(test_elf2pef_synthetic PRIVATE coplandhost)
+    add_test(NAME unit_elf2pef_synthetic
+             COMMAND test_elf2pef_synthetic $<TARGET_FILE:elf2pef> ${CMAKE_CURRENT_BINARY_DIR}/elf2pef_synthetic)
+
+    # Read-only APM/HFS layer on the synthetic image of tests/unit/test_binary_tools_fixture.py (ADR-0009 Phase 3)
+    add_executable(test_hfs_reader tests/unit/test_hfs_reader.c)
+    target_link_libraries(test_hfs_reader PRIVATE coplandhost)
+    add_test(NAME unit_hfs_reader COMMAND test_hfs_reader ${CMAKE_CURRENT_BINARY_DIR}/hfs_reader)
 endif()

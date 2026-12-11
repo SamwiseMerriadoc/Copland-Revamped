@@ -2,7 +2,7 @@
 
   Ref68K   QEMU q800 (Quadra 800, MC68040), System 7.5.5      tools/s755-reference/m68k/*
   RefPPC   DingusPPC pm7500, System 7.5.5                     tools/s755-reference/ppc/*
-  Copland  DingusPPC pm7500 / pmg3dt, Copland D11E4 B3        tests/b2s_stress_env/copland_stress_env.py
+  Copland  DingusPPC pm7500 / pmg3dt / pm7100 and the B4 model boards, Copland D11E4\n                                                             tests/b2s_stress_env/copland_stress_env.py
 
 Every machine offers the same verbs, so a scenario recipe is written once:
   boot(), shutdown(), open_path([...]), key("cmd+q"), text("..."), click(x, y), drag(x1, y1, x2, y2),
@@ -396,10 +396,12 @@ class Copland(Machine):
     sysfolder = "Mac OS Folder"
     XKEYS = {"ret": "Return", "esc": "Escape", "tab": "Tab", "period": "period", "space": "space"}
 
-    def __init__(self, run_dir: Path, image: Path, machine: str = "pm7500", colors256: bool = True):
+    def __init__(self, run_dir: Path, image: Path, machine: str = "pm7500", colors256: bool = True,
+                 ram_mb: int = 128, cpu: str | None = None, cpu_mhz: float | None = None):
         super().__init__(run_dir)
         self.name = f"copland_{machine}"
         self.image, self.machine, self.colors256 = image, machine, colors256
+        self.ram_mb, self.cpu, self.cpu_mhz = ram_mb, cpu, cpu_mhz
         self.s = None
         self._seen = 0
         self.extra_overrides: dict = {}
@@ -413,9 +415,11 @@ class Copland(Machine):
         E.RUNTIME_OVERRIDES.clear()
         E.RUNTIME_OVERRIDES.update({"machine": self.machine, "auto_continue_llnub": True,
                                     "decline_task_exceptions": True, "task_exception_reply": "propagate",
-                                    "keep_scratch": True})
+                                    "keep_scratch": True,
+                                    **({"cpu": self.cpu} if self.cpu else {}),
+                                    **({"cpu_mhz": self.cpu_mhz} if self.cpu_mhz else {})})
         E.RUNTIME_OVERRIDES.update(self.extra_overrides)   # dissection: e.g. capture_halts_after / capture_reads
-        self.s = CoplandStressSession(StressEnvConfig(run_name=f"cmp_{self.run_dir.name}", ram_mb=128))
+        self.s = CoplandStressSession(StressEnvConfig(run_name=f"cmp_{self.run_dir.name}", ram_mb=self.ram_mb))
         self._seen = 0                      # event cursor is per session
         src = self.image
         if self.installs:
@@ -645,13 +649,28 @@ class Copland(Machine):
         return self.s.scratch_img
 
 
-def make(kind: str, run_dir: Path, copland_image: Path | None = None) -> Machine:
+# Programs image per Copland machine. The other Open Firmware 1.0.5 boards boot the pm7500 image; the PDM boards
+# (pm6100/pm8100) the pm7100 image, as in run_cst.py (B4 machine-model work). Default location (B4, 2026-12-11;
+# the B3 default build/compare/copland_b3_programs_<m>.img dated from 2026-12-02 and predated the B3 fixes):
+#   make_copland_programs_image.py --machine pm7500 --out build/compare/b4/copland_b4_programs_pm7500.img
+#   make_copland_programs_image.py --machine pmg3dt --out build/compare/b4/copland_b4_programs_pmg3dt.img
+#   build/pm7100_tools/build_pm7100.sh build/compare/b4/copland_b4_programs_pm7500.img \
+#       build/compare/b4/copland_b4_programs_pm7100.img           (local 7100 builder, Apple inputs)
+PROGRAMS_IMAGE_FOR = {"pm7500": "pm7500", "pm7200": "pm7500", "pm8500": "pm7500", "pm9500": "pm7500",
+                      "pmg3dt": "pmg3dt", "pm7100": "pm7100", "pm6100": "pm7100", "pm8100": "pm7100"}
+COPLAND_KINDS = [f"copland_{m}" for m in sorted(PROGRAMS_IMAGE_FOR)]
+
+
+def make(kind: str, run_dir: Path, copland_image: Path | None = None, ram_mb: int = 128,
+         cpu: str | None = None, cpu_mhz: float | None = None) -> Machine:
     if kind == "ref68k":
         return Ref68K(run_dir)
     if kind == "refppc":
         return RefPPC(run_dir)
-    if kind in ("copland_pm7500", "copland_pmg3dt"):
+    if kind in COPLAND_KINDS:
         m = kind.split("_", 1)[1]
-        img = copland_image or REPO / f"build/compare/copland_b3_programs_{m}.img"
-        return Copland(run_dir, img, m)
+        img = copland_image or REPO / f"build/compare/b4/copland_b4_programs_{PROGRAMS_IMAGE_FOR[m]}.img"
+        if not img.exists():
+            raise FileNotFoundError(f"{img} not found; build it as described above PROGRAMS_IMAGE_FOR in machines.py")
+        return Copland(run_dir, img, m, ram_mb=ram_mb, cpu=cpu, cpu_mhz=cpu_mhz)
     raise ValueError(kind)

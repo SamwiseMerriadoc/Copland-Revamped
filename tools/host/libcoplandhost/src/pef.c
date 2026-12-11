@@ -1,0 +1,381 @@
+/* pef.c — libcoplandhost PEF export hash (ADR-0009). */
+#include "coplandhost/pef.h"
+
+/* Arithmetic (sign-extending) right shift by 16 of a 32-bit value, without relying on the
+ * implementation-defined behaviour of >> on negative signed integers. */
+static uint32_t asr16(uint32_t v) { return (v >> 16) | ((v & 0x80000000u) ? 0xFFFF0000u : 0u); }
+
+uint32_t ch_pef_hash_word(const uint8_t *name, size_t len)
+{
+    uint32_t h = 0;
+    for (size_t k = 0; k < len; k++) {
+        h = (h << 1) - asr16(h);
+        h ^= name[k];
+    }
+    return ((uint32_t)len << 16) | ((h ^ asr16(h)) & 0xFFFFu);
+}
+
+uint32_t ch_pef_hash_index(uint32_t hash_word, unsigned table_power)
+{
+    uint32_t mask = table_power >= 32 ? 0xFFFFFFFFu : ((1u << table_power) - 1u);
+    uint32_t shifted = table_power >= 32 ? 0u : (hash_word >> table_power);
+    return (hash_word ^ shifted) & mask;
+}
+
+/* ------------------------------------------------------------------------------- reader */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const uint16_t MACROMAN_HI[128] = {
+    0x00C4, 0x00C5, 0x00C7, 0x00C9, 0x00D1, 0x00D6, 0x00DC, 0x00E1,
+    0x00E0, 0x00E2, 0x00E4, 0x00E3, 0x00E5, 0x00E7, 0x00E9, 0x00E8,
+    0x00EA, 0x00EB, 0x00ED, 0x00EC, 0x00EE, 0x00EF, 0x00F1, 0x00F3,
+    0x00F2, 0x00F4, 0x00F6, 0x00F5, 0x00FA, 0x00F9, 0x00FB, 0x00FC,
+    0x2020, 0x00B0, 0x00A2, 0x00A3, 0x00A7, 0x2022, 0x00B6, 0x00DF,
+    0x00AE, 0x00A9, 0x2122, 0x00B4, 0x00A8, 0x2260, 0x00C6, 0x00D8,
+    0x221E, 0x00B1, 0x2264, 0x2265, 0x00A5, 0x00B5, 0x2202, 0x2211,
+    0x220F, 0x03C0, 0x222B, 0x00AA, 0x00BA, 0x03A9, 0x00E6, 0x00F8,
+    0x00BF, 0x00A1, 0x00AC, 0x221A, 0x0192, 0x2248, 0x2206, 0x00AB,
+    0x00BB, 0x2026, 0x00A0, 0x00C0, 0x00C3, 0x00D5, 0x0152, 0x0153,
+    0x2013, 0x2014, 0x201C, 0x201D, 0x2018, 0x2019, 0x00F7, 0x25CA,
+    0x00FF, 0x0178, 0x2044, 0x20AC, 0x2039, 0x203A, 0xFB01, 0xFB02,
+    0x2021, 0x00B7, 0x201A, 0x201E, 0x2030, 0x00C2, 0x00CA, 0x00C1,
+    0x00CB, 0x00C8, 0x00CD, 0x00CE, 0x00CF, 0x00CC, 0x00D3, 0x00D4,
+    0xF8FF, 0x00D2, 0x00DA, 0x00DB, 0x00D9, 0x0131, 0x02C6, 0x02DC,
+    0x00AF, 0x02D8, 0x02D9, 0x02DA, 0x00B8, 0x02DD, 0x02DB, 0x02C7};
+
+char *ch_macroman_to_utf8(const uint8_t *s, size_t len)
+{
+    ch_buf b;
+    ch_buf_init(&b);
+    for (size_t i = 0; i < len; i++) {
+        unsigned c = s[i] < 0x80 ? s[i] : MACROMAN_HI[s[i] - 0x80];
+        if (c < 0x80) {
+            ch_buf_u8(&b, (uint8_t)c);
+        } else if (c < 0x800) {
+            ch_buf_u8(&b, (uint8_t)(0xC0 | (c >> 6)));
+            ch_buf_u8(&b, (uint8_t)(0x80 | (c & 0x3F)));
+        } else {
+            ch_buf_u8(&b, (uint8_t)(0xE0 | (c >> 12)));
+            ch_buf_u8(&b, (uint8_t)(0x80 | ((c >> 6) & 0x3F)));
+            ch_buf_u8(&b, (uint8_t)(0x80 | (c & 0x3F)));
+        }
+    }
+    ch_buf_u8(&b, 0);
+    return (char *)b.p;
+}
+
+uint32_t ch_pef_u32(const ch_pef *p, size_t off)
+{
+    if (off > p->len || p->len - off < 4)
+        ch_die("PEF read at %#lx is past the end (%lu bytes)", (unsigned long)off, (unsigned long)p->len);
+    return ch_rd32(p->data + off);
+}
+
+uint16_t ch_pef_u16(const ch_pef *p, size_t off)
+{
+    if (off > p->len || p->len - off < 2)
+        ch_die("PEF read at %#lx is past the end (%lu bytes)", (unsigned long)off, (unsigned long)p->len);
+    return ch_rd16(p->data + off);
+}
+
+void ch_pef_open(const uint8_t *data, size_t len, size_t base, ch_pef *p)
+{
+    memset(p, 0, sizeof *p);
+    p->data = data;
+    p->len = len;
+    p->base = base;
+    if (base > len || len - base < 40 || memcmp(data + base, "Joy!peffpwpc", 12) != 0)
+        ch_die("No PEF container (Joy!peffpwpc) at offset %#lx", (unsigned long)base);
+    p->nsec = ch_pef_u16(p, base + 32);
+    p->sec = (ch_pef_section *)ch_xmalloc_array(p->nsec, sizeof *p->sec);
+    int loader = -1;
+    for (unsigned i = 0; i < p->nsec; i++) {
+        size_t h = base + 40 + (size_t)i * 28;
+        ch_pef_section *s = &p->sec[i];
+        s->name_off = (int32_t)ch_pef_u32(p, h);
+        s->default_addr = ch_pef_u32(p, h + 4);
+        s->total_len = ch_pef_u32(p, h + 8);
+        s->unpacked_len = ch_pef_u32(p, h + 12);
+        s->packed_len = ch_pef_u32(p, h + 16);
+        s->container_off = ch_pef_u32(p, h + 20);
+        uint32_t k = ch_pef_u32(p, h + 24);
+        s->kind = (uint8_t)(k >> 24);
+        s->share = (uint8_t)(k >> 16);
+        s->align = (uint8_t)(k >> 8);
+        s->reserved = (uint8_t)k;
+        if (loader < 0 && s->kind == 4)
+            loader = (int)i;
+    }
+    if (loader < 0)
+        ch_die("PEF has no loader section");
+    p->lo = base + p->sec[loader].container_off;
+    for (int k = 0; k < 3; k++) {
+        p->entry_sec[k] = (int32_t)ch_pef_u32(p, p->lo + 8 * (size_t)k);
+        p->entry_off[k] = ch_pef_u32(p, p->lo + 8 * (size_t)k + 4);
+    }
+    uint32_t *f[] = {&p->n_libs, &p->n_imps, &p->n_rel, &p->rel_off, &p->str_off, &p->hash_off, &p->hash_pow, &p->n_exp};
+    for (int k = 0; k < 8; k++)
+        *f[k] = ch_pef_u32(p, p->lo + 24 + 4 * (size_t)k);
+    /* each library, import and export takes loader bytes (24, 4 and 14), so larger counts cannot be real */
+    if ((uint64_t)p->n_libs * 24 > len || (uint64_t)p->n_imps * 4 > len || (uint64_t)p->n_exp * 14 > len ||
+        (uint64_t)p->n_rel * 12 > len)
+        ch_die("PEF loader counts exceed the file (libs %u, imports %u, exports %u, relocation headers %u)",
+               (unsigned)p->n_libs, (unsigned)p->n_imps, (unsigned)p->n_exp, (unsigned)p->n_rel);
+    if (p->hash_pow > 30)
+        ch_die("PEF export hash table power %u is implausible", (unsigned)p->hash_pow);
+}
+
+void ch_pef_close(ch_pef *p)
+{
+    free(p->sec);
+    memset(p, 0, sizeof *p);
+}
+
+char *ch_pef_cstr(const ch_pef *p, uint32_t off)
+{
+    size_t start = p->lo + p->str_off + off;
+    if (start >= p->len)
+        ch_die("PEF string at %#x is past the end", (unsigned)off);
+    const uint8_t *end = (const uint8_t *)memchr(p->data + start, 0, p->len - start);
+    if (!end)
+        ch_die("PEF string at %#x is not NUL-terminated", (unsigned)off);
+    return ch_macroman_to_utf8(p->data + start, (size_t)(end - (p->data + start)));
+}
+
+typedef struct {
+    const uint8_t *s;
+    size_t n, i;
+} pidata_cursor;
+
+static uint8_t pid_byte(pidata_cursor *c)
+{
+    if (c->i >= c->n)
+        ch_die("pattern-initialized data ends inside an instruction");
+    return c->s[c->i++];
+}
+
+static size_t pid_arg(pidata_cursor *c)
+{
+    size_t v = 0;
+    for (;;) {
+        uint8_t b = pid_byte(c);
+        if (v > (SIZE_MAX >> 7))
+            ch_die("pattern-initialized data argument too large");
+        v = (v << 7) | (b & 0x7Fu);
+        if (!(b & 0x80))
+            return v;
+    }
+}
+
+/* from + count, saturated: a cursor at or past the end only ends the loop, as in Python */
+static size_t pid_skip(size_t from, size_t count)
+{
+    return count > SIZE_MAX - from ? SIZE_MAX : from + count;
+}
+
+/* packed[i : i + count] with Python slice clamping */
+static void pid_copy(ch_buf *out, pidata_cursor *c, size_t count)
+{
+    size_t avail = c->i < c->n ? c->n - c->i : 0;
+    ch_buf_put(out, c->s + (c->i < c->n ? c->i : c->n), count < avail ? count : avail);
+}
+
+void ch_pef_unpack_pidata(const uint8_t *packed, size_t plen, size_t total, ch_buf *out)
+{
+    pidata_cursor c = {packed, plen, 0};
+    ch_buf_init(out);
+    while (c.i < c.n) {
+        uint8_t b = pid_byte(&c);
+        unsigned op = b >> 5;
+        size_t count = b & 0x1Fu;
+        if (count == 0)
+            count = pid_arg(&c);
+        if (op == 0) {
+            ch_buf_zero(out, count);
+        } else if (op == 1) {
+            pid_copy(out, &c, count);
+            c.i = pid_skip(c.i, count);
+        } else if (op == 2) {
+            size_t rep = pid_arg(&c) + 1;
+            size_t start = c.i;
+            for (size_t r = 0; r < rep; r++) {
+                c.i = start;
+                pid_copy(out, &c, count);
+            }
+            c.i = pid_skip(start, count);
+        } else if (op == 3 || op == 4) {
+            size_t custom = pid_arg(&c), rep = pid_arg(&c);
+            ch_buf common;
+            ch_buf_init(&common);
+            if (op == 4) {
+                ch_buf_zero(&common, count);
+            } else {
+                pid_copy(&common, &c, count);
+                c.i = pid_skip(c.i, count);
+            }
+            ch_buf_put(out, common.p, common.len);
+            for (size_t r = 0; r < rep; r++) {
+                pid_copy(out, &c, custom);
+                c.i = pid_skip(c.i, custom);
+                ch_buf_put(out, common.p, common.len);
+            }
+            ch_buf_free(&common);
+        } else {
+            ch_die("Unknown pidata opcode %u", op);
+        }
+    }
+    if (out->len < total)
+        ch_buf_zero(out, total - out->len);
+    out->len = total;
+}
+
+void ch_pef_section_image(const ch_pef *p, unsigned index, ch_buf *out)
+{
+    if (index >= p->nsec)
+        ch_die("PEF has no section %u", index);
+    const ch_pef_section *s = &p->sec[index];
+    size_t off = p->base + s->container_off;
+    size_t n = off < p->len ? p->len - off : 0;
+    if (n > s->packed_len)
+        n = s->packed_len;
+    if (s->kind == 2) {
+        ch_pef_unpack_pidata(p->data + off, n, s->total_len, out);
+        return;
+    }
+    ch_buf_init(out);
+    ch_buf_put(out, p->data + (off < p->len ? off : p->len), n);
+    if (out->len < s->total_len)
+        ch_buf_zero(out, s->total_len - out->len);
+}
+
+typedef struct {
+    const ch_pef *p;
+    const uint16_t *ops;
+    size_t nops;
+    uint16_t sec;
+    uint32_t pos, imp;
+    ch_pef_slot *slots;
+    size_t nslots;
+    int depth;
+} reloc_state;
+
+static void set_slot(reloc_state *st, uint32_t imp)
+{
+    if (imp >= st->p->n_imps)
+        ch_die("PEF relocation names import %u of %u", (unsigned)imp, (unsigned)st->p->n_imps);
+    for (size_t k = 0; k < st->nslots; k++)
+        if (st->slots[k].sec == st->sec && st->slots[k].pos == st->pos) {
+            st->slots[k].imp = imp;
+            return;
+        }
+    st->slots = (ch_pef_slot *)ch_xrealloc(st->slots, (st->nslots + 1) * sizeof *st->slots);
+    st->slots[st->nslots].sec = st->sec;
+    st->slots[st->nslots].pos = st->pos;
+    st->slots[st->nslots].imp = imp;
+    st->nslots++;
+}
+
+static uint16_t op_at(const reloc_state *st, size_t i)
+{
+    if (i >= st->nops)
+        ch_die("PEF relocation program ends inside an instruction");
+    return st->ops[i];
+}
+
+static size_t reloc_step(reloc_state *st, size_t i);
+
+static void reloc_repeat(reloc_state *st, size_t at, size_t blocks, size_t times)
+{
+    if (blocks > at)
+        ch_die("PEF relocation repeat reaches before the start of the program");
+    if (++st->depth > 64)
+        ch_die("PEF relocation repeats nested too deeply");
+    for (size_t t = 0; t < times; t++)
+        for (size_t j = at - blocks; j < at;)
+            j = reloc_step(st, j);
+    st->depth--;
+}
+
+static size_t reloc_step(reloc_state *st, size_t i)
+{
+    uint16_t op = op_at(st, i++);
+    if ((op >> 14) == 0) {                                     /* RelocBySectDWithSkip */
+        st->pos += ((op >> 6) & 0xFFu) * 4u + (op & 0x3Fu) * 4u;
+    } else if ((op >> 13) == 2) {                              /* run group */
+        unsigned sub = (op >> 9) & 0xFu, run = (op & 0x1FFu) + 1u;
+        if (sub == 5) {                                        /* RelocImportRun */
+            for (unsigned r = 0; r < run; r++) {
+                set_slot(st, st->imp);
+                st->imp++;
+                st->pos += 4;
+            }
+        } else if (sub == 2) {
+            st->pos += 12u * run;                              /* RelocTVector12 */
+        } else if (sub == 3 || sub == 4) {
+            st->pos += 8u * run;                               /* RelocTVector8 / RelocVTable8 */
+        } else {
+            st->pos += 4u * run;                               /* RelocBySectC / RelocBySectD */
+        }
+    } else if ((op >> 13) == 3) {                              /* single group */
+        unsigned sub = (op >> 9) & 0xFu, idx = op & 0x1FFu;
+        if (sub == 0) {                                        /* RelocSmByImport */
+            set_slot(st, idx);
+            st->imp = idx + 1;
+            st->pos += 4;
+        } else if (sub == 3) {                                 /* RelocSmBySection */
+            st->pos += 4;
+        }
+    } else if ((op >> 12) == 8) {                              /* RelocIncrPosition */
+        st->pos += (op & 0xFFFu) + 1u;
+    } else if ((op >> 12) == 9) {                              /* RelocSmRepeat */
+        reloc_repeat(st, i - 1, ((op >> 8) & 0xFu) + 1u, (op & 0xFFu) + 1u);
+    } else if ((op >> 10) == 0x28) {                           /* RelocSetPosition */
+        st->pos = ((uint32_t)(op & 0x3FFu) << 16) | op_at(st, i);
+        i++;
+    } else if ((op >> 10) == 0x29) {                           /* RelocLgByImport */
+        uint32_t idx = ((uint32_t)(op & 0x3FFu) << 16) | op_at(st, i);
+        i++;
+        set_slot(st, idx);
+        st->imp = idx + 1;
+        st->pos += 4;
+    } else if ((op >> 10) == 0x2C) {                           /* RelocLgRepeat */
+        size_t times = ((size_t)(op & 0x3Fu) << 16) | op_at(st, i);
+        reloc_repeat(st, i - 1, ((op >> 6) & 0xFu) + 1u, times);
+        i++;
+    } else if ((op >> 10) == 0x2D) {                           /* RelocLgSetOrBySection */
+        i++;
+        if (((op >> 6) & 0xFu) == 0)
+            st->pos += 4;
+    } else {
+        ch_die("Unknown PEF relocation opcode %#06x", (unsigned)op);
+    }
+    return i;
+}
+
+size_t ch_pef_import_slots(const ch_pef *p, ch_pef_slot **out)
+{
+    reloc_state st;
+    memset(&st, 0, sizeof st);
+    st.p = p;
+    size_t hdr_base = p->lo + 56 + (size_t)p->n_libs * 24 + (size_t)p->n_imps * 4;
+    for (uint32_t r = 0; r < p->n_rel; r++) {
+        size_t h = hdr_base + (size_t)r * 12;
+        st.sec = ch_pef_u16(p, h);
+        uint32_t count = ch_pef_u32(p, h + 4), first = ch_pef_u32(p, h + 8);
+        if (count > p->len / 2)
+            ch_die("PEF relocation count %u exceeds the file", (unsigned)count);
+        uint16_t *ops = (uint16_t *)ch_xmalloc_array(count, sizeof *ops);
+        for (uint32_t k = 0; k < count; k++)
+            ops[k] = ch_pef_u16(p, p->lo + p->rel_off + first + (size_t)k * 2);
+        st.ops = ops;
+        st.nops = count;
+        st.pos = st.imp = 0;
+        for (size_t i = 0; i < count;)
+            i = reloc_step(&st, i);
+        free(ops);
+    }
+    *out = st.slots;
+    return st.nslots;
+}

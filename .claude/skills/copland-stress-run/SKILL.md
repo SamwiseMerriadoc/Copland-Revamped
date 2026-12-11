@@ -93,6 +93,12 @@ Flags that change semantics — choose deliberately and record which you used:
 - `dingusppc.log`, `screenshots/` (also auto-copied to `screenshots/<date>/<run>_<machine>/` with a
   row in `screenshots/index.csv`).
 - Phase summaries: `build/b2s_stress_env/runs/stress_phase*_summary_*.json`.
+- Run retention (2026-12-11; `documentation/testing/test-strategy.md` item 7): the post-run disk is deleted on
+  PASS and kept as `scratch.img.zst` on FAIL/INVALID (`zstd -d --long=27`; `run_cst.py --keep-disk`,
+  `run_compare.py --keep-disks`); source images are deleted (SHA-256 recorded). Older runs: disk images and
+  any `dingusppc.log` over 20 MB live in `build/b2s_stress_env/runs_archive/<day>_<kind>.tar.zst` (comparison
+  sources: `build/compare/runs_archive/`); the run's `ARCHIVED.txt` lists them with the restore command and
+  `<batch>.manifest.tsv` holds their SHA-256. `make pack-runs` packs runs >= 3 days old (not during a run).
 
 ## Reading a run (Rule 14)
 

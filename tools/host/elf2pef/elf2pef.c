@@ -1,0 +1,882 @@
+/*
+ * elf2pef.c — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) packager, C99 port of
+ * tools/binary-analysis/elf2pef.py v3.5 (ADR-0009 Phase 2). Same manifest, same output bytes:
+ * the equivalence gate (tools/host/check_toolchain_equivalence.sh) builds every config/pef manifest
+ * with both and compares the PEFs with the 4-byte container timestamp (bytes 16..19) masked.
+ *
+ * usage: elf2pef <manifest.json>
+ *
+ * Layout (see elf2pef.py for the full history of each rule):
+ *   sec 0 (code)   .text unmodified + CFM cross-TOC import glue + 32-byte CFM entry thunks
+ *   sec 1 (data)   .rodata/.data/.bss + TOC (4-byte import slots, 8-byte TVects)
+ *   sec 2 (loader) imported libraries/symbols, relocations, strings, export hash table
+ * Timestamp: the PEF container's dateTimeStamp is the current time, as in the Python tool, unless
+ * SOURCE_DATE_EPOCH is set (reproducible builds; the Python tool does not read it).
+ */
+#include "coplandhost/buf.h"
+#include "coplandhost/elf32.h"
+#include "coplandhost/json.h"
+#include "coplandhost/pef.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+/* ------------------------------------------------------------------------------- constants */
+static const char *const SEC1_NAMES[] = {".rodata", ".rodata.str1.4", ".rodata.str1.1", ".data", ".bss"};
+#define N_SEC1 (sizeof SEC1_NAMES / sizeof SEC1_NAMES[0])
+
+static const uint32_t CFM_THUNK_HEAD[3] = {0x7C0802A6u, 0x90010008u, 0x9421FFC0u};
+static const uint32_t CFM_THUNK_TAIL[4] = {0x38210040u, 0x80010008u, 0x7C0803A6u, 0x4E800020u};
+
+/* ------------------------------------------------------------------------------- small helpers */
+typedef struct {
+    char **v;
+    size_t n;
+} strlist;
+
+static void sl_add(strlist *l, const char *s)
+{
+    l->v = (char **)ch_xrealloc(l->v, (l->n + 1) * sizeof *l->v);
+    l->v[l->n++] = (char *)s;
+}
+
+static long sl_find(const strlist *l, const char *s)
+{
+    for (size_t k = 0; k < l->n; k++)
+        if (strcmp(l->v[k], s) == 0)
+            return (long)k;
+    return -1;
+}
+
+typedef struct {
+    char **name;
+    int64_t *val;
+    size_t n;
+} strmap;   /* insertion-ordered name -> integer map (Python dict) */
+
+static int64_t *sm_get(const strmap *m, const char *name)
+{
+    for (size_t k = 0; k < m->n; k++)
+        if (strcmp(m->name[k], name) == 0)
+            return &m->val[k];
+    return NULL;
+}
+
+static void sm_set(strmap *m, const char *name, int64_t v)
+{
+    int64_t *p = sm_get(m, name);
+    if (p) {
+        *p = v;
+        return;
+    }
+    m->name = (char **)ch_xrealloc(m->name, (m->n + 1) * sizeof *m->name);
+    m->val = (int64_t *)ch_xrealloc(m->val, (m->n + 1) * sizeof *m->val);
+    m->name[m->n] = (char *)name;
+    m->val[m->n] = v;
+    m->n++;
+}
+
+static uint32_t rd32(const ch_buf *b, size_t off)
+{
+    if (off + 4 > b->len)
+        ch_die("internal: read past the end of a section (offset %lu, size %lu)", (unsigned long)off,
+               (unsigned long)b->len);
+    return ch_rd32(b->p + off);
+}
+
+static void wr32(ch_buf *b, size_t off, uint32_t v)
+{
+    if (off + 4 > b->len)
+        ch_die("internal: write past the end of a section (offset %lu, size %lu)", (unsigned long)off,
+               (unsigned long)b->len);
+    ch_wr32(b->p + off, v);
+}
+
+/* Python's (x >> 16) on an arbitrary-precision signed integer (floor division by 65536). */
+static int64_t floor_shr16(int64_t x) { return x >= 0 ? x / 65536 : -((-x + 65535) / 65536); }
+
+/* Which manifest strings are in a JSON object / array. */
+static const char *map_lookup(const cj_value *obj, const char *key) { return cj_str(cj_get(obj, key)); }
+
+static int list_contains(const cj_value *arr, const char *s)
+{
+    if (!arr || arr->type != CJ_ARRAY)
+        return 0;
+    for (size_t k = 0; k < arr->count; k++)
+        if (arr->items[k].type == CJ_STRING && strcmp(arr->items[k].string, s) == 0)
+            return 1;
+    return 0;
+}
+
+/* ------------------------------------------------------------------------------- build state */
+typedef struct {
+    ch_elf elf;
+    ch_buf code, sec1;
+    long *sec1_map;            /* by section index: offset in sec 1, or -1 */
+    int text_idx;
+    strmap cfm_thunk_off;      /* function -> code offset of its CFM entry thunk */
+    strmap exported_tvect;     /* function -> sec 1 TVect offset */
+    uint32_t toc_base;
+} build;
+
+static void check_register_only_args(const ch_buf *code, uint32_t fstart, uint32_t fsize, const char *fname)
+{
+    int64_t frame = 0;
+    for (uint64_t off = fstart; off < (uint64_t)fstart + fsize; off += 4) {
+        uint32_t w = rd32(code, (size_t)off);
+        if ((w & 0xFFFF0000u) == 0x94210000u) {                      /* stwu r1,-N(r1) */
+            frame = 0x10000 - (int64_t)(w & 0xFFFFu);
+            break;
+        }
+        if ((w & 0xFC1FFFFFu) == 0x7C01016Eu)                         /* stwux rS,r1,rB */
+            ch_die("%s: dynamic stack frame (stwux) is not supported for CFM entry", fname);
+    }
+    for (uint64_t off = fstart; off < (uint64_t)fstart + fsize; off += 4) {
+        uint32_t w = rd32(code, (size_t)off);
+        uint32_t op = w >> 26, ra = (w >> 16) & 0x1Fu;
+        int64_t disp = (int64_t)(w & 0xFFFFu);
+        if (disp & 0x8000)
+            disp -= 0x10000;
+        if (ra == 1 && (op == 14 || (op >= 32 && op <= 47)) && disp >= frame + 8)
+            ch_die("%s: accesses caller frame at %lld(r1) (frame %lld): stack-passed arguments/varargs cannot be "
+                   "bridged by the CFM entry thunk", fname, (long long)disp, (long long)frame);
+    }
+}
+
+static uint32_t cfm_thunk(build *b, const ch_sym *s)
+{
+    int64_t *have = sm_get(&b->cfm_thunk_off, s->name);
+    if (have)
+        return (uint32_t)*have;
+    check_register_only_args(&b->code, s->value, s->size, s->name);
+    uint32_t off = (uint32_t)b->code.len;
+    uint32_t bl_pc = off + 4u * 3u;
+    uint32_t bl = 0x48000001u | ((s->value - bl_pc) & 0x03FFFFFCu);
+    for (int k = 0; k < 3; k++)
+        ch_buf_u32(&b->code, CFM_THUNK_HEAD[k]);
+    ch_buf_u32(&b->code, bl);
+    for (int k = 0; k < 4; k++)
+        ch_buf_u32(&b->code, CFM_THUNK_TAIL[k]);
+    sm_set(&b->cfm_thunk_off, s->name, off);
+    return off;
+}
+
+static void emit_tvect(build *b, const ch_sym *s, uint32_t *tv_off)
+{
+    *tv_off = (uint32_t)b->sec1.len;
+    uint32_t thunk = cfm_thunk(b, s);
+    ch_buf_u32(&b->sec1, thunk);
+    ch_buf_u32(&b->sec1, b->toc_base);
+}
+
+/* ------------------------------------------------------------------------------- verification */
+typedef struct {
+    int abi_checked;
+    size_t exports_verified, cfm_thunks;
+    uint32_t sec_size[3];
+    uint32_t imp_libs, imp_syms;
+} verify_result;
+
+#define VERIFY(cond, ...) do { if (!(cond)) ch_die(__VA_ARGS__); } while (0)
+
+static void verify_pef(const ch_buf *pef, const cj_value *exports, verify_result *vr)
+{
+    const uint8_t *d = pef->p;
+    VERIFY(pef->len >= 128 && memcmp(d, "Joy!peffpwpc", 12) == 0, "Bad PEF magic/arch");
+    uint16_t nsec = ch_rd16(d + 32);
+    VERIFY(nsec >= 3, "PEF has %u sections, expected 3", (unsigned)nsec);
+    uint32_t soff[3], slen[3];
+    for (int i = 0; i < 3; i++) {
+        soff[i] = ch_rd32(d + 40 + 28 * i + 20);
+        slen[i] = ch_rd32(d + 40 + 28 * i + 16);
+        vr->sec_size[i] = slen[i];
+    }
+    uint32_t lo = soff[2];
+    const uint8_t *L = d + lo;
+    int32_t m_sec = (int32_t)ch_rd32(L), i_sec = (int32_t)ch_rd32(L + 8), t_sec = (int32_t)ch_rd32(L + 16);
+    uint32_t m_off = ch_rd32(L + 4), i_off = ch_rd32(L + 12), t_off = ch_rd32(L + 20);
+    vr->imp_libs = ch_rd32(L + 24);
+    vr->imp_syms = ch_rd32(L + 28);
+    uint32_t str_o = ch_rd32(L + 40), eh_o = ch_rd32(L + 44), eh_p = ch_rd32(L + 48), exp_c = ch_rd32(L + 52);
+    size_t str_base = lo + str_o, slot_base = lo + eh_o;
+    size_t key_base = slot_base + ((size_t)1 << eh_p) * 4, sym_base = key_base + (size_t)exp_c * 4;
+
+    /* resolved TVects: offset -> name (for the thunk check), plus PageAllocatorExports lookups */
+    uint32_t *tv_off = (uint32_t *)ch_xmalloc((exports->count + 3) * sizeof *tv_off);
+    const char **tv_name = (const char **)ch_xmalloc((exports->count + 3) * sizeof *tv_name);
+    size_t ntv = 0;
+    strmap res_off = {0};
+    for (size_t e = 0; e < exports->count; e++) {
+        const char *name = exports->items[e].string;
+        size_t nlen = strlen(name);
+        uint32_t hw = ch_pef_hash_word((const uint8_t *)name, nlen);
+        uint32_t slot = ch_pef_hash_index(hw, eh_p);
+        uint32_t sval = ch_rd32(d + slot_base + slot * 4);
+        uint32_t cnt = sval >> 18, first = sval & 0x3FFFFu;
+        int found = 0;
+        for (uint32_t k = first; k < first + cnt; k++) {
+            if (ch_rd32(d + key_base + k * 4) != hw)
+                continue;
+            const uint8_t *sp = d + sym_base + (size_t)k * 10;
+            uint32_t ca = ch_rd32(sp), vo = ch_rd32(sp + 4);
+            uint32_t noff = ca & 0xFFFFFFu, slen2 = hw >> 16;
+            if (slen2 == nlen && memcmp(d + str_base + noff, name, nlen) == 0) {
+                found = 1;
+                vr->exports_verified++;
+                sm_set(&res_off, name, vo);
+                if ((ca >> 24) == CH_PEF_TVECT_SYMBOL) {
+                    size_t j;
+                    for (j = 0; j < ntv; j++)
+                        if (tv_off[j] == vo)
+                            break;
+                    if (j == ntv) {
+                        tv_off[ntv] = vo;
+                        tv_name[ntv++] = name;
+                    }
+                }
+                break;
+            }
+        }
+        VERIFY(found, "Hash lookup failed for export %s!", name);
+    }
+    const int32_t esec[3] = {m_sec, i_sec, t_sec};
+    const uint32_t eoff[3] = {m_off, i_off, t_off};
+    static const char *const ekind[3] = {"<main>", "<init>", "<term>"};
+    for (int k = 0; k < 3; k++) {
+        if (esec[k] != 1)
+            continue;
+        size_t j;
+        for (j = 0; j < ntv; j++)
+            if (tv_off[j] == eoff[k])
+                break;
+        if (j == ntv) {
+            tv_off[ntv] = eoff[k];
+            tv_name[ntv++] = ekind[k];
+        }
+    }
+    for (size_t j = 0; j < ntv; j++) {
+        uint32_t c_off = ch_rd32(d + soff[1] + tv_off[j]);
+        const uint8_t *w = d + soff[0] + c_off;
+        int ok = 1;
+        for (int k = 0; k < 3; k++)
+            ok &= ch_rd32(w + 4 * k) == CFM_THUNK_HEAD[k];
+        for (int k = 0; k < 4; k++)
+            ok &= ch_rd32(w + 16 + 4 * k) == CFM_THUNK_TAIL[k];
+        VERIFY(ok, "%s: TVect does not point at a CFM entry thunk", tv_name[j]);
+        uint32_t bl = ch_rd32(w + 12);
+        int64_t disp = (int64_t)(bl & 0x03FFFFFCu);
+        if (disp & 0x02000000)
+            disp -= 0x04000000;
+        int64_t tgt = (int64_t)c_off + 12 + disp;
+        VERIFY((bl & 0xFC000003u) == 0x48000001u && tgt >= 0 && tgt < (int64_t)slen[0],
+               "%s: CFM entry thunk bl target %#llx out of range", tv_name[j], (long long)tgt);
+        vr->cfm_thunks++;
+    }
+    int64_t *pae = sm_get(&res_off, "PageAllocatorExports");
+    if (pae) {
+        const uint8_t *w = d + soff[1] + (uint32_t)*pae;
+        uint32_t words[16];
+        for (int k = 0; k < 16; k++)
+            words[k] = ch_rd32(w + 4 * k);
+        VERIFY(words[0] == 0x6D656D61u, "PageAllocatorExports+0x00 != 'mema' (got %#x)", (unsigned)words[0]);
+        VERIFY(words[1] == 0 && words[4] == 0 && words[15] == 0, "Reserved/initLate slots must be NULL");
+        for (int k = 9; k < 14; k++)
+            VERIFY(words[k] == 0, "Variable-allocator slots +0x24..+0x34 must be NULL");
+        static const struct { int slot; const char *fn; } want[] = {
+            {2, "PageAllocator_Create"}, {3, "PageAllocator_Clone"}, {5, "PageAllocator_Destroy"},
+            {6, "PageAllocator_NewFixed"}, {7, "PageAllocator_NewFixedAligned"},
+            {8, "PageAllocator_DisposeFixed"}, {14, "PageAllocator_Dump"}};
+        for (size_t k = 0; k < sizeof want / sizeof want[0]; k++) {
+            int64_t *v = sm_get(&res_off, want[k].fn);
+            VERIFY(v, "Hash lookup failed for export %s!", want[k].fn);
+            VERIFY(words[want[k].slot] == (uint32_t)*v, "Slot +0x%02x (%s) mismatch: got 0x%08x, want 0x%08x",
+                   want[k].slot * 4, want[k].fn, (unsigned)words[want[k].slot], (unsigned)*v);
+        }
+        vr->abi_checked = 1;
+    }
+    free(tv_off);
+    free(tv_name);
+    free(res_off.name);
+    free(res_off.val);
+}
+
+/* ------------------------------------------------------------------------------- string table */
+typedef struct {
+    ch_buf tbl;
+    strmap cache;
+} strtab;
+
+static uint32_t add_str(strtab *t, const char *s)
+{
+    int64_t *have = sm_get(&t->cache, s);
+    if (have)
+        return (uint32_t)*have;
+    uint32_t off = (uint32_t)t->tbl.len;
+    for (const char *c = s; *c; c++)
+        if ((unsigned char)*c >= 0x80)
+            ch_die("name %s is not ASCII", s);
+    ch_buf_put(&t->tbl, s, strlen(s) + 1);
+    sm_set(&t->cache, s, off);
+    return off;
+}
+
+/* ------------------------------------------------------------------------------- main build */
+typedef struct {
+    const char *name, *lib;
+} impsym;
+
+static int cmp_str(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+static int cmp_u32(const void *a, const void *b)
+{
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+static void build_pef(const char *elf_path, const cj_value *cfg, const char *out_path)
+{
+    const cj_value *imports = cj_get(cfg, "imports");
+    const cj_value *exports = cj_get(cfg, "exports");
+    const cj_value *stack_words = cj_get(cfg, "import_stack_words");
+    const cj_value *data_imports = cj_get(cfg, "data_imports");
+
+    ch_buf raw;
+    if (ch_read_file(elf_path, &raw) != 0)
+        ch_die("cannot read %s", elf_path);
+    build B;
+    memset(&B, 0, sizeof B);
+    ch_elf_parse(raw.p, raw.len, &B.elf);
+    ch_elf *E = &B.elf;
+
+    /* 1. sec 0 (code = .text) and sec 1 (data) */
+    const ch_shdr *text = ch_elf_section(E, ".text");
+    ch_buf_init(&B.code);
+    if (text)
+        ch_buf_put(&B.code, text->bytes, text->size);
+    ch_buf_align(&B.code, 16);
+
+    strlist unknown_alloc = {0};
+    for (int i = 0; i < E->nsh; i++) {
+        const ch_shdr *s = &E->sh[i];
+        if (!(s->flags & CH_SHF_ALLOC) || s->size == 0)
+            continue;
+        int known = strcmp(s->name, ".text") == 0 || strcmp(s->name, ".eh_frame") == 0;
+        for (size_t k = 0; k < N_SEC1; k++)
+            known |= strcmp(s->name, SEC1_NAMES[k]) == 0;
+        if (!known)
+            sl_add(&unknown_alloc, s->name);
+    }
+    if (unknown_alloc.n) {
+        qsort(unknown_alloc.v, unknown_alloc.n, sizeof *unknown_alloc.v, cmp_str);
+        fprintf(stderr, "elf2pef: Unsupported allocated ELF section(s)");
+        for (size_t k = 0; k < unknown_alloc.n; k++)
+            fprintf(stderr, " %s", unknown_alloc.v[k]);
+        ch_die("; elf2pef only lays out .text and .rodata, .rodata.str1.4, .rodata.str1.1, .data, .bss");
+    }
+
+    ch_buf_init(&B.sec1);
+    B.sec1_map = (long *)ch_xmalloc((size_t)E->nsh * sizeof *B.sec1_map);
+    for (int i = 0; i < E->nsh; i++)
+        B.sec1_map[i] = -1;
+    for (size_t k = 0; k < N_SEC1; k++) {
+        const ch_shdr *s = ch_elf_section(E, SEC1_NAMES[k]);
+        if (s && s->size > 0) {
+            ch_buf_align(&B.sec1, 16);
+            B.sec1_map[s->idx] = (long)B.sec1.len;
+            ch_buf_put(&B.sec1, s->bytes, s->size);
+        }
+    }
+    ch_buf_align(&B.sec1, 16);
+
+    /* undefined symbols referenced by relocations, in first-use order */
+    strlist used_undef = {0};
+    for (int g = 0; g < E->nrel; g++)
+        for (size_t k = 0; k < E->rel[g].n; k++) {
+            const ch_sym *y = &E->sym[E->rel[g].r[k].sym];
+            if (y->shndx == 0 && y->name[0] && sl_find(&used_undef, y->name) < 0)
+                sl_add(&used_undef, y->name);
+        }
+    strlist unmapped = {0};
+    for (size_t k = 0; k < used_undef.n; k++)
+        if (!map_lookup(imports, used_undef.v[k]))
+            sl_add(&unmapped, used_undef.v[k]);
+    if (unmapped.n) {
+        fprintf(stderr, "elf2pef: Unmapped undefined symbol(s)");
+        for (size_t k = 0; k < unmapped.n; k++)
+            fprintf(stderr, " %s", unmapped.v[k]);
+        ch_die(": add each to the manifest \"imports\" with its D11E4 CFM library, or remove the reference "
+               "from the source");
+    }
+    /* libraries sorted by name; symbols of a library in first-use order */
+    strlist libs = {0};
+    for (size_t k = 0; k < used_undef.n; k++) {
+        const char *lib = map_lookup(imports, used_undef.v[k]);
+        if (sl_find(&libs, lib) < 0)
+            sl_add(&libs, lib);
+    }
+    if (libs.n > 1)
+        qsort(libs.v, libs.n, sizeof *libs.v, cmp_str);
+    impsym *imp = (impsym *)ch_xmalloc((used_undef.n + 1) * sizeof *imp);
+    uint32_t *lib_first = (uint32_t *)ch_xmalloc((libs.n + 1) * sizeof *lib_first);
+    uint32_t *lib_count = (uint32_t *)ch_xmalloc((libs.n + 1) * sizeof *lib_count);
+    size_t nimp = 0;
+    for (size_t l = 0; l < libs.n; l++) {
+        lib_first[l] = (uint32_t)nimp;
+        for (size_t k = 0; k < used_undef.n; k++)
+            if (strcmp(map_lookup(imports, used_undef.v[k]), libs.v[l]) == 0) {
+                imp[nimp].name = used_undef.v[k];
+                imp[nimp].lib = libs.v[l];
+                nimp++;
+            }
+        lib_count[l] = (uint32_t)nimp - lib_first[l];
+    }
+
+    /* TOC: import slots at toc_base */
+    B.toc_base = (uint32_t)B.sec1.len;
+    uint32_t *imp_slot = (uint32_t *)ch_xmalloc((nimp + 1) * sizeof *imp_slot);
+    for (size_t k = 0; k < nimp; k++) {
+        imp_slot[k] = (uint32_t)B.sec1.len;
+        ch_buf_u32(&B.sec1, 0);
+    }
+
+    /* import glue stubs in sec 0 */
+    if (stack_words && stack_words->type == CJ_OBJECT)
+        for (size_t k = 0; k < stack_words->count; k++) {
+            const cj_value *v = &stack_words->items[k];
+            int ok = (v->type == CJ_NUMBER && v->is_integer && v->number >= 1 && v->number <= 8) || v->type == CJ_TRUE;
+            if (!ok)
+                ch_die("import_stack_words['%s'] must be 1..8", stack_words->keys[k]);
+        }
+    long *imp_glue = (long *)ch_xmalloc((nimp + 1) * sizeof *imp_glue);
+    for (size_t k = 0; k < nimp; k++) {
+        imp_glue[k] = -1;
+        if (list_contains(data_imports, imp[k].name))
+            continue;
+        uint32_t disp = imp_slot[k] - B.toc_base;
+        imp_glue[k] = (long)B.code.len;
+        const cj_value *sw = cj_get(stack_words, imp[k].name);
+        unsigned words = 0;
+        if (sw)
+            words = sw->type == CJ_TRUE ? 1u : (unsigned)sw->number;
+        if (words) {
+            ch_buf_u32(&B.code, 0x7C0802A6u);
+            ch_buf_u32(&B.code, 0x9421FFA0u);
+            ch_buf_u32(&B.code, 0x90010058u);
+            for (unsigned i = 0; i < words; i++) {
+                ch_buf_u32(&B.code, 0x81610000u | (96u + 8u + 4u * i));
+                ch_buf_u32(&B.code, 0x91610000u | (56u + 4u * i));
+            }
+            const uint32_t tail[] = {0x81820000u | (disp & 0xFFFFu), 0x90410014u, 0x800C0000u, 0x804C0004u,
+                                     0x7C0903A6u, 0x4E800421u, 0x80410014u, 0x80010058u, 0x38210060u,
+                                     0x7C0803A6u, 0x4E800020u};
+            for (size_t i = 0; i < sizeof tail / sizeof tail[0]; i++)
+                ch_buf_u32(&B.code, tail[i]);
+            continue;
+        }
+        const uint32_t stub[14] = {0x7C0802A6u, 0x9421FFC0u, 0x90010038u, 0x81820000u | (disp & 0xFFFFu),
+                                   0x90410014u, 0x800C0000u, 0x804C0004u, 0x7C0903A6u, 0x4E800421u,
+                                   0x80410014u, 0x80010038u, 0x38210040u, 0x7C0803A6u, 0x4E800020u};
+        for (int i = 0; i < 14; i++)
+            ch_buf_u32(&B.code, stub[i]);
+    }
+    ch_buf_align(&B.code, 16);
+
+    /* .text relocations */
+    if (!text)
+        ch_die("ELF has no .text section");
+    B.text_idx = text->idx;
+    unsigned toc_ha = 0, toc_lo = 0;
+    const ch_relgroup *trel = ch_elf_relas(E, ".text");
+    for (size_t k = 0; trel && k < trel->n; k++) {
+        const ch_rela *r = &trel->r[k];
+        const ch_sym *y = &E->sym[r->sym];
+        long gi = -1, si = -1;
+        for (size_t i = 0; i < nimp; i++)
+            if (strcmp(imp[i].name, y->name) == 0) {
+                si = (long)i;
+                gi = imp_glue[i];
+                break;
+            }
+        if (r->type == 10 && y->shndx == 0 && gi >= 0) {                 /* R_PPC_REL24 -> glue */
+            uint32_t pc = r->offset;
+            uint32_t delta = ((uint32_t)gi - pc) & 0x03FFFFFCu;
+            wr32(&B.code, pc, (rd32(&B.code, pc) & 0xFC000003u) | delta);
+        } else if (r->type == 10 && y->shndx == B.text_idx) {             /* intra-module REL24 */
+            uint32_t pc = r->offset;
+            uint32_t tgt = y->value + (uint32_t)r->addend;
+            uint32_t delta = (tgt - pc) & 0x03FFFFFCu;
+            wr32(&B.code, pc, (rd32(&B.code, pc) & 0xFC000003u) | delta);
+        } else if ((r->type == 4 || r->type == 6) && y->shndx == 0 && list_contains(data_imports, y->name)) {
+            uint32_t pc = r->offset - 2;
+            uint32_t w = rd32(&B.code, pc);
+            int32_t addend = r->addend;
+            if (addend < -0x8000 || addend > 0x7FFF)
+                ch_die("data import %s: addend %d out of 16-bit range", y->name, (int)addend);
+            if (r->type == 6) {
+                if ((w >> 26) != 15 || ((w >> 16) & 0x1Fu) != 0)
+                    ch_die("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
+                uint32_t rD = (w >> 21) & 0x1Fu;
+                if (si < 0)
+                    ch_die("internal: data import %s has no TOC slot", y->name);
+                uint32_t slot = imp_slot[si] - B.toc_base;
+                wr32(&B.code, pc, (32u << 26) | (rD << 21) | (2u << 16) | (slot & 0xFFFFu));
+                toc_ha++;
+            } else {
+                wr32(&B.code, pc, (w & 0xFFFF0000u) | ((uint32_t)addend & 0xFFFFu));
+                toc_lo++;
+            }
+        } else if ((r->type == 4 || r->type == 6) && y->shndx < E->nsh && B.sec1_map[y->shndx] >= 0) {
+            uint32_t pc = r->offset - 2;
+            uint32_t w = rd32(&B.code, pc);
+            int64_t target = (int64_t)B.sec1_map[y->shndx] + y->value + r->addend;
+            int64_t delta = target - (int64_t)B.toc_base;
+            if (delta < -0x80000000LL || delta > 0x7FFFFFFFLL)
+                ch_die("TOC delta %lld out of 32-bit range for %s", (long long)delta, y->name);
+            if (r->type == 6) {
+                if ((w >> 26) != 15 || ((w >> 16) & 0x1Fu) != 0)
+                    ch_die("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
+                uint32_t rD = (w >> 21) & 0x1Fu;
+                uint32_t ha = (uint32_t)(floor_shr16(delta + 0x8000) & 0xFFFF);
+                wr32(&B.code, pc, ha == 0 ? (0x60400000u | (rD << 16)) : ((15u << 26) | (rD << 21) | (2u << 16) | ha));
+                toc_ha++;
+            } else {
+                wr32(&B.code, pc, (w & 0xFFFF0000u) | ((uint32_t)delta & 0xFFFFu));
+                toc_lo++;
+            }
+        } else {
+            ch_die("Unsupported .text relocation type %u against %s (shndx %u) at .text+%#x", (unsigned)r->type,
+                   y->name[0] ? y->name : "<section>", (unsigned)y->shndx, (unsigned)r->offset);
+        }
+    }
+    {
+        strlist bad = {0};
+        for (int g = 0; g < E->nrel; g++) {
+            const char *t = E->rel[g].target;
+            int ok = strcmp(t, ".text") == 0 || strcmp(t, ".eh_frame") == 0;
+            for (size_t k = 0; k < N_SEC1; k++)
+                ok |= strcmp(t, SEC1_NAMES[k]) == 0;
+            if (!ok)
+                sl_add(&bad, t);
+        }
+        if (bad.n) {
+            qsort(bad.v, bad.n, sizeof *bad.v, cmp_str);
+            fprintf(stderr, "elf2pef: Relocations against unsupported section(s)");
+            for (size_t k = 0; k < bad.n; k++)
+                fprintf(stderr, " %s", bad.v[k]);
+            ch_die("%s", "");
+        }
+        free(bad.v);
+    }
+
+    /* exports: global defined symbols, the last one of a name winning (Python dict) */
+    size_t nexp = 0;
+    struct exp_entry { const char *name; uint32_t sclass, sidx, soff; } *ex =
+        (struct exp_entry *)ch_xmalloc((exports ? exports->count : 0) * sizeof *ex + 1);
+    uint32_t *tvects = NULL;
+    size_t ntvects = 0;
+#define ADD_TVECT(off) do { tvects = (uint32_t *)ch_xrealloc(tvects, (ntvects + 1) * sizeof *tvects); \
+                            tvects[ntvects++] = (off); } while (0)
+    for (size_t e = 0; exports && e < exports->count; e++) {
+        if (exports->items[e].type != CJ_STRING)
+            ch_die("manifest \"exports\" must be a list of names");
+        const char *en = exports->items[e].string;
+        const ch_sym *s = NULL;
+        for (size_t k = 0; k < E->nsym; k++)
+            if (E->sym[k].bind == CH_STB_GLOBAL && E->sym[k].shndx != 0 && strcmp(E->sym[k].name, en) == 0)
+                s = &E->sym[k];
+        if (!s)
+            continue;
+        if (s->shndx == B.text_idx) {
+            uint32_t tv;
+            emit_tvect(&B, s, &tv);
+            ADD_TVECT(tv);
+            sm_set(&B.exported_tvect, s->name, tv);
+            ex[nexp].name = en; ex[nexp].sclass = CH_PEF_TVECT_SYMBOL; ex[nexp].sidx = 1; ex[nexp].soff = tv;
+        } else {
+            long base = (s->shndx < E->nsh && B.sec1_map[s->shndx] >= 0) ? B.sec1_map[s->shndx] : 0;
+            ex[nexp].name = en; ex[nexp].sclass = CH_PEF_DATA_SYMBOL; ex[nexp].sidx = 1;
+            ex[nexp].soff = (uint32_t)base + s->value;
+        }
+        nexp++;
+    }
+
+    /* main / init / term entry points */
+    int32_t entry_sec[3] = {-1, -1, -1};
+    uint32_t entry_off[3] = {0, 0, 0};
+    static const char *const kinds[3] = {"main", "init", "term"};
+    for (int k = 0; k < 3; k++) {
+        const char *fn = cj_str(cj_get(cfg, kinds[k]));
+        if (!fn || !fn[0])
+            continue;
+        const ch_sym *s = NULL;
+        for (size_t i = 0; i < E->nsym; i++)
+            if (E->sym[i].bind == CH_STB_GLOBAL && E->sym[i].shndx != 0 && strcmp(E->sym[i].name, fn) == 0)
+                s = &E->sym[i];
+        if (!s || s->shndx != B.text_idx)
+            continue;
+        int64_t *tv = sm_get(&B.exported_tvect, fn);
+        if (tv) {
+            entry_sec[k] = 1;
+            entry_off[k] = (uint32_t)*tv;
+        } else {
+            uint32_t off;
+            emit_tvect(&B, s, &off);
+            ADD_TVECT(off);
+            sm_set(&B.exported_tvect, s->name, off);
+            entry_sec[k] = 1;
+            entry_off[k] = off;
+        }
+    }
+    ch_buf_align(&B.sec1, 16);
+    ch_buf_align(&B.code, 16);
+
+    /* R_PPC_ADDR32 in .rodata/.data: pointers to TVects or data, each a RelocBySectD */
+    uint32_t *dptr = NULL;
+    size_t ndptr = 0;
+    for (size_t sk = 0; sk < N_SEC1; sk++) {
+        const ch_shdr *s = ch_elf_section(E, SEC1_NAMES[sk]);
+        const ch_relgroup *g = ch_elf_relas(E, SEC1_NAMES[sk]);
+        if (!s || !g)
+            continue;
+        if (B.sec1_map[s->idx] < 0)
+            ch_die("relocations against empty section %s", SEC1_NAMES[sk]);
+        uint32_t base_off = (uint32_t)B.sec1_map[s->idx];
+        for (size_t k = 0; k < g->n; k++) {
+            const ch_rela *r = &g->r[k];
+            if (r->type != 1)
+                ch_die("Unsupported relocation type %u in %s+%#x", (unsigned)r->type, SEC1_NAMES[sk],
+                       (unsigned)r->offset);
+            const ch_sym *y = &E->sym[r->sym];
+            uint32_t patch = base_off + r->offset;
+            uint32_t target;
+            int64_t *tv = sm_get(&B.exported_tvect, y->name);
+            if (tv) {
+                target = (uint32_t)*tv + (uint32_t)r->addend;
+            } else if (y->shndx == B.text_idx) {
+                uint32_t fofs = y->value + (uint32_t)r->addend;
+                const ch_sym *f = NULL;
+                for (size_t i = 0; i < E->nsym && !f; i++)
+                    if (E->sym[i].shndx == B.text_idx && E->sym[i].type == CH_STT_FUNC && E->sym[i].value == fofs &&
+                        E->sym[i].name[0])
+                        f = &E->sym[i];
+                if (!f)
+                    ch_die("R_PPC_ADDR32 in %s+%#x targets .text+%#x, which is not the start of a function",
+                           SEC1_NAMES[sk], (unsigned)r->offset, (unsigned)fofs);
+                int64_t *ftv = sm_get(&B.exported_tvect, f->name);
+                if (ftv) {
+                    target = (uint32_t)*ftv;
+                } else {
+                    emit_tvect(&B, f, &target);
+                    ADD_TVECT(target);
+                    sm_set(&B.exported_tvect, f->name, target);
+                }
+            } else if (y->shndx < E->nsh && B.sec1_map[y->shndx] >= 0) {
+                target = (uint32_t)B.sec1_map[y->shndx] + y->value + (uint32_t)r->addend;
+            } else {
+                ch_die("Unsupported R_PPC_ADDR32 target '%s' in %s", y->name, SEC1_NAMES[sk]);
+            }
+            wr32(&B.sec1, patch, target);
+            dptr = (uint32_t *)ch_xrealloc(dptr, (ndptr + 1) * sizeof *dptr);
+            dptr[ndptr++] = patch;
+        }
+    }
+
+    /* 2. loader section */
+    strtab st;
+    memset(&st, 0, sizeof st);
+    ch_buf libtbl, symtbl, relocs, relhdr;
+    ch_buf_init(&libtbl);
+    ch_buf_init(&symtbl);
+    ch_buf_init(&relocs);
+    ch_buf_init(&relhdr);
+    for (size_t l = 0; l < libs.n; l++) {
+        ch_buf_u32(&libtbl, add_str(&st, libs.v[l]));
+        ch_buf_u32(&libtbl, 0);
+        ch_buf_u32(&libtbl, 0);
+        ch_buf_u32(&libtbl, lib_count[l]);
+        ch_buf_u32(&libtbl, lib_first[l]);
+        ch_buf_u32(&libtbl, 0);   /* options B, reservedA B, reservedB H */
+    }
+    for (size_t k = 0; k < nimp; k++)
+        ch_buf_u32(&symtbl, (2u << 24) | add_str(&st, imp[k].name));
+
+    uint32_t *sorted = (uint32_t *)ch_xmalloc((ndptr + 1) * sizeof *sorted);
+    if (ndptr)
+        memcpy(sorted, dptr, ndptr * sizeof *sorted);
+    qsort(sorted, ndptr, sizeof *sorted, cmp_u32);
+    for (size_t k = 0; k < ndptr; k++) {
+        ch_buf_u16(&relocs, (uint16_t)(0xA000u | ((sorted[k] >> 16) & 0x3FFu)));
+        ch_buf_u16(&relocs, (uint16_t)(sorted[k] & 0xFFFFu));
+        ch_buf_u16(&relocs, 0x4200u);
+    }
+    if (nimp || ntvects) {
+        ch_buf_u16(&relocs, (uint16_t)(0xA000u | ((B.toc_base >> 16) & 0x3FFu)));
+        ch_buf_u16(&relocs, (uint16_t)(B.toc_base & 0xFFFFu));
+        if (nimp)
+            ch_buf_u16(&relocs, (uint16_t)(0x4A00u | ((uint32_t)(nimp - 1) & 0x1FFu)));
+        for (size_t k = 0; k < ntvects; k++) {
+            ch_buf_u16(&relocs, 0x4000u);
+            ch_buf_u16(&relocs, 0x4200u);
+        }
+    }
+    if (relocs.len) {
+        ch_buf_u16(&relhdr, 1);
+        ch_buf_u16(&relhdr, 0);
+        ch_buf_u32(&relhdr, (uint32_t)(relocs.len / 2));
+        ch_buf_u32(&relhdr, 0);
+    }
+
+    /* export hash table */
+    unsigned hash_pow = 0;
+    while (((size_t)1 << hash_pow) < (nexp ? nexp : 1))
+        hash_pow++;
+    size_t nslots = (size_t)1 << hash_pow;
+    ch_buf slots, keys, esyms;
+    ch_buf_init(&slots);
+    ch_buf_init(&keys);
+    ch_buf_init(&esyms);
+    uint32_t cur = 0;
+    for (size_t slot = 0; slot < nslots; slot++) {
+        uint32_t cnt = 0;
+        for (size_t e = 0; e < nexp; e++)
+            if (ch_pef_hash_index(ch_pef_hash_word((const uint8_t *)ex[e].name, strlen(ex[e].name)), hash_pow) == slot)
+                cnt++;
+        ch_buf_u32(&slots, (cnt << 18) | (cur & 0x3FFFFu));
+        for (size_t e = 0; e < nexp; e++) {
+            uint32_t hw = ch_pef_hash_word((const uint8_t *)ex[e].name, strlen(ex[e].name));
+            if (ch_pef_hash_index(hw, hash_pow) != slot)
+                continue;
+            uint32_t noff = add_str(&st, ex[e].name);
+            ch_buf_u32(&keys, hw);
+            ch_buf_u32(&esyms, (ex[e].sclass << 24) | noff);
+            ch_buf_u32(&esyms, ex[e].soff);
+            ch_buf_u16(&esyms, (uint16_t)ex[e].sidx);
+            cur++;
+        }
+    }
+
+    uint32_t reloc_hdr_off = CH_PEF_LOADER_HEADER_SIZE + (uint32_t)libtbl.len + (uint32_t)symtbl.len;
+    uint32_t reloc_inst_off = reloc_hdr_off + (uint32_t)relhdr.len;
+    uint32_t str_off = reloc_inst_off + (uint32_t)relocs.len;
+    while ((str_off + st.tbl.len) % 4)
+        ch_buf_u8(&st.tbl, 0);
+    uint32_t hash_off = str_off + (uint32_t)st.tbl.len;
+
+    ch_buf loader;
+    ch_buf_init(&loader);
+    for (int k = 0; k < 3; k++) {
+        ch_buf_u32(&loader, (uint32_t)entry_sec[k]);
+        ch_buf_u32(&loader, entry_off[k]);
+    }
+    ch_buf_u32(&loader, (uint32_t)libs.n);
+    ch_buf_u32(&loader, (uint32_t)nimp);
+    ch_buf_u32(&loader, relocs.len ? 1u : 0u);
+    ch_buf_u32(&loader, reloc_inst_off);
+    ch_buf_u32(&loader, str_off);
+    ch_buf_u32(&loader, hash_off);
+    ch_buf_u32(&loader, hash_pow);
+    ch_buf_u32(&loader, (uint32_t)nexp);
+    ch_buf_put(&loader, libtbl.p, libtbl.len);
+    ch_buf_put(&loader, symtbl.p, symtbl.len);
+    ch_buf_put(&loader, relhdr.p, relhdr.len);
+    ch_buf_put(&loader, relocs.p, relocs.len);
+    ch_buf_put(&loader, st.tbl.p, st.tbl.len);
+    ch_buf_put(&loader, slots.p, slots.len);
+    ch_buf_put(&loader, keys.p, keys.len);
+    ch_buf_put(&loader, esyms.p, esyms.len);
+    ch_buf_align(&loader, 16);
+
+    /* 3. container: 40-byte header + 3 x 28-byte section headers, padded to 128 */
+    uint32_t sec0_off = 128, sec1_off = sec0_off + (uint32_t)B.code.len, sec2_off = sec1_off + (uint32_t)B.sec1.len;
+    const char *sde = getenv("SOURCE_DATE_EPOCH");
+    unsigned long long now = sde && *sde ? strtoull(sde, NULL, 10) : (unsigned long long)time(NULL);
+    uint32_t stamp = (uint32_t)(now + CH_PEF_MAC_EPOCH_OFFSET);
+    ch_buf pef;
+    ch_buf_init(&pef);
+    ch_buf_put(&pef, "Joy!peffpwpc", 12);
+    ch_buf_u32(&pef, 1);
+    ch_buf_u32(&pef, stamp);
+    ch_buf_u32(&pef, 0);
+    ch_buf_u32(&pef, 0);
+    ch_buf_u32(&pef, 0);
+    ch_buf_u16(&pef, 3);
+    ch_buf_u16(&pef, 2);
+    ch_buf_u32(&pef, 0);
+    const uint32_t lens[3] = {(uint32_t)B.code.len, (uint32_t)B.sec1.len, (uint32_t)loader.len};
+    const uint32_t offs[3] = {sec0_off, sec1_off, sec2_off};
+    const uint8_t kind[3] = {0, 1, 4}, share[3] = {4, 1, 4};
+    for (int k = 0; k < 3; k++) {
+        ch_buf_u32(&pef, 0xFFFFFFFFu);
+        ch_buf_u32(&pef, 0);
+        ch_buf_u32(&pef, lens[k]);
+        ch_buf_u32(&pef, lens[k]);
+        ch_buf_u32(&pef, lens[k]);
+        ch_buf_u32(&pef, offs[k]);
+        ch_buf_u8(&pef, kind[k]);
+        ch_buf_u8(&pef, share[k]);
+        ch_buf_u8(&pef, 4);
+        ch_buf_u8(&pef, 0);
+    }
+    ch_buf_zero(&pef, sec0_off - pef.len);
+    ch_buf_put(&pef, B.code.p, B.code.len);
+    ch_buf_put(&pef, B.sec1.p, B.sec1.len);
+    ch_buf_put(&pef, loader.p, loader.len);
+    if (ch_write_file(out_path, pef.p, pef.len) != 0)
+        ch_die("cannot write %s", out_path);
+
+    verify_result vr;
+    memset(&vr, 0, sizeof vr);
+    if (!exports || exports->type != CJ_ARRAY)
+        ch_die("manifest \"exports\" must be a list");
+    verify_pef(&pef, exports, &vr);
+    printf("[PEF PASS] %s: %s B (code=%u B, data=%u B, loader=%u B) | %u imp libs (%u syms) | %lu data-ptr, "
+           "%uHA/%uLO TOC relocs | %lu/%lu hash-verified exports | %lu CFM entry thunks%s\n",
+           ch_basename(out_path), ch_thousands(pef.len), (unsigned)vr.sec_size[0], (unsigned)vr.sec_size[1],
+           (unsigned)vr.sec_size[2], (unsigned)vr.imp_libs, (unsigned)vr.imp_syms, (unsigned long)ndptr, toc_ha, toc_lo,
+           (unsigned long)vr.exports_verified, (unsigned long)exports->count, (unsigned long)vr.cfm_thunks,
+           vr.abi_checked ? " | 64B mema ABI PASS" : "");
+    /* process exit releases the remaining allocations */
+}
+
+int main(int argc, char **argv)
+{
+    ch_set_progname("elf2pef");
+    if (argc != 2) {
+        fprintf(stderr, "usage: elf2pef <manifest.json>\n");
+        return 2;
+    }
+    char *cfg_path = ch_abspath(argv[1]);
+    ch_buf text;
+    if (ch_read_file(cfg_path, &text) != 0)
+        ch_die("cannot read %s", cfg_path);
+    char err[256];
+    cj_value *cfg = cj_parse((const char *)text.p, text.len, err, sizeof err);
+    if (!cfg)
+        ch_die("%s: %s", argv[1], err);
+    if (cfg->type != CJ_OBJECT)
+        ch_die("%s: the manifest must be a JSON object", argv[1]);
+    const char *elf = cj_str(cj_get(cfg, "elf")), *out = cj_str(cj_get(cfg, "out_pef"));
+    const cj_value *imports = cj_get(cfg, "imports");
+    if (!elf || !out || !imports || imports->type != CJ_OBJECT)
+        ch_die("%s: manifest needs \"elf\", \"out_pef\" and an \"imports\" object", argv[1]);
+    char *root = ch_dirname(cfg_path);
+    char *root2 = ch_dirname(root);
+    char *elf_p = (!ch_path_is_absolute(elf) && !ch_path_exists(elf)) ? ch_path_join(root2, elf) : ch_xstrdup(elf);
+    char *out_parent = ch_dirname(out);
+    char *out_p = (!ch_path_is_absolute(out) && !ch_path_exists(out_parent)) ? ch_path_join(root2, out)
+                                                                            : ch_xstrdup(out);
+    const cj_value *sw = cj_get(cfg, "import_stack_words");
+    if (sw && sw->type == CJ_OBJECT)
+        for (size_t k = 0; k < sw->count; k++)
+            if (!cj_get(imports, sw->keys[k]))
+                ch_die("import_stack_words names symbols not in imports: %s", sw->keys[k]);
+    const cj_value *di = cj_get(cfg, "data_imports");
+    if (di && di->type == CJ_ARRAY)
+        for (size_t k = 0; k < di->count; k++)
+            if (di->items[k].type != CJ_STRING || !cj_get(imports, di->items[k].string))
+                ch_die("data_imports names symbols not in imports: %s",
+                       di->items[k].type == CJ_STRING ? di->items[k].string : "?");
+    build_pef(elf_p, cfg, out_p);
+    return 0;
+}

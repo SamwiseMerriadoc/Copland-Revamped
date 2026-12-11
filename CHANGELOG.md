@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased] - 2026-12-11 — B4: CST per Machine Family; ADR-0009 Phase 1 Prune and Phase 2 C99 Toolchain; Run Retention
+### Added
+- **C99 host toolchain (ADR-0009 Phase 2):** `tools/host/libcoplandhost` and the ports `elf2pef`, `mkcfmapp` and `pefdump`, built by CMake; `make toolchain-eq` (part of `make check`) checks them byte for byte against `elf2pef.py`, `make_cfm_app.py` and `pef_dump.py`; CTests `unit_coplandhost` and `unit_elf2pef_synthetic`.
+- **Comparison harness verdict:** `run_compare.py` gives each program and the run a PASS / FAIL / INVALID verdict and exit status; `--model`, `--ram-mb`, `--verdict-only`.
+- `tools/image-analysis/hfs_install_app.sh` (POSIX `sh` port of `hfs_install_app.py`).
+- Read-only APM/HFS layer in `libcoplandhost` (ADR-0009 Phase 3, first part); `pefdump --image IMG --path P` lists a fragment straight from a disk image (identical to `pef_dump.py --image` for all 428 PEFs of each golden image).
+### Fixed
+- `libcoplandhost`: allocations sized from file counts use `ch_xmalloc_array` (overflow-checked) and PEF loader counts must fit in the file; `OSStatus` typedef no longer repeated across three headers (C99; clang build); the Makefile host-tool rule no longer recurses under `make -B`; the synthetic `elf2pef` test quotes its command for `cmd.exe` on Windows. Found by ASan fuzzing, clang and a MinGW/Wine run; guest PEFs and tool output unchanged.
+- `libcoplandhost`: buffer growth and pidata decoding die cleanly on size overflow instead of wrapping (corrupt or hostile PEF input); `elf2pef` no longer passes a NULL array to `qsort` when nothing is imported. Found by gcc `-fanalyzer` and a UBSan trap build; no output changes (equivalence gate 16/16, 3 858 real-data listings identical).
+### Changed
+- **Run retention:** `run_compare.py --keep-disks` / `run_cst.py --keep-disk` (default `failed`) keep only FAIL/INVALID post-run disks, as `scratch.img.zst`; source images (`copland_source.img`, `busprobe_source.img`) deleted with SHA-256 recorded; new `make pack-runs` (`tools/scripts/pack_old_runs.sh`) packs old runs, verify-before-delete.
+- `make pef` and the CST/probe build scripts use the C99 `elf2pef` and `mkcfmapp`; `make run` points at the CST runner.
+- **Run retention:** `run_cst.py` deletes the run's 256 MB `cst_source.img` at the end (its SHA-256 is the provenance `image_sha256`; it is rebuilt from the golden and the runner); `--keep-source-image` keeps it.
+### Removed
+- ADR-0009 Phase 1: 12 retired Python files (7 ARCHIVE, 4 phase-1 RETIRE, `hfs_install_app.py`); git history keeps them.
+### Verified
+- Full CST on one machine of each B4 family (Performa 6110CD, 8100/80, 7200/75, 8500/120, 9500/120; 2026-12-11): all PASS, 72 propagated halts, 0 unexpected. Phase 1 gate CST on `pm7500` with the `sh` installer: PASS.
+
 ## [Unreleased] - 2026-12-10 — Run Provenance, One Verdict per CST Run, Stale Public Docs Refreshed
 ### Changed
 - **One verdict per CST run:** `run_cst.py` now rewrites the session's `result.json` after the CST verdict is known: `verdict` is the CST verdict (`verdict_source: "cst_report.json"`) and the B2-S classifier's own result is kept as `session_classifier_verdict`, with a note. Before this, every CST run directory held two disagreeing verdicts (`cst_report.json` PASS, `result.json` `FATAL_EXCEPTION`, because that classifier counts the suite's deliberate exceptions as faults). Runs made before 2026-12-10 are not rewritten: for them only `cst_report.json` decides.

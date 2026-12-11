@@ -18,5 +18,10 @@ for src in tests/b3_stress_suite/guest/*.c tests/hw_probe/hw_probe.c; do
   objs+=("$obj")
 done
 $LD $LDEMU -r "${objs[@]}" -o "$OUT/hw_probe_all.ppc.o"
-python3 tools/binary-analysis/elf2pef.py tests/hw_probe/hw_probe.json
-python3 tools/packaging/make_cfm_app.py "$OUT/HWProbe.pef" --name "CST Runner" --size-kb 6144 --out "$OUT/HWProbe.bin"
+# elf2pef, mkcfmapp: the C99 ports (ADR-0009 Phase 2; elf2pef.py and make_cfm_app.py are their
+# equivalence references, `make toolchain-eq`), built on demand.
+ELF2PEF=${ELF2PEF:-build/Release/tools/host/elf2pef}
+MKCFMAPP=${MKCFMAPP:-build/Release/tools/host/mkcfmapp}
+[ -x "$ELF2PEF" ] && [ -x "$MKCFMAPP" ] || { cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build build/Release --target elf2pef mkcfmapp >/dev/null; }
+"$ELF2PEF" tests/hw_probe/hw_probe.json
+"$MKCFMAPP" "$OUT/HWProbe.pef" --name "CST Runner" --size-kb 6144 --out "$OUT/HWProbe.bin"

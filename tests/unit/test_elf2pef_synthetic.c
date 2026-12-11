@@ -1,0 +1,556 @@
+/*
+ * test_elf2pef_synthetic.c — C99 CTest port of tests/unit/test_elf2pef_cfm_abi.py (ADR-0009 Phase 2):
+ * the same 11 asset-free cases, run against the C99 elf2pef binary. Each case builds a tiny synthetic
+ * big-endian PPC32 ELF relocatable (no cross-compiler, ROM or disk image), writes a manifest, runs
+ * elf2pef and checks the PEF words, the [PEF PASS] report fields or the error text.
+ *
+ * usage: test_elf2pef_synthetic <path to elf2pef> <scratch directory>
+ */
+#include "coplandhost/buf.h"
+#include "coplandhost/pef.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define R_PPC_ADDR32 1
+#define R_PPC_ADDR16_LO 4
+#define R_PPC_ADDR16_HA 6
+#define R_PPC_REL24 10
+
+static const char *g_tool, *g_dir;
+static int failures;
+
+#define CHECK(cond)                                                                                  \
+    do {                                                                                             \
+        if (!(cond)) {                                                                               \
+            fprintf(stderr, "FAIL %s:%d (%s): %s\n", __FILE__, __LINE__, g_case, #cond);             \
+            failures++;                                                                              \
+        }                                                                                            \
+    } while (0)
+static const char *g_case = "";
+
+static const uint32_t SYSV_NONLEAF[8] = {0x9421FFF0u, 0x7C0802A6u, 0x90010014u, 0x48000001u,
+                                         0x80010014u, 0x7C0803A6u, 0x38210010u, 0x4E800020u};
+static const uint32_t THUNK_HEAD[3] = {0x7C0802A6u, 0x90010008u, 0x9421FFC0u};
+static const uint32_t THUNK_TAIL[4] = {0x38210040u, 0x80010008u, 0x7C0803A6u, 0x4E800020u};
+
+/* ------------------------------------------------------------------ synthetic ELF (build_elf) */
+typedef struct {
+    const char *name;
+    uint32_t value, size;
+    uint16_t shndx;
+    int type; /* -1: STT_FUNC in .text, else STT_NOTYPE */
+} syn_sym;
+
+typedef struct {
+    uint32_t off, sym, type;
+    int32_t addend;
+} syn_rel;
+
+typedef struct {
+    const char *name;
+    const uint8_t *data;
+    size_t len;
+} syn_sec;
+
+static void put_aligned(ch_buf *body, const void *blob, size_t n, uint32_t *off, uint32_t *size)
+{
+    ch_buf_align(body, 4);
+    *off = (uint32_t)body->len;
+    *size = (uint32_t)n;
+    ch_buf_put(body, blob, n);
+}
+
+static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms, size_t nsyms, const syn_rel *rel,
+                      size_t nrel, const syn_sec *extra, size_t nextra, const syn_rel *drel, int has_drel, ch_buf *out)
+{
+    ch_buf text, strtab, symtab, rela, rela_data, shstr, body, sh;
+    ch_buf_init(&text);
+    for (size_t i = 0; i < nwords; i++)
+        ch_buf_u32(&text, words[i]);
+    ch_buf_init(&strtab);
+    ch_buf_u8(&strtab, 0);
+    ch_buf_init(&symtab);
+    ch_buf_zero(&symtab, 16);
+    for (size_t i = 0; i < nsyms; i++) {
+        int stype = syms[i].type >= 0 ? syms[i].type : (syms[i].shndx == 1 ? 2 : 0);
+        uint32_t noff = (uint32_t)strtab.len;
+        ch_buf_put(&strtab, syms[i].name, strlen(syms[i].name) + 1);
+        ch_buf_u32(&symtab, noff);
+        ch_buf_u32(&symtab, syms[i].value);
+        ch_buf_u32(&symtab, syms[i].size);
+        ch_buf_u8(&symtab, (uint8_t)(((stype == 3 ? 0 : 1) << 4) | stype));
+        ch_buf_u8(&symtab, 0);
+        ch_buf_u16(&symtab, syms[i].shndx);
+    }
+    ch_buf_init(&rela);
+    for (size_t i = 0; i < nrel; i++) {
+        ch_buf_u32(&rela, rel[i].off);
+        ch_buf_u32(&rela, (rel[i].sym << 8) | rel[i].type);
+        ch_buf_u32(&rela, (uint32_t)rel[i].addend);
+    }
+    ch_buf_init(&rela_data);
+    if (has_drel) {
+        ch_buf_u32(&rela_data, drel->off);
+        ch_buf_u32(&rela_data, (drel->sym << 8) | drel->type);
+        ch_buf_u32(&rela_data, (uint32_t)drel->addend);
+    }
+    const char *names[16];
+    size_t nn = 0;
+    names[nn++] = ".text";
+    names[nn++] = ".rela.text";
+    names[nn++] = ".symtab";
+    names[nn++] = ".strtab";
+    names[nn++] = ".shstrtab";
+    for (size_t i = 0; i < nextra; i++)
+        names[nn++] = extra[i].name;
+    if (has_drel)
+        names[nn++] = ".rela.data";
+    uint32_t name_off[16];
+    ch_buf_init(&shstr);
+    ch_buf_u8(&shstr, 0);
+    for (size_t i = 0; i < nn; i++) {
+        name_off[i] = (uint32_t)shstr.len;
+        ch_buf_put(&shstr, names[i], strlen(names[i]) + 1);
+    }
+    uint32_t off[16], size[16];
+    ch_buf_init(&body);
+    ch_buf_zero(&body, 52);
+    put_aligned(&body, text.p, text.len, &off[0], &size[0]);
+    put_aligned(&body, rela.p, rela.len, &off[1], &size[1]);
+    put_aligned(&body, symtab.p, symtab.len, &off[2], &size[2]);
+    put_aligned(&body, strtab.p, strtab.len, &off[3], &size[3]);
+    put_aligned(&body, shstr.p, shstr.len, &off[4], &size[4]);
+    for (size_t i = 0; i < nextra; i++)
+        put_aligned(&body, extra[i].data, extra[i].len, &off[5 + i], &size[5 + i]);
+    if (has_drel)
+        put_aligned(&body, rela_data.p, rela_data.len, &off[5 + nextra], &size[5 + nextra]);
+    ch_buf_align(&body, 4);
+    uint32_t shoff = (uint32_t)body.len;
+    ch_buf_init(&sh);
+    ch_buf_zero(&sh, 40);
+#define SH(i, typ, flags, link, info, entsize)                                                       \
+    do {                                                                                             \
+        const uint32_t f_[10] = {name_off[i], (typ), (flags), 0, off[i], size[i], (link), (info), 4, (entsize)}; \
+        for (int k_ = 0; k_ < 10; k_++)                                                              \
+            ch_buf_u32(&sh, f_[k_]);                                                                 \
+    } while (0)
+    SH(0, 1u, 0x6u, 0u, 0u, 0u);
+    SH(1, 4u, 0x40u, 3u, 1u, 12u);
+    SH(2, 2u, 0u, 4u, 1u, 16u);
+    SH(3, 3u, 0u, 0u, 0u, 0u);
+    SH(4, 3u, 0u, 0u, 0u, 0u);
+    uint32_t data_idx = 0;
+    for (size_t i = 0; i < nextra; i++) {
+        int is_data = strcmp(extra[i].name, ".data") == 0;
+        if (is_data)
+            data_idx = (uint32_t)(6 + i);
+        SH(5 + i, 1u, is_data ? 0x3u : 0x2u, 0u, 0u, 0u);
+    }
+    if (has_drel)
+        SH(5 + nextra, 4u, 0x40u, 3u, data_idx, 12u);
+#undef SH
+    ch_buf_put(&body, sh.p, sh.len);
+    uint32_t nsec = (uint32_t)(6 + nextra + (has_drel ? 1 : 0));
+    uint8_t *h = body.p;
+    memcpy(h, "\x7f" "ELF\x01\x02\x01", 7);
+    ch_wr16(h + 16, 1);
+    ch_wr16(h + 18, 20);
+    ch_wr32(h + 20, 1);
+    ch_wr32(h + 32, shoff);
+    ch_wr16(h + 40, 52);
+    ch_wr16(h + 46, 40);
+    ch_wr16(h + 48, (uint16_t)nsec);
+    ch_wr16(h + 50, 5);
+    *out = body;
+    ch_buf_free(&text);
+    ch_buf_free(&strtab);
+    ch_buf_free(&symtab);
+    ch_buf_free(&rela);
+    ch_buf_free(&rela_data);
+    ch_buf_free(&shstr);
+    ch_buf_free(&sh);
+}
+
+/* ------------------------------------------------------------------ running elf2pef */
+typedef struct {
+    int ok;
+    char err[2048];
+    long f[11]; /* pef_size code data loader imp_libs imp_syms data_ptr toc_ha toc_lo exports_verified cfm_thunks */
+    ch_buf pef;
+} run_result;
+enum { R_IMP_SYMS = 5, R_TOC_HA = 7, R_EXPORTS = 9, R_THUNKS = 10 };
+
+static char *path(const char *leaf) { return ch_path_join(g_dir, leaf); }
+
+static void slurp(const char *p, char *out, size_t cap)
+{
+    ch_buf b;
+    out[0] = '\0';
+    if (ch_read_file(p, &b) != 0)
+        return;
+    size_t n = b.len < cap - 1 ? b.len : cap - 1;
+    if (n)
+        memcpy(out, b.p, n);
+    out[n] = '\0';
+    ch_buf_free(&b);
+}
+
+static void json_path(FILE *f, const char *s)
+{
+    fputc('"', f);
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\')
+            fputc('\\', f);
+        fputc(*s, f);
+    }
+    fputc('"', f);
+}
+
+/* extra_json: further manifest members, e.g. "\"main\": \"Main\"", or NULL */
+static void run_elf2pef(const ch_buf *elf, const char *imports_json, const char *exports_json, const char *extra_json,
+                        run_result *r)
+{
+    memset(r, 0, sizeof *r);
+    char *elf_p = path("t.o"), *pef_p = path("t.pef"), *man = path("t.json"), *so = path("t.out"), *se = path("t.err");
+    remove(pef_p);
+    if (ch_write_file(elf_p, elf->p, elf->len) != 0)
+        ch_die("cannot write %s", elf_p);
+    FILE *f = fopen(man, "w");
+    if (!f)
+        ch_die("cannot write %s", man);
+    fputs("{\"elf\": ", f);
+    json_path(f, elf_p);
+    fputs(", \"out_pef\": ", f);
+    json_path(f, pef_p);
+    fprintf(f, ", \"imports\": %s, \"exports\": %s%s%s}\n", imports_json, exports_json, extra_json ? ", " : "",
+            extra_json ? extra_json : "");
+    fclose(f);
+    char cmd[4096];
+#ifdef _WIN32
+    /* cmd.exe /c drops the first and last quote of a line that starts with one, so wrap it in one more pair */
+    snprintf(cmd, sizeof cmd, "\"\"%s\" \"%s\" > \"%s\" 2> \"%s\"\"", g_tool, man, so, se);
+#else
+    snprintf(cmd, sizeof cmd, "\"%s\" \"%s\" > \"%s\" 2> \"%s\"", g_tool, man, so, se);
+#endif
+    int rc = system(cmd);
+    char outtxt[2048];
+    slurp(so, outtxt, sizeof outtxt);
+    slurp(se, r->err, sizeof r->err);
+    r->ok = rc == 0;
+    if (r->ok) {
+        const char *s = strstr(outtxt, ": ");
+        long v[11];
+        char size_txt[32];
+        int n = s ? sscanf(s, ": %31[0-9,] B (code=%ld B, data=%ld B, loader=%ld B) | %ld imp libs (%ld syms) | %ld "
+                              "data-ptr, %ldHA/%ldLO TOC relocs | %ld/%*d hash-verified exports | %ld CFM entry thunks",
+                           size_txt, &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10])
+                     : 0;
+        if (n != 11)
+            ch_die("unexpected elf2pef report: %s", outtxt);
+        v[0] = 0;
+        for (const char *c = size_txt; *c; c++)
+            if (*c != ',')
+                v[0] = v[0] * 10 + (*c - '0');
+        memcpy(r->f, v, sizeof v);
+        if (ch_read_file(pef_p, &r->pef) != 0)
+            ch_die("elf2pef succeeded but wrote no %s", pef_p);
+    }
+    free(elf_p), free(pef_p), free(man), free(so), free(se);
+}
+
+static uint32_t code_word(const ch_buf *pef, size_t i)
+{
+    uint32_t off = ch_rd32(pef->p + 40 + 20), size = ch_rd32(pef->p + 40 + 16);
+    if (4 * i + 4 > size)
+        return 0xDEADBEEFu;
+    return ch_rd32(pef->p + off + 4 * i);
+}
+
+static int export_value(const ch_buf *pef, const char *name, uint32_t *value)
+{
+    ch_pef p;
+    ch_pef_open(pef->p, pef->len, 0, &p);
+    size_t key_base = p.lo + p.hash_off + ((size_t)1 << p.hash_pow) * 4, sym_base = key_base + (size_t)p.n_exp * 4;
+    int found = 0;
+    for (uint32_t i = 0; i < p.n_exp && !found; i++) {
+        uint32_t key = ch_pef_u32(&p, key_base + 4 * (size_t)i), ca = ch_pef_u32(&p, sym_base + 10 * (size_t)i);
+        const uint8_t *nm = pef->p + p.lo + p.str_off + (ca & 0xFFFFFFu);
+        if ((key >> 16) == strlen(name) && memcmp(nm, name, strlen(name)) == 0) {
+            *value = ch_pef_u32(&p, sym_base + 10 * (size_t)i + 4);
+            found = 1;
+        }
+    }
+    ch_pef_close(&p);
+    return found;
+}
+
+/* ------------------------------------------------------------------ cases */
+static const syn_sym NONLEAF_SYMS[2] = {{"Exported_Fn", 0, 32, 1, -1}, {"ImportedFn", 0, 0, 0, -1}};
+static const syn_rel NONLEAF_REL[1] = {{12, 2, R_PPC_REL24, 0}};
+
+static void nonleaf_elf(const syn_sec *extra, size_t nextra, ch_buf *out)
+{
+    build_elf(SYSV_NONLEAF, 8, NONLEAF_SYMS, 2, NONLEAF_REL, 1, extra, nextra, NULL, 0, out);
+}
+
+static void test_body_unmodified_and_tvect_uses_thunk(void)
+{
+    g_case = "body_unmodified_and_tvect_uses_thunk";
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", NULL, &r);
+    CHECK(r.ok);
+    if (!r.ok)
+        return;
+    CHECK(r.f[R_EXPORTS] == 1 && r.f[R_THUNKS] == 1);
+    CHECK(code_word(&r.pef, 2) == 0x90010014u && code_word(&r.pef, 4) == 0x80010014u);
+    CHECK(code_word(&r.pef, 8 + 1) == 0x9421FFC0u && code_word(&r.pef, 8 + 2) == 0x90010038u);
+    CHECK(code_word(&r.pef, 8 + 10) == 0x80010038u && code_word(&r.pef, 8 + 11) == 0x38210040u);
+    CHECK(code_word(&r.pef, 3) == (0x48000001u | ((32u - 12u) & 0x03FFFFFCu)));
+    size_t t = (32 + 56 + 8) / 4;
+    for (int k = 0; k < 3; k++)
+        CHECK(code_word(&r.pef, t + (size_t)k) == THUNK_HEAD[k]);
+    for (int k = 0; k < 4; k++)
+        CHECK(code_word(&r.pef, t + 4 + (size_t)k) == THUNK_TAIL[k]);
+    CHECK(code_word(&r.pef, t + 3) == (0x48000001u | ((0u - (uint32_t)(4 * t + 12)) & 0x03FFFFFCu)));
+}
+
+static void test_stack_argument_forwarding_stub(void)
+{
+    g_case = "stack_argument_forwarding_stub";
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", "\"import_stack_words\": {\"ImportedFn\": 2}",
+                &r);
+    CHECK(r.ok);
+    if (!r.ok)
+        return;
+    static const uint32_t head[7] = {0x7C0802A6u, 0x9421FFA0u, 0x90010058u, 0x81610068u,
+                                     0x91610038u, 0x8161006Cu, 0x9161003Cu};
+    static const uint32_t tail[5] = {0x80410014u, 0x80010058u, 0x38210060u, 0x7C0803A6u, 0x4E800020u};
+    for (int k = 0; k < 7; k++)
+        CHECK(code_word(&r.pef, 8 + (size_t)k) == head[k]);
+    for (int k = 0; k < 5; k++)
+        CHECK(code_word(&r.pef, 8 + 18 - 5 + (size_t)k) == tail[k]);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", "\"import_stack_words\": {\"ImportedFn\": 9}",
+                &r);
+    CHECK(!r.ok && strstr(r.err, "import_stack_words"));
+}
+
+static void test_toc_relative_data_beyond_32k(void)
+{
+    g_case = "toc_relative_data_beyond_32k";
+    static const uint32_t words[4] = {0x3D200000u, 0x80690000u, 0x4E800020u, 0x60000000u};
+    static const syn_sym syms[2] = {{"Fn", 0, 16, 1, -1}, {"big", 0, 4, 6, -1}};
+    static const syn_rel rel[2] = {{2, 2, R_PPC_ADDR16_HA, 0}, {6, 2, R_PPC_ADDR16_LO, 0}};
+    static uint8_t big[40000];
+    syn_sec extra = {".data", big, sizeof big};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 4, syms, 2, rel, 2, &extra, 1, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", NULL, &r);
+    CHECK(r.ok);
+    if (!r.ok)
+        return;
+    uint32_t c0 = code_word(&r.pef, 0), c1 = code_word(&r.pef, 1);
+    CHECK((c0 >> 16) == ((15u << 10) | (9u << 5) | 2u));
+    int32_t ha = (int32_t)(int16_t)(c0 & 0xFFFFu), lo = (int32_t)(int16_t)(c1 & 0xFFFFu);
+    int64_t delta = (int64_t)ha * 65536 + lo;
+    ch_pef p;
+    ch_pef_open(r.pef.p, r.pef.len, 0, &p);
+    ch_buf data;
+    ch_pef_section_image(&p, 1, &data);
+    ch_pef_close(&p);
+    uint32_t tv = 0;
+    CHECK(export_value(&r.pef, "Fn", &tv));
+    int64_t toc_base = ch_rd32(data.p + tv + 4);
+    CHECK(-toc_base < -32768);
+    CHECK(toc_base + delta == 0);
+    CHECK(r.f[R_TOC_HA] == 1);
+    ch_buf_free(&data);
+}
+
+static void test_data_import(void)
+{
+    g_case = "data_import";
+    static const uint32_t words[4] = {0x3D200000u, 0x80690000u, 0x4E800020u, 0x60000000u};
+    static const syn_sym syms[2] = {{"Fn", 0, 16, 1, -1}, {"var", 0, 0, 0, -1}};
+    static const syn_rel rel[2] = {{2, 2, R_PPC_ADDR16_HA, 0}, {6, 2, R_PPC_ADDR16_LO, 4}};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 4, syms, 2, rel, 2, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"var\": \"MemAllocators\"}", "[\"Fn\"]", "\"data_imports\": [\"var\"]", &r);
+    CHECK(r.ok);
+    if (!r.ok)
+        return;
+    CHECK(code_word(&r.pef, 0) == 0x81220000u);
+    CHECK(code_word(&r.pef, 1) == 0x80690004u);
+    CHECK(r.f[R_IMP_SYMS] == 1);
+    uint32_t csize = ch_rd32(r.pef.p + 40 + 16);
+    for (size_t i = 4; 4 * i < csize; i++)
+        CHECK(code_word(&r.pef, i) != 0x4E800421u);
+    ch_pef p;
+    ch_pef_open(r.pef.p, r.pef.len, 0, &p);
+    uint32_t word = ch_pef_u32(&p, p.lo + 56 + 24 * (size_t)p.n_libs);
+    CHECK(p.n_imps == 1 && (word >> 24) == 2);
+    ch_pef_close(&p);
+}
+
+static void check_internal_tvect(const run_result *r)
+{
+    ch_pef p;
+    ch_pef_open(r->pef.p, r->pef.len, 0, &p);
+    int dsec = -1;
+    for (unsigned i = 0; i < p.nsec && dsec < 0; i++)
+        if (p.sec[i].kind == 1 || p.sec[i].kind == 2)
+            dsec = (int)i;
+    CHECK(dsec >= 0 && p.sec[dsec].kind == 1);
+    if (dsec < 0 || p.sec[dsec].kind != 1) {
+        ch_pef_close(&p);
+        return;
+    }
+    const uint8_t *data = r->pef.p + p.sec[dsec].container_off;
+    uint32_t ptr = ch_rd32(data), thunk_off = ch_rd32(data + ptr);
+    CHECK(thunk_off >= 40);
+    int bl = -1;
+    for (int k = 0; k < 8 && bl < 0; k++) {
+        uint32_t w = code_word(&r->pef, thunk_off / 4 + (size_t)k);
+        if ((w >> 26) == 18 && (w & 3) == 1)
+            bl = k;
+    }
+    CHECK(bl >= 0);
+    if (bl >= 0) {
+        int32_t disp = (int32_t)(code_word(&r->pef, thunk_off / 4 + (size_t)bl) & 0x03FFFFFCu);
+        if (disp & 0x02000000)
+            disp -= 0x04000000;
+        CHECK((int64_t)thunk_off + 4 * bl + disp == 32);
+    }
+    CHECK(ptr != 0);
+    CHECK(r->f[R_EXPORTS] == 1);
+    ch_pef_close(&p);
+}
+
+static void internal_tvect_case(const syn_sym *syms, size_t nsyms, uint32_t data_sym, int32_t addend)
+{
+    uint32_t words[10];
+    memcpy(words, SYSV_NONLEAF, sizeof SYSV_NONLEAF);
+    words[8] = 0x38600000u;
+    words[9] = 0x4E800020u;
+    static const uint8_t four[4] = {0, 0, 0, 0};
+    syn_sec extra = {".data", four, 4};
+    syn_rel drel = {0, data_sym, R_PPC_ADDR32, addend};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 10, syms, nsyms, NONLEAF_REL, 1, &extra, 1, &drel, 1, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", NULL, &r);
+    CHECK(r.ok);
+    if (r.ok)
+        check_internal_tvect(&r);
+}
+
+static void test_function_pointer_in_data_gets_internal_tvect(void)
+{
+    g_case = "function_pointer_in_data_gets_internal_tvect";
+    static const syn_sym syms[3] = {{"Exported_Fn", 0, 32, 1, -1}, {"ImportedFn", 0, 0, 0, -1}, {"Task", 32, 8, 1, -1}};
+    internal_tvect_case(syms, 3, 3, 0);
+}
+
+static void test_static_function_pointer_via_section_symbol(void)
+{
+    g_case = "static_function_pointer_via_section_symbol";
+    static const syn_sym syms[4] = {{"Exported_Fn", 0, 32, 1, -1}, {"ImportedFn", 0, 0, 0, -1}, {"Task", 32, 8, 1, -1},
+                                    {"", 0, 0, 1, 3}};
+    internal_tvect_case(syms, 4, 4, 32);
+}
+
+static void test_unmapped_import_rejected(void)
+{
+    g_case = "unmapped_import_rejected";
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Exported_Fn\"]", NULL, &r);
+    CHECK(!r.ok && strstr(r.err, "Unmapped undefined symbol"));
+}
+
+static void test_function_address_in_code_rejected(void)
+{
+    g_case = "function_address_in_code_rejected";
+    static const uint32_t words[4] = {0x3C600000u, 0x38630000u, 0x4E800020u, 0x60000000u};
+    static const syn_sym syms[1] = {{"Fn", 0, 16, 1, -1}};
+    static const syn_rel rel[2] = {{2, 1, R_PPC_ADDR16_HA, 0}, {6, 1, R_PPC_ADDR16_LO, 0}};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 4, syms, 1, rel, 2, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", NULL, &r);
+    CHECK(!r.ok && strstr(r.err, "Unsupported .text relocation"));
+}
+
+static void test_unknown_alloc_section_rejected(void)
+{
+    g_case = "unknown_alloc_section_rejected";
+    static const uint8_t eight[8] = {0};
+    syn_sec extra = {".rodata.cst8", eight, 8};
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(&extra, 1, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", NULL, &r);
+    CHECK(!r.ok && strstr(r.err, "Unsupported allocated ELF section"));
+}
+
+static void test_stack_passed_arguments_rejected_for_cfm_entry(void)
+{
+    g_case = "stack_passed_arguments_rejected_for_cfm_entry";
+    static const uint32_t words[2] = {0x80610008u, 0x4E800020u};
+    static const syn_sym syms[1] = {{"NineArgs", 0, 8, 1, -1}};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 2, syms, 1, NULL, 0, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"NineArgs\"]", NULL, &r);
+    CHECK(!r.ok && strstr(r.err, "stack-passed"));
+}
+
+static void test_entry_point_gets_thunk(void)
+{
+    g_case = "entry_point_gets_thunk";
+    static const uint32_t words[2] = {0x38600000u, 0x4E800020u};
+    static const syn_sym syms[1] = {{"Main", 0, 8, 1, -1}};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 2, syms, 1, NULL, 0, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[]", "\"main\": \"Main\"", &r);
+    CHECK(r.ok && r.f[R_THUNKS] == 1);
+}
+
+int main(int argc, char **argv)
+{
+    ch_set_progname("test_elf2pef_synthetic");
+    if (argc != 3) {
+        fprintf(stderr, "usage: test_elf2pef_synthetic <elf2pef> <scratch dir>\n");
+        return 2;
+    }
+    g_tool = argv[1];
+    g_dir = argv[2];
+    if (ch_mkdirs(g_dir) != 0)
+        ch_die("cannot create %s", g_dir);
+    void (*const cases[])(void) = {
+        test_body_unmodified_and_tvect_uses_thunk, test_stack_argument_forwarding_stub,
+        test_toc_relative_data_beyond_32k,         test_data_import,
+        test_function_pointer_in_data_gets_internal_tvect, test_static_function_pointer_via_section_symbol,
+        test_unmapped_import_rejected,             test_function_address_in_code_rejected,
+        test_unknown_alloc_section_rejected,       test_stack_passed_arguments_rejected_for_cfm_entry,
+        test_entry_point_gets_thunk};
+    size_t n = sizeof cases / sizeof cases[0];
+    for (size_t i = 0; i < n; i++)
+        cases[i]();
+    if (failures) {
+        fprintf(stderr, "test_elf2pef_synthetic: %d failure(s)\n", failures);
+        return 1;
+    }
+    printf("test_elf2pef_synthetic: %lu cases passed\n", (unsigned long)n);
+    return 0;
+}

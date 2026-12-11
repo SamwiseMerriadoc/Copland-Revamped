@@ -15,7 +15,10 @@
 extern "C" {
 #endif
 
+#ifndef COPLAND_OSSTATUS_DEFINED   /* also declared by the other Copland headers; C99 forbids a repeated typedef */
+#define COPLAND_OSSTATUS_DEFINED
 typedef int32_t OSStatus;
+#endif
 
 #define kB2SNoErr            0
 #define kB2SParamErr         (-50)

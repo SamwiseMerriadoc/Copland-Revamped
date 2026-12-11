@@ -76,6 +76,70 @@ Proposed shared host library, `tools/host/libcoplandhost/` (C99):
 | 4 — Harness | C99 `cstd` (DingusPPC lifecycle, serial, LLNub, OF phase, report); retire the GUI-driven B2-S suites once CST parity is accepted and the F-23 reproducer exists in-guest | identical CST verdicts on `pm7500` and `pmg3dt` |
 | 5 — Driver checks | move OHCI/NDRV checks into Forth (OF) and in-guest C as the B3 driver-binding gate lands | same evidence as today's Python harnesses |
 
+**Phase 1 status (2026-12-11, B4):** done locally. The 7 ARCHIVE and 4 phase-1 RETIRE files are removed from the
+tree (git history keeps them); `hfs_install_app.py` is replaced by the POSIX `sh` port
+`tools/image-analysis/hfs_install_app.sh` (equivalence: byte-identical output image against the Python version on
+the promoted `pm7500` golden, same Rule 15 refusals; callers `run_cst.py` and `run_busprobe_copland.py` switched);
+`make run` points at the CST runner. Gate: `make check` + `make debug`, and a full CST on `pm7500` with the `sh`
+installer (see the development log, 2026-12-11).
+
+**Phase 2 status (2026-12-11, B4): `elf2pef`, `mkcfmapp` and `pefdump` ported; Phase 2 gate passed (local,
+awaiting owner review).** The Python references stay until their remaining importers are ported (below).
+`tools/host/libcoplandhost/` (C99: `buf.c` byte buffers/files/paths, `json.c` strict JSON reader, `elf32.c`
+ELF32-BE reader, `pef.c` export hash + PEF reader/pidata/relocation interpreter, `rsrc.c` resource fork +
+MacBinary II), `tools/host/elf2pef/elf2pef.c`
+(port of `elf2pef.py` v3.5, same manifest, same `[PEF PASS]` line; reads `SOURCE_DATE_EPOCH` for the container
+timestamp if set) and `tools/host/mkcfmapp/mkcfmapp.c` (port of `make_cfm_app.py`, same arguments and `[APP OK]`
+line; names must be ASCII and type/creator exactly 4 characters, where the Python would encode MacRoman or write a
+malformed header) and `tools/host/pefdump/pefdump.c` (port of `pef_dump.py`: same text and `--json` output; adds
+`--section-image N --out F` and `--import-slots` for the library functions `section_image()`/`import_slots()`;
+`--image/--path` (read from a disk image) waits for the Phase 3 HFS layer) are built by CMake
+(`tools/host/CMakeLists.txt`). Evidence:
+
+* **Equivalence gate, VERIFIED:** `tools/host/check_toolchain_equivalence.sh` (`make toolchain-eq`, part of
+  `make check`) builds every manifest whose ELF exists — the 12 `config/pef/*.json`, `cst_hello`, `cst_runner`,
+  `hw_probe`, `mt_probe` — with both tools: **16/16 byte-identical** (timestamp bytes 16..19 masked) with identical
+  report lines; the two tracked canonical PEFs (`68kExceptionVectors.pef`, `GestaltHardware.pef`) also match.
+  The gate then packages each C-built PEF with both `make_cfm_app.py` and `mkcfmapp`: **16/16 byte-identical
+  MacBinary II files** and report lines. The gate was shown to fail (exit 1, 16 different) when the `elf2pef` under
+  test corrupts one output byte. A separate `mkcfmapp` sweep (5 PEFs × 6 argument sets: name lengths 1–31 for the
+  cfrg padding, sizes 0/1/2048/6144 KiB, other type/creator, `--opt=value` forms) gave 30/30 identical. The gate
+  also lists each C-built PEF with `pef_dump.py` and `pefdump` (text and `--json`): identical.
+* **`pefdump` on real D11E4 fragments, VERIFIED:** all 430 PEF data forks in the local D11E4 release tree
+  (applications, System Libraries, Debugger extensions, QuickTimeLib, Finder, ...) — listings 860/860 identical
+  (text + JSON, MacRoman names, weak libraries); `section_image` 1 235/1 235 sections identical (421 of them
+  pattern-initialized data); `import_slots` 19 111 slots identical (throwaway scratch verifier, not committed).
+* **Synthetic-ELF cases ported verbatim, VERIFIED:** `tests/unit/test_elf2pef_synthetic.c` (CTest
+  `unit_elf2pef_synthetic`) runs the 11 cases of `tests/unit/test_elf2pef_cfm_abi.py` against the C binary: 11/11
+  pass; it fails (exit 1) against an `elf2pef` with a wrong import-glue frame. Coverage gap carried over from the
+  Python test: its "beyond 32 KiB" case has a low half without the sign bit, so it does not exercise the
+  `@ha` rounding (a build with the `+ 0x8000` removed still passes); the manifest gate above does exercise it.
+  The export-hash part of `test_binary_tools_fixture.py` is covered by `unit_coplandhost`.
+* `tests/unit/test_coplandhost.c` (CTest `unit_coplandhost`): export hash against `elf2pef.py` reference values
+  (including bytes ≥ 0x80), buffers, resource fork layout, CRC-16/XMODEM check value, MacBinary II header,
+  every pidata opcode, JSON
+  (including rejection of 12 malformed inputs), paths.
+* Builds clean with `gcc -std=c99 -pedantic -Wall -Wextra -Wshadow -Wstrict-prototypes -Werror`. Checked 2026-12-11 with
+  gcc 16 `-fanalyzer` over all host C sources; a hardened build (UBSan in trap mode with `bounds-strict`, `_FORTIFY_SOURCE=3`, stack protector) passes the 6 CTests and the 16/16 equivalence gate, and its `pefdump` gives output identical to the release build on all 3 858 real-data runs (430 D11E4 PEFs x text/JSON/import slots, 428 PEFs x text/JSON on each golden image), also with glibc `malloc.perturb`; a mutation fuzz (6 000 PEFs, 3 000 ELF objects, 7 000 HFS images, 4 000 of them aimed at the APM entry, MDB and catalog leaf) gave no crash, trap or hang. Fixed from these checks: `ch_buf_reserve` and the pidata decoder now die cleanly on size overflow (an oversized pidata count in a corrupt PEF could wrap `len + extra` and write past the buffer; valid PEFs never come near it); `elf2pef` no longer calls `qsort(NULL, 0, ...)` when no library is imported, and the synthetic test's `slurp` no longer calls `memcpy(out, NULL, 0)` (both undefined behaviour in C99, harmless on glibc). Second pass the same day, after the owner installed the tools: gcc ASan+UBSan build passes the CTests and the gate and matches the release build on all 3 858 real-data runs; ASan mutation fuzz of 56 000 cases (36 000 PEFs, 13 000 ELF objects, 7 000 HFS images); Valgrind memcheck on the release binaries through the whole gate and on the CTests (library tests with full leak check); clang 23 builds the whole project with the project flags (CTests 6/6, gate 16/16); scan-build, clang-tidy (bugprone/cert/misc) and cppcheck findings triaged (all false positives, mostly `ch_die` not modelled as noreturn, apart from the items fixed below); ShellCheck on the 26 tracked shell scripts; `hfs_install_app.sh` run under `dash` gives an image and listing identical to the bash run; MinGW-w64 build of the tools and tests (`-Werror` clean) passes the 3 CTests and the gate 16/16 under Wine (Wine's own stderr warning dropped and CRLF stdout normalised; PEF and MacBinary bytes compared as is) and matches the Linux `pefdump` on 62 sampled D11E4 PEFs (text and JSON). Fixed in the second pass: an ASan out-of-memory on PEFs with absurd loader counts led to `ch_xmalloc_array` (dies when n x size overflows, which a 32-bit build could otherwise turn into a short allocation) and a check that the library, import, export and relocation-header counts fit in the file; the `OSStatus` typedef repeated by `a3_common.h`, `copland_m3_types.h` and `b2s_drivers.h` (C99 forbids it; clang stopped the build) now sits behind one include guard, and all 12 guest PEFs rebuilt from scratch are byte-identical (timestamp masked); the Makefile's host-tool rule recursed without end under `make -B` (it went through `build`, which runs `pef`) and now calls CMake directly; the synthetic test's `system()` line was broken by `cmd.exe` quote stripping on Windows; a unit-test check that would crash instead of fail. Left as found: exit-time leaks in the one-shot `elf2pef`/`pefdump` (about 129 KB; the library is leak-free under its tests); 3 warnings that only stricter-than-project clang flags give (none a bug); ShellCheck warnings in the 7.5.5 reference-machine helper scripts (`cd` without `|| exit`, intended QEMU option commas); the Makefile does not track header dependencies for most guest objects (a header edit needs `make -B pef`); a native MSVC build is still not done.
+* The `Makefile` `pef` rules use the C binary (`ELF2PEF := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/elf2pef`);
+  `elf2pef.py` stays as the equivalence reference (owner decision b). The guest/probe build scripts
+  (`build_guest.sh`, `build_hw_probe.sh`, `build_mt_probe.sh`) use it too (override with `ELF2PEF=`; built on
+  demand), and `mkcfmapp` likewise (`MKCFMAPP=`), so `run_cst.py` now builds and packages the CST runner with the C
+  tools. Python still imported (so the references stay): `run_cst.py` uses `make_cfm_app.macbinary2` for the plan
+  file (Phase 4, harness); `b2s_golden_patcher` and the unit tests use `pef_dump` functions (Phase 3).
+
+**Phase 3 status (2026-12-11, B4): started — read-only HFS layer only.** `libcoplandhost/src/hfs.c` reads the
+APM, the HFS MDB, forks (three inline extents only, as `b2s_golden_patcher.read_fork`) and the catalog B-tree
+(`_parse_catalog_raw` / `_find_catalog_file` semantics), never writing the image; `pefdump --image IMG --path P`
+uses it. Evidence (VERIFIED): on the three golden images (`pm7500`, `gossamer`, `pm7100`) the catalog dumps are
+identical to the Python's (648 file records each: path, CNID, parent, node/record/data offsets, fork lengths,
+extents), and `pefdump --image` equals `pef_dump.py --image` for every PEF data fork in them (428 per image,
+2 568/2 568 listings, text and JSON); `make toolchain-eq` repeats three of them when the `pm7500` golden is present.
+CTest `unit_hfs_reader` builds the synthetic APM/HFS image of `test_binary_tools_fixture.py` (plus two folder
+records for path assembly) and reads it back (the Python reader gives the same catalog dump). Not started: the
+HFS writer, volume expansion, B-tree insertion, the patch tables and `goldenpatch` itself, and the injector part of
+`test_binary_tools_fixture.py` (the Phase 3 gate is identical golden-image SHA-256s).
+
 **Owner decisions (2026-11-30, ADR-0009 Accepted):** (a) **C99** host tools; (b) Python tools stay in
 use until each is relegated by its port (the Python is the port's equivalence reference); (c) the
 B2-S GUI suites are **kept**, and F-23 is dissected next so they can then be retired.
@@ -89,7 +153,7 @@ Removal order must respect these edges (importer → imported):
 * `tests/b2s_stress_env/run_b2s_phase3_stress.py` → `copland_stress_env`, `run_b2s_standardized_stress`
 * `tests/b2s_stress_env/run_b2s_standardized_stress.py` → `copland_stress_env`
 * `tests/b2s_stress_env/smoke_verify_env.py` → `copland_stress_env`
-* `tests/b3_stress_suite/run_cst.py` → `copland_stress_env`, `hfs_install_app`, `make_cfm_app`
+* `tests/b3_stress_suite/run_cst.py` → `copland_stress_env`, `make_cfm_app` (and `hfs_install_app.sh` since 2026-12-11)
 * `tests/integration/run_b1_tidewater_verify.py` → `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress`
 * `tests/integration/run_b2_cpu_matrix.py` → `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress`
 * `tests/integration/run_b2_gossamer_boot_test.py` → `copland_a2_harness`, `run_a3_stress`
@@ -129,16 +193,16 @@ Columns: *Functions / classes defined* lists every top-level definition (methods
 | # | File | Lines | Git | Purpose | Functions / classes defined | Project deps | Disposition | Target | Phase |
 | --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 4 | `tools/boot/gossamer_f11_f12_llnub_probe.py` | 220 | tracked | Image/Nub: F-11..F-22 + ram256 patch tables (used by golden patcher) and LLNub Continue payload | `build_llnub_continue_payload`, `apply_patches_non_destructive`, `main` | — | **FOLD** | patch tables -> `goldenpatch` data; Continue payload -> `libcoplandhost` nub client | 3 |
-| 5 | `tools/boot/run_gossamer_shim_boot.py` | 93 | tracked | Boot: B2 one-off pmg3dt shim boot | `read_until_ok`, `main` | — | **RETIRE** | superseded by the stress environment / CST runner pmg3dt path | 1 |
+| 5 | `tools/boot/run_gossamer_shim_boot.py` | 93 | **removed 2026-12-11 (Phase 1)** | Boot: B2 one-off pmg3dt shim boot | `read_until_ok`, `main` | — | **RETIRE** | superseded by the stress environment / CST runner pmg3dt path | 1 |
 | 6 | `tools/image-analysis/b2s_golden_patcher.py` | 1204 | tracked | Image: reproducible golden-image builder (HFS expansion + Catalog-resolved patch set) | `CatalogFileEntry{}`, `HFSVolume{}`, `parse_hfs_volume`, `read_fork`, `write_fork`, `_parse_catalog_raw`, `_align_btree_to_alblk`, `expand_hfs_volume`, `_find_catalog_file`, `_patch_unique_bytes`, `_patch_mem_allocator_globals`, `_patch_mem_allocators`, `apply_b2s_patches`, `_apply_gossamer_prepatches`, `_current_finder_menu_title`, `pef_add_weak_import_library`, `library_cfrg`, `install_blue_box_68k_vectors`, `add_blue_box_68k_vectors_file`, `pef_append_import`, `_obit_region_code`, `install_obit_interaction` (F-24), `build_golden_image`, `main` | `gossamer_f11_f12_llnub_probe`, `patch_finder_fsobj_save`, `patch_finder_list_loops`, `patch_finder_menu_title` | **PORT** | C99 host tool `goldenpatch` (shared HFS layer; patch tables as data); gate = identical golden-image SHA-256 | 3 |
 | 7 | `tools/image-analysis/hfs_inject_pef.py` | 190 | tracked | Image: in-place PEF data-fork injection preserving cfrg/resources | `_read_extents`, `inject_pef_into_hfs`, `main` | — | **PORT** | C99 host tool on shared `libcoplandhost` HFS layer | 3 |
-| 8 | `tools/image-analysis/hfs_install_app.py` | 60 | new (uncommitted) | Image: install MacBinary files into an HFS folder (wraps hfsutils) | `install`, `main` | — | **REPLACE** | POSIX shell script around hfsutils (`hmount`/`hcopy -m`), keeping the Rule 15 guard | 1 |
-| 9 | `tools/reverse-engineering/patch_finder_copy_resolve.py` | 44 | tracked | Image: B2 one-off Copy.cp:1463 patch | — (script body only) | — | **RETIRE** | superseded by `b2s_golden_patcher.py` (patch integrated); remove from tree (kept in git history) | 1 |
+| 8 | `tools/image-analysis/hfs_install_app.py` | 60 | **removed 2026-12-11 (Phase 1; replaced by `hfs_install_app.sh`)** | Image: install MacBinary files into an HFS folder (wraps hfsutils) | `install`, `main` | — | **REPLACE** | POSIX shell script around hfsutils (`hmount`/`hcopy -m`), keeping the Rule 15 guard | 1 |
+| 9 | `tools/reverse-engineering/patch_finder_copy_resolve.py` | 44 | **removed 2026-12-11 (Phase 1)** | Image: B2 one-off Copy.cp:1463 patch | — (script body only) | — | **RETIRE** | superseded by `b2s_golden_patcher.py` (patch integrated); remove from tree (kept in git history) | 1 |
 | 10 | `tools/reverse-engineering/patch_finder_fsobj_save.py` | 67 | tracked | Image: Finder FSObject.cp assert guards (library for golden patcher) | `main` | — | **FOLD** | patch table data inside `goldenpatch` | 3 |
 | 11 | `tools/reverse-engineering/patch_finder_list_loops.py` | 80 | tracked | Image: Finder List.cp assert guards (library for golden patcher) | `main` | — | **FOLD** | patch table data inside `goldenpatch` | 3 |
 | 12 | `tools/reverse-engineering/patch_finder_menu_title.py` | 163 | new (uncommitted) | Image: Finder milestone menu rename (fmnu 512/518) | `title_pstring`, `_parse_resource_fork`, `rename_menu_title`, `read_finder_title`, `rename_in_image`, `main` | `b2s_golden_patcher` | **PORT** | folded into `goldenpatch` (resource-fork editor in `libcoplandhost`) | 3 |
-| 13 | `tools/reverse-engineering/patch_spaz_to_outer_banks.py` | 145 | tracked | Image: B2 menu rename Spaz->Outer Banks | `patch_finder_rsrc`, `patch_image` | — | **RETIRE** | superseded by `patch_finder_menu_title.py` | 1 |
-| 14 | `tools/reverse-engineering/patch_spaz_to_tidewater.py` | 149 | tracked | Image: B1 menu rename Spaz->Tidewater | `patch_finder_rsrc`, `patch_image` | — | **RETIRE** | superseded by `patch_finder_menu_title.py` | 1 |
+| 13 | `tools/reverse-engineering/patch_spaz_to_outer_banks.py` | 145 | **removed 2026-12-11 (Phase 1)** | Image: B2 menu rename Spaz->Outer Banks | `patch_finder_rsrc`, `patch_image` | — | **RETIRE** | superseded by `patch_finder_menu_title.py` | 1 |
+| 14 | `tools/reverse-engineering/patch_spaz_to_tidewater.py` | 149 | **removed 2026-12-11 (Phase 1)** | Image: B1 menu rename Spaz->Tidewater | `patch_finder_rsrc`, `patch_image` | — | **RETIRE** | superseded by `patch_finder_menu_title.py` | 1 |
 
 ### Emulator harnesses and stress suites
 
@@ -156,15 +220,15 @@ Columns: *Functions / classes defined* lists every top-level definition (methods
 | # | File | Lines | Git | Purpose | Functions / classes defined | Project deps | Disposition | Target | Phase |
 | --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 21 | `tests/integration/copland_a2_harness.py` | 406 | tracked | Alpha A2 harness library (LLNub frames, Xvfb, boot) | `llnub_cksum`, `llnub_frame`, `parse_llnub_frames`, `snapshot_mdb`, `ensure_xvfb`, `save_frame_png`, `find_dingus_window`, `xdo`, `run_boot` | `PIL` | **RETIRE** | functions duplicated in `copland_stress_env.py`; remove once dependants are retired | 1/4 |
-| 22 | `tests/integration/run_b1_tidewater_verify.py` | 175 | tracked | B1 milestone verification (historical) | `run_standalone_no_debugger` | `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress` | **ARCHIVE** | milestone closed; remove from tree (git history keeps it) | 1 |
-| 23 | `tests/integration/run_b2_cpu_matrix.py` | 172 | tracked | B2 CPU matrix (historical; referenced by `make run`) | `run_cpu_test` | `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress` | **ARCHIVE** | update `make run` to the CST runner first | 1 |
-| 24 | `tests/integration/run_b2_gossamer_boot_test.py` | 245 | tracked | B2 pmg3dt boot test (historical) | `run_gossamer_ofw_copland_test` | `copland_a2_harness`, `run_a3_stress` | **ARCHIVE** | milestone closed | 1 |
+| 22 | `tests/integration/run_b1_tidewater_verify.py` | 175 | **removed 2026-12-11 (Phase 1)** | B1 milestone verification (historical) | `run_standalone_no_debugger` | `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress` | **ARCHIVE** | milestone closed; remove from tree (git history keeps it) | 1 |
+| 23 | `tests/integration/run_b2_cpu_matrix.py` | 172 | **removed 2026-12-11 (Phase 1)** | B2 CPU matrix (historical; referenced by `make run`) | `run_cpu_test` | `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress` | **ARCHIVE** | update `make run` to the CST runner first | 1 |
+| 24 | `tests/integration/run_b2_gossamer_boot_test.py` | 245 | **removed 2026-12-11 (Phase 1)** | B2 pmg3dt boot test (historical) | `run_gossamer_ofw_copland_test` | `copland_a2_harness`, `run_a3_stress` | **ARCHIVE** | milestone closed | 1 |
 | 25 | `tests/integration/run_b2s_gui_menu_app_audit.py` | 396 | tracked | B2-S GUI menu/app crash inventory | `find_dingus_wid`, `decode_0451`, `LiveSession{__init__,start_and_boot_desktop,send_bytes,drain,move_to,cmd_key,press_keys,snapshot,close}`, `classify_events`, `run_menubar_sweep`, `run_app_launches`, `main` | `copland_a2_harness`, `run_a4_side_by_side_stress` | **RETIRE after parity** | superseded by CST | 4 |
 | 26 | `tests/integration/run_b2s_ndrv_autoload.py` | 181 | tracked | B2-S NDRV NameRegistry autoload check (driver-binding gate evidence) | `send_str`, `drain`, `run_cmd`, `main` | `copland_a2_harness`, `gossamer_f11_f12_llnub_probe` | **PORT** | in-guest C test once driver binding (B3 closure gate) lands | 5 |
 | 27 | `tests/integration/run_b2s_ohci_usb_probe.py` | 198 | tracked | OHCI USB + USB-MSC persistence probe via OF | `build_host_hfs_usb_image`, `read_until_ok`, `run_cmd`, `main` | `copland_a2_harness` | **PORT** | Forth (OF) test + in-guest C test | 5 |
 | 28 | `tests/integration/run_b2s_pef_ohci_live.py` | 320 | tracked | PEF relocate + PPC stub uploaded through OF; OHCI MMIO check | `build_host_hfs_usb_image`, `parse_and_relocate_pef`, `build_ppc_test_stub`, `read_until_ok`, `run_cmd`, `upload_hex`, `main` | — | **PORT** | Forth loader at OF (no host relocation) + in-guest C | 5 |
 | 29 | `tests/integration/run_b2s_pm7500_ohci_boot.py` | 217 | tracked | pm7500 boot with OHCI controller | `build_host_hfs_usb_image`, `main` | `copland_a2_harness`, `run_a3_stress` | **PORT** | CST plan on a `--pci_A1=OhciUsb` machine config | 5 |
-| 30 | `tests/integration/test_a1_live.py` | 117 | tracked | Alpha A1 live check (historical) | `boot_and_monitor` | — | **ARCHIVE** | milestone closed | 1 |
+| 30 | `tests/integration/test_a1_live.py` | 117 | **removed 2026-12-11 (Phase 1)** | Alpha A1 live check (historical) | `boot_and_monitor` | — | **ARCHIVE** | milestone closed | 1 |
 
 ### Regression harnesses
 
@@ -172,9 +236,9 @@ Columns: *Functions / classes defined* lists every top-level definition (methods
 | --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 31 | `tests/regression/run_a3_stress.py` | 247 | tracked | Alpha A3 stress (also a library: catalog counter) | `count_hfs_catalog_records`, `run_stress` | `copland_a2_harness`, `PIL` | **RETIRE** | after dependants retire | 1/4 |
 | 32 | `tests/regression/run_a4_side_by_side_stress.py` | 349 | tracked | Alpha A4 stress (also a library: 0x044d decoder) | `decode_044d_exception`, `run_side` | `copland_a2_harness`, `run_a3_stress` | **RETIRE** | decoder lives in `copland_stress_env.py` and will move to `libcoplandhost` | 1/4 |
-| 33 | `tests/regression/run_alpha_regression.py` | 68 | tracked | Alpha A4 regression driver (historical) | `run_cmd` | — | **ARCHIVE** | milestone closed | 1 |
-| 34 | `tests/regression/run_b2_5x_stress.py` | 244 | tracked | B2 5x escalating stress (historical) | `run_one_stress` | `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress` | **ARCHIVE** | milestone closed | 1 |
-| 35 | `tests/regression/run_b2_5x_stress_list_fsobj_copy_fix.py` | 29 | tracked | B2 5x stress variant (historical) | — (script body only) | — | **ARCHIVE** | milestone closed | 1 |
+| 33 | `tests/regression/run_alpha_regression.py` | 68 | **removed 2026-12-11 (Phase 1)** | Alpha A4 regression driver (historical) | `run_cmd` | — | **ARCHIVE** | milestone closed | 1 |
+| 34 | `tests/regression/run_b2_5x_stress.py` | 244 | **removed 2026-12-11 (Phase 1)** | B2 5x escalating stress (historical) | `run_one_stress` | `copland_a2_harness`, `run_a3_stress`, `run_a4_side_by_side_stress` | **ARCHIVE** | milestone closed | 1 |
+| 35 | `tests/regression/run_b2_5x_stress_list_fsobj_copy_fix.py` | 29 | **removed 2026-12-11 (Phase 1)** | B2 5x stress variant (historical) | — (script body only) | — | **ARCHIVE** | milestone closed | 1 |
 | 36 | `tests/regression/run_b2s_pmg3dt_soak.py` | 268 | tracked | pmg3dt 256 MB soak with OhciUsb | `read_hfs_mdb_summary`, `build_usb_msc_img`, `send_str`, `drain`, `main` | `copland_a2_harness`, `gossamer_f11_f12_llnub_probe` | **PORT** | CST plan + soak duration option in `cstd` | 4 |
 
 ### Unit tests

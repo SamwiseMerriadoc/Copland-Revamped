@@ -1,0 +1,73 @@
+/*
+ * buf.h — libcoplandhost: growable byte buffers, big-endian access, files, errors (ADR-0009).
+ *
+ * Host C99 only. Every function that can fail either returns a status or reports through
+ * ch_die(), which prints "<program>: <message>" to stderr and exits with status 1 (the tools are
+ * short-lived command-line programs, so there is no recovery path to keep).
+ */
+#ifndef COPLANDHOST_BUF_H
+#define COPLANDHOST_BUF_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    uint8_t *p;
+    size_t len;
+    size_t cap;
+} ch_buf;
+
+void ch_set_progname(const char *name);
+#if defined(__GNUC__)
+__attribute__((noreturn, format(printf, 1, 2)))
+#endif
+void ch_die(const char *fmt, ...);
+
+void *ch_xmalloc(size_t n);
+/* n elements of size bytes (at least one byte); dies if n * size overflows size_t */
+void *ch_xmalloc_array(size_t n, size_t size);
+void *ch_xrealloc(void *p, size_t n);
+char *ch_xstrdup(const char *s);
+
+void ch_buf_init(ch_buf *b);
+void ch_buf_free(ch_buf *b);
+void ch_buf_reserve(ch_buf *b, size_t extra);
+void ch_buf_put(ch_buf *b, const void *data, size_t n);
+void ch_buf_zero(ch_buf *b, size_t n);
+void ch_buf_u8(ch_buf *b, uint8_t v);
+void ch_buf_u16(ch_buf *b, uint16_t v);
+void ch_buf_u32(ch_buf *b, uint32_t v);
+/* Pad with zero bytes until len is a multiple of 'align'. */
+void ch_buf_align(ch_buf *b, size_t align);
+
+uint16_t ch_rd16(const uint8_t *p);
+uint32_t ch_rd32(const uint8_t *p);
+void ch_wr16(uint8_t *p, uint16_t v);
+void ch_wr32(uint8_t *p, uint32_t v);
+
+/* Whole-file I/O. ch_read_file returns 0 on success, -1 if the file cannot be read. */
+int ch_read_file(const char *path, ch_buf *out);
+int ch_write_file(const char *path, const void *data, size_t n);
+
+/* Path helpers. ch_abspath returns a malloc'd absolute path (no symlink resolution required);
+ * ch_dirname returns a malloc'd parent directory; ch_basename points into its argument. */
+char *ch_abspath(const char *path);
+char *ch_dirname(const char *path);
+const char *ch_basename(const char *path);
+char *ch_path_join(const char *dir, const char *rel);
+int ch_path_is_absolute(const char *path);
+int ch_path_exists(const char *path);
+/* Create a directory and its missing parents (mkdir -p). Returns 0 on success. */
+int ch_mkdirs(const char *path);
+
+/* "1234567" -> "1,234,567" (Python's "{:,}"); returns a pointer to a static buffer. */
+const char *ch_thousands(unsigned long long v);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

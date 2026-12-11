@@ -609,6 +609,43 @@ def sha256_file(path: Path | str | None, chunk: int = 1 << 20) -> str | None:
     return h.hexdigest()
 
 
+def compress_verified(path: Path) -> Path:
+    """Post-run disk retention (2026-12-11): path -> path.zst (zstd -12 --long=27). The original is removed
+    only after `zstd -t` passes and the frame's decompressed size equals the original's; unpack with
+    `zstd -d --long=27 FILE.zst`. Raises (original kept) on any failure."""
+    path = Path(path)
+    out = path.with_name(path.name + ".zst")
+    subprocess.run(["zstd", "-q", "-f", "-12", "--long=27", "-T2", str(path), "-o", str(out)], check=True)
+    subprocess.run(["zstd", "-q", "-t", "--long=27", str(out)], check=True)
+    listing = subprocess.run(["zstd", "-l", "-v", str(out)], capture_output=True, text=True).stdout
+    sizes = [ln for ln in listing.splitlines() if ln.startswith("Decompressed Size:")]
+    if not sizes or not sizes[0].replace(",", "").endswith(f"({path.stat().st_size} B)"):
+        raise RuntimeError(f"{out.name}: decompressed size does not match {path.stat().st_size} B")
+    path.unlink()
+    return out
+
+
+def retain_disk(path: Path, keep: bool) -> dict | None:
+    """Post-run disk retention: keep (compressed, see compress_verified) or delete one disk image; returns the
+    record for the run's report (SHA-256 of the uncompressed file), or None when there is no such file.
+    Never raises: on an error the disk stays where it is and the record says why."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    rec: dict = {"disk": str(path), "sha256": sha256_file(path), "size": path.stat().st_size}
+    try:
+        if keep and shutil.which("zstd"):
+            rec["kept"] = str(compress_verified(path))
+        elif keep:
+            rec["kept"], rec["note"] = str(path), "zstd not found: kept uncompressed"
+        else:
+            path.unlink()
+            rec["deleted"] = True
+    except Exception as exc:
+        rec["error"] = f"{type(exc).__name__}: {exc}"
+    return rec
+
+
 def copy_with_sha256(src: Path, dst: Path, chunk: int = 8 << 20) -> str:
     """Copy src to dst and return the SHA-256 of the bytes copied (one read of the source)."""
     h = hashlib.sha256()

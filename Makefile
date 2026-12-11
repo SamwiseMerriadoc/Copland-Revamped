@@ -19,7 +19,11 @@ else
 PPC_CC       ?= powerpc-linux-gnu-gcc
 PPC_ARCH     ?=
 endif
-ELF2PEF      := tools/binary-analysis/elf2pef.py
+# elf2pef: the C99 port on libcoplandhost (ADR-0009 Phase 2), built by CMake. The Python original
+# (tools/binary-analysis/elf2pef.py) stays as the reference for `make toolchain-eq` until Phase 5.
+ELF2PEF      := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/elf2pef
+MKCFMAPP     := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/mkcfmapp
+PEFDUMP      := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/pefdump
 PPC_CFLAGS   := $(PPC_ARCH) -mbig-endian -mcpu=601 -msoft-float -maix-struct-return \
                 -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding \
                 -O2 -std=c99 -Wall -Wextra -Werror -I$(CURDIR)/include/copland
@@ -40,7 +44,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/GestaltHardware.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
-        test-integration test-regression format lint check run docs info
+        test-integration test-regression format lint check run docs info toolchain-eq pack-runs
 
 help:
 	@echo "Copland OS Build & Verification Targets:"
@@ -55,7 +59,9 @@ help:
 	@echo "  make test-regression   Verify Alpha/Beta regression suite prerequisites"
 	@echo "  make format            Check formatting tool availability (clang-format)"
 	@echo "  make lint              Python syntax check (py_compile); no C static analysis yet"
-	@echo "  make check             Run configure, build, test-unit, and lint"
+	@echo "  make toolchain-eq      ADR-0009 gate: C99 elf2pef/mkcfmapp/pefdump vs the Python, identical"
+	@echo "  make check             Run configure, build, test-unit, lint, cst-guest, toolchain-eq, docs"
+	@echo "  make pack-runs         Pack disk images + big logs of runs >= PACK_DAYS (3) days old, verified, lossless"
 	@echo "  make run               Show DingusPPC Copland boot invocation instructions"
 	@echo "  make docs              Verify documentation tree & internal Markdown links"
 	@echo "  make clean             Remove generated build/ artifacts (preserves source & research)"
@@ -94,62 +100,83 @@ $(PEF_DIR):
 $(PEF_DIR)/page_allocator.ppc.o: source/copland/kernel/page_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/PageAllocator.pef: $(PEF_DIR)/page_allocator.ppc.o config/pef/page_allocator.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/page_allocator.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/page_allocator.json
 
 $(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o: source/copland/system/blue_box_68k_exception_vectors.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/68kExceptionVectors.pef: $(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o config/pef/blue_box_68k_exception_vectors.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/blue_box_68k_exception_vectors.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/blue_box_68k_exception_vectors.json
 
 $(PEF_DIR)/gestalt_hardware.ppc.o: source/copland/system/gestalt_hardware.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/GestaltHardware.pef: $(PEF_DIR)/gestalt_hardware.ppc.o config/pef/gestalt_hardware.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/gestalt_hardware.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/gestalt_hardware.json
 
 $(PEF_DIR)/pool_allocator.ppc.o: source/copland/kernel/pool_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/PoolAllocator.pef: $(PEF_DIR)/pool_allocator.ppc.o config/pef/pool_allocator.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/pool_allocator.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/pool_allocator.json
 
 $(PEF_DIR)/server_mgr.ppc.o: source/copland/system/server_mgr.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ServerMgr.pef: $(PEF_DIR)/server_mgr.ppc.o config/pef/server_mgr.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/server_mgr.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/server_mgr.json
 
 $(PEF_DIR)/process_server.ppc.o: source/copland/system/process_server.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ProcessServer.pef: $(PEF_DIR)/process_server.ppc.o config/pef/process_server.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/process_server.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/process_server.json
 
 $(PEF_DIR)/block_storage_server_d11e4.ppc.o: source/copland/drivers/block_storage_server_d11e4.c include/copland/block_storage_server_d11e4.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/BlockStorageServer_D11E4.pef: $(PEF_DIR)/block_storage_server_d11e4.ppc.o config/pef/block_storage_server_d11e4.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/block_storage_server_d11e4.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/block_storage_server_d11e4.json
 
 $(PEF_DIR)/framebuffer_server.ppc.o: source/copland/drivers/framebuffer_server.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/FrameBufferServer.pef: $(PEF_DIR)/framebuffer_server.ppc.o config/pef/framebuffer_server.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/framebuffer_server.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/framebuffer_server.json
 
 $(PEF_DIR)/device_manager_server.ppc.o: source/copland/drivers/device_manager_server.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/DeviceManagerServer.pef: $(PEF_DIR)/device_manager_server.ppc.o config/pef/device_manager_server.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/device_manager_server.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/device_manager_server.json
 
 $(PEF_DIR)/copland_local_diag.ppc.o: source/copland/kernel/copland_local_diag.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/LocalDiagnostics.pef: $(PEF_DIR)/copland_local_diag.ppc.o config/pef/local_diagnostics.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/local_diagnostics.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/local_diagnostics.json
 
 $(PEF_DIR)/b2s_drivers.ppc.o: source/copland/drivers/b2s_drivers.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/B2S_Drivers.pef: $(PEF_DIR)/b2s_drivers.ppc.o config/pef/b2s_drivers.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/b2s_drivers.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/b2s_drivers.json
 
 $(PEF_DIR)/bs_usb_mass_storage.ppc.o: source/copland/drivers/bs_usb_mass_storage.c include/copland/block_storage_server_d11e4.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/BSUSBMassStorage.pef: $(PEF_DIR)/bs_usb_mass_storage.ppc.o config/pef/bs_usb_mass_storage.json $(ELF2PEF)
-	cd $(CURDIR) && $(PYTHON) $(ELF2PEF) config/pef/bs_usb_mass_storage.json
+	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_usb_mass_storage.json
+
+# The C99 host tools. Built with CMake directly, not through `build`: `build` runs `pef`, which needs these,
+# so going through it recursed without end under `make -B`.
+$(ELF2PEF) $(MKCFMAPP) $(PEFDUMP): $(wildcard tools/host/libcoplandhost/src/*.c tools/host/libcoplandhost/include/coplandhost/*.h tools/host/*/*.c) tools/host/CMakeLists.txt
+	$(MAKE) configure
+	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS) --target elf2pef mkcfmapp pefdump
+
+# ADR-0009 Phase 2 gate: the C99 elf2pef/mkcfmapp/pefdump and elf2pef.py/make_cfm_app.py/pef_dump.py must give
+# byte-identical output for every manifest whose ELF is built (PEF timestamp bytes 16..19 masked).
+# Run retention (2026-12-11): pack the disk images and >20 MB logs of old test runs into verified
+# runs_archive/<day>_<kind>.tar.zst files (see tools/scripts/pack_old_runs.sh). Do not run it during a test run.
+PACK_DAYS ?= 3
+pack-runs:
+	@if pgrep -x dingusppc >/dev/null 2>&1; then echo "ERROR: an emulator is running; run pack-runs when no test is running"; exit 1; fi
+	sh $(CURDIR)/tools/scripts/pack_old_runs.sh --days $(PACK_DAYS) $(CURDIR)/build/b2s_stress_env/runs $(CURDIR)/build/b2s_stress_env/runs_archive
+	@if [ -d $(CURDIR)/build/compare/runs ]; then \
+		sh $(CURDIR)/tools/scripts/pack_old_runs.sh --days $(PACK_DAYS) $(CURDIR)/build/compare/runs $(CURDIR)/build/compare/runs_archive; \
+	fi
+
+toolchain-eq: $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
+	cd $(CURDIR) && sh tools/host/check_toolchain_equivalence.sh $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
 
 test: test-unit
 
@@ -194,13 +221,14 @@ cst-guest:
 		echo "SKIP cst-guest: no powerpc(64)-linux-gnu-gcc cross compiler found"; \
 	fi
 
-check: build test-unit lint cst-guest docs
+check: build test-unit lint cst-guest toolchain-eq docs
 
 run:
 	@echo "Emulation Run Instructions:"
-	@echo "  1. Place Power Mac 7500 Old World ROM in assets/rom/ and Copland image in assets/disk-images/"
+	@echo "  1. Place the machine's Old World ROM in assets/rom/ and the Copland B3 image in assets/disk-images/"
 	@echo "  2. Build patched DingusPPC (see documentation/development/build-instructions.md)"
-	@echo "  3. Execute: python3 tests/integration/run_b2_cpu_matrix.py"
+	@echo "  3. Execute: python3 tests/b3_stress_suite/run_cst.py --machine pm7500   (pm7500, pmg3dt or pm7100;"
+	@echo "     --model \"<name>\" for the B4 model rows; see documentation/testing/CST_Suite_Specification.md)"
 
 docs:
 	@cd $(CURDIR) && $(PYTHON) -c "import pathlib, re; \

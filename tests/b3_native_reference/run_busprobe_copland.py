@@ -3,7 +3,7 @@
 Copland D11E4 Beta B3, as the Copland leg of the native-7.5.5 A/B comparison for F-24.
 
 1. copy the B3 golden image to a scratch image in the run directory (Rule 15: never in place) and install
-   BusErrProbe into ":Mac OS Folder:Startup Items:" (hfs_install_app);
+   BusErrProbe into ":Mac OS Folder:Startup Items:" (tools/image-analysis/hfs_install_app.sh);
 2. boot with the B2-S/B3 stress environment (DingusPPC + TLLNub host), passing first-chance task exceptions
    on with op 105 W=1 exactly as run_cst.py does;
 3. record LLNub messages for --seconds after the desktop, with screenshots every --shot-every seconds;
@@ -26,10 +26,21 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
-sys.path.insert(0, str(REPO / "tools/image-analysis"))
 import copland_stress_env as E  # noqa: E402
 from copland_stress_env import CoplandStressSession, StressEnvConfig  # noqa: E402
-import hfs_install_app  # noqa: E402
+
+
+HFS_INSTALL = REPO / "tools/image-analysis/hfs_install_app.sh"   # ADR-0009 Phase 1: sh port of hfs_install_app.py
+
+
+def hfs_install(src: Path, out: Path, folder: str, files: list[Path]) -> str:
+    """Copy src to out (Rule 15) and install the MacBinary files into folder; return the folder listing."""
+    r = subprocess.run(["sh", str(HFS_INSTALL), "--src", str(src), "--out", str(out), "--folder", folder,
+                        *(str(f) for f in files)], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"hfs_install_app.sh failed ({r.returncode}): {r.stderr.strip()}")
+    return r.stdout
+
 
 DEFAULT_IMAGES = {
     "pm7500": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
@@ -75,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--post-action", choices=["none", "getinfo", "about"], default="none",
                     help="after the observation window: 'getinfo' = select Copland HD and press Command-I")
     ap.add_argument("--probe", type=Path, default=PROBE, help="MacBinary 68K application to install (default BusErrProbe)")
+    ap.add_argument("--keep-source-image", action="store_true",
+                    help="keep the run's busprobe_source.img (golden + probe, 256 MB); by default it is deleted at the end "
+                         "(its SHA-256 goes into busprobe_report.json; it is rebuilt from the golden on every run)")
     args = ap.parse_args(argv)
     golden = (args.image or DEFAULT_IMAGES[args.machine]).resolve()
     if not golden.exists() or not args.probe.exists():
@@ -89,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     s = CoplandStressSession(StressEnvConfig(run_name=f"{args.probe.stem.lower()}_{args.machine}", ram_mb=args.ram_mb))
     prepared = s.run_dir / "busprobe_source.img"
     prepared.parent.mkdir(parents=True, exist_ok=True)
-    hfs_install_app.install(golden, prepared, False, STARTUP_ITEMS, [args.probe])
+    hfs_install(golden, prepared, STARTUP_ITEMS, [args.probe])
     s.cfg.golden_img = prepared
     log(f"run dir {s.run_dir}; machine {args.machine}; source {golden.name}")
     messages: list[str] = []
@@ -126,9 +140,15 @@ def main(argv: list[str] | None = None) -> int:
     where, text = read_probe_log(s.scratch_img)
     report = {"probe": "BusErrProbe", "machine": args.machine, "golden_image": str(golden),
               "run_dir": str(s.run_dir), "nub_messages": messages, "log_path": where, "log": text}
+    # run retention (2026-12-11): the probe log has been read back, so the post-run disk goes; the prepared
+    # source image is rebuildable and goes too unless --keep-source-image
+    report["post_run_disk"] = E.retain_disk(s.scratch_img, False)
+    if prepared.exists():
+        report["source_image"] = {"path": str(prepared), "sha256": E.sha256_file(prepared),
+                                  "deleted": not args.keep_source_image}
+        if not args.keep_source_image:
+            prepared.unlink()
     (s.run_dir / "busprobe_report.json").write_text(json.dumps(report, indent=2) + "\n")
-    if s.scratch_img.exists():
-        s.scratch_img.unlink()
     log(f"BusErrProbe Log ({where}):\n{text}")
     log(f"report: {s.run_dir / 'busprobe_report.json'}")
     return 0

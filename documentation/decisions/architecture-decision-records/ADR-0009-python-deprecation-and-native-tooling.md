@@ -1,8 +1,11 @@
 # ADR-0009: Deprecate Python; In-Guest Tests and C99 Host Tooling (Beta B3 "Piedmont")
 
 ## Status
-**Accepted (2026-11-30)** by the owner with three decisions (below). Porting has not started;
-no file has been removed or rewritten.
+**Accepted (2026-11-30)** by the owner with three decisions (below). At acceptance porting had not
+started. **Progress (2026-12-11, B4, local, awaiting owner review):** Phase 1 (prune) done and its
+gate passed; Phase 2 (toolchain) ported `elf2pef`, `mkcfmapp` and `pefdump` to C99 on
+`tools/host/libcoplandhost` with their equivalence gates passed (`make toolchain-eq`); the Python
+references stay. Details: [register](../../development/Python_Code_Register.md) §4 status notes.
 
 ## Context
 The owner directed (2026-11-30) that the project "start pruning and moving away from the use of

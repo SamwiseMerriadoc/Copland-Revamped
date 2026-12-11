@@ -2,7 +2,8 @@
 """
 test_cst_host.py — asset-free tests for the B3 CST host driver (tests/b3_stress_suite/run_cst.py):
 Rule-14 classification of Low-Level Nub traffic, RESULT-line parsing, and the Forth source
-preparation sent to Open Firmware.
+preparation sent to Open Firmware; also the comparison harness's automatic verdict
+(tests/b3_native_reference/compare/run_compare.py, 2026-12-11), which uses run_cst's template finder.
 """
 import sys
 import unittest
@@ -110,6 +111,140 @@ class RunRecordTests(unittest.TestCase):
             self.assertEqual(p["emulator_sha256"], hashlib.sha256(b"emu").hexdigest())
             self.assertEqual(set(p["git"]), {"commit", "branch", "dirty"})
             self.assertIsNone(E.run_provenance(src, Path(d) / "no_rom", emu)["rom_sha256"])
+
+
+class CompareVerdictTests(unittest.TestCase):
+    """run_compare.program_verdict on synthetic result.json entries (no screenshots, no emulator)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(REPO / "tests/b3_native_reference/compare"))
+        import run_compare
+        cls.rc = run_compare
+        import tempfile
+        cls.tmp = Path(tempfile.mkdtemp())
+
+    def verdict(self, key, steps, completed=True, machine="copland_pm7500"):
+        entry = {"completed": completed, "steps": [{"step": "boot", "booted": True}, *steps]}
+        if not completed:
+            entry["error"] = "RuntimeError: x"
+        return self.rc.program_verdict(key, entry, self.tmp, machine)
+
+    def test_clean_program_passes(self):
+        self.assertEqual(self.verdict("tt", [{"step": "tt_a01:key:cmd+q", "nub_messages": 2, "task_halts": 0}])["verdict"],
+                         "PASS")
+
+    def test_task_halt_fails(self):
+        v = self.verdict("tt", [{"step": "tt_a01:key:cmd+q", "task_halts": 1}])
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertIn("1 task halts", v["reasons"])
+
+    def test_unhandled_message_fails(self):
+        v = self.verdict("cw", [{"step": "cw_a01:open", "notable": [{"msg": "Unhandled task exception at 0x1", "count": 2}]}])
+        self.assertEqual(v["verdict"], "FAIL")
+
+    def test_harness_error_is_invalid_not_fail(self):
+        self.assertEqual(self.verdict("tt", [], completed=False)["verdict"], "INVALID")
+
+    def test_missing_screenshot_is_invalid(self):
+        v = self.verdict("tt", [{"step": "tt_a01:shot:launch"}])
+        self.assertEqual(v["verdict"], "INVALID")
+
+    def test_no_boot_is_invalid(self):
+        v = self.rc.program_verdict("tt", {"completed": True, "steps": [{"step": "boot", "booted": False}]},
+                                    self.tmp, "copland_pm7500")
+        self.assertEqual(v["verdict"], "INVALID")
+
+    def test_expected_crash_without_alert_fails_and_halts_allowed(self):
+        v = self.verdict("bep_cw", [{"step": "bep_cw:open", "task_halts": 5}])
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertEqual(v["reasons"], ["expected crash alert never appeared"])
+
+    def test_run_verdict_is_worst_program(self):
+        res = {"machine": "copland_pm7500", "programs": {
+            "a": {"completed": True, "steps": [{"step": "boot", "booted": True}]},
+            "b": {"completed": False, "error": "x", "steps": [{"step": "boot", "booted": True}]}}}
+        self.assertEqual(self.rc.run_verdict(res, self.tmp), "INVALID")
+        res["programs"]["c"] = {"completed": True, "steps": [{"step": "boot", "booted": True}, {"step": "c:x", "task_halts": 1}]}
+        self.assertEqual(self.rc.run_verdict(res, self.tmp), "FAIL")
+
+    def test_every_copland_machine_has_a_programs_image(self):
+        import copland_stress_env as E
+        self.assertEqual(sorted(self.rc.M.PROGRAMS_IMAGE_FOR), E.ALL_MACHINES)
+
+
+class RunRetentionTests(unittest.TestCase):
+    """Post-run disk retention (2026-12-11): run_compare.retain_disks and copland_stress_env.retain_disk."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(REPO / "tests/b3_native_reference/compare"))
+        import run_compare
+        import copland_stress_env
+        cls.rc, cls.E = run_compare, copland_stress_env
+
+    def setUp(self):
+        import tempfile
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        self.addCleanup(self._td.cleanup)
+
+    def fake_run(self):
+        run_dir = self.tmp / "cmp"
+        run_dir.mkdir()
+        (run_dir / "copland_source.img").write_bytes(b"S" * 4096)
+        result, raw = {"programs": {}}, {}
+        for k, v in (("cw", "PASS"), ("hc", "FAIL"), ("tt", "INVALID")):
+            sr = self.tmp / f"stress_{k}"
+            sr.mkdir()
+            raw[k] = bytes(range(256)) * 40 + bytes(100000)
+            (sr / "scratch.img").write_bytes(raw[k])
+            result["programs"][k] = {"verdict": {"verdict": v}, "steps": [{"step": "boot", "stress_run": str(sr)}]}
+        return run_dir, result, raw
+
+    def check_policy(self, policy, kept):
+        import hashlib
+        import subprocess
+        run_dir, result, raw = self.fake_run()
+        self.rc.retain_disks(result, run_dir, policy)
+        self.assertFalse((run_dir / "copland_source.img").exists())
+        self.assertTrue(result["copland_source"]["deleted"])
+        for k in ("cw", "hc", "tt"):
+            d = result["programs"][k]["disks"][0]
+            self.assertFalse((self.tmp / f"stress_{k}" / "scratch.img").exists())
+            self.assertEqual(d["sha256"], hashlib.sha256(raw[k]).hexdigest())
+            if k in kept:
+                back = subprocess.run(["zstd", "-q", "-d", "--long=27", "-c", d["kept"]], capture_output=True).stdout
+                self.assertEqual(back, raw[k])
+            else:
+                self.assertTrue(d.get("deleted"))
+                self.assertFalse((self.tmp / f"stress_{k}" / "scratch.img.zst").exists())
+
+    @unittest.skipUnless(__import__("shutil").which("zstd"), "zstd not installed")
+    def test_failed_keeps_fail_and_invalid_compressed(self):
+        self.check_policy("failed", {"hc", "tt"})
+
+    @unittest.skipUnless(__import__("shutil").which("zstd"), "zstd not installed")
+    def test_all_and_none(self):
+        self.check_policy("all", {"cw", "hc", "tt"})
+        for k in ("cw", "hc", "tt", "cmp"):
+            __import__("shutil").rmtree(self.tmp / (f"stress_{k}" if k != "cmp" else k))
+        self.check_policy("none", set())
+
+    def test_error_keeps_disk(self):
+        import os
+        sr = self.tmp / "s"
+        sr.mkdir()
+        (sr / "scratch.img").write_bytes(b"x" * 1000)
+        os.chmod(sr, 0o555)                    # zstd cannot write the .zst next to it
+        try:
+            rec = self.E.retain_disk(sr / "scratch.img", True)
+        finally:
+            os.chmod(sr, 0o755)
+        if os.geteuid() != 0 and __import__("shutil").which("zstd"):
+            self.assertIn("error", rec)
+        self.assertTrue((sr / "scratch.img").exists())
+        self.assertIsNone(self.E.retain_disk(sr / "missing.img", True))
 
 
 if __name__ == "__main__":

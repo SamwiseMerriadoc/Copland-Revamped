@@ -13,7 +13,8 @@ One reproducible run =
   5. classify Low-Level Nub traffic (Rule 14): CST telemetry, expected task halts inside the
      guest's EXPECT windows, and anything else (unexpected exceptions),
   6. read the guest-written "CST Results" file back from the scratch image as a cross-check,
-  7. write cst_report.json and print a verdict.
+  7. write cst_report.json and print a verdict. Run retention: cst_source.img is deleted (--keep-source-image),
+     and the post-run disk is deleted on PASS and kept compressed as scratch.img.zst otherwise (--keep-disk).
 
 The microkernel reports every first-chance task exception to the LL nub (0x044d TaskHalted); the
 harness hands it to the test's own exception handler (decline_task_exceptions). Since the F-23
@@ -37,11 +38,22 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
 sys.path.insert(0, str(REPO / "tools/packaging"))
-sys.path.insert(0, str(REPO / "tools/image-analysis"))
 import copland_stress_env as E  # noqa: E402
 from copland_stress_env import CoplandStressSession, StressEnvConfig  # noqa: E402
 import make_cfm_app  # noqa: E402
-import hfs_install_app  # noqa: E402
+
+
+HFS_INSTALL = REPO / "tools/image-analysis/hfs_install_app.sh"   # ADR-0009 Phase 1: sh port of hfs_install_app.py
+
+
+def hfs_install(src: Path, out: Path, folder: str, files: list[Path]) -> str:
+    """Copy src to out (Rule 15) and install the MacBinary files into folder; return the folder listing."""
+    r = subprocess.run(["sh", str(HFS_INSTALL), "--src", str(src), "--out", str(out), "--folder", folder,
+                        *(str(f) for f in files)], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"hfs_install_app.sh failed ({r.returncode}): {r.stderr.strip()}")
+    return r.stdout
+
 
 DEFAULT_IMAGES = {
     "pm7500": REPO / "assets/disk-images/copland_b3_piedmont_256mb_pm7500.img",
@@ -156,7 +168,7 @@ def prepare_image(golden: Path, out: Path, plan: list[int] | None) -> None:
         files.append(plan_bin)
     if not plan or 15 in plan:   # CST-15 (ii): the Finder launches the helper as a startup item
         files.append(HELPER_BIN)
-    hfs_install_app.install(golden, out, False, STARTUP_ITEMS, files)
+    hfs_install(golden, out, STARTUP_ITEMS, files)
 
 
 def _find_template(frame, tmpl) -> tuple[int, int] | None:
@@ -291,6 +303,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", type=int, nargs="*", help="in-guest test numbers to run (3..15); writes a CST Plan")
     ap.add_argument("--no-firmware", action="store_true", help="skip CST-01/02 (Open Firmware layer)")
     ap.add_argument("--no-build", action="store_true", help="use the existing build/cst/CSTRunner.bin")
+    ap.add_argument("--keep-source-image", action="store_true",
+                    help="keep the run's cst_source.img (golden + CST runner, 256 MB); by default it is deleted at the "
+                         "end, its SHA-256 being in the provenance block (image_sha256) and it being rebuildable")
+    ap.add_argument("--keep-disk", choices=("failed", "all", "none"), default="failed",
+                    help="keep the post-run disk (scratch.img, compressed to scratch.img.zst): 'failed' (default) only "
+                         "when the verdict is not PASS; the report's post_run_disk records what was done")
     ap.add_argument("--timeout", type=float, default=1200.0, help="seconds to wait for SUITE END after boot")
     ap.add_argument("--capture-halts-after", metavar="REGEX", default=None,
                     help="after a guest message matching REGEX, capture registers/back chain/symbols of the "
@@ -397,11 +415,15 @@ def main(argv: list[str] | None = None) -> int:
     ok = suite_end and not missing and not failed and not cls["unexpected"]
     report["verdict"] = "PASS" if ok else "FAIL"
     report["missing"], report["failed"] = missing, failed
+    # post-run disk retention (2026-12-11): a failing run keeps its disk, compressed; a passing one deletes it
+    keep = args.keep_disk == "all" or (args.keep_disk == "failed" and report["verdict"] != "PASS")
+    report["post_run_disk"] = E.retain_disk(s.scratch_img, keep)
     out = s.run_dir / "cst_report.json"
     out.write_text(json.dumps(report, indent=2) + "\n")
     reconcile_session_report(s.run_dir, report["verdict"])
-    if s.scratch_img.exists():
-        s.scratch_img.unlink()
+    if not args.keep_source_image and prepared.exists():     # run retention (senior review 2026-12-10)
+        prepared.unlink()
+        log(f"deleted {prepared.name} (--keep-source-image keeps it)")
     log("------------------------------------------------------------------")
     for i, why in report.get("not_applicable", {}).items():
         log(f"{i} N/A ({why})")

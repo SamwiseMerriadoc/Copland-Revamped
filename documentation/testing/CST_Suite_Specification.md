@@ -195,10 +195,21 @@ Results are recorded only from completed runs; nothing in this document is proje
 | `pm7500` | B3 promoted 2026-12-07 night (`83b9a155…`: F-28 4+3 MB, F-29, per-model GestaltHardware; emulator `88503546…` from the updated patch) | `20261207_222520` | PASS | **PASS** | 72 (72 propagated) | 0 |
 | `pmg3dt` | B3 promoted 2026-12-07 night (`38e47c13…`: F-28 3+2 MB, F-29) | `20261207_222714` | PASS | **PASS** | 72 (72 propagated) | 0 |
 | `pm7100` | pm7100 image from the `83b9a155…` pm7500 golden (`4a639a07…`, F-28 stripped, F-29 kept) | `20261207_222904` | CST-01/02 N/A; CST-03..14 PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm6100` Performa 6110CD (PDM, 60 MHz; B4 model row) | pm7100 golden (`c617c994…`) | `20261211_112746` | CST-01/02 N/A; CST-03..14 PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm8100` 8100/80 (PDM; B4 model row) | pm7100 golden (`c617c994…`) | `20261211_112845` | CST-01/02 N/A; CST-03..14 PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm7200` 7200/75 (OF 1.0.5; B4 model row) | pm7500 golden (`aa291f15…`) | `20261211_112943` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm8500` 8500/120 (OF 1.0.5; B4 model row) | pm7500 golden (`aa291f15…`) | `20261211_113136` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm9500` 9500/120 (OF 1.0.5; B4 model row) | pm7500 golden (`aa291f15…`) | `20261211_113330` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
+| `pm7500` | pm7500 golden (`aa291f15…`); CST runner installed by the `sh` port `hfs_install_app.sh` (ADR-0009 Phase 1 gate) | `20261211_113619` | PASS | **PASS** (alert check PASS) | 72 (72 propagated) | 0 |
 
 The first `pm7100` row (`20261207_012042`) checked the harness only (boot without Open Firmware,
 telemetry, N/A handling, results read-back). The 2026-12-07 batch (`20261207_093753`,
 `20261207_093943`, `20261207_094132`) is the first full CST on all current builds.
+
+The 2026-12-11 model rows (128 MB, emulator `88503546…`, git `3c3ad7c`; working tree dirty from the 8100 run on,
+with that day's uncommitted B4 edits) are the first full CST per B4 machine family: two PDM boards
+(no Open Firmware, so CST-01/02 are N/A) on the pm7100 image and three OF 1.0.5 boards on the pm7500 image. The
+2026-12-07 model runs were HWP identity probes, not CSTs.
 
 Reports: `build/b2s_stress_env/runs/<run>/cst_report.json`. Earlier bring-up runs are listed in
 `documentation/progress/development-log.md` (2026-11-30).
