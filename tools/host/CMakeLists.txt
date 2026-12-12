@@ -6,6 +6,7 @@ add_library(coplandhost STATIC
     libcoplandhost/src/pef.c
     libcoplandhost/src/rsrc.c
     libcoplandhost/src/hfs.c
+    libcoplandhost/src/hfs_write.c
 )
 target_include_directories(coplandhost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/libcoplandhost/include)
 if(MSVC)
