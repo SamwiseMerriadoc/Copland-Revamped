@@ -133,6 +133,7 @@ void ch_sha256_final(ch_sha256_ctx *ctx, uint8_t out[CH_SHA256_DIGEST_SIZE])
     uint8_t tail[128];
     size_t tail_len;
     size_t pad_to;
+    size_t rem;
     size_t off;
     int i;
 
@@ -140,7 +141,14 @@ void ch_sha256_final(ch_sha256_ctx *ctx, uint8_t out[CH_SHA256_DIGEST_SIZE])
     tail_len = ctx->buf_len;
     memcpy(tail, ctx->buf, tail_len); /* the buffered message bytes come first */
     tail[tail_len++] = 0x80u;
-    pad_to = (tail_len % CH_SHA256_BLOCK_SIZE <= 56u) ? 56u : 120u;
+    /* Pad to the next 56-mod-64 position of the tail. The 0x80 can land exactly on a block
+     * boundary (message length ≡ 63 mod 64 -> tail_len == 64): tail_len % 64 == 0 is position 0
+     * of the NEXT block, which needs the full 120-byte pad. The original ternary picked 56 there,
+     * emitted no zeros, and placed the length field at offset 64 with 56 uninitialized bytes after
+     * it — a wrong digest for every message length ≡ 63 (mod 64). Found 2026-12-13 by the absolute
+     * padding-edge KATs (63B 'a'); fixed the same day. */
+    rem = tail_len % CH_SHA256_BLOCK_SIZE;
+    pad_to = tail_len + (rem <= 56u ? 56u - rem : 120u - rem);
     while (tail_len < pad_to) {
         tail[tail_len++] = 0x00u;
     }

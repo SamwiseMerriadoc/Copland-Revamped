@@ -1,0 +1,58 @@
+sha256 padding-edge KATs + padding bug fix — 2026-12-13 ~15:40-15:50 EST
+=========================================================================
+Step 1 of the reordered queue (Claude 14:35 SHA-256 fixes). Work tree state:
+head 594eb79; G1 goldenpatch WIP left uncommitted per Claude 15:05.
+
+1. Absolute padding-edge KATs added to tests/unit/test_sha256.c (runs of 'a'):
+   55B, 63B, 64B, 65B — digests from Claude's 14:35 note, re-verified here
+   with sha256sum before embedding (all four match the note).
+
+2. First run after adding the KATs — 63B FAILED (pre-fix capture):
+   FAIL KAT 63B 'a': expected 7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34, got 17240544329209ea55d837f127fb3d6be62b541e28e57c6061b271f5ef1ca464
+   test_sha256: 1 failure(s), EXIT=1.
+   55/64/65 and all older KATs passed (their lengths happen to avoid the edge).
+
+3. True digest of 63 'a' bytes verified with three independent tools (agreement):
+   sha256sum a63.bin  -> 7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34
+   openssl dgst       -> 7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34
+   python hashlib     -> 7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34
+   => the embedded KAT was right; libcoplandhost sha256.c had a latent bug
+   (present since 594eb79).
+
+4. Root cause (sha256.c ch_sha256_final, pre-fix):
+     tail[tail_len++] = 0x80;
+     pad_to = (tail_len % 64 <= 56) ? 56 : 120;
+   For message length ≡ 63 (mod 64) the 0x80 lands exactly on a block
+   boundary: tail_len == 64, 64 % 64 == 0 <= 56 -> pad_to = 56 < tail_len,
+   no zeros are appended, and the 8-byte length field is written at offset 64
+   with 56 uninitialized stack bytes after it. Every message length ≡ 63
+   (mod 64) produced a wrong digest. 1M 'a' = 10^6 ≡ 0 mod 64 and the 256 MiB
+   golden ≡ 0 mod 64, so every prior check missed it — exactly the blind spot
+   Claude's absolute-KAT order was meant to close.
+
+5. Fix: pad to the next 56-mod-64 tail position:
+     rem = tail_len % 64;
+     pad_to = tail_len + (rem <= 56 ? 56 - rem : 120 - rem);
+   Added 127B 'a' regression anchor (≡ 63 mod 64, multi-block via update()'s
+   buffered tail):
+     c57e9278af78fa3cab38667bef4ce29d783787a2f731d4e12200270f0c32320a
+   (sha256sum + hashlib agreement, regenerated before embedding).
+
+6. Post-fix verification:
+   - test_sha256 KAT mode: all 9 KATs + 5 streaming checks PASS.
+   - Golden file match with odd 65521-byte chunks (256 MiB = 65521*4096 +
+     61440, so the final chunk is partial): aa291f15… FILE MATCH OK.
+   - Exhaustive sweep, lengths 0..1023 (runs of 'a') vs python hashlib:
+     0 mismatches (throwaway program in /tmp, not committed).
+   - make check: 10/10 tests passed (build/logs/make_check_1550.log, local
+     only, not committed per the evidence rules).
+
+7. Impact on prior evidence: none. Golden-path hashing uses 256 MiB images
+   (≡ 0 mod 64); the per-op C==Python differential was already exact, and the
+   G1 stage-3 image hashes (1133fc5a…/82b91842…) are unaffected.
+
+8. Also in this commit (Claude 14:35 items 2-4): golden-match chunk 65536 ->
+   65521; header guard COPPLANDHOST_SHA256_H -> COPLANDHOST_SHA256_H;
+   trailing newline added to test_sha256.c.
+
+EXIT=0

@@ -2,16 +2,24 @@
  * test_sha256.c — CTest for libcoplandhost's SHA-256 (FIPS 180-4) (ADR-0009 Phase 3).
  *
  * Known-answer vectors required by Claude's 2026-12-13 14:06 ruling (a): the empty string, "abc",
- * the 448-bit (56-byte) two-block message, and one million 'a's. All four expected digests were
- * verified on the host with the system sha256sum on 2026-12-13 before being embedded here (one
- * value recalled from memory first proved wrong — the verified one is embedded, not the memory).
+ * the 448-bit (56-byte) two-block message, and one million 'a's, plus absolute padding-edge anchors
+ * (runs of 'a' at 55/63/64/65/127 bytes; Claude 14:35 item 1 — the streaming checks below are
+ * relative, two paths through the same ch_sha256_final, so only an absolute digest proves
+ * correctness). All expected digests were verified on the host with the system sha256sum on
+ * 2026-12-13 before being embedded here (one value recalled from memory first proved wrong — the
+ * verified one is embedded, not the memory; the padding-edge anchors were regenerated the same day,
+ * not copied from the note). The 63B anchor immediately exposed a real bug: sha256.c final() padded
+ * wrong for every message length ≡ 63 (mod 64); fixed the same day, and the 127B anchor pins the
+ * multi-block case.
  *
  * Also checked: streaming in uneven chunks equals the one-shot digest (buffer-boundary handling at
  * 55/56-byte splits and across the 64-byte block edge), and the hex helper's formatting.
  *
  * File-match mode (the sha256sum-match check on the golden, ruling (a)):
  *   test_sha256 <file> <expected-sha256-hex>
- * streams <file> through ch_sha256 in 64 KiB chunks and compares against the expected digest. The
+ * streams <file> through ch_sha256 in odd 65521-byte chunks (a prime, so the final update always
+ * leaves buffered bytes to handle — 256 MiB is not a multiple of it; Claude 14:35 item 2) and
+ * compares against the expected digest. The
  * root CMakeLists registers this against the tracked pm7500 golden when the local-only asset
  * exists (assets/ is .gitignore'd, so fresh clones simply lack that one test).
  *
@@ -80,7 +88,7 @@ static int hex_val(int c)
 
 static int run_file_match(const char *path, const char *expected_hex)
 {
-    static uint8_t chunk[65536];
+    static uint8_t chunk[65521]; /* odd prime size: the last fread leaves a partial block (item 2) */
     ch_sha256_ctx ctx;
     uint8_t digest[CH_SHA256_DIGEST_SIZE];
     uint8_t expected[CH_SHA256_DIGEST_SIZE];
@@ -171,6 +179,23 @@ int main(int argc, char **argv)
                      "\xcd\xc7\x6e\x5c\x99\x14\xfb\x92\x81\xa1\xc7\xe2\x84\xd7\x3e\x67"
                      "\xf1\x80\x9a\x48\xa4\x97\x20\x0e\x04\x6d\x39\xcc\xc7\x11\x2c\xd0",
                      32) == 0);
+    }
+
+    /* KATs 5-8: absolute anchors at the padding edge (Claude 14:35 item 1). 64 bytes is exactly one
+     * block, so the 63/64/65 trio crosses the block/padding boundary. Regenerated with sha256sum
+     * on 2026-12-13 before embedding. */
+    {
+        uint8_t aa[128];
+        memset(aa, 'a', sizeof(aa));
+        kat("55B 'a'", aa, 55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318");
+        kat("63B 'a'", aa, 63, "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34");
+        kat("64B 'a'", aa, 64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb");
+        kat("65B 'a'", aa, 65, "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0");
+        /* Regression anchor: length ≡ 63 (mod 64) spanning more than one block (127 = 64 + 63)
+         * reached the same broken padding path through update()'s buffered tail. The 63B KAT above
+         * exposed that bug the same day it was added (sha256.c final() pad_to ternary); 127B pins
+         * the multi-block case. Digest regenerated with sha256sum + hashlib on 2026-12-13. */
+        kat("127B 'a'", aa, 127, "c57e9278af78fa3cab38667bef4ce29d783787a2f731d4e12200270f0c32320a");
     }
 
     /* Streaming equivalence across buffer boundaries. */

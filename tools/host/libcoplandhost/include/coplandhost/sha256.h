@@ -10,8 +10,8 @@
  *
  * Streaming API for large images (the golden is 256 MiB; never buffer it twice).
  */
-#ifndef COPPLANDHOST_SHA256_H
-#define COPPLANDHOST_SHA256_H
+#ifndef COPLANDHOST_SHA256_H
+#define COPLANDHOST_SHA256_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -36,4 +36,4 @@ void ch_sha256(const void *data, size_t len, uint8_t out[CH_SHA256_DIGEST_SIZE])
 /* Hex form: writes 64 lowercase hex digits + NUL into out (must hold 65 bytes). Returns out. */
 char *ch_sha256_hex(const void *data, size_t len, char out[65]);
 
-#endif /* COPPLANDHOST_SHA256_H */
+#endif /* COPLANDHOST_SHA256_H */
