@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased] - 2026-12-12 — ADR-0009 Phase 3: C99 HFS Write Primitives
+### Added
+- C99 HFS write primitives in `libcoplandhost` (`9257a05`, on `feat/f22-b2s-ndrv-live`): `ch_hfs_write_fork` and `ch_hfs_align_btree` (`hfs_write.c`/`hfs_write.h`), C ports of `b2s_golden_patcher.py`'s `write_fork()` and `_align_btree_to_alblk()`, mutating a whole-image buffer in place; the read-only layer in `hfs.h` is unchanged. Unit test `unit_hfs_writer` (fork round-trip, multi-extent split, B-tree alignment; `make check` 7/7, `make debug` green). The patch tables and `goldenpatch` are not started, and no tool uses the primitives yet.
+
 ## [Unreleased] - 2026-12-11 — B4: CST per Machine Family; ADR-0009 Phase 1 Prune and Phase 2 C99 Toolchain; Run Retention
 ### Added
 - **C99 host toolchain (ADR-0009 Phase 2):** `tools/host/libcoplandhost` and the ports `elf2pef`, `mkcfmapp` and `pefdump`, built by CMake; `make toolchain-eq` (part of `make check`) checks them byte for byte against `elf2pef.py`, `make_cfm_app.py` and `pef_dump.py`; CTests `unit_coplandhost` and `unit_elf2pef_synthetic`.
