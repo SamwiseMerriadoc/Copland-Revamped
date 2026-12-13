@@ -1,4 +1,4 @@
-name: Build & Test (Windows 11 MSVC)
+name: Build & Test (Windows Server 2022 MSVC)
 
 on:
   push:
@@ -8,7 +8,11 @@ on:
 
 jobs:
   windows-msvc:
-    runs-on: windows-latest
+    # Pinned: windows-latest no longer ships Visual Studio 2022, and the
+    # windows-msvc-x64 preset names the "Visual Studio 17 2022" generator
+    # (CMakePresets.json). Pinning the runner is the smaller fix; the preset
+    # is unchanged. (Claude, 2026-12-13 17:37.)
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - name: Configure CMake (MSVC x64)

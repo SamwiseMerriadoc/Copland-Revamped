@@ -195,6 +195,10 @@ shquote() {
 
 run_curl() {
     rc=0
+    # Remove any body from an earlier message first: when curl fails before the
+    # response (HTTP 000) it does not create $body_file, and a stale body from
+    # the previous POST would otherwise be reported as this error's body.
+    rm -f "$body_file"
     if [ -n "$a1" ] && [ -n "$a2" ]; then
         code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
             -X POST "$sc_url" \

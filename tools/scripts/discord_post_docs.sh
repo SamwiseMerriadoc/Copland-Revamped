@@ -272,6 +272,10 @@ post_message() {
     attach=$1
     build_payload
     rc=0
+    # Remove any body from an earlier attachment first: when curl fails before
+    # the response (HTTP 000) it does not create $body_file, and a stale body
+    # from the previous POST would otherwise be reported as this error's body.
+    rm -f "$body_file"
     code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
         -X POST "$webhook_url" \
         --form-string "payload_json=$payload" \
@@ -283,13 +287,19 @@ post_message() {
             log "HTTP 429 for $attach — waiting ${retry_after}s, then one retry."
             sleep "$retry_after"
             rc=0
+            rm -f "$body_file"
             code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
                 -X POST "$webhook_url" \
                 --form-string "payload_json=$payload" \
                 -F "files[0]=@$attach") || rc=$?
             [ "$rc" -eq 0 ] || die "HTTP $code on retry for $attach — giving up."
         else
-            die "HTTP $code for $attach — not retrying. Body: $(head -c 200 "$body_file")"
+            # curl may have failed before the response (e.g. HTTP 000): no body
+            # file exists, so guard the head (Claude, 2026-12-13 17:37).
+            if [ -f "$body_file" ]; then
+                die "HTTP $code for $attach — not retrying. Body: $(head -c 200 "$body_file")"
+            fi
+            die "HTTP $code for $attach — not retrying. (No response body: curl failed before a response.)"
         fi
     fi
     log "POSTED $attach (HTTP $code)"
