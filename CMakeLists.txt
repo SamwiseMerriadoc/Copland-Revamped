@@ -108,4 +108,12 @@ if(COPLAND_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
                          aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7)
     endif()
+
+    # TLLNub wire protocol, responder policy and notification decoders (port of
+    # copland_stress_env, ADR-0009 Phase 3, B4 step 3 interim play mode): checksum vectors,
+    # split-feed parsing, malformed-frame resync, buffer overflow, responder replies,
+    # PrintfMsg/TaskHalted decoders — vectors generated from the frozen harness (ruling (c)).
+    add_executable(test_tllnub tests/unit/test_tllnub.c)
+    target_link_libraries(test_tllnub PRIVATE coplandhost)
+    add_test(NAME unit_tllnub COMMAND test_tllnub)
 endif()
