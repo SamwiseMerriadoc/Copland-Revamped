@@ -93,4 +93,19 @@ if(COPLAND_BUILD_TESTS)
     add_executable(test_hfs_writer tests/unit/test_hfs_writer.c)
     target_link_libraries(test_hfs_writer PRIVATE coplandhost)
     add_test(NAME unit_hfs_writer COMMAND test_hfs_writer ${CMAKE_CURRENT_BINARY_DIR}/hfs_writer)
+
+    # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
+    # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
+    # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
+    # at configure time; on this machine it runs against the tracked golden (aa291f15… = sha256sum,
+    # verified 2026-12-13, build/logs/goldenpatch_repro_20261213.log).
+    add_executable(test_sha256 tests/unit/test_sha256.c)
+    target_link_libraries(test_sha256 PRIVATE coplandhost)
+    add_test(NAME unit_sha256 COMMAND test_sha256)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img)
+        add_test(NAME unit_sha256_golden_match
+                 COMMAND test_sha256
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
+                         aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7)
+    endif()
 endif()
