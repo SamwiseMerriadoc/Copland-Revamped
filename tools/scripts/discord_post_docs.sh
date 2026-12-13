@@ -22,8 +22,10 @@
 # Secrets: DISCORD_WEBHOOK_URL (repository secret; exists only in GitHub Actions). This
 # script never prints the URL, never uses `set -x`, refuses to post live when the variable
 # is empty, exits non-zero on any HTTP error, and on HTTP 429 waits the body's retry_after
-# and retries exactly once. DRY_RUN=1 prints every message body in full and calls nothing.
-# Needs: git, curl, awk, sed, mktemp. POSIX sh.
+# and retries exactly once. DRY_RUN=1 prints every message body in full plus the exact
+# outbound request (curl argv with the URL shown as <WEBHOOK>, and the payload_json body)
+# and validates the payload with `jq -e .`; it calls nothing and fails on invalid JSON.
+# Needs: git, curl, awk, sed, mktemp; additionally jq when DRY_RUN=1. POSIX sh.
 set -eu
 
 REPO_SLUG="SamwiseMerriadoc/Copland-Revamped"
@@ -83,6 +85,11 @@ webhook_url=${DISCORD_WEBHOOK_URL:-}
 if [ "$DRY" != 1 ] && [ -z "$webhook_url" ]; then
     die "DISCORD_WEBHOOK_URL is empty — refusing to post live."
 fi
+# The dry run's whole point is validating the exact payload bytes (Claude 16:36:
+# a dry run must fail on invalid JSON), so jq is a hard requirement there.
+if [ "$DRY" = 1 ] && ! command -v jq >/dev/null 2>&1; then
+    die "DRY_RUN=1 validates the payload with jq; jq is not installed."
+fi
 
 # ---- temp files --------------------------------------------------------------
 workdir=$(mktemp -d)
@@ -103,11 +110,21 @@ changed_has() {
     grep -qxF -- "$1" "$changed_files"
 }
 
-# json_escape_file FILE — print the file's contents as one JSON string (quoted, with
-# backslash/quote/tab escaped and newlines as \n). printf "%s" keeps awk's replacement
-# escaping out of it: "\\\\" is the two-char string \\ and "\\\"" is \".
+# json_escape_file FILE — print the file's contents as one complete JSON string
+# INCLUDING the surrounding double quotes (the old version printed only the closing
+# quote, producing invalid JSON — Claude 16:36). Backslash and double-quote are
+# escaped, real newlines become \n, tabs \t, carriage returns \r, and every other
+# control byte below 0x20 becomes \u00xx; all other bytes (including UTF-8) pass
+# through. printf "%s" keeps awk's replacement escaping out of it: "\\\\" is the
+# two-char string \\ and "\\\"" is \".
 json_escape_file() {
     awk '
+    function ord(c,   i) {
+        for (i = 1; i < 32; i++)
+            if (sprintf("%c", i) == c) return i
+        return 0
+    }
+    BEGIN { printf "\"" }
     {
         line = $0
         n = length(line)
@@ -117,6 +134,8 @@ json_escape_file() {
             if (c == "\\")        printf "%s", "\\\\"
             else if (c == "\"")   printf "%s", "\\\""
             else if (c == "\t")   printf "%s", "\\t"
+            else if (c == "\r")   printf "%s", "\\r"
+            else if (c < " ")     printf "%s", sprintf("\\u00%02x", ord(c))
             else                  printf "%s", c
         }
     }
@@ -156,12 +175,30 @@ collect_data() {
         log "----- DRY-RUN raw hunk headers for $path (max 5) -----"
         printf '%s\n' "$sec_raw" | sed -n 's/^\(@@ [^@]*@@.*\)$/raw: \1/p' | head -n 5
     fi
+    # Headings are kept with their "#" prefix for the level test below, then the
+    # prefixes are stripped for display. Claude 16:36: if the only heading git's
+    # markdown xfunc found is the document's H1, the sections field is meaningless —
+    # show "—" (the empty-string case below covers it the same way).
     bsections=$(printf '%s\n' "$sec_raw" |
         sed -n 's/^@@ [^@]*@@ *//p' |
-        sed 's/^#\+[[:space:]]*//' |
         awk 'NF && !seen[$0]++' |
         head -n "$MAX_SECTIONS" |
-        awk 'BEGIN { s = "" } { s = (s == "" ? $0 : s ", " $0) } END { print s }')
+        awk '
+            { raw[n++] = $0 }
+            END {
+                if (n == 0) { print ""; exit }
+                for (i = 0; i < n; i++)
+                    if (raw[i] !~ /^#[^#]/) break
+                if (i == n) { print ""; exit }   # H1-only: every heading is "# ..."
+                s = ""
+                for (i = 0; i < n; i++) {
+                    h = raw[i]
+                    sub(/^#+[[:space:]]*/, "", h)
+                    s = (s == "" ? h : s ", " h)
+                }
+                print s
+            }
+        ')
     [ -n "$bsections" ] || bsections="—"
     btotal=$(printf '%s\n' "$bcommits" | grep -c . || true)
     return 0
@@ -194,16 +231,51 @@ build_content() {
     } > "$content_file"
 }
 
+# ---- outbound request construction (shared by the live post and the dry run) --
+# build_payload — build the exact multipart payload_json body for $content_file
+# into $payload. The live post and the dry run both use this, so the dry run
+# exercises the exact bytes that would go on the wire (Claude 16:36).
+build_payload() {
+    content_json=$(json_escape_file "$content_file")
+    payload="{\"content\": $content_json}"
+}
+
+# shquote TOKEN — print TOKEN single-quoted for the shell (used to print the
+# curl argv exactly, with the secrets-free <WEBHOOK> placeholder).
+shquote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# dry_post ATTACH — print the exact outbound request and validate the payload.
+# A dry run must fail on invalid JSON: that is the bug class that broke live
+# posts (missing opening quote), and printing the message text alone could not
+# catch it.
+dry_post() {
+    attach=$1
+    build_payload
+    log "----- DRY-RUN outbound request for $attach -----"
+    log "curl --fail-with-body -sS -o <body_file> -w %{http_code} -X POST <WEBHOOK> \\"
+    log "  --form-string $(shquote "payload_json=$payload")"
+    log "  -F $(shquote "files[0]=@$attach")"
+    log "payload_json: $(printf '%s' "$payload" | wc -c | tr -d ' ') bytes"
+    if ! printf '%s' "$payload" | jq -e . >/dev/null 2>&1; then
+        die "DRY-RUN: payload_json for $attach is not valid JSON — fix the escaper before going live."
+    fi
+    log "payload_json: jq -e . -> valid JSON"
+    log "--- payload_json ---"
+    log "$payload"
+    log "--- end payload_json ---"
+}
+
 # ---- live posting ------------------------------------------------------------
 post_message() {
     attach=$1
-    content_json=$(json_escape_file "$content_file")
-    payload="{\"content\": $content_json}"
+    build_payload
     rc=0
     code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
         -X POST "$webhook_url" \
         --form-string "payload_json=$payload" \
-        -F "files[0]=$attach") || rc=$?
+        -F "files[0]=@$attach") || rc=$?
     if [ "$rc" -ne 0 ]; then
         if [ "$code" = "429" ]; then
             retry_after=$(sed -n 's/.*"retry_after"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\.\?[0-9]*\).*/\1/p' "$body_file" | head -n 1)
@@ -214,7 +286,7 @@ post_message() {
             code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
                 -X POST "$webhook_url" \
                 --form-string "payload_json=$payload" \
-                -F "files[0]=$attach") || rc=$?
+                -F "files[0]=@$attach") || rc=$?
             [ "$rc" -eq 0 ] || die "HTTP $code on retry for $attach — giving up."
         else
             die "HTTP $code for $attach — not retrying. Body: $(head -c 200 "$body_file")"
@@ -258,6 +330,7 @@ process_file() {
         log "--- message text ---"
         cat "$content_file"
         log "--- end message text ---"
+        dry_post "$path"
         posted=1
         return 0
     fi

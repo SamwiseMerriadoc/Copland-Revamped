@@ -62,8 +62,9 @@ Two GitHub Actions workflows post selected content to the project Discord server
   commit subjects (`tools/scripts/discord_post_docs.sh`).
 * [`discord-screenshots.yml`](../.github/workflows/discord-screenshots.yml) — on a push to
   `develop` that adds rows to `index.csv` (or on manual dispatch with optional before/after
-  inputs), one message per new run: caption plus the machine-info proof image and the run's last
-  screenshot (`tools/scripts/discord_post_screenshots.sh`).
+  inputs; with no inputs the dispatch posts `HEAD~1..HEAD`, the most recent commit), one
+  message per new run: caption plus the machine-info proof image and the run's last screenshot
+  (`tools/scripts/discord_post_screenshots.sh`).
 
 Both read their webhook URL from a repository secret (`DISCORD_WEBHOOK_URL` and
 `DISCORD_SC_URL`). The secrets exist only in GitHub Actions; they are never printed, committed,

@@ -24,8 +24,11 @@
 # Secrets: DISCORD_SC_URL (repository secret; exists only in GitHub Actions). Same rules as
 # discord_post_docs.sh: never print the URL, never `set -x`, refuse to post live when the
 # variable is empty, exit non-zero on any HTTP error, and on HTTP 429 wait the body's
-# retry_after and retry exactly once. DRY_RUN=1 prints the plan (captions + attachment paths)
-# and calls nothing. Needs: git, curl, awk, sed, mktemp. POSIX sh.
+# retry_after and retry exactly once. DRY_RUN=1 prints the plan (captions + attachment
+# paths) plus the exact outbound request (curl argv with the URL shown as <WEBHOOK>, and
+# the payload_json body) and validates the payload with `jq -e .`; it calls nothing and
+# fails on invalid JSON. Needs: git, curl, awk, sed, mktemp; additionally jq when
+# DRY_RUN=1. POSIX sh.
 set -eu
 
 INDEX=screenshots/index.csv
@@ -83,6 +86,11 @@ sc_url=${DISCORD_SC_URL:-}
 if [ "$DRY" != 1 ] && [ -z "$sc_url" ]; then
     die "DISCORD_SC_URL is empty — refusing to post live."
 fi
+# The dry run's whole point is validating the exact payload bytes (Claude 16:36:
+# a dry run must fail on invalid JSON), so jq is a hard requirement there.
+if [ "$DRY" = 1 ] && ! command -v jq >/dev/null 2>&1; then
+    die "DRY_RUN=1 validates the payload with jq; jq is not installed."
+fi
 
 # ---- temp files --------------------------------------------------------------
 workdir=$(mktemp -d)
@@ -137,11 +145,21 @@ matches_machine_info() {
     return 1
 }
 
-# json_escape_file FILE — print the file's contents as one JSON string (quoted, with
-# backslash/quote/tab escaped and newlines as \n). printf "%s" keeps awk's replacement
-# escaping out of it: "\\\\" is the two-char string \\ and "\\\"" is \".
+# json_escape_file FILE — print the file's contents as one complete JSON string
+# INCLUDING the surrounding double quotes (the old version printed only the closing
+# quote, producing invalid JSON — Claude 16:36). Backslash and double-quote are
+# escaped, real newlines become \n, tabs \t, carriage returns \r, and every other
+# control byte below 0x20 becomes \u00xx; all other bytes (including UTF-8) pass
+# through. printf "%s" keeps awk's replacement escaping out of it: "\\\\" is the
+# two-char string \\ and "\\\"" is \".
 json_escape_file() {
     awk '
+    function ord(c,   i) {
+        for (i = 1; i < 32; i++)
+            if (sprintf("%c", i) == c) return i
+        return 0
+    }
+    BEGIN { printf "\"" }
     {
         line = $0
         n = length(line)
@@ -151,6 +169,8 @@ json_escape_file() {
             if (c == "\\")        printf "%s", "\\\\"
             else if (c == "\"")   printf "%s", "\\\""
             else if (c == "\t")   printf "%s", "\\t"
+            else if (c == "\r")   printf "%s", "\\r"
+            else if (c < " ")     printf "%s", sprintf("\\u00%02x", ord(c))
             else                  printf "%s", c
         }
     }
@@ -159,19 +179,33 @@ json_escape_file() {
 }
 
 # ---- posting (globals: a1, a2, payload -> run_curl sets rc and code) ----------
+# build_payload — build the exact multipart payload_json body for $content_file
+# into $payload. The live post and the dry run both use this, so the dry run
+# exercises the exact bytes that would go on the wire (Claude 16:36).
+build_payload() {
+    content_json=$(json_escape_file "$content_file")
+    payload="{\"content\": $content_json}"
+}
+
+# shquote TOKEN — print TOKEN single-quoted for the shell (used to print the
+# curl argv exactly, with the secrets-free <WEBHOOK> placeholder).
+shquote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 run_curl() {
     rc=0
     if [ -n "$a1" ] && [ -n "$a2" ]; then
         code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
             -X POST "$sc_url" \
             --form-string "payload_json=$payload" \
-            -F "files[0]=$a1" \
-            -F "files[1]=$a2") || rc=$?
+            -F "files[0]=@$a1" \
+            -F "files[1]=@$a2") || rc=$?
     elif [ -n "$a1" ]; then
         code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
             -X POST "$sc_url" \
             --form-string "payload_json=$payload" \
-            -F "files[0]=$a1") || rc=$?
+            -F "files[0]=@$a1") || rc=$?
     else
         code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
             -X POST "$sc_url" \
@@ -179,12 +213,33 @@ run_curl() {
     fi
 }
 
+# dry_request — print the exact outbound curl argv for the current $a1/$a2 (URL
+# shown as <WEBHOOK>) and validate the payload with jq -e .. A dry run must fail
+# on invalid JSON: that is the bug class that broke live posts (missing opening
+# quote), and printing captions alone could not catch it.
+dry_request() {
+    build_payload
+    log "----- DRY-RUN outbound request -----"
+    log "curl --fail-with-body -sS -o <body_file> -w %{http_code} -X POST <WEBHOOK> \\"
+    log "  --form-string $(shquote "payload_json=$payload")"
+    if [ -n "$a1" ] && [ -n "$a2" ]; then
+        log "  -F $(shquote "files[0]=@$a1") \\"
+        log "  -F $(shquote "files[1]=@$a2")"
+    elif [ -n "$a1" ]; then
+        log "  -F $(shquote "files[0]=@$a1")"
+    fi
+    log "payload_json: $(printf '%s' "$payload" | wc -c | tr -d ' ') bytes"
+    if ! printf '%s' "$payload" | jq -e . >/dev/null 2>&1; then
+        die "DRY-RUN: payload_json is not valid JSON — fix the escaper before going live."
+    fi
+    log "payload_json: jq -e . -> valid JSON"
+}
+
 # post_message [ATTACH1] [ATTACH2] — message text comes from $content_file; with no
 # attachment arguments the message is text-only.
 post_message() {
     a1=${1:-} a2=${2:-}
-    content_json=$(json_escape_file "$content_file")
-    payload="{\"content\": $content_json}"
+    build_payload
     run_curl
     if [ "$rc" -ne 0 ]; then
         if [ "$code" = "429" ]; then
@@ -263,11 +318,16 @@ while [ "$i" -le "$nrun" ]; do
         log "----- DRY-RUN run $i/$nrun -----"
         cat "$content_file"
         if [ -n "$mi_img" ] && [ "$mi_img" != "$last_img" ]; then
+            a1=$mi_img
+            a2=$last_img
             log "attachment 1: $mi_img"
             log "attachment 2: $last_img"
         else
+            a1=$last_img
+            a2=""
             log "attachment 1: $last_img (single attachment)"
         fi
+        dry_request
     else
         if [ "$posted_runs" -gt 0 ]; then
             sleep 2
@@ -291,6 +351,9 @@ if [ "$unposted" -gt 0 ]; then
     if [ "$DRY" = 1 ]; then
         log "----- DRY-RUN overflow message -----"
         cat "$content_file"
+        a1=""
+        a2=""
+        dry_request
     else
         if [ "$posted_runs" -gt 0 ]; then
             sleep 2

@@ -1,0 +1,140 @@
+Discord posting scripts — local end-to-end capture test
+Date: 2026-12-13 17:19 EST
+Scope: tools/scripts/discord_post_docs.sh + tools/scripts/discord_post_screenshots.sh
+       (fix commit on top of 51dd2da/a81afd9; Claude coordination 16:36 items (a)+(b))
+
+Purpose
+-------
+The 16:36 review found two bugs that break every live post: (1) json_escape_file
+printed the closing JSON quote but never the opening one, so every payload was
+invalid JSON; (2) the curl attachment flags lacked the "@" that makes curl upload
+the file instead of sending the path text. Both are fixed in this working tree.
+Per the review, the dry run now builds the exact payload and the exact curl argv,
+prints both (URL shown as <WEBHOOK>), and validates the payload with `jq -e .` so
+an invalid payload fails the dry run; and one local end-to-end capture was run per
+script against a local listener — nothing touched Discord, and no real webhook URL
+exists or was used on this machine.
+
+Method
+------
+Listener: build/discord_test/listener.py (gitignored scratch; appends every POST
+request — request line, headers, body — to a capture file, replies 200 {}).
+Verifier: build/discord_test/verify_capture.py (gitignored scratch; per request
+checks POST line, multipart content-type + boundary, exactly one payload_json
+part that is valid JSON with a non-empty string "content", and exactly the
+expected files[N] parts each with filename= and a non-empty body).
+Test ranges (real history): docs f7017dd..aa6f5ea (3 allowlisted files changed);
+screenshots a440e10..21eb44f (456 new index.csv rows -> 6 runs, incl. one run
+with a machine-info image).
+
+1) ShellCheck
+-------------
+$ shellcheck tools/scripts/discord_post_docs.sh tools/scripts/discord_post_screenshots.sh
+(no output)
+SHELLCHECK_RC=0
+
+2) Dry run — discord_post_docs.sh f7017dd aa6f5ea
+-------------------------------------------------
+DRY_RUN=1; 3 allowlisted files changed in range.
+Per file the dry run prints: message text, then the exact outbound request:
+  curl --fail-with-body -sS -o <body_file> -w %{http_code} -X POST <WEBHOOK> \
+    --form-string 'payload_json={"content": "..."}'
+    -F 'files[0]=@<path>'
+plus the payload_json body and the jq verdict.
+Observed: 3 x "payload_json: jq -e . -> valid JSON"; DRY_DOCS_RC=0.
+Sections field: all three files show "sections: —" because the only headings
+git's markdown xfunc found in those hunks are the document H1s ("# Current
+Project Status", "# Development Log") — the new H1-only rule from the 16:36
+review. Raw hunk-header evidence printed by the dry run:
+  raw: @@ -6 +6 @@ # Current Project Status
+  raw: @@ -10 +10 @@ # Development Log
+  raw: @@ -12,0 +13,2 @@ # Development Log
+
+3) Dry run — discord_post_screenshots.sh f7017dd aa6f5ea
+--------------------------------------------------------
+DRY_RUN=1; 175 new index.csv rows -> 22 runs; MAX_RUNS=20 -> 20 run messages
++ 1 overflow message = 21 outbound requests printed.
+Observed: 21 x "payload_json: jq -e . -> valid JSON"; all runs single-attachment
+(no machine-info rows in that range; the cmp_tt_* trap files correctly do NOT
+match ^tattle_); DRY_SC_RC=0. "Done (DRY_RUN): 20 run(s) planned, plus 1
+overflow message — nothing was sent."
+
+4) End-to-end capture — docs script (live mode against local listener)
+----------------------------------------------------------------------
+$ DISCORD_WEBHOOK_URL=http://127.0.0.1:8741/docs \
+    tools/scripts/discord_post_docs.sh f7017dd aa6f5ea
+POSTED documentation/progress/current-status.md (HTTP 200)
+POSTED documentation/progress/development-log.md (HTTP 200)
+POSTED documentation/testing/CST_Suite_Specification.md (HTTP 200)
+Done: 3 message(s) posted.
+SCRIPT_RC=0
+
+$ python3 build/discord_test/verify_capture.py build/discord_test/capture_docs.bin 1
+request 1: PASS files=[current-status.md] payload=426B
+request 2: PASS files=[development-log.md] payload=429B
+request 3: PASS files=[CST_Suite_Specification.md] payload=470B
+requests: 3, failures: 0
+VERIFY_RC=0
+
+Captured raw requests: build/discord_test/capture_docs.bin (117771 bytes).
+Each request: POST line, multipart/form-data boundary, one payload_json part,
+one files[0] part with filename= and the file's bytes.
+
+5) End-to-end capture — screenshots script (live mode against local listener)
+-----------------------------------------------------------------------------
+$ DISCORD_SC_URL=http://127.0.0.1:8742/sc \
+    tools/scripts/discord_post_screenshots.sh a440e10 21eb44f
+New rows group into 6 run(s) (MAX_RUNS=20).
+POSTED run 20261201_003319_STRESS_07_display_depth_torture_pm7500
+POSTED run 20261201_003552_STRESS_07_display_depth_torture_pmg3dt
+POSTED run 20261201_003822_cst_pm7500_all
+POSTED run 20261201_131409_busprobe_pm7500
+POSTED run 20261201_080000_s755_ref68k_q800_q800-s755
+POSTED run 20261201_000000_s755_reference_pm7500_pm7500-s755
+Done: 6 run(s) posted.
+SCRIPT_RC=0
+
+$ python3 build/discord_test/verify_capture.py build/discord_test/capture_sc.bin any
+request 1: PASS files=[06_after_depth_storm.png] payload=180B
+request 2: PASS files=[06_after_depth_storm.png] payload=180B
+request 3: PASS files=[cst_final.png] payload=145B
+request 4: PASS files=[busprobe_final.png] payload=151B
+request 5: PASS files=[m_241_tattle.png,m_sm.png] payload=175B
+request 6: PASS files=[m_mdp.png] payload=180B
+requests: 6, failures: 0
+VERIFY_RC=0
+
+Two-attachment case confirmed: request 5 (run 20261201_080000_s755_ref68k_q800_q800-s755)
+carries files[0]=m_241_tattle.png (machine-info proof, matches _tattle\.png$) and
+files[1]=m_sm.png (the run's last screenshot), in spec order. Its payload decodes to:
+**20261201_080000_s755_ref68k_q800_q800-s755** · q800-s755 · CPU 68040 · 128 MB · verdict S755_68K_REFERENCE
+Machine info: m_241_tattle.png
+Last: m_sm.png
+
+Captured raw requests: build/discord_test/capture_sc.bin (738352 bytes).
+
+6) jq validation of every captured payload_json part
+----------------------------------------------------
+$ for i in 1 2 3; do jq -e . build/discord_test/payload_docs_$i.json; done
+payload_docs_1: jq valid
+payload_docs_2: jq valid
+payload_docs_3: jq valid
+$ for i in 1 2 3 4 5 6; do jq -e . build/discord_test/payload_sc_$i.json; done
+payload_sc_1: jq valid
+payload_sc_2: jq valid
+payload_sc_3: jq valid
+payload_sc_4: jq valid
+payload_sc_5: jq valid
+payload_sc_6: jq valid
+
+Notes
+-----
+- The listener and verifier live under build/discord_test/ (gitignored); neither
+  is committed and neither is part of the repo toolchain.
+- No webhook URL was printed, handled, or used anywhere in this test; the scripts
+  were pointed at 127.0.0.1 loopback URLs only.
+- The overflow message path (text-only, no attachments) was exercised in the dry
+  run (item 3) with payload validation; the live captures above covered 1- and
+  2-attachment messages.
+
+EXIT=0
