@@ -1,0 +1,299 @@
+=== Discord posting dry-run evidence — 2026-12-13 ~16:12 EST ===
+Scripts: tools/scripts/discord_post_docs.sh, tools/scripts/discord_post_screenshots.sh (DRY_RUN=1; no network calls)
+
+--- T1: docs push range aa6f5ea^..aa6f5ea — expect 3 messages (current-status, development-log, CST spec) ---
+----- DRY-RUN message -----
+file: documentation/progress/current-status.md (32544 bytes, single attachment)
+--- message text ---
+📄 **current-status.md** (`documentation/progress/current-status.md`)
+**Updated:** 2026-12-11 19:42 EST · **revision 26** · commit `aa6f5ea`
+**Changes:** +1 / −1 lines · sections: Current Project Status
+**What changed:**
+• docs(b4): record A-01 all-board PASS and evening CST batch (`aa6f5ea`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/current-status.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/progress/development-log.md (52256 bytes, single attachment)
+--- message text ---
+📄 **development-log.md** (`documentation/progress/development-log.md`)
+**Updated:** 2026-12-11 19:42 EST · **revision 28** · commit `aa6f5ea`
+**Changes:** +3 / −1 lines · sections: Development Log
+**What changed:**
+• docs(b4): record A-01 all-board PASS and evening CST batch (`aa6f5ea`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/development-log.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/testing/CST_Suite_Specification.md (27143 bytes, single attachment)
+--- message text ---
+📄 **CST_Suite_Specification.md** (`documentation/testing/CST_Suite_Specification.md`)
+**Updated:** 2026-12-11 19:42 EST · **revision 9** · commit `aa6f5ea`
+**Changes:** +11 / −0 lines · sections: 7. Verification record
+**What changed:**
+• docs(b4): record A-01 all-board PASS and evening CST batch (`aa6f5ea`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/testing/CST_Suite_Specification.md
+--- end message text ---
+Done (DRY_RUN): 3 message(s) planned — nothing was sent.
+T1 EXIT=0
+
+--- T2: docs range 594eb79..9e97ff6 — touches none of the ten allowlisted files — expect nothing posted ---
+Done (DRY_RUN): 0 message(s) planned — nothing was sent.
+T2 EXIT=0
+
+--- T3: docs all-zeros BEFORE — expect logged reason, nothing posted ---
+BEFORE is empty or all zeros (new branch or no previous tip) — posting nothing.
+T3 EXIT=0
+
+--- T4: docs --all manual mode — expect 10 '(manual post)' messages ---
+----- DRY-RUN message -----
+file: README.md (6687 bytes, single attachment)
+--- message text ---
+📄 **README.md** (`README.md`) — (manual post)
+**Updated:** 2026-12-11 11:23 EST · **revision 8** · commit `0b7e8a7`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• fix(b4): one verdict per CST run, run provenance, CI on develop, stale docs refreshed (`0b7e8a7`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/README.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/README.md (4044 bytes, single attachment)
+--- message text ---
+📄 **README.md** (`documentation/README.md`) — (manual post)
+**Updated:** 2026-12-09 11:26 EST · **revision 15** · commit `9cd5c54`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• docs(b4): finalize FBB-9 as CLEARED on 30/30 clean confirmation (`9cd5c54`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/README.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/progress/current-status.md (32544 bytes, single attachment)
+--- message text ---
+📄 **current-status.md** (`documentation/progress/current-status.md`) — (manual post)
+**Updated:** 2026-12-13 12:04 EST · **revision 27** · commit `69bae31`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• docs(b4): progress docs for ADR-0009 Phase 3 HFS write primitives (9257a05) (`69bae31`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/current-status.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/progress/development-log.md (52256 bytes, single attachment)
+--- message text ---
+📄 **development-log.md** (`documentation/progress/development-log.md`) — (manual post)
+**Updated:** 2026-12-13 13:22 EST · **revision 30** · commit `c2ae0cd`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• docs(b4): commit re-runnable differential evidence (ADR-0009 Phase 3) (`c2ae0cd`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/development-log.md
+--- end message text ---
+----- DRY-RUN message -----
+file: CHANGELOG.md (62160 bytes, single attachment)
+--- message text ---
+📄 **CHANGELOG.md** (`CHANGELOG.md`) — (manual post)
+**Updated:** 2026-12-13 13:22 EST · **revision 30** · commit `c2ae0cd`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• docs(b4): commit re-runnable differential evidence (ADR-0009 Phase 3) (`c2ae0cd`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/CHANGELOG.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/mvp/roadmap.md (7114 bytes, single attachment)
+--- message text ---
+📄 **roadmap.md** (`documentation/mvp/roadmap.md`) — (manual post)
+**Updated:** 2026-12-11 11:23 EST · **revision 14** · commit `0b7e8a7`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• fix(b4): one verdict per CST run, run provenance, CI on develop, stale docs refreshed (`0b7e8a7`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/mvp/roadmap.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/research/Copland_Project_Chronological_History.md (123724 bytes, single attachment)
+--- message text ---
+📄 **Copland_Project_Chronological_History.md** (`documentation/research/Copland_Project_Chronological_History.md`) — (manual post)
+**Updated:** 2026-12-11 11:24 EST · **revision 31** · commit `3c3ad7c`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• docs(b4): Option D removed from the B4 timeline; demoted to a side project (`3c3ad7c`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/research/Copland_Project_Chronological_History.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md (287528 bytes, single attachment)
+--- message text ---
+📄 **B2S_Standardized_Stress_Failure_Ledger.md** (`documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`) — (manual post)
+**Updated:** 2026-12-09 11:26 EST · **revision 38** · commit `9cd5c54`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• docs(b4): finalize FBB-9 as CLEARED on 30/30 clean confirmation (`9cd5c54`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/testing/CST_Suite_Specification.md (27143 bytes, single attachment)
+--- message text ---
+📄 **CST_Suite_Specification.md** (`documentation/testing/CST_Suite_Specification.md`) — (manual post)
+**Updated:** 2026-12-11 19:42 EST · **revision 9** · commit `aa6f5ea`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• docs(b4): record A-01 all-board PASS and evening CST batch (`aa6f5ea`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/testing/CST_Suite_Specification.md
+--- end message text ---
+----- DRY-RUN message -----
+file: documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md (4478 bytes, single attachment)
+--- message text ---
+📄 **ADR-0009-python-deprecation-and-native-tooling.md** (`documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md`) — (manual post)
+**Updated:** 2026-12-11 14:33 EST · **revision 4** · commit `f7017dd`
+**Changes:** +0 / −0 lines · sections: —
+**What changed:**
+• feat(b4): ADR-0009 phases 1-2 (C99 host toolchain), run retention, B4 family CST (`f7017dd`)
+**History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md
+--- end message text ---
+Done (DRY_RUN): 10 message(s) planned — nothing was sent.
+T4 EXIT=0
+
+--- T5: screenshots push range aa6f5ea^..aa6f5ea — 22 runs, MAX_RUNS=20 + overflow ---
+New rows group into 22 run(s) (MAX_RUNS=20).
+----- DRY-RUN run 1/22 -----
+**20261211_143114_cmp_20261211_142112_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_mdp_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_143114_cmp_20261211_142112_A-01_02_copland_pm8500/cmp_mdp_a02_closed.png (single attachment)
+----- DRY-RUN run 2/22 -----
+**20261211_143707_cmp_20261211_142112_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_disinf_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_143707_cmp_20261211_142112_A-01_02_copland_pm8500/cmp_disinf_a02_closed.png (single attachment)
+----- DRY-RUN run 3/22 -----
+**20261211_144030_cmp_20261211_142112_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_tt_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_144030_cmp_20261211_142112_A-01_02_copland_pm8500/cmp_tt_a02_closed.png (single attachment)
+----- DRY-RUN run 4/22 -----
+**20261211_144351_cmp_20261211_142112_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_re_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_144351_cmp_20261211_142112_A-01_02_copland_pm8500/cmp_re_a02_closed.png (single attachment)
+----- DRY-RUN run 5/22 -----
+**20261211_145548_cmp_20261211_142112_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_lem_a02_launch.png
+attachment 1: screenshots/2026-12-11/20261211_145548_cmp_20261211_142112_A-01_02_copland_pm8500/cmp_lem_a02_launch.png (single attachment)
+----- DRY-RUN run 6/22 -----
+**20261211_152454_cmp_20261211_152454_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_cw_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_152454_cmp_20261211_152454_A-01_02_copland_pm8500/cmp_cw_a02_closed.png (single attachment)
+----- DRY-RUN run 7/22 -----
+**20261211_153139_cmp_20261211_152454_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_hc_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_153139_cmp_20261211_152454_A-01_02_copland_pm8500/cmp_hc_a02_closed.png (single attachment)
+----- DRY-RUN run 8/22 -----
+**20261211_153509_cmp_20261211_152454_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_mdp_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_153509_cmp_20261211_152454_A-01_02_copland_pm8500/cmp_mdp_a02_closed.png (single attachment)
+----- DRY-RUN run 9/22 -----
+**20261211_154024_cmp_20261211_152454_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_disinf_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_154024_cmp_20261211_152454_A-01_02_copland_pm8500/cmp_disinf_a02_closed.png (single attachment)
+----- DRY-RUN run 10/22 -----
+**20261211_154350_cmp_20261211_152454_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_tt_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_154350_cmp_20261211_152454_A-01_02_copland_pm8500/cmp_tt_a02_closed.png (single attachment)
+----- DRY-RUN run 11/22 -----
+**20261211_154716_cmp_20261211_152454_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_re_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_154716_cmp_20261211_152454_A-01_02_copland_pm8500/cmp_re_a02_closed.png (single attachment)
+----- DRY-RUN run 12/22 -----
+**20261211_155412_cmp_20261211_152454_A-01_02_copland_pm8500** · pm8500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_lem_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_155412_cmp_20261211_152454_A-01_02_copland_pm8500/cmp_lem_a02_closed.png (single attachment)
+----- DRY-RUN run 13/22 -----
+**20261211_160621_cmp_20261211_160621_A-01_02_copland_pm9500** · pm9500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_cw_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_160621_cmp_20261211_160621_A-01_02_copland_pm9500/cmp_cw_a02_closed.png (single attachment)
+----- DRY-RUN run 14/22 -----
+**20261211_161117_cmp_20261211_160621_A-01_02_copland_pm9500** · pm9500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_hc_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_161117_cmp_20261211_160621_A-01_02_copland_pm9500/cmp_hc_a02_closed.png (single attachment)
+----- DRY-RUN run 15/22 -----
+**20261211_161446_cmp_20261211_160621_A-01_02_copland_pm9500** · pm9500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_mdp_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_161446_cmp_20261211_160621_A-01_02_copland_pm9500/cmp_mdp_a02_closed.png (single attachment)
+----- DRY-RUN run 16/22 -----
+**20261211_162329_cmp_20261211_160621_A-01_02_copland_pm9500** · pm9500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_disinf_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_162329_cmp_20261211_160621_A-01_02_copland_pm9500/cmp_disinf_a02_closed.png (single attachment)
+----- DRY-RUN run 17/22 -----
+**20261211_162654_cmp_20261211_160621_A-01_02_copland_pm9500** · pm9500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_tt_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_162654_cmp_20261211_160621_A-01_02_copland_pm9500/cmp_tt_a02_closed.png (single attachment)
+----- DRY-RUN run 18/22 -----
+**20261211_163017_cmp_20261211_160621_A-01_02_copland_pm9500** · pm9500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_re_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_163017_cmp_20261211_160621_A-01_02_copland_pm9500/cmp_re_a02_closed.png (single attachment)
+----- DRY-RUN run 19/22 -----
+**20261211_164156_cmp_20261211_160621_A-01_02_copland_pm9500** · pm9500 · CPU 604 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cmp_lem_a02_closed.png
+attachment 1: screenshots/2026-12-11/20261211_164156_cmp_20261211_160621_A-01_02_copland_pm9500/cmp_lem_a02_closed.png (single attachment)
+----- DRY-RUN run 20/22 -----
+**20261211_171922_cst_pm7500_all** · pm7500 · CPU 601 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cst_final.png
+attachment 1: screenshots/2026-12-11/20261211_171922_cst_pm7500_all/cst_final.png (single attachment)
+----- DRY-RUN overflow message -----
+2 more runs in this push were not posted — see screenshots/index.csv @ aa6f5ea
+Done (DRY_RUN): 20 run(s) planned, plus 1 overflow message — nothing was sent.
+T5 EXIT=0
+
+--- T6: screenshots range 594eb79..9e97ff6 — no screenshots/index.csv rows — expect nothing posted ---
+No new screenshots/index.csv rows in 594eb79..9e97ff6 — posting nothing.
+T6 EXIT=0
+
+--- T7: screenshots all-zeros BEFORE — expect logged reason, nothing posted ---
+BEFORE is all zeros (new branch or no previous tip) — posting nothing.
+T7 EXIT=0
+
+--- T8: screenshots range 21eb44f^..21eb44f — exercises machine-info + last-image two-attachment path (run 20261201_080000_s755_ref68k_q800_q800-s755) ---
+New rows group into 6 run(s) (MAX_RUNS=20).
+----- DRY-RUN run 1/6 -----
+**20261201_003319_STRESS_07_display_depth_torture_pm7500** · pm7500 · CPU 601 · 128 MB · verdict n/a
+Machine info: none captured
+Last: 06_after_depth_storm.png
+attachment 1: screenshots/2026-12-01/20261201_003319_STRESS_07_display_depth_torture_pm7500/06_after_depth_storm.png (single attachment)
+----- DRY-RUN run 2/6 -----
+**20261201_003552_STRESS_07_display_depth_torture_pmg3dt** · pmg3dt · CPU 750 · 128 MB · verdict n/a
+Machine info: none captured
+Last: 06_after_depth_storm.png
+attachment 1: screenshots/2026-12-01/20261201_003552_STRESS_07_display_depth_torture_pmg3dt/06_after_depth_storm.png (single attachment)
+----- DRY-RUN run 3/6 -----
+**20261201_003822_cst_pm7500_all** · pm7500 · CPU 601 · 128 MB · verdict n/a
+Machine info: none captured
+Last: cst_final.png
+attachment 1: screenshots/2026-12-01/20261201_003822_cst_pm7500_all/cst_final.png (single attachment)
+----- DRY-RUN run 4/6 -----
+**20261201_131409_busprobe_pm7500** · pm7500 · CPU 601 · 128 MB · verdict n/a
+Machine info: none captured
+Last: busprobe_final.png
+attachment 1: screenshots/2026-12-01/20261201_131409_busprobe_pm7500/busprobe_final.png (single attachment)
+----- DRY-RUN run 5/6 -----
+**20261201_080000_s755_ref68k_q800_q800-s755** · q800-s755 · CPU 68040 · 128 MB · verdict S755_68K_REFERENCE
+Machine info: m_241_tattle.png
+Last: m_sm.png
+attachment 1: screenshots/2026-12-01/20261201_080000_s755_ref68k_q800_q800-s755/m_241_tattle.png
+attachment 2: screenshots/2026-12-01/20261201_080000_s755_ref68k_q800_q800-s755/m_sm.png
+----- DRY-RUN run 6/6 -----
+**20261201_000000_s755_reference_pm7500_pm7500-s755** · pm7500-s755 · CPU 601 · 128 MB · verdict S755_PPC_REFERENCE
+Machine info: none captured
+Last: m_mdp.png
+attachment 1: screenshots/2026-12-01/20261201_000000_s755_reference_pm7500_pm7500-s755/m_mdp.png (single attachment)
+Done (DRY_RUN): 6 run(s) planned — nothing was sent.
+T8 EXIT=0

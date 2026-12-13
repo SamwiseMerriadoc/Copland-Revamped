@@ -15,6 +15,10 @@ screenshots/
 * `<run-id>` is the run-directory name the harness creates under `build/b2s_stress_env/runs/`,
   so a screenshot can be matched to its `result.json` / `cst_report.json` and LLNub telemetry.
 * Manual captures use `<HHMMSS>_manual_<machine>` as the run id.
+* Machine-info captures (the proof shots the Discord screenshot workflow attaches — About This
+  Mac / machine-identity windows) are named `<NN>_machineinfo.png` going forward; the workflow
+  detects candidates by pattern (`.github/discord/machine_info_patterns.txt`), so keep that file
+  in sync if a new proof-shot name appears.
 * Keep the harness's own file names; do not re-encode images.
 
 ## Index
@@ -47,6 +51,23 @@ is appended to `index.csv` ([`tools/screenshots/screenshot_archive.py`](../tools
 An identical image is never copied twice; a changed image with the same name gets a `_2`, `_3`
 suffix. Set `COPLAND_NO_SCREENSHOT_ARCHIVE=1` to disable copying for a run. Copying puts the
 files in this folder only; they reach GitHub with the next commit.
+
+## Discord posting
+
+Two GitHub Actions workflows post selected content to the project Discord server:
+
+* [`discord-docs.yml`](../.github/workflows/discord-docs.yml) — on a push to `develop` that
+  touches one of ten allowlisted documentation files (or on manual dispatch), one message per
+  changed file: the file attached, plus updated time, revision, diff stat, touched sections and
+  commit subjects (`tools/scripts/discord_post_docs.sh`).
+* [`discord-screenshots.yml`](../.github/workflows/discord-screenshots.yml) — on a push to
+  `develop` that adds rows to `index.csv` (or on manual dispatch with optional before/after
+  inputs), one message per new run: caption plus the machine-info proof image and the run's last
+  screenshot (`tools/scripts/discord_post_screenshots.sh`).
+
+Both read their webhook URL from a repository secret (`DISCORD_WEBHOOK_URL` and
+`DISCORD_SC_URL`). The secrets exist only in GitHub Actions; they are never printed, committed,
+or used from the development machine — nothing posts from here.
 
 ## Sources
 

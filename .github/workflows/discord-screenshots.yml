@@ -1,0 +1,53 @@
+name: Discord screenshots post
+
+# A2 workflow (coordination 2026-12-13 14:55): when a push to develop adds rows to
+# screenshots/index.csv, post one Discord message per new run (machine-info proof image plus
+# the run's last screenshot). workflow_dispatch accepts optional before/after inputs so the
+# owner can test past ranges from the GitHub page; with no inputs it posts HEAD~1..HEAD.
+# The posting script refuses to run live without the DISCORD_SC_URL secret and never prints
+# it; DRY_RUN is never set here (live posts happen only on GitHub).
+
+on:
+  push:
+    branches: [ develop ]
+    paths:
+      - screenshots/index.csv
+  workflow_dispatch:
+    inputs:
+      before:
+        description: 'BEFORE commit sha (optional; empty defaults to HEAD~1)'
+        required: false
+        type: string
+      after:
+        description: 'AFTER commit sha (optional; empty defaults to HEAD)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discord-screenshots
+  cancel-in-progress: false
+
+jobs:
+  post-screenshots:
+    if: github.repository == 'SamwiseMerriadoc/Copland-Revamped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Post new screenshots to Discord
+        env:
+          DISCORD_SC_URL: ${{ secrets.DISCORD_SC_URL }}
+          IN_BEFORE: ${{ inputs.before }}
+          IN_AFTER: ${{ inputs.after }}
+          EV_BEFORE: ${{ github.event.before }}
+          EV_AFTER: ${{ github.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            tools/scripts/discord_post_screenshots.sh "$IN_BEFORE" "$IN_AFTER"
+          else
+            tools/scripts/discord_post_screenshots.sh "$EV_BEFORE" "$EV_AFTER"
+          fi

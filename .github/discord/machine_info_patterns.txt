@@ -1,0 +1,13 @@
+# machine_info_patterns.txt — ERE patterns (one per line, grep -E -i) identifying
+# "machine info" captures in screenshots/index.csv (A2 workflow, coordination 14:55).
+# The screenshot poster picks, per run, the LAST row whose basename matches any pattern
+# here and attaches it as the machine-info proof image. Blank lines and #-comments ignored.
+#
+# Traps that must NOT match (credits splash / after-state shots, per the A2 spec):
+#   cmp_tt_a01_launch.png, cmp_tt_a02_launch.png, p2_after_about.png, after_chooser_about.png
+about_this_mac
+^about_[^.]*\.png$
+tattletech
+^tattle_
+_tattle\.png$
+machineinfo

@@ -1,0 +1,50 @@
+name: Discord docs post
+
+# A1 workflow (coordination 2026-12-13 14:55): when a push to develop touches any of the ten
+# allowlisted documentation files, post one Discord message per changed file (the file as
+# attachment, a summary as text). workflow_dispatch posts all ten with "(manual post)" labels.
+# The posting script refuses to run live without the DISCORD_WEBHOOK_URL secret and never
+# prints it; DRY_RUN is never set here (live posts happen only on GitHub).
+
+on:
+  push:
+    branches: [ develop ]
+    paths:
+      - README.md
+      - documentation/README.md
+      - documentation/progress/current-status.md
+      - documentation/progress/development-log.md
+      - CHANGELOG.md
+      - documentation/mvp/roadmap.md
+      - documentation/research/Copland_Project_Chronological_History.md
+      - documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md
+      - documentation/testing/CST_Suite_Specification.md
+      - documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discord-docs
+  cancel-in-progress: false
+
+jobs:
+  post-docs:
+    if: github.repository == 'SamwiseMerriadoc/Copland-Revamped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Post changed docs to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          EV_BEFORE: ${{ github.event.before }}
+          EV_AFTER: ${{ github.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            tools/scripts/discord_post_docs.sh --all
+          else
+            tools/scripts/discord_post_docs.sh "$EV_BEFORE" "$EV_AFTER"
+          fi
