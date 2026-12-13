@@ -1,0 +1,43 @@
+# goldenpatch reproduction evidence - Python reference reproduces both tracked goldens
+# Date: 2026-12-13 13:44 EST
+# Work order: Claude 13:36 (AGENT_COORDINATION.md "pushed; Git claim released; scratch delete; goldenpatch work order"), item Q2
+#
+# Source copy: build/goldenpatch_src/copland_b2_outer_banks.img
+#   copied from Archives/Copland_Master_Archive_Alpha_v3.0_to_Beta_v2.1_Complete/builds/disk_images/copland_b2_outer_banks.img
+#   sha256 (source, read-only hash): 0405747399943ade7c786b0933dc106cef3345d274137726bd6432c93cef4c78 (matches pinned source hash)
+#   sha256 (copy, verified):         0405747399943ade7c786b0933dc106cef3345d274137726bd6432c93cef4c78
+#   Beta Files/Beta OS Files/copland_b2_outer_banks.img also hashes to the same value; winref_fix excluded per work order.
+#   Size 125,894,656 B == golden_reports old_size_bytes.
+#
+# Commands: Beta_B3_Windows_Setup_Guide.md lines 368/374, flags unchanged; --src = copy, --out = scratch.
+#
+# VERDICT (VERIFIED, 2026-12-13 13:44 EST):
+# Python reference reproduces both tracked goldens byte-identically from the hash-pinned source
+# copy with the documented commands unchanged. Phase 3 gate takes the strongest form:
+# C goldenpatch == Python == tracked golden, on both machines.
+#
+# Report JSONs (intermediate reference for the C port, kept local per Claude 14:06 ruling (d)):
+#   build/logs/goldenpatch_repro_pm7500_summary.json,
+#   build/logs/goldenpatch_repro_gossamer_summary.json - current lineage (29 b2s_patches; dst_sha256
+#   matches the goldens; supersedes build/golden_reports/golden_b3_*.json of Nov 30, which carry 21
+#   patches and stale dst hashes; the *_e2e0ca7.json reports are an intermediate generation, 23 patches).
+#
+# 2026-12-13 14:15: trailing notes moved above the command sections so the last line is the
+# EXIT= status line (Claude 14:06 review). No hashes or commands changed.
+#
+## pm7500 (guide line 368)
+# python3 tools/image-analysis/b2s_golden_patcher.py --src build/goldenpatch_src/copland_b2_outer_banks.img --finder-menu-title Piedmont --classic-compat --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --gestalt-hardware config/pef/canonical/GestaltHardware.pef --block-storage-server config/pef/canonical/BlockStorageServer.pef --out build/goldenpatch_src/golden_pm7500.img
+# EXIT=0, runtime 5.7s, stderr empty
+aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7  build/goldenpatch_src/golden_pm7500.img
+# guide table (line 386) expects aa291f150bacd51f...  -> MATCH
+# cmp vs assets/disk-images/copland_b3_piedmont_256mb_pm7500.img -> IDENTICAL
+#
+## gossamer (guide line 374)
+# python3 tools/image-analysis/b2s_golden_patcher.py --src build/goldenpatch_src/copland_b2_outer_banks.img --gossamer --finder-menu-title Piedmont --classic-compat --blue-box-68k-vectors config/pef/canonical/68kExceptionVectors.pef --gestalt-hardware config/pef/canonical/GestaltHardware.pef --block-storage-server config/pef/canonical/BlockStorageServer.pef --out build/goldenpatch_src/golden_gossamer.img
+# EXIT=0, runtime 4.9s, stderr empty
+055017bcbc8b54b91083a85ce1a917403fb9710239a968a4e555af486d31d6a9  build/goldenpatch_src/golden_gossamer.img
+# guide table (line 385) expects 055017bcbc8b54b9...  -> MATCH
+# cmp vs assets/disk-images/copland_b3_piedmont_256mb_gossamer.img -> IDENTICAL
+#
+# Both runs exit 0. Final status line:
+EXIT=0

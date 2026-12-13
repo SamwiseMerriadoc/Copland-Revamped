@@ -313,6 +313,8 @@ Both files were committed on 2026-11-30 (commit `36959b5`, F-23 nub assert triag
 | --- | --- | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 69 | `tests/b2s_stress_env/llnub_inspect.py` | 204 | tracked | Reads a halted task's registers, memory and symbols over the TLLNub (assert triage, F-23) | `parse_0451_header`, `NubInspector`, `_protocol_string` | — (used by `copland_stress_env`) | **UNCLASSIFIED** | with #15 (`cstd`) if kept | - |
 | 70 | `tests/unit/test_llnub_inspect.py` | 153 | tracked | Asset-free tests for #69 against a fake nub | `FakeSession`, `FakeNub`, `LLNubInspectTests`, `KnownBenignPrintfTests` | #69 | **UNCLASSIFIED** | with #69 | - |
+| 71 | `build/logs/difftest_py_driver.py` | 110 | tracked | Gate evidence: Python-side driver for the re-runnable HFS differential test (4 write/align ops on both B3 goldens); imports the frozen reference | `build_payload`, `bth`, `main` | `tools/image-analysis/b2s_golden_patcher.py` (frozen) | **RETIRE** | removed with the reference after the Phase 3 gate | - |
+| 72 | `build/logs/difftest_probe.py` | 47 | tracked | Gate evidence: read-only probe of both B3 goldens selecting differential-test ops; imports the frozen reference | — (flat script) | `tools/image-analysis/b2s_golden_patcher.py` (frozen) | **RETIRE** | removed with the reference after the Phase 3 gate | - |
 
 ## 7. Notes on specific files
 
@@ -321,6 +323,11 @@ Both files were committed on 2026-11-30 (commit `36959b5`, F-23 nub assert triag
 * `tools/image-analysis/b2s_golden_patcher.py` imports patch tables from
   `tools/boot/gossamer_f11_f12_llnub_probe.py` and `tools/reverse-engineering/patch_finder_*`; the
   C port turns all of them into one patch-table data file.
+* `build/logs/difftest_py_driver.py` and `build/logs/difftest_probe.py` (#71, #72) are gate evidence
+  committed under the build/logs rule (Claude 11:15, 2026-12-13); they import the frozen
+  `b2s_golden_patcher` reference and retire with it after the Phase 3 gate (Claude 14:06). Python
+  stage drivers for the goldenpatch port stay untracked in `build/goldenpatch_src/`; only their logs
+  and hash lists are committed.
 * `tests/integration/run_b2s_pef_ohci_live.py` relocates a PEF on the host and uploads a PowerPC stub
   through Open Firmware; its natural replacement is a Forth loader (no host-side relocation).
 * `tests/b3_stress_suite/run_cst.py` is the newest and smallest harness; it is the proposed reference
