@@ -1,7 +1,9 @@
-=== Discord posting dry-run evidence — 2026-12-13 ~16:12 EST ===
+=== Discord posting dry-run evidence — 2026-12-13 ~16:12 EST (regenerated 16:30 with raw hunk headers in DRY_RUN output, per Claude 16:05 review) ===
 Scripts: tools/scripts/discord_post_docs.sh, tools/scripts/discord_post_screenshots.sh (DRY_RUN=1; no network calls)
 
 --- T1: docs push range aa6f5ea^..aa6f5ea — expect 3 messages (current-status, development-log, CST spec) ---
+----- DRY-RUN raw hunk headers for documentation/progress/current-status.md (max 5) -----
+raw: @@ -6 +6 @@ # Current Project Status
 ----- DRY-RUN message -----
 file: documentation/progress/current-status.md (32544 bytes, single attachment)
 --- message text ---
@@ -12,8 +14,11 @@ file: documentation/progress/current-status.md (32544 bytes, single attachment)
 • docs(b4): record A-01 all-board PASS and evening CST batch (`aa6f5ea`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/current-status.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/progress/development-log.md (max 5) -----
+raw: @@ -10 +10 @@ # Development Log
+raw: @@ -12,0 +13,2 @@ # Development Log
 ----- DRY-RUN message -----
-file: documentation/progress/development-log.md (52256 bytes, single attachment)
+file: documentation/progress/development-log.md (55102 bytes, single attachment)
 --- message text ---
 📄 **development-log.md** (`documentation/progress/development-log.md`)
 **Updated:** 2026-12-11 19:42 EST · **revision 28** · commit `aa6f5ea`
@@ -22,6 +27,9 @@ file: documentation/progress/development-log.md (52256 bytes, single attachment)
 • docs(b4): record A-01 all-board PASS and evening CST batch (`aa6f5ea`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/development-log.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/testing/CST_Suite_Specification.md (max 5) -----
+raw: @@ -203,0 +204,3 @@ ## 7. Verification record
+raw: @@ -213,0 +217,8 @@ ## 7. Verification record
 ----- DRY-RUN message -----
 file: documentation/testing/CST_Suite_Specification.md (27143 bytes, single attachment)
 --- message text ---
@@ -44,6 +52,7 @@ BEFORE is empty or all zeros (new branch or no previous tip) — posting nothing
 T3 EXIT=0
 
 --- T4: docs --all manual mode — expect 10 '(manual post)' messages ---
+----- DRY-RUN raw hunk headers for README.md (max 5) -----
 ----- DRY-RUN message -----
 file: README.md (6687 bytes, single attachment)
 --- message text ---
@@ -54,6 +63,7 @@ file: README.md (6687 bytes, single attachment)
 • fix(b4): one verdict per CST run, run provenance, CI on develop, stale docs refreshed (`0b7e8a7`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/README.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/README.md (max 5) -----
 ----- DRY-RUN message -----
 file: documentation/README.md (4044 bytes, single attachment)
 --- message text ---
@@ -64,6 +74,7 @@ file: documentation/README.md (4044 bytes, single attachment)
 • docs(b4): finalize FBB-9 as CLEARED on 30/30 clean confirmation (`9cd5c54`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/README.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/progress/current-status.md (max 5) -----
 ----- DRY-RUN message -----
 file: documentation/progress/current-status.md (32544 bytes, single attachment)
 --- message text ---
@@ -74,26 +85,31 @@ file: documentation/progress/current-status.md (32544 bytes, single attachment)
 • docs(b4): progress docs for ADR-0009 Phase 3 HFS write primitives (9257a05) (`69bae31`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/current-status.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/progress/development-log.md (max 5) -----
+raw: @@ -2,0 +3,3 @@ # Development Log
 ----- DRY-RUN message -----
-file: documentation/progress/development-log.md (52256 bytes, single attachment)
+file: documentation/progress/development-log.md (55102 bytes, single attachment)
 --- message text ---
 📄 **development-log.md** (`documentation/progress/development-log.md`) — (manual post)
-**Updated:** 2026-12-13 13:22 EST · **revision 30** · commit `c2ae0cd`
-**Changes:** +0 / −0 lines · sections: —
+**Updated:** 2026-12-13 16:15 EST · **revision 31** · commit `51dd2da`
+**Changes:** +3 / −0 lines · sections: Development Log
 **What changed:**
-• docs(b4): commit re-runnable differential evidence (ADR-0009 Phase 3) (`c2ae0cd`)
+• ci(b4): Discord posting workflows for docs and screenshots (ADR-0009 Phase 3 step 2) (`51dd2da`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/progress/development-log.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for CHANGELOG.md (max 5) -----
+raw: @@ -2,0 +3,6 @@ # Changelog
 ----- DRY-RUN message -----
-file: CHANGELOG.md (62160 bytes, single attachment)
+file: CHANGELOG.md (64433 bytes, single attachment)
 --- message text ---
 📄 **CHANGELOG.md** (`CHANGELOG.md`) — (manual post)
-**Updated:** 2026-12-13 13:22 EST · **revision 30** · commit `c2ae0cd`
-**Changes:** +0 / −0 lines · sections: —
+**Updated:** 2026-12-13 16:15 EST · **revision 31** · commit `51dd2da`
+**Changes:** +6 / −0 lines · sections: Changelog
 **What changed:**
-• docs(b4): commit re-runnable differential evidence (ADR-0009 Phase 3) (`c2ae0cd`)
+• ci(b4): Discord posting workflows for docs and screenshots (ADR-0009 Phase 3 step 2) (`51dd2da`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/CHANGELOG.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/mvp/roadmap.md (max 5) -----
 ----- DRY-RUN message -----
 file: documentation/mvp/roadmap.md (7114 bytes, single attachment)
 --- message text ---
@@ -104,6 +120,7 @@ file: documentation/mvp/roadmap.md (7114 bytes, single attachment)
 • fix(b4): one verdict per CST run, run provenance, CI on develop, stale docs refreshed (`0b7e8a7`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/mvp/roadmap.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/research/Copland_Project_Chronological_History.md (max 5) -----
 ----- DRY-RUN message -----
 file: documentation/research/Copland_Project_Chronological_History.md (123724 bytes, single attachment)
 --- message text ---
@@ -114,6 +131,7 @@ file: documentation/research/Copland_Project_Chronological_History.md (123724 by
 • docs(b4): Option D removed from the B4 timeline; demoted to a side project (`3c3ad7c`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/research/Copland_Project_Chronological_History.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md (max 5) -----
 ----- DRY-RUN message -----
 file: documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md (287528 bytes, single attachment)
 --- message text ---
@@ -124,6 +142,7 @@ file: documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md (287528 by
 • docs(b4): finalize FBB-9 as CLEARED on 30/30 clean confirmation (`9cd5c54`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/testing/CST_Suite_Specification.md (max 5) -----
 ----- DRY-RUN message -----
 file: documentation/testing/CST_Suite_Specification.md (27143 bytes, single attachment)
 --- message text ---
@@ -134,6 +153,7 @@ file: documentation/testing/CST_Suite_Specification.md (27143 bytes, single atta
 • docs(b4): record A-01 all-board PASS and evening CST batch (`aa6f5ea`)
 **History:** https://github.com/SamwiseMerriadoc/Copland-Revamped/commits/develop/documentation/testing/CST_Suite_Specification.md
 --- end message text ---
+----- DRY-RUN raw hunk headers for documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md (max 5) -----
 ----- DRY-RUN message -----
 file: documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md (4478 bytes, single attachment)
 --- message text ---

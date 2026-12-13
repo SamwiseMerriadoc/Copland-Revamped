@@ -150,6 +150,12 @@ collect_data() {
         { a = ($1 == "-" ? 0 : $1); d = ($2 == "-" ? 0 : $2); s += a; t += d }
         END { printf "%d %d", s, t }')
     badds=${tot% *}; bdels=${tot#* }
+    if [ "$DRY" = 1 ]; then
+        # Evidence for the sections field: show the raw hunk headers the
+        # extraction below reads (Claude's 16:05 review request).
+        log "----- DRY-RUN raw hunk headers for $path (max 5) -----"
+        printf '%s\n' "$sec_raw" | sed -n 's/^\(@@ [^@]*@@.*\)$/raw: \1/p' | head -n 5
+    fi
     bsections=$(printf '%s\n' "$sec_raw" |
         sed -n 's/^@@ [^@]*@@ *//p' |
         sed 's/^#\+[[:space:]]*//' |
