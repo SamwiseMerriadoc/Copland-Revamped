@@ -5,17 +5,18 @@
  * the two ports of b2s_golden_patcher.py:
  *
  *   A2. ch_hfs_write_fork across the custom extents (5,1),(6,1),(7,1): 3000 bytes split into
- *       2048 + 952, checked byte by byte in the image buffer; the third extent's block is never
- *       touched.
+ *       2048 + 952; the whole image is then compared byte for byte against a hand-built expected
+ *       copy, so a stray write anywhere in the image fails the test, and the third extent's block
+ *       is verified still zero.
  *   A.  both catalog forks rewritten in place with new content, the image persisted, reopened and
  *       read back through the extents (round trip).
  *   B.  ch_hfs_align_btree on standalone B-tree fork buffers: 512 -> 2048 pads three 512-byte
- *       nodes (bthNNodes 2 -> 5, bthFree 1 -> 4, zero padding), 1024 -> 2048 pads two, and an
- *       already-aligned buffer is left untouched.
+ *       nodes (bthNNodes 2 -> 5, bthFree 1 -> 4, zero padding), 1024 -> 2048 pads two, 1024 ->
+ *       4096 pads six, and already-aligned buffers (2048 and 4096) are left untouched.
  *
  * Both primitives exit through ch_die() on bad input (an extent past the end of the image, trailing
- * bytes that do not fit the extents, padding that is not a whole number of nodes); those death
- * paths are covered by the goldenpatch tool's equivalence gate, not here.
+ * bytes that do not fit the extents, padding that is not a whole number of nodes). The ch_die
+ * paths are not covered by any test at this commit (UNKNOWN).
  *
  * usage: test_hfs_writer <scratch directory>
  */
@@ -139,15 +140,23 @@ int main(int argc, char **argv)
     CHECK(v.ab_base == (uint64_t)(HFS_LBA + AL_BL_ST) * 512);
 
     /* A2: one 3000-byte fork across extents (5,1),(6,1),(7,1): 2048 bytes land in block 5, the
-     * remaining 952 in block 6; block 7 (the third extent) must stay zero. */
+     * remaining 952 in block 6; block 7 (the third extent) must stay zero. The expected image is
+     * built by hand — a copy of the original with the payload memcpy'd into blocks 5 and 6 — and
+     * the whole image is compared against it, so a stray write anywhere in the image fails. */
     uint8_t big[3000];
     for (size_t i = 0; i < sizeof big; i++)
         big[i] = (uint8_t)(i * 7 + 1);
     const uint16_t exts_multi[6] = { 5, 1, 6, 1, 7, 1 };
-    ch_hfs_write_fork(&v, &img, exts_multi, big, sizeof big);
+    static uint8_t expected[IMG];
+    memcpy(expected, img_bytes, IMG);
     uint64_t off5 = v.ab_base + 5 * (uint64_t)AL_BLK;
     uint64_t off6 = v.ab_base + 6 * (uint64_t)AL_BLK;
     uint64_t off7 = v.ab_base + 7 * (uint64_t)AL_BLK;
+    memcpy(expected + off5, big, AL_BLK);
+    memcpy(expected + off6, big + AL_BLK, sizeof big - AL_BLK);
+    ch_hfs_write_fork(&v, &img, exts_multi, big, sizeof big);
+    CHECK(img.len == (size_t)IMG);
+    CHECK(memcmp(img.p, expected, IMG) == 0);
     CHECK(memcmp(img.p + off5, big, AL_BLK) == 0);
     CHECK(memcmp(img.p + off6, big + AL_BLK, sizeof big - AL_BLK) == 0);
     int tail_zero = 1;
@@ -166,18 +175,21 @@ int main(int argc, char **argv)
     CHECK(n == 1);
     if (n == 1) {
         const ch_hfs_file *f = ch_hfs_find(files, n, ":System Libraries:PageAllocator");
-        ch_hfs_write_fork(&v, &img, f->d_exts, new_d, sizeof new_d);
-        ch_hfs_write_fork(&v, &img, f->r_exts, new_r, sizeof new_r);
-        uint64_t off2 = v.ab_base + 2 * (uint64_t)AL_BLK;
-        uint64_t off4 = v.ab_base + 4 * (uint64_t)AL_BLK;
-        CHECK(memcmp(img.p + off2, new_d, sizeof new_d) == 0);
-        CHECK(memcmp(img.p + off4, new_r, sizeof new_r) == 0);
-        int d_tail_zero = 1;
-        for (size_t i = sizeof new_d; i < 2 * (size_t)AL_BLK; i++)
-            if (img.p[off2 + i]) { d_tail_zero = 0; break; }
-        CHECK(d_tail_zero);
-        if (ch_write_file(path, img.p, img.len) != 0)
-            ch_die("cannot persist %s", path);
+        CHECK(f != NULL);
+        if (f != NULL) {
+            ch_hfs_write_fork(&v, &img, f->d_exts, new_d, sizeof new_d);
+            ch_hfs_write_fork(&v, &img, f->r_exts, new_r, sizeof new_r);
+            uint64_t off2 = v.ab_base + 2 * (uint64_t)AL_BLK;
+            uint64_t off4 = v.ab_base + 4 * (uint64_t)AL_BLK;
+            CHECK(memcmp(img.p + off2, new_d, sizeof new_d) == 0);
+            CHECK(memcmp(img.p + off4, new_r, sizeof new_r) == 0);
+            int d_tail_zero = 1;
+            for (size_t i = sizeof new_d; i < 2 * (size_t)AL_BLK; i++)
+                if (img.p[off2 + i]) { d_tail_zero = 0; break; }
+            CHECK(d_tail_zero);
+            if (ch_write_file(path, img.p, img.len) != 0)
+                ch_die("cannot persist %s", path);
+        }
     }
     ch_hfs_free_catalog(files, n);
     ch_hfs_close(&v);
@@ -189,13 +201,16 @@ int main(int argc, char **argv)
     CHECK(n2 == 1);
     if (n2 == 1) {
         const ch_hfs_file *f2 = ch_hfs_find(files2, n2, ":System Libraries:PageAllocator");
-        ch_buf data, res;
-        ch_hfs_read_fork(&v2, f2->d_exts, (uint32_t)sizeof new_d, &data);
-        ch_hfs_read_fork(&v2, f2->r_exts, (uint32_t)sizeof new_r, &res);
-        CHECK(data.len == sizeof new_d && memcmp(data.p, new_d, sizeof new_d) == 0);
-        CHECK(res.len == sizeof new_r && memcmp(res.p, new_r, sizeof new_r) == 0);
-        ch_buf_free(&data);
-        ch_buf_free(&res);
+        CHECK(f2 != NULL);
+        if (f2 != NULL) {
+            ch_buf data, res;
+            ch_hfs_read_fork(&v2, f2->d_exts, (uint32_t)sizeof new_d, &data);
+            ch_hfs_read_fork(&v2, f2->r_exts, (uint32_t)sizeof new_r, &res);
+            CHECK(data.len == sizeof new_d && memcmp(data.p, new_d, sizeof new_d) == 0);
+            CHECK(res.len == sizeof new_r && memcmp(res.p, new_r, sizeof new_r) == 0);
+            ch_buf_free(&data);
+            ch_buf_free(&res);
+        }
     }
     ch_hfs_free_catalog(files2, n2);
     ch_hfs_close(&v2);
@@ -242,6 +257,31 @@ int main(int argc, char **argv)
     CHECK(ch_rd32(t3.p + 36) == 9);
     CHECK(ch_rd32(t3.p + 40) == 7);
     ch_buf_free(&t3);
+
+    /* B4: a 1024-byte tree aligned to 4096 pads six 512-byte nodes — the target allocation block
+     * size is larger than the synthetic image's own 2048. */
+    ch_buf t4;
+    ch_buf_init(&t4);
+    ch_buf_zero(&t4, 1024);
+    ch_wr32(t4.p + 36, 3);
+    ch_wr32(t4.p + 40, 1);
+    ch_hfs_align_btree(&t4, 4096);
+    CHECK(t4.len == 4096);
+    CHECK(ch_rd32(t4.p + 36) == 9);
+    CHECK(ch_rd32(t4.p + 40) == 7);
+    ch_buf_free(&t4);
+
+    /* B5: a buffer already aligned to 4096 is a no-op; the header is untouched. */
+    ch_buf t5;
+    ch_buf_init(&t5);
+    ch_buf_zero(&t5, 4096);
+    ch_wr32(t5.p + 36, 12);
+    ch_wr32(t5.p + 40, 10);
+    ch_hfs_align_btree(&t5, 4096);
+    CHECK(t5.len == 4096);
+    CHECK(ch_rd32(t5.p + 36) == 12);
+    CHECK(ch_rd32(t5.p + 40) == 10);
+    ch_buf_free(&t5);
 
     if (failures) {
         fprintf(stderr, "test_hfs_writer: %d failure(s)\n", failures);

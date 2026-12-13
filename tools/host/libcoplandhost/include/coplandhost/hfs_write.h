@@ -1,7 +1,9 @@
 /*
  * hfs_write.h — libcoplandhost: in-place write primitives for classic HFS images (ADR-0009 Phase 3).
  *
- * Ports b2s_golden_patcher.py write_fork() and _align_btree_to_alblk() byte-for-byte. These operate on
+ * Ports b2s_golden_patcher.py write_fork() and _align_btree_to_alblk(); ch_hfs_align_btree is
+ * deliberately stricter than the Python on degenerate inputs (divergences enumerated in
+ * hfs_write.c). These operate on
  * a whole-image buffer held in memory (the C analogue of the Python bytearray image); the reader in
  * hfs.h stays strictly read-only and never writes the image file (project Rule 15). Callers load the
  * image with ch_read_file(), mutate it here, and persist it with ch_write_file() when done.

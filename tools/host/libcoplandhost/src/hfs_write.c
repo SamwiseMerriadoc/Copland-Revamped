@@ -1,7 +1,25 @@
 /*
  * hfs_write.c — libcoplandhost: in-place HFS write primitives (ADR-0009 Phase 3).
- * Byte-for-byte ports of b2s_golden_patcher.py write_fork() and _align_btree_to_alblk().
- * Both operate on a whole-image ch_buf; the reader in hfs.c stays read-only (project Rule 15).
+ * Ports of b2s_golden_patcher.py write_fork() and _align_btree_to_alblk(); the extent walk,
+ * padding arithmetic and bthNNodes/bthFree updates match the Python exactly. Deliberate
+ * divergences — all in ch_hfs_align_btree, all stricter than the Python:
+ *   1. al_blk_siz < 512 dies here. The Python has no such check: al_blk_siz 0 raises
+ *      ZeroDivisionError, and sizes 1..511 either no-op silently (when they divide len) or
+ *      raise ValueError from the 512-multiple padding test.
+ *   2. tree->len < 512 dies here. The Python returns an empty tree unchanged (0 % al_blk_siz
+ *      == 0 hits the already-aligned early return), raises struct.error for 1..43-byte trees,
+ *      and pads 44..511-byte trees whenever the padding lands on a 512-byte multiple.
+ *   3. Both guards run before the "already aligned" early return, so an empty buffer dies here
+ *      where the Python returns it unchanged.
+ * Why safe: every B-tree fork in a valid HFS volume carries a 512-byte header node, so the
+ * stricter guards cannot fire on golden-image data; they replace the Python's degenerate no-ops
+ * and crash classes with one loud failure. ch_die() also replaces the Python's exceptions as
+ * the failure mechanism throughout (same loud-fail contract, process exit instead of raise).
+ * ch_hfs_write_fork has no semantic divergence: the unsigned extent walk covers the same bound
+ * violations (the Python's `p_off < 0` test is dead code — extent starts are unsigned in both
+ * codebases). The align port grows the buffer in place (ch_buf_zero) where the Python returns a
+ * new bytearray; final contents are identical. Both primitives operate on a whole-image ch_buf;
+ * the reader in hfs.c stays read-only (project Rule 15).
  */
 #include "coplandhost/hfs_write.h"
 
