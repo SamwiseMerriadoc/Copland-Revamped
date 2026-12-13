@@ -1,0 +1,146 @@
+RUNNER_START 2026-12-13T18:15:54Z
+LIB=build/Release/tools/host/libcoplandhost.a
+BUILD_EXIT=0
+=== pm7500 op1 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=1 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op1: file=Copland HD:SystemLogStore d_py_len=65536 payload=65536 (pattern 40960 + 24576 zeros)
+wrote build/difftest_scratch/pm7500_op1_c.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op1_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=1 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op1: file='Copland HD:SystemLogStore' d_py_len=65536 payload=65536 (pattern 40960 + 24576 zeros)
+wrote build/difftest_scratch/pm7500_op1_py.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op1_py.img parses, catalog 648 files
+sha256=31efd08fc6e3bea33e0ad47448cd42c530da7f5110891001d4dd42273e6fb7b0
+PY_EXIT=0
+C_SHA256=31efd08fc6e3bea33e0ad47448cd42c530da7f5110891001d4dd42273e6fb7b0
+PY_SHA256=31efd08fc6e3bea33e0ad47448cd42c530da7f5110891001d4dd42273e6fb7b0
+MATCH=OK
+=== pm7500 op2 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=2 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op2: synthetic exts ((480,8),(496,8),(0,0)) payload=40960 (extent1 takes 32768, extent2 takes 8192)
+wrote build/difftest_scratch/pm7500_op2_c.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op2_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=2 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op2: synthetic exts ((480, 8), (496, 8), (0, 0)) payload=40960 (extent1 takes 32768, extent2 takes 8192)
+wrote build/difftest_scratch/pm7500_op2_py.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op2_py.img parses, catalog 648 files
+sha256=0b64942e601071ec9f2dea88e400070b8baaea3f79a585523e29e4252072fcf9
+PY_EXIT=0
+C_SHA256=0b64942e601071ec9f2dea88e400070b8baaea3f79a585523e29e4252072fcf9
+PY_SHA256=0b64942e601071ec9f2dea88e400070b8baaea3f79a585523e29e4252072fcf9
+MATCH=OK
+=== pm7500 op3 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=3 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op3: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 4096 (expect no-op)
+op3: after align len=983040 bthNNodes=1920 bthFree=1602
+wrote build/difftest_scratch/pm7500_op3_c.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op3_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=3 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op3: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 4096 (expect no-op)
+op3: after align len=983040 bthNNodes=1920 bthFree=1602
+wrote build/difftest_scratch/pm7500_op3_py.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op3_py.img parses, catalog 648 files
+sha256=aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7
+PY_EXIT=0
+C_SHA256=aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7
+PY_SHA256=aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7
+MATCH=OK
+=== pm7500 op4 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=4 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op4: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 7168
+op4: after align len=989184 bthNNodes=1932 bthFree=1614
+op4: writing aligned tree into Copland HD:Mac OS Folder:Finder d_py_len=1716224
+wrote build/difftest_scratch/pm7500_op4_c.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op4_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img op=4 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op4: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 7168
+op4: after align len=989184 bthNNodes=1932 bthFree=1614
+op4: writing aligned tree into 'Copland HD:Mac OS Folder:Finder' d_py_len=1716224
+wrote build/difftest_scratch/pm7500_op4_py.img (268435456 bytes)
+validate: build/difftest_scratch/pm7500_op4_py.img parses, catalog 648 files
+sha256=b24a95368ab56ebbc8cddfa0f1b31ae1c66ab6632ac1afbf0e91d65d2ed99297
+PY_EXIT=0
+C_SHA256=b24a95368ab56ebbc8cddfa0f1b31ae1c66ab6632ac1afbf0e91d65d2ed99297
+PY_SHA256=b24a95368ab56ebbc8cddfa0f1b31ae1c66ab6632ac1afbf0e91d65d2ed99297
+MATCH=OK
+=== gossamer op1 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=1 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op1: file=Copland HD:SystemLogStore d_py_len=65536 payload=65536 (pattern 40960 + 24576 zeros)
+wrote build/difftest_scratch/gossamer_op1_c.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op1_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=1 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op1: file='Copland HD:SystemLogStore' d_py_len=65536 payload=65536 (pattern 40960 + 24576 zeros)
+wrote build/difftest_scratch/gossamer_op1_py.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op1_py.img parses, catalog 648 files
+sha256=21682cec5659b20745ce0bc35c1597140a3fb89a9c9ef1595e6c6920d78d2e88
+PY_EXIT=0
+C_SHA256=21682cec5659b20745ce0bc35c1597140a3fb89a9c9ef1595e6c6920d78d2e88
+PY_SHA256=21682cec5659b20745ce0bc35c1597140a3fb89a9c9ef1595e6c6920d78d2e88
+MATCH=OK
+=== gossamer op2 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=2 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op2: synthetic exts ((480,8),(496,8),(0,0)) payload=40960 (extent1 takes 32768, extent2 takes 8192)
+wrote build/difftest_scratch/gossamer_op2_c.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op2_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=2 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op2: synthetic exts ((480, 8), (496, 8), (0, 0)) payload=40960 (extent1 takes 32768, extent2 takes 8192)
+wrote build/difftest_scratch/gossamer_op2_py.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op2_py.img parses, catalog 648 files
+sha256=1c238eedd1e0729e6eeef54d4267d316f39c769f1a77ed3e29428db91362f632
+PY_EXIT=0
+C_SHA256=1c238eedd1e0729e6eeef54d4267d316f39c769f1a77ed3e29428db91362f632
+PY_SHA256=1c238eedd1e0729e6eeef54d4267d316f39c769f1a77ed3e29428db91362f632
+MATCH=OK
+=== gossamer op3 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=3 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op3: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 4096 (expect no-op)
+op3: after align len=983040 bthNNodes=1920 bthFree=1602
+wrote build/difftest_scratch/gossamer_op3_c.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op3_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=3 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op3: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 4096 (expect no-op)
+op3: after align len=983040 bthNNodes=1920 bthFree=1602
+wrote build/difftest_scratch/gossamer_op3_py.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op3_py.img parses, catalog 648 files
+sha256=055017bcbc8b54b91083a85ce1a917403fb9710239a968a4e555af486d31d6a9
+PY_EXIT=0
+C_SHA256=055017bcbc8b54b91083a85ce1a917403fb9710239a968a4e555af486d31d6a9
+PY_SHA256=055017bcbc8b54b91083a85ce1a917403fb9710239a968a4e555af486d31d6a9
+MATCH=OK
+=== gossamer op4 ===
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=4 al_blk_siz=4096 ct_fl_sz=983040 catalog_files=648
+op4: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 7168
+op4: after align len=989184 bthNNodes=1932 bthFree=1614
+op4: writing aligned tree into Copland HD:Mac OS Folder:Finder d_py_len=1716224
+wrote build/difftest_scratch/gossamer_op4_c.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op4_c.img parses, catalog 648 files
+C_EXIT=0
+image=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img op=4 al_blk_siz=4096 ct_fl_sz=983040
+catalog_files=648
+op4: ct tree len=983040 bthNNodes=1920 bthFree=1602; aligning to 7168
+op4: after align len=989184 bthNNodes=1932 bthFree=1614
+op4: writing aligned tree into 'Copland HD:Mac OS Folder:Finder' d_py_len=1716224
+wrote build/difftest_scratch/gossamer_op4_py.img (268435456 bytes)
+validate: build/difftest_scratch/gossamer_op4_py.img parses, catalog 648 files
+sha256=485ba99fa8498a33bb6c51fc77a2ba65d49ae8d802610fd7c0f438417d4b8465
+PY_EXIT=0
+C_SHA256=485ba99fa8498a33bb6c51fc77a2ba65d49ae8d802610fd7c0f438417d4b8465
+PY_SHA256=485ba99fa8498a33bb6c51fc77a2ba65d49ae8d802610fd7c0f438417d4b8465
+MATCH=OK
+RUN_DONE
+MATCHES=8
+EXIT=0

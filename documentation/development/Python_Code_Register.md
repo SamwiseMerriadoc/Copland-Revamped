@@ -136,9 +136,12 @@ identical to the Python's (648 file records each: path, CNID, parent, node/recor
 extents), and `pefdump --image` equals `pef_dump.py --image` for every PEF data fork in them (428 per image,
 2 568/2 568 listings, text and JSON); `make toolchain-eq` repeats three of them when the `pm7500` golden is present.
 CTest `unit_hfs_reader` builds the synthetic APM/HFS image of `test_binary_tools_fixture.py` (plus two folder
-records for path assembly) and reads it back (the Python reader gives the same catalog dump). Not started: the
-HFS writer, volume expansion, B-tree insertion, the patch tables and `goldenpatch` itself, and the injector part of
-`test_binary_tools_fixture.py` (the Phase 3 gate is identical golden-image SHA-256s).
+records for path assembly) and reads it back (the Python reader gives the same catalog dump). The HFS write
+primitives landed 2026-12-12 (`9257a05`: `ch_hfs_write_fork`, `ch_hfs_align_btree`); the differential test
+against `b2s_golden_patcher.py` on both B3 goldens was 8/8 byte-identical (2026-12-13; evidence and a
+re-runnable runner in `build/logs/`). Not started: volume expansion, B-tree insertion, the patch tables and
+`goldenpatch` itself, and the injector part of `test_binary_tools_fixture.py` (the Phase 3 gate is identical
+golden-image SHA-256s).
 
 **Owner decisions (2026-11-30, ADR-0009 Accepted):** (a) **C99** host tools; (b) Python tools stay in
 use until each is relegated by its port (the Python is the port's equivalence reference); (c) the

@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased] - 2026-12-13 — ADR-0009 Phase 3: Port Divergences Noted; unit_hfs_writer Hardened
+### Added
+- Differential test evidence for the HFS write primitives: `ch_hfs_write_fork`/`ch_hfs_align_btree` vs `b2s_golden_patcher.py`'s `write_fork()`/`_align_btree_to_alblk()` on both B3 goldens — 4 ops × 2 images, 8/8 output SHA-256 identical (drivers, runner and both run logs in `build/logs/`, re-runnable via `difftest_run.sh`); the degenerate-input divergences were not exercised; op 3 (align no-op control) reproduces the documented B3 finals (`aa291f15…`, `055017bc…`).
 ### Changed
 - `ch_hfs_align_btree` is now documented as deliberately stricter than `_align_btree_to_alblk()` on degenerate inputs: it rejects `al_blk_siz < 512` and trees shorter than one 512-byte node, both before the already-aligned early return (the Python no-ops an empty tree). Divergences enumerated in `hfs_write.c`; `hfs_write.h` no longer claims a byte-for-byte port. `ch_hfs_write_fork` matches `write_fork()` with no semantic divergence (the Python's `p_off < 0` test is dead code; `ch_die` replaces `ValueError`).
 - `unit_hfs_writer` hardened: A2 compares the whole image against a hand-built expected copy (payload memcpy'd by hand) in addition to the range checks; `CHECK(f != NULL)` / `CHECK(f2 != NULL)` after each catalog lookup, with the deref blocks skipped on failure, so a missing file reports FAIL instead of crashing; new B4 (1024 -> 4096 pads six nodes) and B5 (4096-aligned no-op) cases. Test header: the ch_die paths are not covered by any test at this commit (UNKNOWN).

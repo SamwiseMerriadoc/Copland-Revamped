@@ -7,8 +7,9 @@
  *      ZeroDivisionError, and sizes 1..511 either no-op silently (when they divide len) or
  *      raise ValueError from the 512-multiple padding test.
  *   2. tree->len < 512 dies here. The Python returns an empty tree unchanged (0 % al_blk_siz
- *      == 0 hits the already-aligned early return), raises struct.error for 1..43-byte trees,
- *      and pads 44..511-byte trees whenever the padding lands on a 512-byte multiple.
+ *      == 0 hits the already-aligned early return), raises ValueError from the padding test
+ *      for 1..43-byte trees (struct.error only when al_blk_siz ≡ len mod 512), and pads
+ *      44..511-byte trees whenever the padding lands on a 512-byte multiple.
  *   3. Both guards run before the "already aligned" early return, so an empty buffer dies here
  *      where the Python returns it unchanged.
  * Why safe: every B-tree fork in a valid HFS volume carries a 512-byte header node, so the
