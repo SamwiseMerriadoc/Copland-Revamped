@@ -1,0 +1,20 @@
+=== copland_play session 2026-12-13T19:00:24-0500 ===
+machine=pm7500 ram=128 MB fresh=0
+golden=/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
+rom=/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/assets/rom/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM
+emulator=/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/third_party/dingusppc/build/bin/dingusppc
+image=/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/playmode_src/home_pm7500/.local/share/copland-play/pm7500.img
+workdir=/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/playmode_src/home_pm7500/.local/share/copland-play/pm7500
+banner: INTERIM DEVELOPER play mode announced on stdout
+using persistent image /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/playmode_src/home_pm7500/.local/share/copland-play/pm7500.img (sidecar provenance not re-checked)
+emulator argv: /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/third_party/dingusppc/build/bin/dingusppc -m pm7500 --cpu 601 -b "/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/assets/rom/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM" -w . --hdd_img /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/playmode_src/home_pm7500/.local/share/copland-play/pm7500.img --serial_backend socket --rambank1_size 128 --mon_id HiRes12-14in --swap-command-option --setenv auto-boot?=false --setenv input-device=ttya --setenv output-device=ttya -r
+emulator spawned (pid 309788); waiting for the serial socket
+serial socket connected
+OF prompt '0 > ' seen; typing P2 boot words
+P2 words done; typing ofpt script (58 lines)
+boot words complete (setenv load-base + scsi try sent)
+responder loop start (indefinite; Ctrl-C or closing the window stops it)
+shutdown: interrupt (SIGINT/SIGTERM)
+emulator reaped (pid 309788)
+totals: events=0 duplicates=0 send_timeouts=0
+EXIT=0

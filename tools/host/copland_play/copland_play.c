@@ -536,13 +536,48 @@ static int send_forth_line(const char *ln, long delay_us)
     return rc == -2 ? -1 : 0;
 }
 
+/* Dump the console ring (most recent bytes received) to the nub log: when a
+ * phase gives up, the log must say what the guest actually emitted. Escaped
+ * printable ASCII; 64 bytes per line. */
+static void log_ring_tail(const ch_console_ring *r, size_t max)
+{
+    size_t i, n = r->len < max ? r->len : max;
+    log_line("ring tail dump: %lu of %lu bytes", (unsigned long)n, (unsigned long)r->len);
+    for (i = 0; i < n; i += 64) {
+        char esc[64 * 5 + 1];
+        size_t e = 0, m = (n - i < 64) ? n - i : 64, j;
+        for (j = 0; j < m; j++) {
+            unsigned char c = r->buf[i + j];
+            if (c == '\r')
+                esc[e++] = '\\', esc[e++] = 'r';
+            else if (c == '\n')
+                esc[e++] = '\\', esc[e++] = 'n';
+            else if (c < 0x20 || c >= 0x7f)
+                e += (size_t)sprintf(esc + e, "\\x%02x", c);
+            else
+                esc[e++] = (char)c;
+        }
+        esc[e] = '\0';
+        log_line("ring[%lu]: %s", (unsigned long)i, esc);
+    }
+}
+
 /* Wait for the Open Firmware "0 > " prompt (harness: drain(12.0, stop_pat),
  * checked against that phase's bytes only). Returns 0 on prompt, 1 on
  * timeout, 2 on signal, -1 on EOF. */
 static int wait_of_prompt(void)
 {
+    int rc;
     g_phase_start = g_ring.len;
-    return drain_sec(12.0, "0 > ", 0);
+    rc = drain_sec(12.0, "0 > ", 0);
+    /* drain_sec returns 1 when the stop pattern was found and 0 on timeout;
+     * this function's contract (the boot sequences read it that way) is the
+     * reverse: 0 = prompt seen, 1 = timeout. Map, don't pass through. */
+    if (rc == 1)
+        return 0;
+    if (rc == 0)
+        return 1;
+    return rc;
 }
 
 /* --------------------------------------------------------------- boot sequences */
@@ -814,6 +849,51 @@ static char *find_repo_root(void)
     ch_die("cannot locate the copland-os repo root (set COPLAND_REPO_ROOT; the "
            "copland-play.sh wrapper does this automatically)");
     return NULL; /* not reached */
+}
+
+/* First-use NVRAM/PRAM seeding. The harness seeds every fresh run directory from
+ * env_root/golden (copland_stress_env._seed_nvram_files: nvram.bin + pram.bin);
+ * without seeds dingus zeroes both NVRAM devices and Open Firmware takes a much
+ * slower boot path (observed 2026-12-13: the "0 > " prompt missed the 12 s wait
+ * window, then the boot words were typed blind). This tool's workdir is
+ * persistent, so only missing files are seeded. Env-root fallback mirrors the
+ * harness's DEFAULT_ENV_ROOT: workspace artifacts/copland_emu/b2s_stress_env
+ * first, then the repo's build/b2s_stress_env. Missing seeds are tolerated:
+ * dingus falls back to zeroed NVRAM, like a virgin machine. */
+static void seed_nvram_if_absent(const char *workdir)
+{
+    static const char *goldens[] = {
+        "artifacts/copland_emu/b2s_stress_env/golden",
+        "build/b2s_stress_env/golden"
+    };
+    static const char *names[] = { "nvram.bin", "pram.bin" };
+    size_t gi, ni;
+    for (ni = 0; ni < sizeof names / sizeof names[0]; ni++) {
+        char *dst = ch_path_join(workdir, names[ni]);
+        char sha[65];
+        if (!ch_path_exists(dst)) {
+            gi = 0;
+            while (gi < sizeof goldens / sizeof goldens[0]) {
+                char *src = ch_path_join(g_ws_root, goldens[gi]);
+                if (!ch_path_exists(src)) {
+                    free(src);
+                    src = ch_path_join(g_repo_root, goldens[gi]);
+                    if (!ch_path_exists(src)) {
+                        free(src);
+                        gi++;
+                        continue;
+                    }
+                }
+                copy_golden(src, dst, sha);
+                free(src);
+                log_line("seeded %s from %s (sha256 %s)", dst, goldens[gi], sha);
+                break;
+            }
+            if (gi == sizeof goldens / sizeof goldens[0])
+                log_line("no NVRAM/PRAM seed for %s; dingus will zero it", dst);
+        }
+        free(dst);
+    }
 }
 
 /* --------------------------------------------------------------- spawn */
@@ -1157,6 +1237,7 @@ int main(int argc, char **argv)
         free(nv);
         free(pr);
     }
+    seed_nvram_if_absent(g_workdir);
 
     /* pmg3dt: native G3 root check on the boot image (decides the shim's
      * LEGACY-ROOT-7200 block). */
@@ -1206,6 +1287,7 @@ int main(int argc, char **argv)
     if (m->kind == M_PM7500 || m->kind == M_PMG3DT) {
         int rc = (m->kind == M_PM7500) ? boot_pm7500() : boot_pmg3dt(keep_legacy_root);
         if (rc == 1) {
+            log_ring_tail(&g_ring, 2048);
             log_line("FATAL: Open Firmware prompt '0 > ' never appeared within 12 s");
             shutdown_session("OF prompt timeout");
         } else if (rc == -1 || g_eof)
