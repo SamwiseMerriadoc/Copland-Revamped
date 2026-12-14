@@ -5,6 +5,16 @@ on:
     branches: [ main, develop, 'feat/**' ]
   pull_request:
     branches: [ main, develop ]
+  workflow_dispatch:
+    inputs:
+      werror:
+        description: 'Treat MSVC warnings as errors (/WX). "false" drops /WX so one run surfaces every warning (C4701, C4244, C4267, C4996, ...); default "true" = normal strict build.'
+        required: false
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+        default: 'true'
 
 jobs:
   windows-msvc:
@@ -16,7 +26,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure CMake (MSVC x64)
-        run: cmake --preset windows-msvc-x64
+        # Manual runs only: werror=false configures with -DCOPLAND_ENABLE_WERROR=OFF,
+        # which drops the /WX (MSVC) and -Werror (GCC/Clang) flags, so MSVC reports every
+        # warning instead of failing at the first — one run, full warning list. Push/PR
+        # runs keep the strict default (option ON; inputs.werror is empty there, so the
+        # branch falls through). (Claude, 2026-12-13 20:35.)
+        shell: bash
+        env:
+          WERROR_INPUT: ${{ inputs.werror }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$WERROR_INPUT" = "false" ]; then
+            cmake --preset windows-msvc-x64 -DCOPLAND_ENABLE_WERROR=OFF
+          else
+            cmake --preset windows-msvc-x64
+          fi
       - name: Build Release
         run: cmake --build --preset windows-msvc-x64
       - name: Run Host Unit Tests
