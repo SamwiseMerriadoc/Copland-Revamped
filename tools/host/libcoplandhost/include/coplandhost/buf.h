@@ -22,8 +22,13 @@ typedef struct {
 } ch_buf;
 
 void ch_set_progname(const char *name);
+/* ch_die exits, so it never returns. MSVC needs the declspec to see that; without it MSVC
+ * reports C4701 "potentially uninitialized" at callers that treat ch_die as a fall-through
+ * branch (elf2pef.c 'target'). GCC keeps the printf format check. */
 #if defined(__GNUC__)
 __attribute__((noreturn, format(printf, 1, 2)))
+#elif defined(_MSC_VER)
+__declspec(noreturn)
 #endif
 void ch_die(const char *fmt, ...);
 
