@@ -141,7 +141,10 @@ size_t ch_tllnub_parser_parse(ch_tllnub_parser *p, ch_tllnub_event *ev, size_t m
     for (;;) {
         size_t idx = (size_t)-1, pos, ulen = 0u;
         int complete = 0, resync = 0, malformed = 0;
-        uint16_t dlen;
+        /* dlen is only read under `complete`, which is set only after the
+         * assignment in the ulen >= 6 branch below; = 0 is defensive and
+         * satisfies MSVC's conservative C4701 dataflow check (no unset path). */
+        uint16_t dlen = 0u;
 
         /* Find the BD BD marker (a trailing lone BD stays buffered: it may be
          * the first half of a marker completed by the next feed). */

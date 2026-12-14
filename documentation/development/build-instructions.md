@@ -27,6 +27,9 @@ cmake --build build                                  # produces build/tools/host
 DISPLAY=:0 ./build/tools/host/copland_play --machine pm7500   # or pmg3dt / pm7100
 ```
 
+- **Platform:** Linux only (POSIX sockets); not built on Windows. CMake excludes `ofconsole.c`,
+  `copland_play` and `unit_ofconsole_prompt` on WIN32, so the portable `libcoplandhost` still
+  compiles under MSVC (Windows-CI lesson, Claude 2026-12-13).
 - **What it does:** copies the machine's B3 Piedmont golden to a persistent image (the SHA-256
   sidecar records provenance at copy time and is never re-verified), spawns DingusPPC with the
   same argv and RAM bank maps as the B2-S stress harness, types the machine's boot words at the
