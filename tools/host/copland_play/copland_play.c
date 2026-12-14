@@ -20,8 +20,9 @@
  *     a scratch image every run); the first run and --fresh copy the B3
  *     Piedmont golden for the machine, and the sha256 sidecar records the
  *     provenance of that copy at copy time and is never re-verified;
- *   - no nvram/pram seeding (the harness seeds from env_root/golden); the
- *     workdir's nvram.bin/pram.bin simply persist across sessions;
+ *   - nvram/pram seeding like the harness's _seed_nvram_files, but only for
+ *     files missing (or zero-length) in the workdir: the harness seeds every
+ *     fresh run dir, this tool's workdir persists across sessions;
  *   - no Xvfb spawn and no xdotool window/pointer driving: play mode never
  *     drives input, the user works the mouse and keyboard;
  *   - the console ring is bounded (64 KiB, ofconsole.h); phase-local stop
@@ -393,7 +394,10 @@ static void stop_child(void)
 
 /* Clean shutdown: stop the emulator, close everything, exit 0 (spec: no
  * stray processes, Ctrl-C clean). */
-static void shutdown_session(const char *reason)
+/* End the session and exit with <status>: 0 for normal endings (user stop,
+ * window closed), 1 for tool-detected failures (OF prompt timeout, serial
+ * error) so scripts and CI can tell them apart. */
+static void shutdown_session(const char *reason, int status)
 {
     if (g_shut)
         return;
@@ -411,7 +415,7 @@ static void shutdown_session(const char *reason)
     }
     printf("copland_play: session ended (%s). Log: %s\n", reason,
            g_nub_log_path ? g_nub_log_path : "(none)");
-    exit(0);
+    exit(status);
 }
 
 /* --------------------------------------------------------------- serial I/O */
@@ -664,15 +668,15 @@ static void responder_loop(void)
         pid_t w = waitpid(g_child, &st, WNOHANG);
         if (w == g_child) {
             log_line("emulator exited (status %d)", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
-            shutdown_session("emulator exited");
+            shutdown_session("emulator exited", 0);
             return;
         }
         if (drain_sec(0.05, NULL, 1) < 0 || g_eof) {
-            shutdown_session(g_eof ? "serial write error" : "serial EOF (emulator closed)");
+            shutdown_session(g_eof ? "serial write error" : "serial EOF (emulator closed)", 1);
             return;
         }
     }
-    shutdown_session("interrupt (SIGINT/SIGTERM)");
+    shutdown_session("interrupt (SIGINT/SIGTERM)", 0);
 }
 
 /* --------------------------------------------------------------- image handling */
@@ -696,11 +700,19 @@ static void copy_golden(const char *src, const char *dst, char out_hex[65])
     ch_sha256_init(&ctx);
     while ((got = fread(blk, 1, cap, fi)) > 0) {
         ch_sha256_update(&ctx, blk, got);
-        if (fwrite(blk, 1, got, fo) != got)
+        if (fwrite(blk, 1, got, fo) != got) {
+            fclose(fi);
+            fclose(fo);
+            unlink(dst); /* never leave a truncated destination behind */
             ch_die("write error on %s: %s", dst, strerror(errno));
+        }
     }
-    if (ferror(fi))
+    if (ferror(fi)) {
+        fclose(fi);
+        fclose(fo);
+        unlink(dst); /* never leave a truncated destination behind */
         ch_die("read error on %s: %s", src, strerror(errno));
+    }
     fclose(fi);
     if (fclose(fo) != 0)
         ch_die("close error on %s: %s", dst, strerror(errno));
@@ -846,8 +858,8 @@ static char *find_repo_root(void)
                 return r;
         }
     }
-    ch_die("cannot locate the copland-os repo root (set COPLAND_REPO_ROOT; the "
-           "copland-play.sh wrapper does this automatically)");
+    ch_die("cannot locate the copland-os repo root (run from inside the repo "
+           "tree, or set COPLAND_REPO_ROOT)");
     return NULL; /* not reached */
 }
 
@@ -871,13 +883,24 @@ static void seed_nvram_if_absent(const char *workdir)
     for (ni = 0; ni < sizeof names / sizeof names[0]; ni++) {
         char *dst = ch_path_join(workdir, names[ni]);
         char sha[65];
-        if (!ch_path_exists(dst)) {
+        struct stat st;
+        if (!ch_path_exists(dst) ||
+            (stat(dst, &st) == 0 && st.st_size == 0)) {
+            if (stat(dst, &st) == 0 && st.st_size == 0) {
+                /* zero-length leftover from an interrupted copy: re-seed */
+                unlink(dst);
+                log_line("removed zero-length %s (interrupted copy)", dst);
+            }
             gi = 0;
             while (gi < sizeof goldens / sizeof goldens[0]) {
-                char *src = ch_path_join(g_ws_root, goldens[gi]);
+                char *dir = ch_path_join(g_ws_root, goldens[gi]);
+                char *src = ch_path_join(dir, names[ni]);
+                free(dir);
                 if (!ch_path_exists(src)) {
                     free(src);
-                    src = ch_path_join(g_repo_root, goldens[gi]);
+                    dir = ch_path_join(g_repo_root, goldens[gi]);
+                    src = ch_path_join(dir, names[ni]);
+                    free(dir);
                     if (!ch_path_exists(src)) {
                         free(src);
                         gi++;
@@ -1289,11 +1312,11 @@ int main(int argc, char **argv)
         if (rc == 1) {
             log_ring_tail(&g_ring, 2048);
             log_line("FATAL: Open Firmware prompt '0 > ' never appeared within 12 s");
-            shutdown_session("OF prompt timeout");
+            shutdown_session("OF prompt timeout", 1);
         } else if (rc == -1 || g_eof)
-            shutdown_session("serial error during boot words");
+            shutdown_session("serial error during boot words", 1);
         else if (rc == 2 || g_stop)
-            shutdown_session("interrupt during boot words");
+            shutdown_session("interrupt during boot words", 0);
     } else {
         log_line("PDM board: the ROM boots the disk on its own; no boot words typed "
                  "(harness NO_OPEN_FIRMWARE_MACHINES)");
