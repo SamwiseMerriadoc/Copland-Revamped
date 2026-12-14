@@ -15,6 +15,9 @@ screenshots/
 * `<run-id>` is the run-directory name the harness creates under `build/b2s_stress_env/runs/`,
   so a screenshot can be matched to its `result.json` / `cst_report.json` and LLNub telemetry.
 * Manual captures use `<HHMMSS>_manual_<machine>` as the run id.
+* Interim play-mode sessions (`copland_play`, see `documentation/development/build-instructions.md`)
+  use `<HHMMSS>_play_<machine>`; the session log goes to `build/logs/copland_play_<machine>_<ts>.log`
+  and the `source` column points at the original capture under `copland-os/build/`.
 * Machine-info captures (the proof shots the Discord screenshot workflow attaches — About This
   Mac / machine-identity windows) are named `<NN>_machineinfo.png` going forward; the workflow
   detects candidates by pattern (`.github/discord/machine_info_patterns.txt`), so keep that file

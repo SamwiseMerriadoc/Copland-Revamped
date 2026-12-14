@@ -15,3 +15,37 @@ make clean    # Remove build/ artifacts safely
 
 ## PowerPC 601 PEF Cross-Build
 `make pef` compiles all 9 freestanding C99 Copland modules with `powerpc-linux-gnu-gcc` (`-mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror`) and links them into Apple PEF containers via `tools/binary-analysis/elf2pef.py`.
+
+## Developer Play Mode (interim)
+
+`tools/host/copland_play` (B4 step 3, ADR-0009 Phase 3) is an **interim developer tool**, not a
+product: it boots one of the three current builds (`pm7500`, `pmg3dt`, `pm7100`) under DingusPPC
+on a real X display and leaves the machine to you.
+
+```bash
+cmake --build build                                  # produces build/tools/host/copland_play
+DISPLAY=:0 ./build/tools/host/copland_play --machine pm7500   # or pmg3dt / pm7100
+```
+
+- **What it does:** copies the machine's B3 Piedmont golden to a persistent image (the SHA-256
+  sidecar records provenance at copy time and is never re-verified), spawns DingusPPC with the
+  same argv and RAM bank maps as the B2-S stress harness, types the machine's boot words at the
+  harness's exact pacing (pm7500: P2 words + OFPT script; pmg3dt: Gossamer shim with runtime
+  `LEGACY-ROOT-7200` filtering from the boot image's PSMotherboard; pm7100: none — the ROM
+  self-boots), then runs a built-in TLLNub responder (PrintfMsg → continue, TaskHalted →
+  propagate) so the guest stays alive instead of halting for a debugger.
+- **What it does not do:** no Xvfb spawn, no window/pointer/keyboard driving, no CST injection —
+  play mode never drives input; the mouse and keyboard are yours, and for suites use the frozen
+  harness / `run_cst.py`. `DISPLAY` must point at a real X server.
+- **State:** under `$XDG_DATA_HOME/copland-play` (default `$HOME/.local/share/copland-play`):
+  `<machine>.img` plus its `<machine>.img.sha256` sidecar, a `<machine>/` emulator workdir
+  (`nvram.bin`, `pram.bin`, `emu_stderr.log`, `dingusppc.log`), and a `<machine>-nub.log` session
+  log. NVRAM/PRAM are seeded from the stress env's golden seeds on first use (only when missing
+  or zero-length) and then persist as the guest modifies them; `--fresh` removes image, NVRAM and
+  PRAM (re-copy + re-seed), `--ram MB` overrides the RAM bank size.
+- **Stopping:** Ctrl-C or closing the emulator window ends the session cleanly. Exit status is 0
+  for normal endings and 1 for tool-detected failures (Open Firmware prompt timeout, serial
+  error), so scripts can tell them apart.
+- **Evidence captures:** desktop screenshots taken from a play session for the logs go under
+  `screenshots/<YYYY-MM-DD>/<HHMMSS>_play_<machine>/` and are indexed in `screenshots/index.csv`
+  (see `screenshots/README.md`); the session log belongs in `build/logs/` as usual.
