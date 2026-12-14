@@ -9,7 +9,11 @@
 
 #include <errno.h>
 #include <poll.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -100,4 +104,83 @@ size_t ch_console_ring_find_from(const ch_console_ring *r, const char *pat, size
 size_t ch_console_ring_find(const ch_console_ring *r, const char *pat)
 {
     return ch_console_ring_find_from(r, pat, 0);
+}
+
+static double mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0;
+}
+
+enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
+                                      const char *stop_pat, int want_llnub)
+{
+    double t0 = mono_s();
+    uint8_t tmp[4096];
+    for (;;) {
+        struct timeval tv;
+        fd_set rf;
+        int r;
+        ssize_t n;
+        char msg[160];
+        if (ctx->stop && *ctx->stop)
+            return CH_DRAIN_SIGNAL;
+        if (mono_s() - t0 >= sec)
+            return CH_DRAIN_TIMEOUT;
+        FD_ZERO(&rf);
+        FD_SET(ctx->fd, &rf);
+        tv.tv_sec = 0;
+        tv.tv_usec = 50000;
+        r = select(ctx->fd + 1, &rf, NULL, NULL, &tv);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            if (ctx->on_error) {
+                snprintf(msg, sizeof msg, "select error: %s", strerror(errno));
+                ctx->on_error(msg);
+            }
+            return CH_DRAIN_ERR;
+        }
+        if (r == 0)
+            continue;
+        n = recv(ctx->fd, tmp, sizeof tmp, 0);
+        if (n == 0)
+            return CH_DRAIN_EOF; /* the emulator closed the serial socket */
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+                continue;
+            if (ctx->on_error) {
+                snprintf(msg, sizeof msg, "recv error: %s", strerror(errno));
+                ctx->on_error(msg);
+            }
+            return CH_DRAIN_ERR;
+        }
+        ch_console_ring_push(ctx->ring, tmp, (size_t)n);
+        if (want_llnub && ctx->on_llnub != NULL) {
+            if (ctx->on_llnub(tmp, (size_t)n) < 0)
+                return CH_DRAIN_ERR; /* fatal serial state (g_eof parity) */
+        }
+        if (stop_pat &&
+            ch_console_ring_find_from(ctx->ring, stop_pat, ctx->phase_start) != (size_t)-1)
+            return CH_DRAIN_FOUND;
+    }
+}
+
+enum ch_of_prompt_result ch_console_wait_prompt(ch_console_ctx *ctx, double sec,
+                                                const char *stop_pat)
+{
+    switch (ch_console_drain(ctx, sec, stop_pat, 0)) {
+    case CH_DRAIN_FOUND:
+        return CH_OF_PROMPT_FOUND;
+    case CH_DRAIN_SIGNAL:
+        return CH_OF_PROMPT_SIGNAL;
+    case CH_DRAIN_EOF:
+        return CH_OF_PROMPT_EOF;
+    case CH_DRAIN_ERR:
+        return CH_OF_PROMPT_ERR;
+    case CH_DRAIN_TIMEOUT:
+        break;
+    }
+    return CH_OF_PROMPT_TIMEOUT;
 }

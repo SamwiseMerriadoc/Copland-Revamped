@@ -29,6 +29,14 @@ screenshots/
 `index.csv` lists every screenshot: date, run folder, machine, CPU, RAM, the run's verdict, the
 file path here, the original source path, and its SHA-256. Rebuild it whenever images are added.
 
+The `cpu` column records the emulated CPU model, taken from the frozen harness's per-machine
+mapping (`copland_stress_env.py`: `pmg3dt` → `750`; PDM machines `pm6100`/`pm7100`/`pm8100` →
+`601`; `pm8500`/`pm9500` → `604`; everything else, including `pm7500`, defaults to `601`). Do
+**not** take it from `copland_play`'s machine table: that table's `cpu` field is the DingusPPC
+`--cpu` *flag* value, and it is `0` ("no `--cpu` flag") for `pmg3dt`/`pm7100` even though those
+machines still run a 750/601. (2026-12-13: a `191234_play_pmg3dt` row was first written with
+`601` copied from the `pm7500` convention; corrected to `750` before the first push.)
+
 Notes on the initial import (2026-11-30, 414 images):
 
 * `_seek_grab.png` in a run folder is the harness's working capture for closed-loop pointer

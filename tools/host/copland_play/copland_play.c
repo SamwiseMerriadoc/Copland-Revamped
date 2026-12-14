@@ -48,7 +48,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -456,56 +455,30 @@ static void handle_llnub_bytes(const uint8_t *d, size_t n)
     log_parser_overflows();
 }
 
-/* Read for up to sec seconds (select 0.05 loops, recv 4096, like the
- * harness drain()). Pushes every byte into the console ring; feeds the
- * TLLNub parser when want_llnub. Returns 0 on timeout, 1 when stop_pat was
- * found in the phase-local ring slice, 2 when a signal arrived, -1 on EOF or
- * a fatal socket error. */
-static int drain_sec(double sec, const char *stop_pat, int want_llnub)
+/* Console drain context (ch_console_ctx in libcoplandhost): the socket, ring,
+ * stop flag and the two hooks below, filled in once main() has them. The drain
+ * and prompt-wait logic itself lives in ofconsole.c so it can be unit-tested
+ * against a socketpair (tests/unit/test_ofconsole_prompt.c); the raw-result
+ * inversion that bit b9a4989 can no longer hide in a tool-local copy. */
+static ch_console_ctx g_ctx;
+
+/* ch_console_ctx hooks: feed TLLNub frames (negative = fatal, g_eof parity)
+ * and route drain diagnostics to the nub log. */
+static int llnub_feed(const uint8_t *d, size_t n)
 {
-    double t0 = mono();
-    uint8_t tmp[4096];
-    for (;;) {
-        struct timeval tv;
-        fd_set rf;
-        int r;
-        ssize_t n;
-        if (g_stop)
-            return 2;
-        if (mono() - t0 >= sec)
-            return 0;
-        FD_ZERO(&rf);
-        FD_SET(g_sock, &rf);
-        tv.tv_sec = 0;
-        tv.tv_usec = 50000;
-        r = select(g_sock + 1, &rf, NULL, NULL, &tv);
-        if (r < 0) {
-            if (errno == EINTR)
-                continue;
-            log_line("select error: %s", strerror(errno));
-            return -1;
-        }
-        if (r == 0)
-            continue;
-        n = recv(g_sock, tmp, sizeof tmp, 0);
-        if (n == 0)
-            return -1; /* EOF: the emulator closed the serial socket */
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
-                continue;
-            log_line("recv error: %s", strerror(errno));
-            return -1;
-        }
-        ch_console_ring_push(&g_ring, tmp, (size_t)n);
-        if (want_llnub) {
-            handle_llnub_bytes(tmp, (size_t)n);
-            if (g_eof)
-                return -1;
-        }
-        if (stop_pat &&
-            ch_console_ring_find_from(&g_ring, stop_pat, g_phase_start) != (size_t)-1)
-            return 1;
-    }
+    handle_llnub_bytes(d, n);
+    return g_eof ? -1 : 0;
+}
+
+static void console_error(const char *msg)
+{
+    log_line("%s", msg);
+}
+
+/* Read for up to sec seconds; results are the named CH_DRAIN_* values. */
+static enum ch_drain_result drain_sec(double sec, const char *stop_pat, int want_llnub)
+{
+    return ch_console_drain(&g_ctx, sec, stop_pat, want_llnub);
 }
 
 /* Send raw bytes on the serial line with the harness's pacing. Returns 0 on
@@ -567,21 +540,14 @@ static void log_ring_tail(const ch_console_ring *r, size_t max)
 }
 
 /* Wait for the Open Firmware "0 > " prompt (harness: drain(12.0, stop_pat),
- * checked against that phase's bytes only). Returns 0 on prompt, 1 on
- * timeout, 2 on signal, -1 on EOF. */
-static int wait_of_prompt(void)
+ * checked against that phase's bytes only). Returns the named CH_OF_PROMPT_*
+ * values; the boot sequences compare against CH_OF_PROMPT_FOUND / TIMEOUT /
+ * SIGNAL / EOF / ERR by name. The phase boundary (ring offset the prompt wait
+ * starts from) is set here, as in the harness. */
+static enum ch_of_prompt_result wait_of_prompt(void)
 {
-    int rc;
     g_phase_start = g_ring.len;
-    rc = drain_sec(12.0, "0 > ", 0);
-    /* drain_sec returns 1 when the stop pattern was found and 0 on timeout;
-     * this function's contract (the boot sequences read it that way) is the
-     * reverse: 0 = prompt seen, 1 = timeout. Map, don't pass through. */
-    if (rc == 1)
-        return 0;
-    if (rc == 0)
-        return 1;
-    return rc;
+    return ch_console_wait_prompt(&g_ctx, 12.0, "0 > ");
 }
 
 /* --------------------------------------------------------------- boot sequences */
@@ -593,8 +559,8 @@ static int wait_of_prompt(void)
 static int boot_pm7500(void)
 {
     size_t i;
-    int rc = wait_of_prompt();
-    if (rc != 0)
+    enum ch_of_prompt_result rc = wait_of_prompt();
+    if (rc != CH_OF_PROMPT_FOUND)
         return rc;
     log_line("OF prompt '0 > ' seen; typing P2 boot words");
     for (i = 0; i < ch_boot_p2_forth_n; i++) {
@@ -630,8 +596,8 @@ static int boot_pm7500(void)
 static int boot_pmg3dt(int keep_legacy_root)
 {
     size_t i;
-    int rc = wait_of_prompt();
-    if (rc != 0)
+    enum ch_of_prompt_result rc = wait_of_prompt();
+    if (rc != CH_OF_PROMPT_FOUND)
         return rc;
     log_line("OF prompt '0 > ' seen; typing Gossamer shim (keep_legacy_root=%d)",
              keep_legacy_root);
@@ -671,9 +637,12 @@ static void responder_loop(void)
             shutdown_session("emulator exited", 0);
             return;
         }
-        if (drain_sec(0.05, NULL, 1) < 0 || g_eof) {
-            shutdown_session(g_eof ? "serial write error" : "serial EOF (emulator closed)", 1);
-            return;
+        {
+            enum ch_drain_result dr = drain_sec(0.05, NULL, 1);
+            if (dr == CH_DRAIN_EOF || dr == CH_DRAIN_ERR || g_eof) {
+                shutdown_session(g_eof ? "serial write error" : "serial EOF (emulator closed)", 1);
+                return;
+            }
         }
     }
     shutdown_session("interrupt (SIGINT/SIGTERM)", 0);
@@ -1305,17 +1274,22 @@ int main(int argc, char **argv)
     ch_console_ring_init(&g_ring);
     ch_tllnub_parser_init(&g_parser);
     memset(&g_resp, 0, sizeof g_resp);
+    g_ctx.fd = g_sock;
+    g_ctx.ring = &g_ring;
+    g_ctx.stop = &g_stop;
+    g_ctx.on_llnub = llnub_feed;
+    g_ctx.on_error = console_error;
 
     /* Boot words per machine (harness start_and_boot_desktop). */
     if (m->kind == M_PM7500 || m->kind == M_PMG3DT) {
         int rc = (m->kind == M_PM7500) ? boot_pm7500() : boot_pmg3dt(keep_legacy_root);
-        if (rc == 1) {
+        if (rc == CH_OF_PROMPT_TIMEOUT) {
             log_ring_tail(&g_ring, 2048);
             log_line("FATAL: Open Firmware prompt '0 > ' never appeared within 12 s");
             shutdown_session("OF prompt timeout", 1);
-        } else if (rc == -1 || g_eof)
+        } else if (rc == CH_OF_PROMPT_EOF || rc == CH_OF_PROMPT_ERR || g_eof)
             shutdown_session("serial error during boot words", 1);
-        else if (rc == 2 || g_stop)
+        else if (rc == CH_OF_PROMPT_SIGNAL || g_stop)
             shutdown_session("interrupt during boot words", 0);
     } else {
         log_line("PDM board: the ROM boots the disk on its own; no boot words typed "

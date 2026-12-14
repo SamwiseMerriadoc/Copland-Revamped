@@ -15,6 +15,7 @@
 #ifndef COPLANDHOST_OFCONSOLE_H
 #define COPLANDHOST_OFCONSOLE_H
 
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -48,6 +49,58 @@ size_t ch_console_ring_find(const ch_console_ring *r, const char *pat);
 /* Same, searching only from offset 'start' (the harness checks stop patterns
  * against the bytes received during the current phase only). */
 size_t ch_console_ring_find_from(const ch_console_ring *r, const char *pat, size_t start);
+
+/* Named drain results (2026-12-13, review of b9a4989). The play tool's OF
+ * prompt bug was a return-contract inversion: drain_sec returned 1 = found /
+ * 0 = timeout while its callers read 0 = ok / 1 = timeout, and one pass-through
+ * produced both observed failures (prompt seen treated as timeout; timeout
+ * treated as prompt). Raw 0/1 with opposite meanings in neighbouring functions
+ * is how this happens: compare by name everywhere, and never return a drain
+ * result from a wrapper without mapping it. */
+enum ch_drain_result {
+    CH_DRAIN_TIMEOUT = 0, /* window expired: stop pattern not seen */
+    CH_DRAIN_FOUND = 1,   /* stop pattern seen in this phase's bytes */
+    CH_DRAIN_SIGNAL = 2,  /* stop flag raised (Ctrl-C / SIGTERM) */
+    CH_DRAIN_EOF = -1,    /* peer closed the serial socket */
+    CH_DRAIN_ERR = -2     /* select/recv failed fatally */
+};
+
+/* Open Firmware prompt-wait results. The boot sequences read this contract:
+ * CH_OF_PROMPT_FOUND (0) = prompt seen, CH_OF_PROMPT_TIMEOUT (1) = window
+ * expired, CH_OF_PROMPT_SIGNAL (2) = stop requested, negative = fatal. */
+enum ch_of_prompt_result {
+    CH_OF_PROMPT_FOUND = 0,
+    CH_OF_PROMPT_TIMEOUT = 1,
+    CH_OF_PROMPT_SIGNAL = 2,
+    CH_OF_PROMPT_EOF = -1,
+    CH_OF_PROMPT_ERR = -2
+};
+
+/* Console drain context: everything the play tool's drain() read from its
+ * globals, as an explicit struct, so the drain/prompt logic can be unit-tested
+ * against a socketpair without an emulator (tests/unit/test_ofconsole_prompt.c). */
+typedef struct {
+    int fd;                                 /* serial socket */
+    ch_console_ring *ring;                 /* console ring for prompt detection */
+    size_t phase_start;                    /* ring offset where the phase began */
+    const volatile sig_atomic_t *stop;     /* non-zero = stop requested */
+    int (*on_llnub)(const uint8_t *data, size_t n); /* TLLNub feed when
+                                     want_llnub; 0 = ok, negative = fatal */
+    void (*on_error)(const char *msg);     /* diagnostic hook, may be NULL */
+} ch_console_ctx;
+
+/* Read for up to sec seconds (select 0.05 loops, recv 4096, like the harness
+ * drain()). Pushes every byte into ctx->ring; feeds ctx->on_llnub when
+ * want_llnub. stop_pat is matched against bytes received since ctx->phase_start
+ * only. */
+enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
+                                      const char *stop_pat, int want_llnub);
+
+/* The wait_of_prompt port: drains sec seconds for stop_pat (the harness's
+ * drain(12.0, "0 > ")) and maps CH_DRAIN_* to CH_OF_PROMPT_* by name. Does
+ * not touch ctx->phase_start; the caller sets it at phase boundaries. */
+enum ch_of_prompt_result ch_console_wait_prompt(ch_console_ctx *ctx, double sec,
+                                                const char *stop_pat);
 
 #ifdef __cplusplus
 }

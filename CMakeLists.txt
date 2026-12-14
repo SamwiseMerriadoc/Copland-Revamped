@@ -116,4 +116,11 @@ if(COPLAND_BUILD_TESTS)
     add_executable(test_tllnub tests/unit/test_tllnub.c)
     target_link_libraries(test_tllnub PRIVATE coplandhost)
     add_test(NAME unit_tllnub COMMAND test_tllnub)
+
+    # OF prompt-wait contract (2026-12-13 review of b9a4989): socketpair stubs
+    # for the drain/prompt logic now in libcoplandhost — pattern after a delay,
+    # pattern never sent, stop flag, peer EOF. No emulator needed.
+    add_executable(test_ofconsole_prompt tests/unit/test_ofconsole_prompt.c)
+    target_link_libraries(test_ofconsole_prompt PRIVATE coplandhost)
+    add_test(NAME unit_ofconsole_prompt COMMAND test_ofconsole_prompt)
 endif()
