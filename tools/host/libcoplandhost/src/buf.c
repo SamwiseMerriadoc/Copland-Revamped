@@ -283,7 +283,12 @@ char *ch_abspath(const char *path)
      * the result is normalised either way. */
     char *r = NULL;
 #ifdef _WIN32
-    r = _fullpath(NULL, path, 0);
+    /* Only relative paths go through _fullpath: it would also drive-qualify an absolute path
+     * ("/a/b" -> "D:\a\b"), which changed ch_abspath's result for absolute paths on Windows
+     * (unit_coplandhost, Windows CI on fa628d8). An absolute path stays lexical, as before
+     * d02036c; _fullpath does no symlink resolution anyway. */
+    if (!ch_path_is_absolute(path))
+        r = _fullpath(NULL, path, 0);
 #else
     r = realpath(path, NULL);
 #endif
