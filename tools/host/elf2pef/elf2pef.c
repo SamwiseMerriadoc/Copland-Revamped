@@ -78,10 +78,76 @@ static void sm_set(strmap *m, const char *name, int64_t v)
     m->n++;
 }
 
+/* ------------------------------------------------------------------------------- exit-time cleanup
+ * elf2pef is a one-shot tool, but ch_die() exits from anywhere mid-build and LeakSanitizer checks
+ * every exit path, so each run-scoped allocation is registered here: EF_DIE() unwinds the whole
+ * registry before ch_die() exits, and success paths unwind back to their own mark. Entries are
+ * only heap pointers and addresses of stack locals / struct members whose frames are still alive
+ * when a release runs. TRK_PTRPTR frees the block currently held by the pointed-to variable, so
+ * ch_xrealloc growth (strlist.v, strmap.name/val, tvects, dptr) stays tracked. Library-internal
+ * ch_die() calls (ch_x* OOM, ch_elf_parse) are not intercepted; the synthetic tests never hit them. */
+typedef enum { TRK_FREE, TRK_BUF, TRK_PTRPTR, TRK_ELF, TRK_CJ } trk_kind;
+
+typedef struct {
+    void *p;
+    trk_kind k;
+} trk_entry;
+
+#define TRK_MAX 64
+static trk_entry g_trk[TRK_MAX];
+static size_t g_ntrk;
+
+static void trk_release(size_t mark)
+{
+    while (g_ntrk > mark) {
+        trk_entry *e = &g_trk[--g_ntrk];
+        switch (e->k) {
+        case TRK_FREE:
+            free(e->p);
+            break;
+        case TRK_BUF:
+            ch_buf_free((ch_buf *)e->p);
+            break;
+        case TRK_PTRPTR: {
+            void **pp = (void **)e->p;
+            free(*pp);
+            *pp = NULL;
+            break;
+        }
+        case TRK_ELF:
+            ch_elf_free((ch_elf *)e->p);
+            break;
+        case TRK_CJ:
+            cj_free((cj_value *)e->p);
+            break;
+        }
+    }
+}
+
+/* The message is formatted into a stack buffer before the registry unwinds: die messages borrow
+ * strings owned by registered blocks (ELF symbol names, manifest keys), so reading them after a
+ * release would be a use-after-free. */
+#define EF_DIE(...)                                                                              \
+    do {                                                                                        \
+        char ef_msg_[2048];                                                                    \
+        snprintf(ef_msg_, sizeof ef_msg_, __VA_ARGS__);                                        \
+        trk_release(0);                                                                        \
+        ch_die("%s", ef_msg_);                                                                 \
+    } while (0)
+
+static void trk_add(void *p, trk_kind k)
+{
+    if (g_ntrk >= TRK_MAX)
+        EF_DIE("internal: allocation tracking overflow (%d)", TRK_MAX);
+    g_trk[g_ntrk].p = p;
+    g_trk[g_ntrk].k = k;
+    g_ntrk++;
+}
+
 static uint32_t rd32(const ch_buf *b, size_t off)
 {
     if (off + 4 > b->len)
-        ch_die("internal: read past the end of a section (offset %lu, size %lu)", (unsigned long)off,
+        EF_DIE("internal: read past the end of a section (offset %lu, size %lu)", (unsigned long)off,
                (unsigned long)b->len);
     return ch_rd32(b->p + off);
 }
@@ -89,7 +155,7 @@ static uint32_t rd32(const ch_buf *b, size_t off)
 static void wr32(ch_buf *b, size_t off, uint32_t v)
 {
     if (off + 4 > b->len)
-        ch_die("internal: write past the end of a section (offset %lu, size %lu)", (unsigned long)off,
+        EF_DIE("internal: write past the end of a section (offset %lu, size %lu)", (unsigned long)off,
                (unsigned long)b->len);
     ch_wr32(b->p + off, v);
 }
@@ -131,7 +197,7 @@ static void check_register_only_args(const ch_buf *code, uint32_t fstart, uint32
             break;
         }
         if ((w & 0xFC1FFFFFu) == 0x7C01016Eu)                         /* stwux rS,r1,rB */
-            ch_die("%s: dynamic stack frame (stwux) is not supported for CFM entry", fname);
+            EF_DIE("%s: dynamic stack frame (stwux) is not supported for CFM entry", fname);
     }
     for (uint64_t off = fstart; off < (uint64_t)fstart + fsize; off += 4) {
         uint32_t w = rd32(code, (size_t)off);
@@ -140,7 +206,7 @@ static void check_register_only_args(const ch_buf *code, uint32_t fstart, uint32
         if (disp & 0x8000)
             disp -= 0x10000;
         if (ra == 1 && (op == 14 || (op >= 32 && op <= 47)) && disp >= frame + 8)
-            ch_die("%s: accesses caller frame at %lld(r1) (frame %lld): stack-passed arguments/varargs cannot be "
+            EF_DIE("%s: accesses caller frame at %lld(r1) (frame %lld): stack-passed arguments/varargs cannot be "
                    "bridged by the CFM entry thunk", fname, (long long)disp, (long long)frame);
     }
 }
@@ -179,10 +245,11 @@ typedef struct {
     uint32_t imp_libs, imp_syms;
 } verify_result;
 
-#define VERIFY(cond, ...) do { if (!(cond)) ch_die(__VA_ARGS__); } while (0)
+#define VERIFY(cond, ...) do { if (!(cond)) EF_DIE(__VA_ARGS__); } while (0)
 
 static void verify_pef(const ch_buf *pef, const cj_value *exports, verify_result *vr)
 {
+    const size_t mark = g_ntrk;
     const uint8_t *d = pef->p;
     VERIFY(pef->len >= 128 && memcmp(d, "Joy!peffpwpc", 12) == 0, "Bad PEF magic/arch");
     uint16_t nsec = ch_rd16(d + 32);
@@ -206,8 +273,12 @@ static void verify_pef(const ch_buf *pef, const cj_value *exports, verify_result
     /* resolved TVects: offset -> name (for the thunk check), plus PageAllocatorExports lookups */
     uint32_t *tv_off = (uint32_t *)ch_xmalloc((exports->count + 3) * sizeof *tv_off);
     const char **tv_name = (const char **)ch_xmalloc((exports->count + 3) * sizeof *tv_name);
+    trk_add(tv_off, TRK_FREE);
+    trk_add(tv_name, TRK_FREE);
     size_t ntv = 0;
     strmap res_off = {0};
+    trk_add(&res_off.name, TRK_PTRPTR);
+    trk_add(&res_off.val, TRK_PTRPTR);
     for (size_t e = 0; e < exports->count; e++) {
         const char *name = exports->items[e].string;
         size_t nlen = strlen(name);
@@ -296,10 +367,7 @@ static void verify_pef(const ch_buf *pef, const cj_value *exports, verify_result
         }
         vr->abi_checked = 1;
     }
-    free(tv_off);
-    free(tv_name);
-    free(res_off.name);
-    free(res_off.val);
+    trk_release(mark);
 }
 
 /* ------------------------------------------------------------------------------- string table */
@@ -316,7 +384,7 @@ static uint32_t add_str(strtab *t, const char *s)
     uint32_t off = (uint32_t)t->tbl.len;
     for (const char *c = s; *c; c++)
         if ((unsigned char)*c >= 0x80)
-            ch_die("name %s is not ASCII", s);
+            EF_DIE("name %s is not ASCII", s);
     ch_buf_put(&t->tbl, s, strlen(s) + 1);
     sm_set(&t->cache, s, off);
     return off;
@@ -336,27 +404,37 @@ static int cmp_u32(const void *a, const void *b)
 
 static void build_pef(const char *elf_path, const cj_value *cfg, const char *out_path)
 {
+    const size_t mark = g_ntrk;
     const cj_value *imports = cj_get(cfg, "imports");
     const cj_value *exports = cj_get(cfg, "exports");
     const cj_value *stack_words = cj_get(cfg, "import_stack_words");
     const cj_value *data_imports = cj_get(cfg, "data_imports");
 
     ch_buf raw;
+    ch_buf_init(&raw);
+    trk_add(&raw, TRK_BUF);
     if (ch_read_file(elf_path, &raw) != 0)
-        ch_die("cannot read %s", elf_path);
+        EF_DIE("cannot read %s", elf_path);
     build B;
     memset(&B, 0, sizeof B);
+    trk_add(&B.elf, TRK_ELF);
+    trk_add(&B.cfm_thunk_off.name, TRK_PTRPTR);
+    trk_add(&B.cfm_thunk_off.val, TRK_PTRPTR);
+    trk_add(&B.exported_tvect.name, TRK_PTRPTR);
+    trk_add(&B.exported_tvect.val, TRK_PTRPTR);
     ch_elf_parse(raw.p, raw.len, &B.elf);
     ch_elf *E = &B.elf;
 
     /* 1. sec 0 (code = .text) and sec 1 (data) */
     const ch_shdr *text = ch_elf_section(E, ".text");
     ch_buf_init(&B.code);
+    trk_add(&B.code, TRK_BUF);
     if (text)
         ch_buf_put(&B.code, text->bytes, text->size);
     ch_buf_align(&B.code, 16);
 
     strlist unknown_alloc = {0};
+    trk_add(&unknown_alloc.v, TRK_PTRPTR);
     for (int i = 0; i < E->nsh; i++) {
         const ch_shdr *s = &E->sh[i];
         if (!(s->flags & CH_SHF_ALLOC) || s->size == 0)
@@ -372,11 +450,13 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         fprintf(stderr, "elf2pef: Unsupported allocated ELF section(s)");
         for (size_t k = 0; k < unknown_alloc.n; k++)
             fprintf(stderr, " %s", unknown_alloc.v[k]);
-        ch_die("; elf2pef only lays out .text and .rodata, .rodata.str1.4, .rodata.str1.1, .data, .bss");
+        EF_DIE("; elf2pef only lays out .text and .rodata, .rodata.str1.4, .rodata.str1.1, .data, .bss");
     }
 
     ch_buf_init(&B.sec1);
+    trk_add(&B.sec1, TRK_BUF);
     B.sec1_map = (long *)ch_xmalloc((size_t)E->nsh * sizeof *B.sec1_map);
+    trk_add(B.sec1_map, TRK_FREE);
     for (int i = 0; i < E->nsh; i++)
         B.sec1_map[i] = -1;
     for (size_t k = 0; k < N_SEC1; k++) {
@@ -391,6 +471,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
 
     /* undefined symbols referenced by relocations, in first-use order */
     strlist used_undef = {0};
+    trk_add(&used_undef.v, TRK_PTRPTR);
     for (int g = 0; g < E->nrel; g++)
         for (size_t k = 0; k < E->rel[g].n; k++) {
             const ch_sym *y = &E->sym[E->rel[g].r[k].sym];
@@ -398,6 +479,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
                 sl_add(&used_undef, y->name);
         }
     strlist unmapped = {0};
+    trk_add(&unmapped.v, TRK_PTRPTR);
     for (size_t k = 0; k < used_undef.n; k++)
         if (!map_lookup(imports, used_undef.v[k]))
             sl_add(&unmapped, used_undef.v[k]);
@@ -405,11 +487,12 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         fprintf(stderr, "elf2pef: Unmapped undefined symbol(s)");
         for (size_t k = 0; k < unmapped.n; k++)
             fprintf(stderr, " %s", unmapped.v[k]);
-        ch_die(": add each to the manifest \"imports\" with its D11E4 CFM library, or remove the reference "
+        EF_DIE(": add each to the manifest \"imports\" with its D11E4 CFM library, or remove the reference "
                "from the source");
     }
     /* libraries sorted by name; symbols of a library in first-use order */
     strlist libs = {0};
+    trk_add(&libs.v, TRK_PTRPTR);
     for (size_t k = 0; k < used_undef.n; k++) {
         const char *lib = map_lookup(imports, used_undef.v[k]);
         if (sl_find(&libs, lib) < 0)
@@ -420,6 +503,9 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     impsym *imp = (impsym *)ch_xmalloc((used_undef.n + 1) * sizeof *imp);
     uint32_t *lib_first = (uint32_t *)ch_xmalloc((libs.n + 1) * sizeof *lib_first);
     uint32_t *lib_count = (uint32_t *)ch_xmalloc((libs.n + 1) * sizeof *lib_count);
+    trk_add(imp, TRK_FREE);
+    trk_add(lib_first, TRK_FREE);
+    trk_add(lib_count, TRK_FREE);
     size_t nimp = 0;
     for (size_t l = 0; l < libs.n; l++) {
         lib_first[l] = (uint32_t)nimp;
@@ -435,6 +521,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     /* TOC: import slots at toc_base */
     B.toc_base = (uint32_t)B.sec1.len;
     uint32_t *imp_slot = (uint32_t *)ch_xmalloc((nimp + 1) * sizeof *imp_slot);
+    trk_add(imp_slot, TRK_FREE);
     for (size_t k = 0; k < nimp; k++) {
         imp_slot[k] = (uint32_t)B.sec1.len;
         ch_buf_u32(&B.sec1, 0);
@@ -446,9 +533,10 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             const cj_value *v = &stack_words->items[k];
             int ok = (v->type == CJ_NUMBER && v->is_integer && v->number >= 1 && v->number <= 8) || v->type == CJ_TRUE;
             if (!ok)
-                ch_die("import_stack_words['%s'] must be 1..8", stack_words->keys[k]);
+                EF_DIE("import_stack_words['%s'] must be 1..8", stack_words->keys[k]);
         }
     long *imp_glue = (long *)ch_xmalloc((nimp + 1) * sizeof *imp_glue);
+    trk_add(imp_glue, TRK_FREE);
     for (size_t k = 0; k < nimp; k++) {
         imp_glue[k] = -1;
         if (list_contains(data_imports, imp[k].name))
@@ -484,7 +572,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
 
     /* .text relocations */
     if (!text)
-        ch_die("ELF has no .text section");
+        EF_DIE("ELF has no .text section");
     B.text_idx = text->idx;
     unsigned toc_ha = 0, toc_lo = 0;
     const ch_relgroup *trel = ch_elf_relas(E, ".text");
@@ -512,13 +600,13 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             uint32_t w = rd32(&B.code, pc);
             int32_t addend = r->addend;
             if (addend < -0x8000 || addend > 0x7FFF)
-                ch_die("data import %s: addend %d out of 16-bit range", y->name, (int)addend);
+                EF_DIE("data import %s: addend %d out of 16-bit range", y->name, (int)addend);
             if (r->type == 6) {
                 if ((w >> 26) != 15 || ((w >> 16) & 0x1Fu) != 0)
-                    ch_die("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
+                    EF_DIE("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
                 uint32_t rD = (w >> 21) & 0x1Fu;
                 if (si < 0)
-                    ch_die("internal: data import %s has no TOC slot", y->name);
+                    EF_DIE("internal: data import %s has no TOC slot", y->name);
                 uint32_t slot = imp_slot[si] - B.toc_base;
                 wr32(&B.code, pc, (32u << 26) | (rD << 21) | (2u << 16) | (slot & 0xFFFFu));
                 toc_ha++;
@@ -532,10 +620,10 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             int64_t target = (int64_t)B.sec1_map[y->shndx] + y->value + r->addend;
             int64_t delta = target - (int64_t)B.toc_base;
             if (delta < -0x80000000LL || delta > 0x7FFFFFFFLL)
-                ch_die("TOC delta %lld out of 32-bit range for %s", (long long)delta, y->name);
+                EF_DIE("TOC delta %lld out of 32-bit range for %s", (long long)delta, y->name);
             if (r->type == 6) {
                 if ((w >> 26) != 15 || ((w >> 16) & 0x1Fu) != 0)
-                    ch_die("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
+                    EF_DIE("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
                 uint32_t rD = (w >> 21) & 0x1Fu;
                 uint32_t ha = (uint32_t)(floor_shr16(delta + 0x8000) & 0xFFFF);
                 wr32(&B.code, pc, ha == 0 ? (0x60400000u | (rD << 16)) : ((15u << 26) | (rD << 21) | (2u << 16) | ha));
@@ -545,12 +633,14 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
                 toc_lo++;
             }
         } else {
-            ch_die("Unsupported .text relocation type %u against %s (shndx %u) at .text+%#x", (unsigned)r->type,
+            EF_DIE("Unsupported .text relocation type %u against %s (shndx %u) at .text+%#x", (unsigned)r->type,
                    y->name[0] ? y->name : "<section>", (unsigned)y->shndx, (unsigned)r->offset);
         }
     }
     {
         strlist bad = {0};
+        const size_t bmark = g_ntrk;
+        trk_add(&bad.v, TRK_PTRPTR);
         for (int g = 0; g < E->nrel; g++) {
             const char *t = E->rel[g].target;
             int ok = strcmp(t, ".text") == 0 || strcmp(t, ".eh_frame") == 0;
@@ -564,22 +654,24 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             fprintf(stderr, "elf2pef: Relocations against unsupported section(s)");
             for (size_t k = 0; k < bad.n; k++)
                 fprintf(stderr, " %s", bad.v[k]);
-            ch_die("%s", "");
+            EF_DIE("%s", "");
         }
-        free(bad.v);
+        trk_release(bmark);
     }
 
     /* exports: global defined symbols, the last one of a name winning (Python dict) */
     size_t nexp = 0;
     struct exp_entry { const char *name; uint32_t sclass, sidx, soff; } *ex =
         (struct exp_entry *)ch_xmalloc((exports ? exports->count : 0) * sizeof *ex + 1);
+    trk_add(ex, TRK_FREE);
     uint32_t *tvects = NULL;
     size_t ntvects = 0;
+    trk_add(&tvects, TRK_PTRPTR);
 #define ADD_TVECT(off) do { tvects = (uint32_t *)ch_xrealloc(tvects, (ntvects + 1) * sizeof *tvects); \
                             tvects[ntvects++] = (off); } while (0)
     for (size_t e = 0; exports && e < exports->count; e++) {
         if (exports->items[e].type != CJ_STRING)
-            ch_die("manifest \"exports\" must be a list of names");
+            EF_DIE("manifest \"exports\" must be a list of names");
         const char *en = exports->items[e].string;
         const ch_sym *s = NULL;
         for (size_t k = 0; k < E->nsym; k++)
@@ -634,18 +726,19 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     /* R_PPC_ADDR32 in .rodata/.data: pointers to TVects or data, each a RelocBySectD */
     uint32_t *dptr = NULL;
     size_t ndptr = 0;
+    trk_add(&dptr, TRK_PTRPTR);
     for (size_t sk = 0; sk < N_SEC1; sk++) {
         const ch_shdr *s = ch_elf_section(E, SEC1_NAMES[sk]);
         const ch_relgroup *g = ch_elf_relas(E, SEC1_NAMES[sk]);
         if (!s || !g)
             continue;
         if (B.sec1_map[s->idx] < 0)
-            ch_die("relocations against empty section %s", SEC1_NAMES[sk]);
+            EF_DIE("relocations against empty section %s", SEC1_NAMES[sk]);
         uint32_t base_off = (uint32_t)B.sec1_map[s->idx];
         for (size_t k = 0; k < g->n; k++) {
             const ch_rela *r = &g->r[k];
             if (r->type != 1)
-                ch_die("Unsupported relocation type %u in %s+%#x", (unsigned)r->type, SEC1_NAMES[sk],
+                EF_DIE("Unsupported relocation type %u in %s+%#x", (unsigned)r->type, SEC1_NAMES[sk],
                        (unsigned)r->offset);
             const ch_sym *y = &E->sym[r->sym];
             uint32_t patch = base_off + r->offset;
@@ -661,7 +754,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
                         E->sym[i].name[0])
                         f = &E->sym[i];
                 if (!f)
-                    ch_die("R_PPC_ADDR32 in %s+%#x targets .text+%#x, which is not the start of a function",
+                    EF_DIE("R_PPC_ADDR32 in %s+%#x targets .text+%#x, which is not the start of a function",
                            SEC1_NAMES[sk], (unsigned)r->offset, (unsigned)fofs);
                 int64_t *ftv = sm_get(&B.exported_tvect, f->name);
                 if (ftv) {
@@ -674,7 +767,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             } else if (y->shndx < E->nsh && B.sec1_map[y->shndx] >= 0) {
                 target = (uint32_t)B.sec1_map[y->shndx] + y->value + (uint32_t)r->addend;
             } else {
-                ch_die("Unsupported R_PPC_ADDR32 target '%s' in %s", y->name, SEC1_NAMES[sk]);
+                EF_DIE("Unsupported R_PPC_ADDR32 target '%s' in %s", y->name, SEC1_NAMES[sk]);
             }
             wr32(&B.sec1, patch, target);
             dptr = (uint32_t *)ch_xrealloc(dptr, (ndptr + 1) * sizeof *dptr);
@@ -685,11 +778,18 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     /* 2. loader section */
     strtab st;
     memset(&st, 0, sizeof st);
+    trk_add(&st.tbl, TRK_BUF);
+    trk_add(&st.cache.name, TRK_PTRPTR);
+    trk_add(&st.cache.val, TRK_PTRPTR);
     ch_buf libtbl, symtbl, relocs, relhdr;
     ch_buf_init(&libtbl);
+    trk_add(&libtbl, TRK_BUF);
     ch_buf_init(&symtbl);
+    trk_add(&symtbl, TRK_BUF);
     ch_buf_init(&relocs);
+    trk_add(&relocs, TRK_BUF);
     ch_buf_init(&relhdr);
+    trk_add(&relhdr, TRK_BUF);
     for (size_t l = 0; l < libs.n; l++) {
         ch_buf_u32(&libtbl, add_str(&st, libs.v[l]));
         ch_buf_u32(&libtbl, 0);
@@ -702,6 +802,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         ch_buf_u32(&symtbl, (2u << 24) | add_str(&st, imp[k].name));
 
     uint32_t *sorted = (uint32_t *)ch_xmalloc((ndptr + 1) * sizeof *sorted);
+    trk_add(sorted, TRK_FREE);
     if (ndptr)
         memcpy(sorted, dptr, ndptr * sizeof *sorted);
     qsort(sorted, ndptr, sizeof *sorted, cmp_u32);
@@ -734,8 +835,11 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     size_t nslots = (size_t)1 << hash_pow;
     ch_buf slots, keys, esyms;
     ch_buf_init(&slots);
+    trk_add(&slots, TRK_BUF);
     ch_buf_init(&keys);
+    trk_add(&keys, TRK_BUF);
     ch_buf_init(&esyms);
+    trk_add(&esyms, TRK_BUF);
     uint32_t cur = 0;
     for (size_t slot = 0; slot < nslots; slot++) {
         uint32_t cnt = 0;
@@ -765,6 +869,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
 
     ch_buf loader;
     ch_buf_init(&loader);
+    trk_add(&loader, TRK_BUF);
     for (int k = 0; k < 3; k++) {
         ch_buf_u32(&loader, (uint32_t)entry_sec[k]);
         ch_buf_u32(&loader, entry_off[k]);
@@ -794,6 +899,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     uint32_t stamp = (uint32_t)(now + CH_PEF_MAC_EPOCH_OFFSET);
     ch_buf pef;
     ch_buf_init(&pef);
+    trk_add(&pef, TRK_BUF);
     ch_buf_put(&pef, "Joy!peffpwpc", 12);
     ch_buf_u32(&pef, 1);
     ch_buf_u32(&pef, stamp);
@@ -823,12 +929,12 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     ch_buf_put(&pef, B.sec1.p, B.sec1.len);
     ch_buf_put(&pef, loader.p, loader.len);
     if (ch_write_file(out_path, pef.p, pef.len) != 0)
-        ch_die("cannot write %s", out_path);
+        EF_DIE("cannot write %s", out_path);
 
     verify_result vr;
     memset(&vr, 0, sizeof vr);
     if (!exports || exports->type != CJ_ARRAY)
-        ch_die("manifest \"exports\" must be a list");
+        EF_DIE("manifest \"exports\" must be a list");
     verify_pef(&pef, exports, &vr);
     printf("[PEF PASS] %s: %s B (code=%u B, data=%u B, loader=%u B) | %u imp libs (%u syms) | %lu data-ptr, "
            "%uHA/%uLO TOC relocs | %lu/%lu hash-verified exports | %lu CFM entry thunks%s\n",
@@ -836,47 +942,58 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
            (unsigned)vr.sec_size[2], (unsigned)vr.imp_libs, (unsigned)vr.imp_syms, (unsigned long)ndptr, toc_ha, toc_lo,
            (unsigned long)vr.exports_verified, (unsigned long)exports->count, (unsigned long)vr.cfm_thunks,
            vr.abi_checked ? " | 64B mema ABI PASS" : "");
-    /* process exit releases the remaining allocations */
+    trk_release(mark); /* success path; main's own registrations outlive this frame */
 }
 
 int main(int argc, char **argv)
 {
+    const size_t mark = g_ntrk;
     ch_set_progname("elf2pef");
     if (argc != 2) {
         fprintf(stderr, "usage: elf2pef <manifest.json>\n");
         return 2;
     }
     char *cfg_path = ch_abspath(argv[1]);
+    trk_add(cfg_path, TRK_FREE);
     ch_buf text;
+    ch_buf_init(&text);
+    trk_add(&text, TRK_BUF);
     if (ch_read_file(cfg_path, &text) != 0)
-        ch_die("cannot read %s", cfg_path);
+        EF_DIE("cannot read %s", cfg_path);
     char err[256];
     cj_value *cfg = cj_parse((const char *)text.p, text.len, err, sizeof err);
     if (!cfg)
-        ch_die("%s: %s", argv[1], err);
+        EF_DIE("%s: %s", argv[1], err);
+    trk_add(cfg, TRK_CJ);
     if (cfg->type != CJ_OBJECT)
-        ch_die("%s: the manifest must be a JSON object", argv[1]);
+        EF_DIE("%s: the manifest must be a JSON object", argv[1]);
     const char *elf = cj_str(cj_get(cfg, "elf")), *out = cj_str(cj_get(cfg, "out_pef"));
     const cj_value *imports = cj_get(cfg, "imports");
     if (!elf || !out || !imports || imports->type != CJ_OBJECT)
-        ch_die("%s: manifest needs \"elf\", \"out_pef\" and an \"imports\" object", argv[1]);
+        EF_DIE("%s: manifest needs \"elf\", \"out_pef\" and an \"imports\" object", argv[1]);
     char *root = ch_dirname(cfg_path);
+    trk_add(root, TRK_FREE);
     char *root2 = ch_dirname(root);
+    trk_add(root2, TRK_FREE);
     char *elf_p = (!ch_path_is_absolute(elf) && !ch_path_exists(elf)) ? ch_path_join(root2, elf) : ch_xstrdup(elf);
+    trk_add(elf_p, TRK_FREE);
     char *out_parent = ch_dirname(out);
+    trk_add(out_parent, TRK_FREE);
     char *out_p = (!ch_path_is_absolute(out) && !ch_path_exists(out_parent)) ? ch_path_join(root2, out)
                                                                             : ch_xstrdup(out);
+    trk_add(out_p, TRK_FREE);
     const cj_value *sw = cj_get(cfg, "import_stack_words");
     if (sw && sw->type == CJ_OBJECT)
         for (size_t k = 0; k < sw->count; k++)
             if (!cj_get(imports, sw->keys[k]))
-                ch_die("import_stack_words names symbols not in imports: %s", sw->keys[k]);
+                EF_DIE("import_stack_words names symbols not in imports: %s", sw->keys[k]);
     const cj_value *di = cj_get(cfg, "data_imports");
     if (di && di->type == CJ_ARRAY)
         for (size_t k = 0; k < di->count; k++)
             if (di->items[k].type != CJ_STRING || !cj_get(imports, di->items[k].string))
-                ch_die("data_imports names symbols not in imports: %s",
+                EF_DIE("data_imports names symbols not in imports: %s",
                        di->items[k].type == CJ_STRING ? di->items[k].string : "?");
     build_pef(elf_p, cfg, out_p);
+    trk_release(mark);
     return 0;
 }

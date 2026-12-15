@@ -303,8 +303,11 @@ static void test_body_unmodified_and_tvect_uses_thunk(void)
     nonleaf_elf(NULL, 0, &elf);
     run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", NULL, &r);
     CHECK(r.ok);
-    if (!r.ok)
+    if (!r.ok) {
+        ch_buf_free(&elf);
+        ch_buf_free(&r.pef);
         return;
+    }
     CHECK(r.f[R_EXPORTS] == 1 && r.f[R_THUNKS] == 1);
     CHECK(code_word(&r.pef, 2) == 0x90010014u && code_word(&r.pef, 4) == 0x80010014u);
     CHECK(code_word(&r.pef, 8 + 1) == 0x9421FFC0u && code_word(&r.pef, 8 + 2) == 0x90010038u);
@@ -316,6 +319,8 @@ static void test_body_unmodified_and_tvect_uses_thunk(void)
     for (int k = 0; k < 4; k++)
         CHECK(code_word(&r.pef, t + 4 + (size_t)k) == THUNK_TAIL[k]);
     CHECK(code_word(&r.pef, t + 3) == (0x48000001u | ((0u - (uint32_t)(4 * t + 12)) & 0x03FFFFFCu)));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_stack_argument_forwarding_stub(void)
@@ -327,8 +332,11 @@ static void test_stack_argument_forwarding_stub(void)
     run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", "\"import_stack_words\": {\"ImportedFn\": 2}",
                 &r);
     CHECK(r.ok);
-    if (!r.ok)
+    if (!r.ok) {
+        ch_buf_free(&elf);
+        ch_buf_free(&r.pef);
         return;
+    }
     static const uint32_t head[7] = {0x7C0802A6u, 0x9421FFA0u, 0x90010058u, 0x81610068u,
                                      0x91610038u, 0x8161006Cu, 0x9161003Cu};
     static const uint32_t tail[5] = {0x80410014u, 0x80010058u, 0x38210060u, 0x7C0803A6u, 0x4E800020u};
@@ -336,9 +344,12 @@ static void test_stack_argument_forwarding_stub(void)
         CHECK(code_word(&r.pef, 8 + (size_t)k) == head[k]);
     for (int k = 0; k < 5; k++)
         CHECK(code_word(&r.pef, 8 + 18 - 5 + (size_t)k) == tail[k]);
+    ch_buf_free(&r.pef); /* the next run overwrites r, so release the first PEF first */
     run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", "\"import_stack_words\": {\"ImportedFn\": 9}",
                 &r);
     CHECK(!r.ok && strstr(r.err, "import_stack_words"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_toc_relative_data_beyond_32k(void)
@@ -354,8 +365,11 @@ static void test_toc_relative_data_beyond_32k(void)
     build_elf(words, 4, syms, 2, rel, 2, &extra, 1, NULL, 0, &elf);
     run_elf2pef(&elf, "{}", "[\"Fn\"]", NULL, &r);
     CHECK(r.ok);
-    if (!r.ok)
+    if (!r.ok) {
+        ch_buf_free(&elf);
+        ch_buf_free(&r.pef);
         return;
+    }
     uint32_t c0 = code_word(&r.pef, 0), c1 = code_word(&r.pef, 1);
     CHECK((c0 >> 16) == ((15u << 10) | (9u << 5) | 2u));
     int32_t ha = (int32_t)(int16_t)(c0 & 0xFFFFu), lo = (int32_t)(int16_t)(c1 & 0xFFFFu);
@@ -372,6 +386,8 @@ static void test_toc_relative_data_beyond_32k(void)
     CHECK(toc_base + delta == 0);
     CHECK(r.f[R_TOC_HA] == 1);
     ch_buf_free(&data);
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_data_import(void)
@@ -385,8 +401,11 @@ static void test_data_import(void)
     build_elf(words, 4, syms, 2, rel, 2, NULL, 0, NULL, 0, &elf);
     run_elf2pef(&elf, "{\"var\": \"MemAllocators\"}", "[\"Fn\"]", "\"data_imports\": [\"var\"]", &r);
     CHECK(r.ok);
-    if (!r.ok)
+    if (!r.ok) {
+        ch_buf_free(&elf);
+        ch_buf_free(&r.pef);
         return;
+    }
     CHECK(code_word(&r.pef, 0) == 0x81220000u);
     CHECK(code_word(&r.pef, 1) == 0x80690004u);
     CHECK(r.f[R_IMP_SYMS] == 1);
@@ -398,6 +417,8 @@ static void test_data_import(void)
     uint32_t word = ch_pef_u32(&p, p.lo + 56 + 24 * (size_t)p.n_libs);
     CHECK(p.n_imps == 1 && (word >> 24) == 2);
     ch_pef_close(&p);
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void check_internal_tvect(const run_result *r)
@@ -450,6 +471,8 @@ static void internal_tvect_case(const syn_sym *syms, size_t nsyms, uint32_t data
     CHECK(r.ok);
     if (r.ok)
         check_internal_tvect(&r);
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_function_pointer_in_data_gets_internal_tvect(void)
@@ -475,6 +498,8 @@ static void test_unmapped_import_rejected(void)
     nonleaf_elf(NULL, 0, &elf);
     run_elf2pef(&elf, "{}", "[\"Exported_Fn\"]", NULL, &r);
     CHECK(!r.ok && strstr(r.err, "Unmapped undefined symbol"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_function_address_in_code_rejected(void)
@@ -488,6 +513,8 @@ static void test_function_address_in_code_rejected(void)
     build_elf(words, 4, syms, 1, rel, 2, NULL, 0, NULL, 0, &elf);
     run_elf2pef(&elf, "{}", "[\"Fn\"]", NULL, &r);
     CHECK(!r.ok && strstr(r.err, "Unsupported .text relocation"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_unknown_alloc_section_rejected(void)
@@ -500,6 +527,8 @@ static void test_unknown_alloc_section_rejected(void)
     nonleaf_elf(&extra, 1, &elf);
     run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", NULL, &r);
     CHECK(!r.ok && strstr(r.err, "Unsupported allocated ELF section"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_stack_passed_arguments_rejected_for_cfm_entry(void)
@@ -512,6 +541,8 @@ static void test_stack_passed_arguments_rejected_for_cfm_entry(void)
     build_elf(words, 2, syms, 1, NULL, 0, NULL, 0, NULL, 0, &elf);
     run_elf2pef(&elf, "{}", "[\"NineArgs\"]", NULL, &r);
     CHECK(!r.ok && strstr(r.err, "stack-passed"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 static void test_entry_point_gets_thunk(void)
@@ -524,6 +555,8 @@ static void test_entry_point_gets_thunk(void)
     build_elf(words, 2, syms, 1, NULL, 0, NULL, 0, NULL, 0, &elf);
     run_elf2pef(&elf, "{}", "[]", "\"main\": \"Main\"", &r);
     CHECK(r.ok && r.f[R_THUNKS] == 1);
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
 }
 
 int main(int argc, char **argv)
