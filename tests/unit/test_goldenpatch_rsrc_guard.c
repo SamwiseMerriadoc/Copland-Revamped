@@ -41,11 +41,13 @@
 # define fd_dup(f)    _dup(f)
 # define fd_dup2(a, b) _dup2(a, b)
 # define fd_close(f)  _close(f)
+# define fd_fileno(f) _fileno(f) /* MSVC: fileno is a deprecated POSIX name (C4996); _fileno is declared in <stdio.h> */
 #else
 # include <unistd.h> /* dup, dup2, close */
 # define fd_dup(f)    dup(f)
 # define fd_dup2(a, b) dup2(a, b)
 # define fd_close(f)  close(f)
+# define fd_fileno(f) fileno(f)
 #endif
 
 #include "../../tools/host/goldenpatch/stage4b_test.h"
@@ -250,14 +252,14 @@ static void capture_stderr_start(void)
         g_capture_failed = 1;
         return;
     }
-    g_saved_fd2 = fd_dup(fileno(stderr));
+    g_saved_fd2 = fd_dup(fd_fileno(stderr));
     if (g_saved_fd2 < 0) {
         fclose(g_errfile);
         g_errfile = NULL;
         g_capture_failed = 1;
         return;
     }
-    if (fd_dup2(fileno(g_errfile), 2) < 0) {
+    if (fd_dup2(fd_fileno(g_errfile), 2) < 0) {
         g_capture_failed = 1; /* fd 2 is still the real stderr; the verdict reports on it */
     }
 }
