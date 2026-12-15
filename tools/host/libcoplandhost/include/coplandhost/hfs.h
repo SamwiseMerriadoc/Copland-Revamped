@@ -44,8 +44,16 @@ void ch_hfs_open(const char *image, ch_hfs *v);
 void ch_hfs_close(ch_hfs *v);
 /* Read length bytes of a fork through its (start, count) x 3 extents. Dies if they do not cover it. */
 void ch_hfs_read_fork(ch_hfs *v, const uint16_t exts[6], uint32_t length, ch_buf *out);
+/* In-memory twin of ch_hfs_read_fork(): geometry from v, bytes from the image buffer img
+ * (Python read_fork(img, vol, ...) over a bytearray). Dies under the same conditions. */
+void ch_hfs_read_fork_buf(const ch_hfs *v, const ch_buf *img, const uint16_t exts[6],
+                          uint32_t length, ch_buf *out);
 /* All file records of the catalog B-tree leaf nodes, in node/record order. */
 size_t ch_hfs_catalog(ch_hfs *v, ch_hfs_file **files);
+/* Same parse over a raw catalog fork buffer already in memory (ch_hfs_catalog reads the fork
+ * from the image first). ch_hfs_expand_volume() shares it so the catalog is parsed from the
+ * alignment-padded buffer, exactly as the frozen Python reference does. */
+size_t ch_hfs_parse_catalog(const uint8_t *ct, size_t ct_len, ch_hfs_file **files);
 void ch_hfs_free_catalog(ch_hfs_file *files, size_t n);
 /* The one file whose path ends with suffix (UTF-8); dies if there are zero or several. */
 const ch_hfs_file *ch_hfs_find(const ch_hfs_file *files, size_t n, const char *suffix);

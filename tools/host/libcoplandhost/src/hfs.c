@@ -124,23 +124,49 @@ void ch_hfs_read_fork(ch_hfs *v, const uint16_t exts[6], uint32_t length, ch_buf
         ch_die("Fork truncated: missing %llu of %u bytes in inline extents", (unsigned long long)rem, (unsigned)length);
 }
 
+/* In-memory twin of ch_hfs_read_fork() for images held in a ch_buf rather than an open file
+ * (Python read_fork(img, vol, ...) over a bytearray): geometry from v, bytes from img, bounds
+ * checked against the buffer. Shared with hfs_expand.c and the goldenpatch b2s apply loop. */
+void ch_hfs_read_fork_buf(const ch_hfs *v, const ch_buf *img, const uint16_t exts[6],
+                          uint32_t length, ch_buf *out)
+{
+    ch_buf_init(out);
+    ch_buf_reserve(out, length);
+    uint64_t rem = length;
+    for (int i = 0; i < 6; i += 2) {
+        uint16_t st = exts[i], cnt = exts[i + 1];
+        if (cnt == 0 || rem == 0)
+            break;
+        uint64_t span = (uint64_t)cnt * v->dr_al_blk_siz;
+        uint64_t take = rem < span ? rem : span;
+        uint64_t p_off = v->ab_base + (uint64_t)st * v->dr_al_blk_siz;
+        if (p_off + take > img->len)
+            ch_die("Extent (%u, %u) exceeds image bounds (%llu B)", (unsigned)st, (unsigned)cnt,
+                   (unsigned long long)img->len);
+        memcpy(out->p + out->len, img->p + p_off, (size_t)take);
+        out->len += (size_t)take;
+        rem -= take;
+    }
+    if (rem > 0)
+        ch_die("Fork truncated: missing %llu of %u bytes in inline extents",
+               (unsigned long long)rem, (unsigned)length);
+}
+
 typedef struct {
     uint32_t id, par;
     char *name;
 } dir_rec;
 
-size_t ch_hfs_catalog(ch_hfs *v, ch_hfs_file **out)
+size_t ch_hfs_parse_catalog(const uint8_t *ct, size_t ct_len, ch_hfs_file **out)
 {
-    ch_buf ct;
-    ch_hfs_read_fork(v, v->ct_exts, v->ct_fl_sz, &ct);
-    if (ct.len < 512 || ct.p[8] != 0x01)
+    if (ct_len < 512 || ct[8] != 0x01)
         ch_die("Invalid Catalog B-tree node 0 header");
     dir_rec *dirs = NULL;
     size_t ndirs = 0;
     ch_hfs_file *files = NULL;
     size_t nfiles = 0;
-    for (size_t node_idx = 0; node_idx < ct.len / 512; node_idx++) {
-        const uint8_t *node = ct.p + node_idx * 512;
+    for (size_t node_idx = 0; node_idx < ct_len / 512; node_idx++) {
+        const uint8_t *node = ct + node_idx * 512;
         if (node[8] != 0xFF)
             continue;
         unsigned num = ch_rd16(node + 10);
@@ -239,9 +265,17 @@ size_t ch_hfs_catalog(ch_hfs *v, ch_hfs_file **out)
     for (size_t k = 0; k < ndirs; k++)
         free(dirs[k].name);
     free(dirs);
-    ch_buf_free(&ct);
     *out = files;
     return nfiles;
+}
+
+size_t ch_hfs_catalog(ch_hfs *v, ch_hfs_file **out)
+{
+    ch_buf ct;
+    ch_hfs_read_fork(v, v->ct_exts, v->ct_fl_sz, &ct);
+    size_t n = ch_hfs_parse_catalog(ct.p, ct.len, out);
+    ch_buf_free(&ct);
+    return n;
 }
 
 void ch_hfs_free_catalog(ch_hfs_file *files, size_t n)

@@ -379,3 +379,384 @@ size_t ch_pef_import_slots(const ch_pef *p, ch_pef_slot **out)
     *out = st.slots;
     return st.nslots;
 }
+
+/* ---- container writers (mirror b2s_golden_patcher.py pidata_encode / pef_grow_code_section /
+ * pef_replace_last_pidata) ---- */
+
+/* One pidata operator header: counts 1..31 fit in the opcode byte, larger counts are a 7-bit
+ * base-128 group sequence (most significant group first, continuation bit on all but the last). */
+static void pidata_op(ch_buf *out, unsigned code, uint32_t count)
+{
+    uint8_t groups[8];
+    unsigned ng = 0;
+    if (count > 0 && count < 32) {
+        ch_buf_u8(out, (uint8_t)((code << 5) | count));
+        return;
+    }
+    while (1) {
+        groups[ng++] = (uint8_t)(count & 0x7F);
+        count >>= 7;
+        if (!count)
+            break;
+    }
+    ch_buf_u8(out, (uint8_t)(code << 5));
+    for (; ng > 1; ng--)
+        ch_buf_u8(out, (uint8_t)(groups[ng - 1] | 0x80));
+    ch_buf_u8(out, groups[0]);
+}
+
+void ch_pef_pidata_encode(const uint8_t *image, size_t len, ch_buf *out)
+{
+    size_t i = 0, lit_start = 0;
+    int have_lit = 0;
+    ch_buf_init(out);
+    while (i < len) {
+        size_t j = i;
+        while (j < len && image[j] == 0)
+            j++;
+        if (j - i >= 8) {
+            if (have_lit) {
+                pidata_op(out, 1, (uint32_t)(i - lit_start));
+                ch_buf_put(out, image + lit_start, i - lit_start);
+                have_lit = 0;
+            }
+            pidata_op(out, 0, (uint32_t)(j - i));
+            i = j;
+        } else {
+            if (!have_lit) {
+                lit_start = i;
+                have_lit = 1;
+            }
+            i++;
+        }
+    }
+    if (have_lit) {
+        pidata_op(out, 1, (uint32_t)(len - lit_start));
+        ch_buf_put(out, image + lit_start, len - lit_start);
+    }
+}
+
+void ch_pef_grow_code_section(const uint8_t *pef, size_t len, const uint8_t *extra, size_t extra_len,
+                              ch_buf *out, uint32_t *code_len)
+{
+    unsigned i, nsec = ch_rd16(pef + 32);
+    unsigned ci = 0;
+    int found = 0;
+    const uint8_t *h;
+    uint32_t total, unpacked, packed, off;
+    size_t end;
+    if (extra_len % 4)
+        ch_die("extra code must be a multiple of 4 bytes");
+    for (i = 0; i < nsec; i++)
+        if (pef[40 + 28 * (size_t)i + 24] == 0) { ci = i; found = 1; break; }
+    if (!found)
+        ch_die("PEF has no code section");
+    h = pef + 40 + 28 * (size_t)ci;
+    total = ch_rd32(h + 8);
+    unpacked = ch_rd32(h + 12);
+    packed = ch_rd32(h + 16);
+    off = ch_rd32(h + 20);
+    if (!(total == unpacked && unpacked == packed))
+        ch_die("code section is not a plain unpacked section");
+    end = (size_t)off + packed;
+    if (end > len)
+        ch_die("code section runs past the end of the PEF");
+    ch_buf_init(out);
+    ch_buf_reserve(out, len + extra_len);
+    ch_buf_put(out, pef, end);
+    ch_buf_put(out, extra, extra_len);
+    ch_buf_put(out, pef + end, len - end);
+    for (i = 0; i < nsec; i++) {
+        uint8_t *hi = out->p + 40 + 28 * (size_t)i;
+        if (i == ci) {
+            ch_wr32(hi + 8, total + (uint32_t)extra_len);
+            ch_wr32(hi + 12, unpacked + (uint32_t)extra_len);
+            ch_wr32(hi + 16, packed + (uint32_t)extra_len);
+        } else {
+            uint32_t o = ch_rd32(hi + 20);
+            if ((size_t)o >= end)
+                ch_wr32(hi + 20, o + (uint32_t)extra_len);
+        }
+    }
+    *code_len = total;
+}
+
+void ch_pef_replace_last_pidata(const uint8_t *pef, size_t len, const uint8_t *image, size_t image_len,
+                                ch_buf *out)
+{
+    unsigned i, nsec = ch_rd16(pef + 32);
+    unsigned di = 0;
+    int found = 0;
+    size_t h;
+    uint32_t unpacked, off;
+    ch_buf enc;
+    for (i = 0; i < nsec; i++)
+        if (pef[40 + 28 * (size_t)i + 24] == 2) { di = i; found = 1; break; }
+    if (!found)
+        ch_die("PEF has no pattern-initialized data section");
+    h = 40 + 28 * (size_t)di;
+    unpacked = ch_rd32(pef + h + 12);
+    off = ch_rd32(pef + h + 20);
+    if (off > len)
+        ch_die("data section runs past the end of the PEF");
+    if (image_len != unpacked)
+        ch_die("new data image must keep the initialized size");
+    for (i = 0; i < nsec; i++)
+        if ((size_t)ch_rd32(pef + 40 + 28 * (size_t)i + 20) > off)
+            ch_die("data section is not the last section in the file");
+    ch_pef_pidata_encode(image, image_len, &enc);
+    ch_buf_init(out);
+    ch_buf_reserve(out, off + enc.len);
+    ch_buf_put(out, pef, off);
+    ch_buf_put(out, enc.p, enc.len);
+    ch_wr32(out->p + h + 16, (uint32_t)enc.len);
+    ch_buf_free(&enc);
+}
+
+/* Mirror b2s_golden_patcher.py pef_add_weak_import_library: append a weak import-library entry
+ * (no symbols) to the loader section, shifting reloc/string/hash offsets by the entry and the
+ * export-hash offset by the entry plus the padded name. */
+void ch_pef_add_weak_import_library(const uint8_t *pef, size_t len, const char *lib_name, ch_buf *out)
+{
+    unsigned i, nsec, loader_idx = 0;
+    int found = 0;
+    size_t lh_off, coff, packed, libs_end, name_len, padded, new_len;
+    uint32_t nlibs, nsyms, nrelsec, reloc_off, str_off, hash_off, hash_pow, nexp;
+    uint32_t main_s, main_o, init_s, init_o, term_s, term_o; /* sign preserved in the bytes */
+    const uint8_t *ld;
+    uint8_t entry[24];
+
+    if (len < 12 || memcmp(pef, "Joy!peff", 8) != 0 || memcmp(pef + 8, "pwpc", 4) != 0)
+        ch_die("not a PowerPC PEF container");
+    for (const char *q = lib_name; *q; q++)
+        if ((unsigned char)*q > 0x7F)
+            ch_die("library name must be ASCII for the mac_roman import-library entry");
+    nsec = ch_rd16(pef + 32);
+    for (i = 0; i < nsec; i++)
+        if (pef[40 + 28 * (size_t)i + 24] == 4) { loader_idx = i; found = 1; } /* last one wins */
+    if (!found)
+        ch_die("PEF has no loader section");
+    lh_off = 40 + 28 * (size_t)loader_idx;
+    if (lh_off + 24 > len)
+        ch_die("loader section header runs past the end of the PEF");
+    coff = ch_rd32(pef + lh_off + 20);
+    packed = ch_rd32(pef + lh_off + 16);
+    if (coff + packed != len)
+        ch_die("loader section is not the last section in the container");
+    ld = pef + coff;
+    if (packed < 56)
+        ch_die("loader section is too small for a loader header");
+    main_s = ch_rd32(ld + 0);  main_o = ch_rd32(ld + 4);
+    init_s = ch_rd32(ld + 8);  init_o = ch_rd32(ld + 12);
+    term_s = ch_rd32(ld + 16); term_o = ch_rd32(ld + 20);
+    nlibs = ch_rd32(ld + 24);  nsyms = ch_rd32(ld + 28);
+    nrelsec = ch_rd32(ld + 32); reloc_off = ch_rd32(ld + 36);
+    str_off = ch_rd32(ld + 40); hash_off = ch_rd32(ld + 44);
+    hash_pow = ch_rd32(ld + 48); nexp = ch_rd32(ld + 52);
+
+    /* refuse a duplicate import library (mac_roman is bijective on 0x00..0x7F, so a raw compare
+     * against the ASCII lib_name is equivalent to the frozen decode-then-compare) */
+    for (uint32_t k = 0; k < nlibs; k++) {
+        uint32_t name_off = ch_rd32(ld + 56 + 24 * (size_t)k);
+        size_t start = (size_t)str_off + name_off, end = start;
+        if (start >= packed)
+            ch_die("import-library name offset runs past the end of the loader section");
+        while (end < packed && ld[end] != 0)
+            end++;
+        if (end >= packed)
+            ch_die("import-library name is not NUL-terminated");
+        if (end - start == strlen(lib_name) && memcmp(ld + start, lib_name, end - start) == 0)
+            ch_die("%s is already an import library", lib_name);
+    }
+
+    name_len = strlen(lib_name) + 1;                     /* name + NUL */
+    padded = name_len + ((4 - (name_len % 4)) % 4);     /* pad to a multiple of 4 */
+    libs_end = 56 + 24 * (size_t)nlibs;
+    new_len = packed + 24 + padded;
+
+    ch_buf_init(out);
+    ch_buf_reserve(out, coff + new_len);
+    ch_buf_put(out, pef, coff);                         /* everything before the loader data */
+    /* new loader header */
+    ch_buf_u32(out, main_s);   ch_buf_u32(out, main_o);
+    ch_buf_u32(out, init_s);   ch_buf_u32(out, init_o);
+    ch_buf_u32(out, term_s);   ch_buf_u32(out, term_o);
+    ch_buf_u32(out, nlibs + 1);
+    ch_buf_u32(out, nsyms);
+    ch_buf_u32(out, nrelsec);
+    ch_buf_u32(out, reloc_off + 24);
+    ch_buf_u32(out, str_off + 24);
+    ch_buf_u32(out, hash_off + 24 + (uint32_t)padded);
+    ch_buf_u32(out, hash_pow);
+    ch_buf_u32(out, nexp);
+    /* existing import-library entries, then the new weak entry */
+    ch_buf_put(out, ld + 56, libs_end - 56);
+    ch_wr32(entry + 0, hash_off - str_off);            /* new_name_off = hash_off - str_off */
+    ch_wr32(entry + 4, 0);
+    ch_wr32(entry + 8, 0);
+    ch_wr32(entry + 12, 0);
+    ch_wr32(entry + 16, nsyms);
+    entry[20] = 0x40;                                  /* kPEFWeakImportLibMask */
+    entry[21] = 0;
+    ch_wr16(entry + 22, 0);
+    ch_buf_put(out, entry, 24);
+    /* relocations + string table, then the new name, then the hash table + exports */
+    ch_buf_put(out, ld + libs_end, hash_off - libs_end);
+    ch_buf_put(out, lib_name, strlen(lib_name));
+    ch_buf_u8(out, 0);
+    ch_buf_zero(out, padded - name_len);
+    ch_buf_put(out, ld + hash_off, packed - hash_off);
+    /* the loader section header now describes the grown section */
+    ch_wr32(out->p + lh_off + 8, (uint32_t)new_len);
+    ch_wr32(out->p + lh_off + 12, (uint32_t)new_len);
+    ch_wr32(out->p + lh_off + 16, (uint32_t)new_len);
+}
+
+void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, const char *sym_name,
+                          uint32_t sym_class, int weak, ch_buf *out, uint32_t *slot, uint32_t *di)
+{
+    unsigned i, nsec, loader_idx = 0, data_idx = 0;
+    int found_l = 0, found_d = 0, k_data = -1;
+    size_t lh_off, dh_off, coff, packed, sym_tab, rh_tab, strs_len, pad, x;
+    size_t lib_noff, sym_noff;
+    uint32_t nlibs, nsyms, nrel, rel_off, str_off, hash_off, hash_pow, nexp;
+    uint32_t h0, h1, h2, h3, h4, h5, h8, h12, h13;
+    uint32_t data_total, new_slot, new_str_off, new_hash_off, out_len;
+    uint32_t lib_options, sym_flags, sym_word;
+    const uint8_t *ld;
+    uint8_t lib_entry[24], sym_w[4];
+    ch_buf ns, rhs_buf;
+
+    if (len < 12 || memcmp(pef, "Joy!peff", 8) != 0 || memcmp(pef + 8, "pwpc", 4) != 0)
+        ch_die("not a PowerPC PEF container");
+    for (const char *q = lib_name; *q; q++)
+        if ((unsigned char)*q > 0x7F)
+            ch_die("library name must be ASCII for the mac_roman import-library entry");
+    for (const char *q = sym_name; *q; q++)
+        if ((unsigned char)*q > 0x7F)
+            ch_die("symbol name must be ASCII for the mac_roman imported-symbol entry");
+    nsec = ch_rd16(pef + 32);
+    for (i = 0; i < nsec; i++) {
+        size_t h_off = 40 + 28 * (size_t)i;
+        if (h_off + 28 > len)
+            ch_die("section header runs past the end of the PEF");
+        if (!found_l && pef[h_off + 24] == 4) { loader_idx = i; found_l = 1; } /* first wins */
+        if (!found_d && (pef[h_off + 24] == 1 || pef[h_off + 24] == 2)) { data_idx = i; found_d = 1; }
+    }
+    if (!found_l)
+        ch_die("PEF has no loader section");
+    if (!found_d)
+        ch_die("PEF has no data section");
+    lh_off = 40 + 28 * (size_t)loader_idx;
+    dh_off = 40 + 28 * (size_t)data_idx;
+    coff = ch_rd32(pef + lh_off + 20);
+    packed = ch_rd32(pef + lh_off + 16);
+    if (coff + packed != len)
+        ch_die("loader section is not the last section in the container");
+    ld = pef + coff;
+    if (packed < 56)
+        ch_die("loader section is too small for a loader header");
+    h0 = ch_rd32(ld + 0);  h1 = ch_rd32(ld + 4);
+    h2 = ch_rd32(ld + 8);  h3 = ch_rd32(ld + 12);
+    h4 = ch_rd32(ld + 16); h5 = ch_rd32(ld + 20);
+    nlibs = ch_rd32(ld + 24);  nsyms = ch_rd32(ld + 28);
+    nrel = ch_rd32(ld + 32);  rel_off = ch_rd32(ld + 36);
+    str_off = ch_rd32(ld + 40); hash_off = ch_rd32(ld + 44);
+    hash_pow = ch_rd32(ld + 48); nexp = ch_rd32(ld + 52);
+    h8 = nrel; h12 = hash_pow; h13 = nexp;
+
+    sym_tab = 56 + 24 * (size_t)nlibs;
+    rh_tab = sym_tab + 4 * (size_t)nsyms;
+    if (rh_tab + 12 * (size_t)nrel > packed)
+        ch_die("relocation handle table runs past the end of the loader section");
+
+    /* the data section's relocation block must be the last block (end at the string table) */
+    for (size_t k = 0; k < nrel; k++)
+        if (ch_rd16(ld + rh_tab + 12 * k) == (uint16_t)data_idx) { k_data = (int)k; break; }
+    if (k_data < 0)
+        ch_die("data section has no relocation block");
+    {
+        uint32_t first = ch_rd32(ld + rh_tab + 12 * (size_t)k_data + 8);
+        uint32_t cnt = ch_rd32(ld + rh_tab + 12 * (size_t)k_data + 4);
+        if (rel_off + first + 2 * cnt != str_off)
+            ch_die("data relocation block is not the last block");
+    }
+
+    data_total = ch_rd32(pef + dh_off + 8);
+    new_slot = (data_total + 3) & ~3u;                  /* one more zero-filled word for the TOC slot */
+    new_str_off = str_off + 28 + 6;                    /* library(24) + symbol(4) + relocs(6) shift the tables */
+    strs_len = hash_off - str_off;                     /* len(ld[str_off:hash_off]) */
+    lib_noff = strs_len;
+
+    /* new string table = existing strings + lib_name NUL + sym_name NUL + pad to a multiple of 4 */
+    ch_buf_init(&ns);
+    ch_buf_reserve(&ns, strs_len + strlen(lib_name) + 1 + strlen(sym_name) + 1 + 4);
+    ch_buf_put(&ns, ld + str_off, strs_len);
+    ch_buf_put(&ns, lib_name, strlen(lib_name));
+    ch_buf_u8(&ns, 0);
+    sym_noff = ns.len;
+    ch_buf_put(&ns, sym_name, strlen(sym_name));
+    ch_buf_u8(&ns, 0);
+    x = (size_t)str_off + 28 + 6 + ns.len;
+    pad = (4 - (x % 4)) % 4;
+    ch_buf_zero(&ns, pad);
+    new_hash_off = new_str_off + (uint32_t)ns.len;
+
+    lib_options = weak ? 0x40u : 0u;                   /* kPEFWeakImportLibMask */
+    sym_flags = weak ? 0x80u : 0u;                    /* kPEFWeakImportSymMask */
+    sym_word = ((sym_class | sym_flags) << 24) | sym_noff;
+
+    /* relocation handle table, data block's count grown by 3 (the new RelocSetPosition+RelocSmByImport) */
+    ch_buf_init(&rhs_buf);
+    ch_buf_reserve(&rhs_buf, 12 * (size_t)nrel);
+    ch_buf_put(&rhs_buf, ld + rh_tab, 12 * (size_t)nrel);
+    ch_wr32(rhs_buf.p + 12 * (size_t)k_data + 4, ch_rd32(rhs_buf.p + 12 * (size_t)k_data + 4) + 3);
+
+    /* assemble the whole container: everything before the loader data, then the new loader section */
+    ch_buf_init(out);
+    ch_buf_reserve(out, coff + packed + ns.len + 128);
+    ch_buf_put(out, pef, coff);
+    ch_buf_u32(out, h0);  ch_buf_u32(out, h1);         /* main entry (sign preserved in the bytes) */
+    ch_buf_u32(out, h2);  ch_buf_u32(out, h3);         /* init entry */
+    ch_buf_u32(out, h4);  ch_buf_u32(out, h5);         /* term entry */
+    ch_buf_u32(out, nlibs + 1);
+    ch_buf_u32(out, nsyms + 1);
+    ch_buf_u32(out, h8);                               /* nrel */
+    ch_buf_u32(out, rel_off + 28);
+    ch_buf_u32(out, new_str_off);
+    ch_buf_u32(out, new_hash_off);
+    ch_buf_u32(out, h12);                              /* hash table power */
+    ch_buf_u32(out, h13);                              /* export count */
+    ch_buf_put(out, ld + 56, sym_tab - 56);            /* existing import-library entries */
+    ch_wr32(lib_entry + 0, (uint32_t)lib_noff);
+    ch_wr32(lib_entry + 4, 0);
+    ch_wr32(lib_entry + 8, 0);
+    ch_wr32(lib_entry + 12, 1);                        /* cnt = 1 */
+    ch_wr32(lib_entry + 16, nsyms);                    /* first = old symbol count */
+    lib_entry[20] = (uint8_t)lib_options;
+    lib_entry[21] = 0;
+    ch_wr16(lib_entry + 22, 0);
+    ch_buf_put(out, lib_entry, 24);
+    ch_buf_put(out, ld + sym_tab, rh_tab - sym_tab);   /* existing imported-symbol words */
+    ch_wr32(sym_w + 0, sym_word);
+    ch_buf_put(out, sym_w, 4);
+    ch_buf_put(out, rhs_buf.p, rhs_buf.len);           /* relocation handles */
+    ch_buf_put(out, ld + rel_off, str_off - rel_off); /* existing relocation opcodes */
+    ch_buf_u16(out, (uint16_t)(0xA000u | ((new_slot >> 16) & 0x3FFu))); /* RelocSetPosition, high */
+    ch_buf_u16(out, (uint16_t)(new_slot & 0xFFFFu));                         /* RelocSetPosition, low */
+    ch_buf_u16(out, (uint16_t)(0x6000u | nsyms));                            /* RelocSmByImport(index) */
+    ch_buf_put(out, ns.p, ns.len);                   /* new string table */
+    ch_buf_put(out, ld + hash_off, packed - hash_off); /* export hash table + exports */
+    ch_buf_free(&ns);
+    ch_buf_free(&rhs_buf);
+
+    /* data section totalSize grows by one zero word; loader section total/unpacked/packed = new size */
+    ch_wr32(out->p + dh_off + 8, new_slot + 4);
+    out_len = (uint32_t)(out->len - coff);
+    ch_wr32(out->p + lh_off + 8, out_len);
+    ch_wr32(out->p + lh_off + 12, out_len);
+    ch_wr32(out->p + lh_off + 16, out_len);
+
+    if (slot) *slot = new_slot;
+    if (di) *di = data_idx;
+}

@@ -67,6 +67,68 @@ typedef struct {
 } ch_pef_slot;
 size_t ch_pef_import_slots(const ch_pef *p, ch_pef_slot **out);
 
+/* ---- PowerPC instruction encodings used by the compatibility stubs (mirror b2s_golden_patcher.py
+ * _ppc / _ppc_branch; displacements and immediates mask to their field width like the Python) ---- */
+static inline uint32_t ch_ppc_lwz(unsigned d, int disp, unsigned ra)
+{ return 0x80000000u | (d << 21) | (ra << 16) | ((uint32_t)(int32_t)disp & 0xFFFFu); }
+static inline uint32_t ch_ppc_stw(unsigned s, int disp, unsigned ra)
+{ return 0x90000000u | (s << 21) | (ra << 16) | ((uint32_t)(int32_t)disp & 0xFFFFu); }
+static inline uint32_t ch_ppc_li(unsigned d, int imm)
+{ return 0x38000000u | (d << 21) | ((uint32_t)(int32_t)imm & 0xFFFFu); }
+static inline uint32_t ch_ppc_addi(unsigned d, unsigned ra, int imm)
+{ return 0x38000000u | (d << 21) | (ra << 16) | ((uint32_t)(int32_t)imm & 0xFFFFu); }
+static inline uint32_t ch_ppc_cmpwi(unsigned ra, int imm)
+{ return 0x2C000000u | (ra << 16) | ((uint32_t)(int32_t)imm & 0xFFFFu); }
+static inline uint32_t ch_ppc_add(unsigned d, unsigned ra, unsigned rb)
+{ return 0x7C000214u | (d << 21) | (ra << 16) | (rb << 11); }
+static inline uint32_t ch_ppc_mr(unsigned d, unsigned s)
+{ return 0x7C000378u | (s << 21) | (d << 16) | (s << 11); }
+#define CH_PPC_BLRR 0x4E800020u
+static inline uint32_t ch_ppc_branch(uint32_t frm, uint32_t to, int link)
+{ return 0x48000000u | ((to - frm) & 0x03FFFFFCu) | (link ? 1u : 0u); }
+
+/* ---- container writers (mirror b2s_golden_patcher.py pidata_encode / pef_grow_code_section /
+ * pef_replace_last_pidata; these mutate a copy, never the input buffer) ---- */
+
+/* Encode bytes as a PEF pattern-initialized data stream: Zero runs (8 bytes or more) and BlockCopy
+ * for the rest. pef_dump.unpack_pidata(ch_pef_pidata_encode(x)) == x. */
+void ch_pef_pidata_encode(const uint8_t *image, size_t len, ch_buf *out);
+
+/* Append extra (a multiple of 4 bytes) to the end of the plain unpacked (kind 0) code section:
+ * every section stored after the code section moves down by extra_len; section contents,
+ * relocations (section-relative) and exports are unchanged. code_len receives the pre-grow code
+ * section size (the offset of extra within the code section). */
+void ch_pef_grow_code_section(const uint8_t *pef, size_t len, const uint8_t *extra, size_t extra_len,
+                              ch_buf *out, uint32_t *code_len);
+
+/* Re-encode the pattern-initialized data section (which must be the last section stored in the
+ * file) from its new initialized image (exactly the initialized size); totalSize (zero-filled
+ * tail) is kept. */
+void ch_pef_replace_last_pidata(const uint8_t *pef, size_t len, const uint8_t *image, size_t image_len,
+                                ch_buf *out);
+
+/* Append a weak import-library entry (no imported symbols) to a PEF container's loader section
+ * (mirror b2s_golden_patcher.py pef_add_weak_import_library). The loader section must be the last
+ * section stored and must end at the end of the file. Imported-symbol indices, relocations and
+ * existing string offsets are unchanged; the relocation, string and export-hash offsets move by the
+ * 24-byte library entry, and the library name (ASCII, NUL-terminated, padded to a multiple of 4) is
+ * appended to the loader string table. lib_name must be ASCII (mac_roman maps 0x00..0x7F to
+ * themselves). Dies if lib_name is already an import library. */
+void ch_pef_add_weak_import_library(const uint8_t *pef, size_t len, const char *lib_name, ch_buf *out);
+
+/* Append-only import of sym_name from lib_name into a PEF container's loader section (mirror
+ * b2s_golden_patcher.py pef_append_import). Adds one import-library entry (one symbol, index = the
+ * old symbol count), one imported-symbol word, and a RelocSetPosition(slot)+RelocSmByImport(index)
+ * pair appended to the data section's relocation block; the data section's totalSize grows by one
+ * zero word at offset slot (the new TOC slot). The loader section must be the last section stored
+ * and must end at the end of the file; its data block for the first kind-1/2 data section must be
+ * the last relocation block. lib_name and sym_name must be ASCII (mac_roman maps 0x00..0x7F to
+ * themselves). sym_class is the symbol class nibble (2 = data import); weak sets the weak library
+ * option (0x40) and weak symbol flag (0x80). Returns the new container in out, the TOC slot offset
+ * within the data section in *slot and the data section index in *di (either may be NULL). */
+void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, const char *sym_name,
+                          uint32_t sym_class, int weak, ch_buf *out, uint32_t *slot, uint32_t *di);
+
 #ifdef __cplusplus
 }
 #endif
