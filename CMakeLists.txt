@@ -187,7 +187,9 @@ if(COPLAND_BUILD_TESTS)
                      tools/host/goldenpatch/b2s_apply.c
                      tools/host/goldenpatch/golden_b2s.c
                      tools/host/goldenpatch/golden_prepatches.c)
-        target_compile_definitions(test_goldenpatch_moved_file PRIVATE GOLDENPATCH_MOVED_TEST)
+        # block_storage_server reads the canonical replacement PEF (tracked build input).
+        target_compile_definitions(test_goldenpatch_moved_file PRIVATE GOLDENPATCH_MOVED_TEST
+            GOLDENPATCH_TEST_BSS_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/BlockStorageServer.pef")
         target_link_libraries(test_goldenpatch_moved_file PRIVATE coplandhost)
         add_test(NAME unit_goldenpatch_moved_file
                  COMMAND test_goldenpatch_moved_file

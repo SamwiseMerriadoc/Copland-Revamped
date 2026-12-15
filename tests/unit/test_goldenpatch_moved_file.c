@@ -65,7 +65,7 @@
 #include "../../tools/host/goldenpatch/golden_prepatches.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 
-/* The thirty distinct target files the ported stage-4b+ ops patch (29 shared + PSMotherboard). These
+/* The 32 distinct target files the ported stage-4b+ ops patch (31 shared + PSMotherboard). These
  * are the exact path suffixes the ops resolve targets with (stage4b.c path macros and literals), so
  * ch_hfs_find resolves each uniquely. PSMotherboard is patched only by gossamer_identity
  * (gossamer-gated), so it is a no-op comparison on the pm7500 pass and load-bearing on the gossamer
@@ -102,6 +102,8 @@ static const char *const moved_targets[] = {
     ":System Libraries:KernelCore",
     ":System Libraries:MemAllocatorGlobals",
     ":System Libraries:MemAllocators",
+    ":System Libraries:Gestalt",
+    ":Hardware Support:BlockStorageServer",
 };
 static const size_t n_moved_targets = sizeof moved_targets / sizeof moved_targets[0];
 
@@ -510,11 +512,11 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     size_t t;
     int failures = 0;
     int op = 0;
-    /* Ported reference prefix: pm7500 = 45 numbered ops (staging + b2s batch + the stage-4b
-     * installs through op 45 early_pool_for_ceiling), gossamer = 58 numbered ops (same installs plus
+    /* Ported reference prefix: pm7500 = 47 numbered ops (staging + b2s batch + the stage-4b
+     * installs through op 47 block_storage_server), gossamer = 60 numbered ops (same installs plus
      * gossamer_identity; expand is numbered there). The hook must run the whole prefix, not
      * silently apply nothing. */
-    const int expect_ops = gossamer ? 58 : 45;
+    const int expect_ops = gossamer ? 60 : 47;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);
@@ -525,6 +527,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     memset(&in, 0, sizeof in);
     in.finder_title = "Piedmont";
     in.gossamer = gossamer;
+    in.bss_pef = GOLDENPATCH_TEST_BSS_PEF; /* canonical PEF, path from CMake */
     in.ram_ceiling_mb = gossamer ? 768 : 1024; /* the machine default goldenpatch.c accepts (frozen F28_DEFAULT_CEILING) */
     {
         int op_n = op; /* seed with the post-4a reference number (15 pm7500 / 27 gossamer) */
@@ -630,7 +633,8 @@ static void print_coverage_note(void)
     printf("    dialogs_classic_focus, quickdraw_gqg_guard, navigation_default_location,\n");
     printf("    navigation_putname_select, fscommon_trash_closed_buffers, fontobjects_keep_family_set,\n");
     printf("    interrupt_wrappers_full_context, inputdevices_name_from_record, devices_refnum0_badunit,\n");
-    printf("    kernelcore_evnt_max, early_pool_for_ceiling (plus gossamer_identity, gossamer only)\n");
+    printf("    kernelcore_evnt_max, early_pool_for_ceiling, gestalt_hardware_hook, block_storage_server\n");
+    printf("    (plus gossamer_identity, gossamer only)\n");
     printf("  NOT covered under relocation:\n");
     printf("    - staging_copy, expand: structural stages that run before relocation by design\n");
     printf("    - b2s_Timer, b2s_OpenTptATalk, b2s_MemAllocatorGlobals, b2s_MemAllocators,\n");
@@ -638,10 +642,9 @@ static void print_coverage_note(void)
     printf("      b2s_Navigation, b2s_Dialogs, b2s_Windows_F23a, b2s_Windows_F23b (13 b2s ops):\n");
     printf("      applied in stage 4a BEFORE relocation; verified by the normal gate's per-op hashes\n");
     printf("    - the 12 gossamer winref prepatch sites: pre-expansion, before relocation by design\n");
-    printf("    - 5 ops not ported yet (the C port stops at the first unported op, preserving the\n");
+    printf("    - 3 ops not ported yet (the C port stops at the first unported op, preserving the\n");
     printf("      frozen reference order):\n");
-    printf("      gestalt_hardware_hook, block_storage_server, add_vectors_file, add_gestalt_library,\n");
-    printf("      add_keepsake\n");
+    printf("      add_vectors_file, add_gestalt_library, add_keepsake\n");
 }
 
 int main(int argc, char **argv)

@@ -3308,6 +3308,128 @@ static void apply_early_pool_for_ceiling(ch_buf *work, ch_hfs *v, const ch_stage
     ch_buf_free(&ma);
 }
 
+/* ------------------------------------------------------------------ gestalt_hardware_hook
+ * (D12, owner decision 2026-12-03/04; frozen install_gestalt_hardware_hook / gestalt_hardware_hook_pef /
+ * _gestalt_orphan_stub). Gestalt's boot-time orphan table hard-codes the machine identity. Gestalt
+ * gets a weak import of the project library GestaltHardware (GestaltHardware_OrphanTable), and
+ * InstallOrphanSelectors' entry branches to a stub that, when the import is bound, asks the library
+ * for a table with values derived from the running hardware. Without the library the import stays
+ * nil and Gestalt behaves as before. */
+
+#define GESTALT_PATH ":System Libraries:Gestalt"
+#define GESTALT_SHA256 "87abae5fda5b42b6ac3aa2fd71cf9a3debad4d1b8d8973cf43e5b47cc74eff64" /* D11E4 original */
+#define GESTALT_TOC 0xC0u
+#define GESTALT_INSTALL_ORPHANS 0x1CD8u    /* InstallOrphanSelectors entry (mflr r0) */
+#define GESTALT_ORPHAN_TABLE_DISP 0xFFE4u  /* -0x1C: TOC slot holding the orphan table's address */
+#define GESTALT_HARDWARE_LIB "GestaltHardware"
+#define GESTALT_HARDWARE_SYM "GestaltHardware_OrphanTable"
+
+static void apply_gestalt_hardware_hook(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, GESTALT_PATH);
+    static const uint8_t prologue[16] = {
+        0x7c, 0x08, 0x02, 0xa6, 0x90, 0x01, 0x00, 0x08, 0x94, 0x21, 0xff, 0x70, 0x80, 0x62, 0xff, 0xe4
+    };
+    ch_pef p;
+    ch_buf old, code, relaid, imp, words, grown;
+    char sha[65];
+    uint32_t slot = 0, stub, toc, grow_at, code_off;
+    int32_t disp;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, GESTALT_SHA256) != 0)
+        ch_die("Gestalt is not the known D11E4 original; refusing the hardware-selector hook");
+    ch_pef_open(old.p, old.len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    if ((size_t)GESTALT_INSTALL_ORPHANS + 16 > code.len ||
+        memcmp(code.p + GESTALT_INSTALL_ORPHANS, prologue, sizeof prologue) != 0)
+        ch_die("unexpected InstallOrphanSelectors prologue");
+    toc = ch_pef_fragment_toc(&p);
+    ch_pef_close(&p);
+    if (toc != GESTALT_TOC)
+        ch_die("unexpected Gestalt TOC");
+    stub = (uint32_t)code.len;
+    ch_buf_free(&code);
+    ch_pef_loader_last(old.p, old.len, &relaid);
+    ch_buf_free(&old);
+    ch_pef_append_import(relaid.p, relaid.len, GESTALT_HARDWARE_LIB, GESTALT_HARDWARE_SYM,
+                         CH_PEF_TVECT_SYMBOL, 1, &imp, &slot, NULL);
+    ch_buf_free(&relaid);
+    disp = (int32_t)(slot - GESTALT_TOC);
+    if (disp < -0x8000 || disp >= 0x8000)
+        ch_die("import slot out of TOC range");
+    /* frozen _gestalt_orphan_stub: 20 words + tail branch, padded to a 16-byte multiple */
+    ch_buf_init(&words);
+    ch_buf_u32(&words, 0x7C0802A6u); /* mflr r0 */
+    ch_buf_u32(&words, 0x90010008u); /* stw r0,8(r1) */
+    ch_buf_u32(&words, 0x9421FFC0u); /* stwu r1,-64(r1) */
+    ch_buf_u32(&words, 0x81820000u | ((uint32_t)disp & 0xFFFFu)); /* lwz r12,disp(r2) (weak) */
+    ch_buf_u32(&words, 0x2C0C0000u); /* cmpwi r12,0 */
+    ch_buf_u32(&words, 0x4182002Cu); /* beq done */
+    ch_buf_u32(&words, 0x90410014u); /* stw r2,20(r1) */
+    ch_buf_u32(&words, 0x80620000u | GESTALT_ORPHAN_TABLE_DISP); /* lwz r3,-0x1C(r2) (D11E4 table) */
+    ch_buf_u32(&words, 0x800C0000u); /* lwz r0,0(r12) */
+    ch_buf_u32(&words, 0x804C0004u); /* lwz r2,4(r12) */
+    ch_buf_u32(&words, 0x7C0903A6u); /* mtctr r0 */
+    ch_buf_u32(&words, 0x4E800421u); /* bctrl */
+    ch_buf_u32(&words, 0x80410014u); /* lwz r2,20(r1) */
+    ch_buf_u32(&words, 0x2C030000u); /* cmpwi r3,0 */
+    ch_buf_u32(&words, 0x41820008u); /* beq done */
+    ch_buf_u32(&words, 0x90620000u | GESTALT_ORPHAN_TABLE_DISP); /* stw r3,-0x1C(r2) */
+    ch_buf_u32(&words, 0x38210040u); /* done: addi r1,r1,64 */
+    ch_buf_u32(&words, 0x80010008u); /* lwz r0,8(r1) */
+    ch_buf_u32(&words, 0x7C0803A6u); /* mtlr r0 */
+    ch_buf_u32(&words, 0x7C0802A6u); /* mflr r0 (the replaced instruction) */
+    ch_buf_u32(&words, ch_ppc_branch(stub + (uint32_t)words.len, GESTALT_INSTALL_ORPHANS + 4u, 0));
+    while (words.len % 16)
+        ch_buf_u32(&words, 0x60000000u); /* keep the code section 16-byte aligned */
+    ch_pef_grow_code_section(imp.p, imp.len, words.p, words.len, &grown, &grow_at);
+    ch_buf_free(&words);
+    ch_buf_free(&imp);
+    if (grow_at != stub)
+        ch_die("code growth offset mismatch");
+    code_off = ch_rd32(grown.p + 40 + 20); /* section-0 container offset */
+    ch_wr32(grown.p + code_off + GESTALT_INSTALL_ORPHANS, ch_ppc_branch(GESTALT_INSTALL_ORPHANS, stub, 0));
+    install_d_fork(work, v, ent, "Gestalt", &grown, ct);
+    ch_buf_free(&grown);
+}
+
+/* ------------------------------------------------------------------ block_storage_server
+ * (G3, owner decisions 2026-12-06; frozen install_block_storage_server /
+ * block_storage_server_replacement). D11E4's BlockStorageServer is replaced by the project's
+ * D11E4-matching rebuild (the canonical PEF goldenpatch.c has already checked), written over the
+ * old one in its existing allocation (zero-padded) with the catalog's logical data-fork length set.
+ * The resource fork is not touched. */
+
+#define BLOCK_STORAGE_SERVER_PATH ":Hardware Support:BlockStorageServer"
+#define BLOCK_STORAGE_SERVER_D11E4_SHA256 "2fceaa2201d1f366c66fe924fca52f52f5cf6ce2404e774463919d931dc46248"
+
+static void apply_block_storage_server(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, BLOCK_STORAGE_SERVER_PATH);
+    ch_buf old, new_pef;
+    char sha[65];
+
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    ch_buf_free(&old);
+    if (strcmp(sha, BLOCK_STORAGE_SERVER_D11E4_SHA256) != 0)
+        ch_die("BlockStorageServer is not the D11E4 original; refusing to replace it");
+    if (ch_read_file(in->bss_pef, &new_pef) != 0)
+        ch_die("cannot read %s", in->bss_pef);
+    if (new_pef.len < 12 || memcmp(new_pef.p, "Joy!peffpwpc", 12) != 0)
+        ch_die("replacement BlockStorageServer is not a PowerPC PEF container");
+    if (new_pef.len > ent->d_py_len)
+        ch_die("BlockStorageServer rebuild is %lu B, beyond its %u B allocation",
+               (unsigned long)new_pef.len, ent->d_py_len);
+    install_d_fork(work, v, ent, "BlockStorageServer", &new_pef, ct);
+    ch_buf_free(&new_pef);
+}
+
 typedef void (*ch_stage4b_fn)(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                               const ch_hfs_file *files, size_t n_files, ch_buf *ct);
 
@@ -3351,8 +3473,8 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "devices_refnum0_badunit", 0, apply_devices_refnum0_badunit },
     { "kernelcore_evnt_max", 0, apply_kernelcore_evnt_max },
     { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
-    { "gestalt_hardware_hook", 0, NULL },
-    { "block_storage_server", 0, NULL },
+    { "gestalt_hardware_hook", 0, apply_gestalt_hardware_hook },
+    { "block_storage_server", 0, apply_block_storage_server },
     { "add_vectors_file", 0, NULL },
     { "add_gestalt_library", 0, NULL },
     { "add_keepsake", 0, NULL },
