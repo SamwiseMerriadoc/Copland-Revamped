@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased] - 2026-12-15 — End-user stage: debugger assert traps off
+### Added
+- `tools/host/enduserpatch` (C99), stage `--no-debugger-traps`: owner decision 2026-12-15, Study C option (b).
+  - What it does: in `Mac OS Folder:System Libraries:Debugger`, the 13 `tw` trap words behind `DebugStr`/`DebugAssert`/`Debugger`/`SysBreak*` become `nop`. An assert then returns instead of entering the kernel debugger nub, which freezes a machine that has no host on serial.
+  - Scope: end-user images only. It refuses any output under `assets/disk-images` and is not part of `goldenpatch`. Developer and CST images keep the nub.
+  - Safeguards: it accepts only the exact stock D11E4 library (`0309ad75…`) or the already-patched one (`6f8e74fb…`, which it leaves as is). It checks every old word, the patched hash and the unchanged resource fork.
+  - Test `unit_enduserpatch`: runs on the local pm7500 golden; registered only when that image exists. It covers the refusals, a patch that changes exactly 13 words, idempotency and the unknown-library refusal.
+  - Live result: no-host pm7100 on the tool's output (SHA-256 `91c2cd9e…`); SystemProcess and Chooser open/close stay responsive.
+  - Cost: assert messages are discarded.
+
 ## [Unreleased] - 2026-12-15 — Play mode: pm7100 seeding parity
 ### Fixed
 - `copland_play` no longer seeds the pm7500 Open Firmware `nvram.bin`/`pram.bin` on `pm7100`, a PDM board with no Open Firmware. This matches the harness (`copland_stress_env.py` `_seed_nvram_files`) and is logged in the session log.

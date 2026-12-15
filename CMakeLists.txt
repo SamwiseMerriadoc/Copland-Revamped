@@ -109,6 +109,20 @@ if(COPLAND_BUILD_TESTS)
     add_test(NAME unit_hfsinject_fixture
              COMMAND test_hfsinject_fixture $<TARGET_FILE:hfsinject> ${CMAKE_CURRENT_BINARY_DIR}/hfsinject_fixture)
 
+    # enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C option (b)): runs on the
+    # local pm7500 B3 golden (read only) and checks the refusals, the 13-word patch, that nothing
+    # outside the trap words changes, idempotency and the unknown-library refusal. assets/ is
+    # .gitignore'd, so the test is registered only when the golden exists. The 256 MiB scratch
+    # copies go in a build-tree directory, never /tmp.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img)
+        add_executable(test_enduserpatch tests/unit/test_enduserpatch.c)
+        target_link_libraries(test_enduserpatch PRIVATE coplandhost)
+        add_test(NAME unit_enduserpatch
+                 COMMAND test_enduserpatch $<TARGET_FILE:enduserpatch>
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
+                         ${CMAKE_CURRENT_BINARY_DIR}/enduserpatch_test)
+    endif()
+
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists

@@ -1,5 +1,15 @@
 # Development Log
 
+- **2026-12-15 (Study C option (b) built as an end-user-only stage):** Claude. The owner chose (b) ("Yes, build (b) stage").
+  - New C99 tool `tools/host/enduserpatch --no-debugger-traps` (see CHANGELOG).
+  - The end-user patcher runs it on each output image after the B3 step. That patcher is still local.
+  - Verification:
+    - `unit_enduserpatch` passes (6 cases).
+    - The tool's pm7100 output is byte-identical to the Study C `opt_b.img` (SHA-256 `91c2cd9e…`).
+    - Live no-host pm7100 run `build/scratch_studyc/enduser_pm7100_165803`: SystemProcess and Chooser open/close stay responsive.
+    - The tool also patches the 2026-12-02 end-user pm7500 and Beige G3 images, and a second run reports "already applied".
+  - **Found, not fixed:** an end-user build from the `.sit` now stops in the Python golden patcher's `add_keepsake_file` step, before the new stage runs. That step looks for a Preferences file that a never-booted fresh image does not have. This is older than today's work; reported to the owner.
+  - No pm7500 or Beige G3 no-host boot was possible: those machines need Open Firmware boot words over serial (Study C3, open).
 - **2026-12-15 (Study C: the three no-host options tested live):** Claude, at the owner's request ("Study all three first"). Report: [Study_C_Debugger_Free_Options_2026-12-15.md](../research/findings/Study_C_Debugger_Free_Options_2026-12-15.md). Study only; nothing adopted; all patches on scratch copies.
   - **Cause (VERIFIED):** with no host, every assert ends in `ConnectToHost` waiting for a serial byte, and in D11E4 that wait never times out. The flag that enables the deadline starts at 0, and its only writer (`ConfigureSCC`) stores 0.
   - **(a) Nub switched off from boot** (KernelCore `li r4,1`→`0`, confirmed loaded): **still freezes**; the kernel's forced-break path re-enables the nub.

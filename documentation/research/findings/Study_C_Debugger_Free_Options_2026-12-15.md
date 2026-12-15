@@ -8,7 +8,7 @@
 | Target | Power Mac 7100/80 (`pm7100`) under DingusPPC, **nothing on the serial port** (`--serial_backend` left at its default, `null`) |
 | Operating system | Copland D11E4, Beta B3 "Piedmont" `pm7100` golden (SHA-256 prefix `c617c9945d1f58fe`, unchanged); every test ran on a patched **scratch copy** |
 | Binaries | KernelCore 431,232 B, SHA-256 `c254b84dc28ff712…`; Debugger library 4,432 B, SHA-256 `0309ad75601d87f1…` |
-| Status | Study only. **Nothing is adopted; no golden, builder or patcher was changed.** The choice is the owner's. |
+| Status | **Owner decision 2026-12-15: option (b) adopted for end-user images only** (§7). Goldens are unchanged. |
 
 ## 1. Executive summary
 
@@ -150,3 +150,22 @@ All runs used pm7100 with no host, on hidden display `:48`, one emulator at a ti
 - Whether the `PrintfMsg` "NB TeardownATConfig…" also goes through the Debugger library (then (b) covers it) or through the high-level nub. UNKNOWN. Under (b), Chooser open/close passed.
 - How (b) affects the CST, which counts nub events. Not run: CSTs go through the owner.
 - Whether (b) holds across a wider program sweep. Only the two known triggers were tested.
+
+## 7. Decision and implementation (2026-12-15)
+
+The owner chose option (b) as a stage for end-user images only ("Yes, build (b) stage").
+
+**Implementation:** `tools/host/enduserpatch --no-debugger-traps` (C99, libcoplandhost).
+- It patches exactly the 13 words in §3.
+- It accepts only the stock or the already-patched library, by full SHA-256.
+- It refuses to write under `assets/disk-images`.
+- It is not part of `goldenpatch`, so goldens, CST images and play mode keep the nub.
+- The end-user patcher runs it on each image after its B3 step.
+
+**Verification:**
+
+| Check | Result |
+| --- | --- |
+| `unit_enduserpatch` | PASS, 6 cases |
+| Tool output for the pm7100 golden | SHA-256 `91c2cd9eea626f73…`, byte-identical to `opt_b.img` (§4) |
+| Live no-host run `enduser_pm7100_165803` | SystemProcess and Chooser open/close responsive |
