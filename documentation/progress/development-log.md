@@ -1,5 +1,16 @@
 # Development Log
 
+- **2026-12-15 (Finder menu-bar sweep on pm7100 and pm7500; the no-host freeze located):** Claude, at the owner's request (~14:20), after she froze a visible pm7100 by choosing SystemProcess. Full report: [Menu_Bar_Sweep_2026-12-15.md](../testing/Menu_Bar_Sweep_2026-12-15.md). Findings only; no fixes, no numbers.
+  - Every Finder menu item was chosen on pm7100 and pm7500, with a liveness probe after each. pmg3dt was not swept (play-mode defect).
+  - **Asserts (VERIFIED):**
+    - Application menu ▸ SystemProcess raises `CommandTable.cp: 894` on both machines.
+    - Closing the Chooser raises `AbstractApplication.cp: 1219` (pm7500).
+    - The nub responder continues both. **With nothing on serial, the machine freezes** in `LLNubDriver_WaitForByte` (PCs `C0055BD8`, `C0008AEC`/LR `C0055BE4`, `C0055C08`; KernelCore runtime code base `0xC0002000`).
+    - The owner's 14:18 freeze is the same loop. This matters directly for Study C (debugger-free play).
+  - **pm7100 Restart and Shut Down hang** (no reset, no power-off, no nub event). Cause UNKNOWN; HYPOTHESIS: Cuda reset/power-off on the PDM model.
+    - pm7500 Restart does reset. Play mode then stays at a black screen, because it types the OF boot words only once per session.
+  - **pm7100 AppleTalk Setup window draws blank**; on pm7500 it draws correctly.
+  - The earlier 14:16 pm7100 Study C1 run was visible on the owner's desktop: its launcher lacked the hidden-display settings (Claude's mistake; fixed in the scratch launchers).
 - **2026-12-15 (Strata list items 3, 4 and 7: guest date per machine; why "About This Macintosh…" is greyed out; play-mode pm7100 seeding parity; pmg3dt play-mode boot defect found):** Claude, working Strata's queue (owner, 12:50). Research findings only. No image changed and no F or FBB number was opened; fixes are the owner's call.
   - **Item 3, guest date (VERIFIED on pm7500 and pm7100).** D11E4 has no Date & Time control panel; the golden's Apple Menu Items holds only AppleTalk Setup and Chooser. So the date was read from a new folder's Get Info, and the folder's catalog `dirCrDat` was decoded from the play disk afterwards.
     - pm7500: 2:52 PM against host 13:52 EST.
