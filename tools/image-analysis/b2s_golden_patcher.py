@@ -974,19 +974,86 @@ KEEPSAKE_NAME = "Bikes In Beaufort"
 KEEPSAKE_SIBLING = ":Mac OS Folder:Preferences:ColorSync™ Profiles:Default System Profile"
 
 
+def _ensure_keepsake_folder(image: Path) -> tuple[str, int, int, int]:
+    """End-user builds from the .sit only (a fresh, never-booted volume has no Preferences folder yet; the
+    golden path never comes here): create the folders of KEEPSAKE_SIBLING that are missing with hfsutils
+    hmkdir, date each new folder like 'Mac OS Folder', and restore every timestamp hfsutils takes from the
+    clock (the parents' dirMdDat and the MDB drLsMod), so builds stay bit-reproducible.
+    Returns (absolute folder path ending in ':', folder CNID, crDat, mdDat) for the new file."""
+    def catalog() -> tuple[bytearray, object, bytearray, dict]:
+        img = bytearray(image.read_bytes())
+        vol = parse_hfs_volume(img)
+        ct = bytearray(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+        dirs, _ = _parse_catalog_raw(ct)
+        return img, vol, ct, dirs
+
+    def child(dirs: dict, parent: int, name: str) -> int | None:
+        hits = [cnid for cnid, (par, nm) in dirs.items() if par == parent and nm == name]
+        return hits[0] if len(hits) == 1 else None
+
+    img, vol, ct, dirs = catalog()
+    volume = dirs[2][1]
+    names = KEEPSAKE_SIBLING.strip(":").split(":")[:-1]     # Mac OS Folder, Preferences, ColorSync™ Profiles
+    base = child(dirs, 2, names[0])
+    if base is None:
+        raise ValueError(f"folder {names[0]!r} not found at the volume root")
+    base_rec = _folder_records(ct, base)[-1]
+    cr_dat, md_dat = struct.unpack(">II", ct[base_rec + 10 : base_rec + 18])   # dirCrDat / dirMdDat
+    mdb_off = vol.hfs_base + 1024
+    alt_off = vol.hfs_base + vol.hfs_part_secs * 512 - 1024
+    ls_mod = bytes(img[mdb_off + 6 : mdb_off + 10])
+    parent, path, created, parent_md = base, volume + ":" + names[0], [], {}
+    for name in names[1:]:
+        path += ":" + name
+        cnid = child(dirs, parent, name)
+        if cnid is None:
+            parent_md[parent] = struct.unpack(">I", ct[_folder_records(ct, parent)[-1] + 14 :][:4])[0]
+            with tempfile.TemporaryDirectory(prefix="keepdir_") as home:
+                env_vars = dict(os.environ, HOME=home)
+                for cmd in (["hmount", str(image), "1"], ["hmkdir", path.encode("mac_roman")], ["humount"]):
+                    r = subprocess.run(cmd, env=env_vars, capture_output=True)
+                    if r.returncode != 0:
+                        raise RuntimeError(f"{cmd!r}: {r.stderr.decode('mac_roman', 'replace').strip()}")
+            img, vol, ct, dirs = catalog()
+            cnid = child(dirs, parent, name)
+            if cnid is None:
+                raise ValueError(f"hmkdir did not create {path!r}")
+            created.append(cnid)
+        parent = cnid
+    if created:
+        for cnid in created:
+            for off in _folder_records(ct, cnid):
+                struct.pack_into(">II", ct, off + 10, cr_dat, md_dat)
+        for cnid, old_md in parent_md.items():
+            if cnid not in created:
+                for off in _folder_records(ct, cnid):
+                    struct.pack_into(">I", ct, off + 14, old_md)
+        write_fork(img, vol, vol.ct_exts, bytes(ct))
+        img[mdb_off + 6 : mdb_off + 10] = ls_mod
+        if img[alt_off : alt_off + 2] == b"BD":
+            img[alt_off + 6 : alt_off + 10] = ls_mod
+        image.write_bytes(bytes(img))
+    return path + ":", parent, cr_dat, md_dat
+
+
 def add_keepsake_file(image: Path, pict: bytes) -> dict:
     """On the written output image (never the source): add a PICT document (type 'PICT', creator
-    'ttxt') beside KEEPSAKE_SIBLING, dated like it so builds stay bit-reproducible."""
+    'ttxt') beside KEEPSAKE_SIBLING, dated like it so builds stay bit-reproducible. On a fresh volume
+    without that sibling (end-user builds from the .sit), the folders are created first and the file
+    is dated like 'Mac OS Folder' (_ensure_keepsake_folder)."""
     img = bytearray(image.read_bytes())
     vol = parse_hfs_volume(img)
     ct = read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz)
     _, files = _parse_catalog_raw(ct)
-    sib = _find_catalog_file(files, KEEPSAKE_SIBLING)
-    rec = sib.leaf_node * 512 + sib.data_off
-    cr_dat, md_dat = struct.unpack(">II", ct[rec + 44 : rec + 52])   # filCrDat / filMdDat
+    if any(f.path.endswith(KEEPSAKE_SIBLING) for f in files):
+        sib = _find_catalog_file(files, KEEPSAKE_SIBLING)
+        rec = sib.leaf_node * 512 + sib.data_off
+        cr_dat, md_dat = struct.unpack(">II", ct[rec + 44 : rec + 52])   # filCrDat / filMdDat
+        folder, folder_id = sib.path.rsplit(":", 1)[0] + ":", sib.par_id
+    else:
+        folder, folder_id, cr_dat, md_dat = _ensure_keepsake_folder(image)
     mb = _macbinary(KEEPSAKE_NAME, b"PICT", b"ttxt", pict, b"", cr_dat, md_dat)
-    folder = sib.path.rsplit(":", 1)[0] + ":"
-    _hcopy_macbinary_keep_dates(image, folder, sib.par_id, mb, KEEPSAKE_SIBLING)
+    _hcopy_macbinary_keep_dates(image, folder, folder_id, mb, KEEPSAKE_SIBLING)
     img = bytearray(image.read_bytes())
     vol = parse_hfs_volume(img)
     _, files2 = _parse_catalog_raw(read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))

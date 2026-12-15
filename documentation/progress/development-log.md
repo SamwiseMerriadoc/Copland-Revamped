@@ -1,5 +1,16 @@
 # Development Log
 
+- **2026-12-15 (end-user builds from the `.sit` fixed; both end-user images boot):** Claude, at the owner's request ("Yes, fix it").
+  - **Cause:** the Python golden patcher's `add_keepsake_file` placed its file beside a sibling that exists only on volumes that have already booted once. A fresh `.sit` build has never booted, so the step failed and the end-user build stopped.
+  - **Fix:** that case is now handled by `_ensure_keepsake_folder`, which creates the missing folders with `hmkdir` and restores clock timestamps.
+  - **Verification:**
+    - Golden path unchanged: the pm7500 and gossamer goldens rebuild byte-identical (`aa291f15…`, `055017bc…`).
+    - End-user build from the `.sit` completes on both machines, including the new `--no-debugger-traps` stage.
+    - Boot tests `20261215_170933_enduser_keepsakefix_boot_pm7500` and `20261215_171129_enduser_keepsakefix_boot_pmg3dt`: Finder desktop in about 52 s and 51 s, `SURVIVED`, 0 faults, 0 nub events after 60 s idle.
+    - After boot there is a single Preferences folder, populated by Copland (9 files).
+  - **Note:** two end-user builds differ only in build-time dates, in the MDB and the catalog folder records. These come from the patcher's own fresh-volume step, so end-user builds are not bit-reproducible (this was already the case). Goldens are unaffected.
+  - The shipped C99 end-user patcher must port this branch; `goldenpatch` never needs it.
+  - Screenshots from these prototype-image boots were kept out of `screenshots/` (prototype rule).
 - **2026-12-15 (Study C option (b) built as an end-user-only stage):** Claude. The owner chose (b) ("Yes, build (b) stage").
   - New C99 tool `tools/host/enduserpatch --no-debugger-traps` (see CHANGELOG).
   - The end-user patcher runs it on each output image after the B3 step. That patcher is still local.

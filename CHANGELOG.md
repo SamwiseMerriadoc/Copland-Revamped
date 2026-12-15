@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased] - 2026-12-15 — End-user builds from the `.sit` work again
+### Fixed
+- `b2s_golden_patcher.py` `add_keepsake_file`: a fresh, never-booted volume, which is what an end-user build from the `.sit` produces, lacks the folders this step writes into, so the build stopped there. The step now creates the missing folders with `hmkdir`, dated like `Mac OS Folder`, and restores every timestamp `hfsutils` takes from the clock. The golden path never takes this branch: both goldens rebuild byte-identical (pm7500 `aa291f15…`, gossamer `055017bc…`). The C99 `goldenpatch` accepts only the canonical B2 source, so it does not need the branch.
+
 ## [Unreleased] - 2026-12-15 — End-user stage: debugger assert traps off
 ### Added
 - `tools/host/enduserpatch` (C99), stage `--no-debugger-traps`: owner decision 2026-12-15, Study C option (b).
