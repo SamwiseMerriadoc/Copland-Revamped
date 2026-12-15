@@ -1,7 +1,8 @@
 # Changelog
 
-## [Unreleased] - 2026-12-15 — ADR-0009 Phase 3: `goldenpatch` ops 26–31
+## [Unreleased] - 2026-12-15 — ADR-0009 Phase 3: `goldenpatch` ops 26–45
 ### Added
+- `tools/host/goldenpatch`: fourteen more stage-4b+ installs ported (ops 32–45, `patchesserver_nil_guard` through `early_pool_for_ceiling`). The ported prefix now reproduces the reference op-for-op through pm7500 op 45 and gossamer op 58; five ops remain. The moved-file test relocates all 30 files the ported ops patch (was 10) and guards op counts 45 / 58.
 - `tools/host/goldenpatch`: six more stage-4b+ installs ported (`aelib_coercion_fix`, `mixedmode_zero_fill`, `textcommon_nil_out_guard`, `menus_nil_out_guard`, `menus_mdef0_menuproc`, `memory_handle_check`). The ported prefix now reproduces the reference op-for-op through pm7500 op 31 and gossamer op 44. `libcoplandhost` gains `ch_pef_fragment_toc` and `ch_pef_loader_last`. The moved-file test's op-count guard is 31 / 44. `make check` 25/25.
 
 ## [Unreleased] - 2026-12-15 — FBB-12: 68K Exception-Exit Cleanup per Process

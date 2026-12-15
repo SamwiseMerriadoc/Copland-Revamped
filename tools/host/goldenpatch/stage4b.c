@@ -2309,6 +2309,1005 @@ static void apply_memory_handle_check(ch_buf *work, ch_hfs *v, const ch_stage4b_
 
 /* ------------------------------------------------------------------ op dispatch */
 
+/* ------------------------------------------------------------------ patchesserver_nil_guard
+ * (D4, owner-approved 2026-12-03; frozen install_patchesserver_nil_guard). PatchesServer's
+ * InternalInstallPatch, for a trap-address patch, clears the back link of the new entry's
+ * successor (entry->next->prev = 0) without checking that there is one. The new entry is usually
+ * last, so the store went to $0004 (392 times in one MacDraw run). The routine's reloads of the
+ * same stack slots leave room to rewrite the 14 words in place: the same three stores, then the
+ * clear only when entry->next is not NIL (as InsertEntryIntoPatchChain already does). Same-size
+ * fork patch: the frozen install does not touch the catalog. */
+
+#define PATCHESSERVER_PATH ":System Libraries:PatchesServer"
+#define PATCHESSERVER_SHA256 "344b6a79e388a079b634aa75ec07885ca1778c9289bc065ff3a46fd841a56348" /* D11E4 original */
+#define PATCHESSERVER_BLOCK 0xCE0u /* InternalInstallPatch, the trap-address special case, 14 words */
+
+static const uint32_t patchesserver_old[14] = {
+    0x80a10054u, 0x80c1008cu, 0x90a60004u, 0x80e1008cu, 0x81070000u, 0x81210050u, 0x91090034u,
+    0x81410054u, 0x81610050u, 0x914b0038u, 0x81810054u, 0x806c0000u, 0x38800000u, 0x90830004u
+};
+static const uint32_t patchesserver_new[14] = {
+    0x80a10054u, 0x80c1008cu, 0x90a60004u, 0x81060000u, 0x81210050u, 0x91090034u, 0x90a90038u,
+    0x80650000u, 0x38800000u, 0x2c030000u, 0x41820008u, 0x90830004u, 0x60000000u, 0x60000000u
+};
+
+static void apply_patchesserver_nil_guard(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, PATCHESSERVER_PATH);
+    ch_buf old, padded;
+    char sha[65];
+    size_t at;
+    unsigned k;
+
+    (void)in;
+    (void)ct; /* the fork size does not change, so the frozen install leaves the catalog alone */
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, PATCHESSERVER_SHA256) != 0)
+        ch_die("PatchesServer is not the known D11E4 original; refusing the NIL-store guard");
+    at = (size_t)ch_rd32(old.p + 40 + 20) + PATCHESSERVER_BLOCK; /* section-0 container offset */
+    if (at + sizeof patchesserver_old > old.len)
+        ch_die("unexpected InternalInstallPatch code");
+    for (k = 0; k < 14; k++)
+        if (ch_rd32(old.p + at + 4u * k) != patchesserver_old[k])
+            ch_die("unexpected InternalInstallPatch code");
+    for (k = 0; k < 14; k++)
+        ch_wr32(old.p + at + 4u * k, patchesserver_new[k]);
+    ch_buf_init(&padded);
+    ch_buf_put(&padded, old.p, old.len);
+    ch_buf_zero(&padded, ent->d_py_len - old.len);
+    ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
+    ch_buf_free(&padded);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ patches_trap_hook
+ * (D3 remainder, owner decision 2026-12-03; frozen install_patches_trap_hook / patches_trap_hook_pef).
+ * HyperCard 2.3's PowerPC glue reads the classic trap tables at $0E00/$0400 directly, which D11E4
+ * leaves as 0xFFFFFFFF. 68kExceptionVectors mirrors the tables into Blue Box low memory at start-up;
+ * this hook lets it re-copy after every NormalizedSetTrapAddress, in the caller's context. Patches
+ * gains one zero-filled hook word in its data section (TOC + PATCHES_TRAP_HOOK_DISP) and the
+ * function's epilogue calls through it when it is non-zero. */
+
+#define PATCHES_PATH ":System Libraries:RuntimeBundle:Patches"
+#define PATCHES_SHA256 "f2dfd4de262c85cd8c58447052a841f3f448e1da9f8e7ab5d6bb3dbb97e28597" /* D11E4 original */
+#define PATCHES_SET_EPILOGUE 0x13D8u   /* NormalizedSetTrapAddress: addi r1,r1,96 (every path ends here) */
+#define PATCHES_TOC 0xB4u              /* data-section offset of the TOC */
+#define PATCHES_TRAP_HOOK_DISP 0xC70u  /* kTrapHookTocDisp in blue_box_68k_exception_vectors.c */
+
+static void apply_patches_trap_hook(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                    const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, PATCHES_PATH);
+    ch_pef p;
+    ch_buf old, code, data_grown, grown, stubbuf;
+    char sha[65];
+    uint32_t stub, slot, grow_at, code_off;
+    /* frozen check: code[0x13D0:0x13E8] */
+    static const uint8_t epilogue[24] = {
+        0x80, 0x41, 0x00, 0x14, 0x48, 0x00, 0x00, 0x04, 0x38, 0x21, 0x00, 0x60,
+        0x80, 0x01, 0x00, 0x08, 0x7c, 0x08, 0x03, 0xa6, 0x4e, 0x80, 0x00, 0x20
+    };
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, PATCHES_SHA256) != 0)
+        ch_die("Patches is not the known D11E4 original; refusing the trap-table mirror hook");
+    ch_pef_open(old.p, old.len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    ch_pef_close(&p);
+    if ((size_t)PATCHES_SET_EPILOGUE + 16 > code.len ||
+        memcmp(code.p + PATCHES_SET_EPILOGUE - 8, epilogue, sizeof epilogue) != 0)
+        ch_die("unexpected NormalizedSetTrapAddress epilogue");
+    stub = (uint32_t)code.len; /* the stub is appended at the end of the code section */
+    ch_buf_free(&code);
+    pef_grow_data_zero_fill(old.p, old.len, 4u, &data_grown, &slot);
+    ch_buf_free(&old);
+    if (slot - PATCHES_TOC != PATCHES_TRAP_HOOK_DISP)
+        ch_die("hook slot data+0x%x is not TOC+0x%x", slot, PATCHES_TRAP_HOOK_DISP);
+    /* frozen _patches_trap_hook_stub: 12 fixed words + the computed tail branch */
+    ch_buf_init(&stubbuf);
+    ch_buf_u32(&stubbuf, 0x81820000u | PATCHES_TRAP_HOOK_DISP); /* lwz r12,disp(r2) (hook: TVector or 0) */
+    ch_buf_u32(&stubbuf, 0x2C0C0000u);                          /* cmpwi r12,0 */
+    ch_buf_u32(&stubbuf, 0x41820024u);                          /* beq done (+9 words) */
+    ch_buf_u32(&stubbuf, 0x90610058u);                          /* stw r3,0x58(r1) */
+    ch_buf_u32(&stubbuf, 0x90410014u);                          /* stw r2,20(r1) */
+    ch_buf_u32(&stubbuf, 0x800C0000u);                          /* lwz r0,0(r12) */
+    ch_buf_u32(&stubbuf, 0x804C0004u);                          /* lwz r2,4(r12) */
+    ch_buf_u32(&stubbuf, 0x7C0903A6u);                          /* mtctr r0 */
+    ch_buf_u32(&stubbuf, 0x4E800421u);                          /* bctrl */
+    ch_buf_u32(&stubbuf, 0x80410014u);                          /* lwz r2,20(r1) */
+    ch_buf_u32(&stubbuf, 0x80610058u);                          /* lwz r3,0x58(r1) */
+    ch_buf_u32(&stubbuf, 0x38210060u);                          /* done: addi r1,r1,96 (replaced) */
+    ch_buf_u32(&stubbuf, ch_ppc_branch(stub + (uint32_t)stubbuf.len, PATCHES_SET_EPILOGUE + 4u, 0));
+    ch_pef_grow_code_section(data_grown.p, data_grown.len, stubbuf.p, stubbuf.len, &grown, &grow_at);
+    ch_buf_free(&stubbuf);
+    ch_buf_free(&data_grown);
+    if (grow_at != stub)
+        ch_die("code growth offset mismatch");
+    code_off = ch_rd32(grown.p + 40 + 20); /* section-0 container offset (frozen reads from new) */
+    ch_wr32(grown.p + code_off + PATCHES_SET_EPILOGUE, ch_ppc_branch(PATCHES_SET_EPILOGUE, stub, 0));
+    install_d_fork(work, v, ent, "Patches", &grown, ct);
+    ch_buf_free(&grown);
+}
+
+/* ------------------------------------------------------------------ qtdil_weak_import
+ * (owner decision 2026-12-04; frozen install_qtdil_weak_import / qtdil_weak_import_bundle).
+ * QuickTimeLibDIL imports 878 QuickTimeLib symbols, 430 of which D11E4's QuickTimeLib does not
+ * export, so it can never load (Mixed Mode: "failed to load DIL ... -2807", then SysError -2526).
+ * TranslationExtensionsDIL imports two QuickTimeLib symbols and fails the same way. In both DILs the
+ * QuickTimeLib import library and each symbol it imports become weak. Same length; only option and
+ * class bytes change, and the frozen install does not touch the catalog. */
+
+#define INTERMEDIATE_LIBS_PATH ":System Libraries:68kEnvironment:IntermediateLibsBundle"
+#define INTERMEDIATE_LIBS_SHA256 "02cf8f3b73ebcf764405ff0efc3713456a5b3eacc7dbfe7e01a7a554c57feca6" /* D11E4 original */
+#define QTDIL_OFFSET 0x10910u /* QuickTimeLibDIL container in the bundle's data fork (cfrg member) */
+#define TEDIL_OFFSET 0x19610u /* TranslationExtensionsDIL container */
+#define PEF_WEAK_IMPORT_LIB 0x40u /* kPEFWeakImportLibMask */
+#define PEF_WEAK_IMPORT_SYM 0x80u /* kPEFWeakImportSymMask (imported-symbol class byte) */
+
+/* frozen _weak_quicktimelib_import: returns the imported-symbol count of the (last) QuickTimeLib
+ * import library it marked; dies if the DIL does not import QuickTimeLib. */
+static uint32_t weak_quicktimelib_import(const uint8_t *old, size_t len, uint8_t *new_b, size_t pef,
+                                         const char *label)
+{
+    unsigned i, nsec, n_loader = 0, loader_i = 0;
+    size_t ld, sym_base;
+    uint32_t nlibs, str_off, k, j, changed = 0;
+    static const char want[] = "QuickTimeLib";
+
+    if (pef + 40 > len || memcmp(old + pef, "Joy!peffpwpc", 12) != 0)
+        ch_die("no PEF container at the %s offset", label);
+    nsec = ch_rd16(old + pef + 32);
+    if (pef + 40 + 28 * (size_t)nsec > len)
+        ch_die("%s: section headers run past the end of the fork", label);
+    for (i = 0; i < nsec; i++)
+        if (old[pef + 40 + 28 * (size_t)i + 24] == 4) {
+            loader_i = i;
+            n_loader++;
+        }
+    if (n_loader != 1)
+        ch_die("%s: expected one loader section", label);
+    ld = pef + ch_rd32(old + pef + 40 + 28 * (size_t)loader_i + 20);
+    if (ld + 56 > len)
+        ch_die("%s: loader header runs past the end of the fork", label);
+    nlibs = ch_rd32(old + ld + 24);
+    str_off = ch_rd32(old + ld + 40);
+    sym_base = ld + 56 + 24 * (size_t)nlibs;
+    if (sym_base > len)
+        ch_die("%s: import library table runs past the end of the fork", label);
+    for (k = 0; k < nlibs; k++) {
+        size_t e = ld + 56 + 24 * (size_t)k;
+        size_t name = ld + str_off + ch_rd32(old + e);
+        uint32_t count = ch_rd32(old + e + 12);
+        uint32_t first = ch_rd32(old + e + 16);
+        const uint8_t *nul;
+        if (name >= len || (nul = memchr(old + name, 0, len - name)) == NULL)
+            ch_die("%s: import library name runs past the end of the fork", label);
+        if ((size_t)(nul - (old + name)) != sizeof want - 1 || memcmp(old + name, want, sizeof want - 1) != 0)
+            continue;
+        if (sym_base + 4 * ((size_t)first + count) > len)
+            ch_die("%s: imported symbol table runs past the end of the fork", label);
+        new_b[e + 20] |= PEF_WEAK_IMPORT_LIB;
+        for (j = first; j < first + count; j++)
+            new_b[sym_base + 4 * (size_t)j] |= PEF_WEAK_IMPORT_SYM;
+        changed = count;
+    }
+    if (changed == 0)
+        ch_die("%s does not import QuickTimeLib", label);
+    return changed;
+}
+
+static void apply_qtdil_weak_import(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                    const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, INTERMEDIATE_LIBS_PATH);
+    ch_buf old, new_b;
+    char sha[65];
+
+    (void)in;
+    (void)ct; /* same length: the frozen install leaves the catalog alone */
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, INTERMEDIATE_LIBS_SHA256) != 0)
+        ch_die("IntermediateLibsBundle is not the known D11E4 original; refusing the QuickTimeLib DIL fix");
+    ch_buf_init(&new_b);
+    ch_buf_put(&new_b, old.p, old.len);
+    (void)weak_quicktimelib_import(old.p, old.len, new_b.p, QTDIL_OFFSET, "QuickTimeLibDIL");
+    (void)weak_quicktimelib_import(old.p, old.len, new_b.p, TEDIL_OFFSET, "TranslationExtensionsDIL");
+    ch_buf_free(&old);
+    ch_buf_zero(&new_b, ent->d_py_len - new_b.len);
+    ch_hfs_write_fork(v, work, ent->d_exts, new_b.p, new_b.len);
+    ch_buf_free(&new_b);
+}
+
+/* ------------------------------------------------------------------ dialogs_classic_focus
+ * (owner decisions 2026-12-04 "7.5.5 rules for classic apps" and 2026-12-06 type-select fix;
+ * frozen install_dialogs_classic_focus / dialogs_classic_focus_pef / dialogs_focus_refresh_pef).
+ * Copland's IsKeyboardSelectableItem asks each item's SOM object, so buttons take the keyboard focus
+ * and a classic dialog's first editText item gets no caret. Dialogs gains a zero-filled per-process
+ * flag word (TOC + DIALOGS_FOCUS_FLAG_DISP; 68kExceptionVectors sets it in the Blue Box) and the
+ * routine's tail branches to a stub that applies the 7.5.5 rule for the classic item types while
+ * the flag is set. Second change: SetDialogKeyboardFocusItem no longer skips its Unset/Set pair when
+ * the item is unchanged, so Navigation's file-list panel is told it has the focus (type-select). */
+
+#define DIALOGS_PATH ":System Libraries:Dialogs"
+#define DIALOGS_F06_SHA256 "98d46e075d22ada4d7fd53254a4988f0752296a16dcf6c43d46862983efbb141" /* D11E4 + F-06 */
+#define DIALOGS_TOC 0x3F4u              /* data-section offset of the TOC */
+#define DIALOGS_KEYSEL_SITE 0xA68u      /* IsKeyboardSelectableItem: lwz r3,0x38(r1), before the SOM query */
+#define DIALOGS_KEYSEL_EPILOGUE 0xA94u  /* IsKeyboardSelectableItem: addi r1,r1,0x40 (shared epilogue) */
+#define DIALOGS_FOCUS_FLAG_DISP 0x3000u /* kDialogFocusTocDisp in blue_box_68k_exception_vectors.c */
+#define DIALOGS_SETFOCUS_SKIP 0x2DCu    /* _eSetDialogKeyboardFocusItem: beq past Unset/Set when unchanged */
+#define DIALOG_ITEM_EDIT_TEXT 16u
+
+/* frozen _dialogs_keysel_stub: 24 words (16-byte multiple) */
+static void dialogs_keysel_stub(uint32_t stub, ch_buf *out)
+{
+    uint32_t w[24];
+    unsigned i;
+#define DK_AT(i) (stub + 4u * (uint32_t)(i))
+    enum { ORIGINAL = 21, NO = 17, YES = 19 };
+    w[0] = 0x81820000u | DIALOGS_FOCUS_FLAG_DISP;              /* lwz r12,disp(r2) (flag: 0 = Copland rules) */
+    w[1] = 0x2C0C0000u;                                        /* cmpwi r12,0 */
+    w[2] = 0x80610038u;                                        /* lwz r3,0x38(r1) (the replaced instruction) */
+    w[3] = pef_ppc_bc(DK_AT(3), DK_AT(ORIGINAL), 0x41820000u); /* beq original */
+    w[4] = 0xA983000Cu;                                        /* lha r12,0xC(r3) (item type) */
+    w[5] = 0x558C067Eu;                                        /* clrlwi r12,r12,25 (itemDisable off) */
+    w[6] = 0x2C0C0000u | DIALOG_ITEM_EDIT_TEXT;                /* cmpwi r12,16 */
+    w[7] = pef_ppc_bc(DK_AT(7), DK_AT(YES), 0x41820000u);      /* beq yes */
+    w[8] = 0x280C0008u;                                        /* cmplwi r12,8 */
+    w[9] = pef_ppc_bc(DK_AT(9), DK_AT(13), 0x41810000u);       /* bgt high */
+    w[10] = 0x280C0004u;                                       /* cmplwi r12,4 */
+    w[11] = pef_ppc_bc(DK_AT(11), DK_AT(NO), 0x40800000u);     /* bge no (4..8: controls, statText) */
+    w[12] = ch_ppc_branch(DK_AT(12), DK_AT(ORIGINAL), 0);      /* b original (0..3) */
+    w[13] = 0x2C0C0020u;                                       /* high: cmpwi r12,32 (iconItem) */
+    w[14] = pef_ppc_bc(DK_AT(14), DK_AT(NO), 0x41820000u);     /* beq no */
+    w[15] = 0x2C0C0040u;                                       /* cmpwi r12,64 (picItem) */
+    w[16] = pef_ppc_bc(DK_AT(16), DK_AT(ORIGINAL), 0x40820000u); /* bne original */
+    w[17] = 0x38600000u;                                       /* no: li r3,0 */
+    w[18] = ch_ppc_branch(DK_AT(18), DIALOGS_KEYSEL_EPILOGUE, 0);
+    w[19] = 0x38600001u;                                       /* yes: li r3,1 */
+    w[20] = ch_ppc_branch(DK_AT(20), DIALOGS_KEYSEL_EPILOGUE, 0);
+    w[21] = ch_ppc_branch(DK_AT(21), DIALOGS_KEYSEL_SITE + 4u, 0); /* original: continue (r3 = item) */
+    w[22] = w[23] = 0x60000000u;                               /* nop nop */
+#undef DK_AT
+    ch_buf_init(out);
+    for (i = 0; i < 24; i++)
+        ch_buf_u32(out, w[i]);
+}
+
+static void apply_dialogs_classic_focus(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, DIALOGS_PATH);
+    ch_pef p;
+    ch_buf old, code, data_grown, grown, stubbuf;
+    char sha[65];
+    uint32_t stub, slot, grow_at, code_off, toc;
+    size_t at;
+    static const uint8_t site[16] = {
+        0x48, 0x00, 0x73, 0x11, 0x60, 0x00, 0x00, 0x00, 0x80, 0x61, 0x00, 0x38, 0x80, 0x83, 0x00, 0x08
+    };
+    static const uint8_t epilogue[4] = { 0x38, 0x21, 0x00, 0x40 };
+    static const uint8_t setfocus[12] = {
+        0x7C, 0x09, 0x40, 0x00, 0x41, 0x82, 0x00, 0x28, 0x80, 0x61, 0x00, 0x38
+    };
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, DIALOGS_F06_SHA256) != 0)
+        ch_die("Dialogs is not the known D11E4 + F-06 fragment; refusing the classic dialog-focus fix");
+    ch_pef_open(old.p, old.len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    if ((size_t)DIALOGS_KEYSEL_SITE + 8 > code.len ||
+        memcmp(code.p + DIALOGS_KEYSEL_SITE - 8, site, sizeof site) != 0)
+        ch_die("unexpected IsKeyboardSelectableItem bytes at the item-pointer reload");
+    if ((size_t)DIALOGS_KEYSEL_EPILOGUE + 4 > code.len ||
+        memcmp(code.p + DIALOGS_KEYSEL_EPILOGUE, epilogue, sizeof epilogue) != 0)
+        ch_die("unexpected IsKeyboardSelectableItem epilogue");
+    toc = ch_pef_fragment_toc(&p);
+    ch_pef_close(&p);
+    if (toc != DIALOGS_TOC)
+        ch_die("unexpected Dialogs TOC");
+    stub = (uint32_t)code.len; /* the stub is appended at the end of the code section */
+    ch_buf_free(&code);
+    pef_grow_data_zero_fill(old.p, old.len, 4u, &data_grown, &slot);
+    ch_buf_free(&old);
+    if (slot - DIALOGS_TOC != DIALOGS_FOCUS_FLAG_DISP)
+        ch_die("flag slot data+0x%x is not TOC+0x%x", slot, DIALOGS_FOCUS_FLAG_DISP);
+    dialogs_keysel_stub(stub, &stubbuf);
+    ch_pef_grow_code_section(data_grown.p, data_grown.len, stubbuf.p, stubbuf.len, &grown, &grow_at);
+    ch_buf_free(&stubbuf);
+    ch_buf_free(&data_grown);
+    if (grow_at != stub)
+        ch_die("code growth offset mismatch");
+    code_off = ch_rd32(grown.p + 40 + 20); /* section-0 container offset (frozen reads from new) */
+    ch_wr32(grown.p + code_off + DIALOGS_KEYSEL_SITE, ch_ppc_branch(DIALOGS_KEYSEL_SITE, stub, 0));
+    /* frozen dialogs_focus_refresh_pef: beq -> nop at the unchanged-item test */
+    at = (size_t)code_off + DIALOGS_SETFOCUS_SKIP;
+    if (at + 8 > grown.len || memcmp(grown.p + at - 4, setfocus, sizeof setfocus) != 0)
+        ch_die("unexpected SetDialogKeyboardFocusItem bytes at the unchanged-item test");
+    ch_wr32(grown.p + at, 0x60000000u);
+    install_d_fork(work, v, ent, "Dialogs", &grown, ct);
+    ch_buf_free(&grown);
+}
+
+/* ------------------------------------------------------------------ label assembler (ops 36-38)
+ * A small two-pass word list for the frozen stubs whose branches name labels (the Python builds a
+ * list of words and (kind, target) tuples, then resolves each tuple at its address). Targets are a
+ * label id or an absolute code-section offset. */
+
+enum { LA_B, LA_BL, LA_BEQ, LA_BNE, LA_BGE };
+#define LA_MAXW 160u
+#define LA_MAXL 8u
+#define LA_ABS (-1)
+
+typedef struct {
+    uint32_t base;
+    size_t n;
+    uint32_t w[LA_MAXW];
+    signed char kind[LA_MAXW]; /* -1 = plain word */
+    int label[LA_MAXW];        /* label id, or LA_ABS with the target in abs_to */
+    uint32_t abs_to[LA_MAXW];
+    uint32_t lab[LA_MAXL];
+    unsigned char lab_set[LA_MAXL];
+} ch_lasm;
+
+static void la_init(ch_lasm *a, uint32_t base)
+{
+    memset(a, 0, sizeof *a);
+    a->base = base;
+}
+static void la_w(ch_lasm *a, uint32_t word)
+{
+    if (a->n >= LA_MAXW)
+        ch_die("stub assembler overflow");
+    a->w[a->n] = word;
+    a->kind[a->n] = -1;
+    a->n++;
+}
+static void la_br(ch_lasm *a, int kind, int label, uint32_t abs_to)
+{
+    if (a->n >= LA_MAXW)
+        ch_die("stub assembler overflow");
+    a->w[a->n] = 0;
+    a->kind[a->n] = (signed char)kind;
+    a->label[a->n] = label;
+    a->abs_to[a->n] = abs_to;
+    a->n++;
+}
+static void la_label(ch_lasm *a, int id)
+{
+    a->lab[id] = (uint32_t)(4 * a->n);
+    a->lab_set[id] = 1;
+}
+static void la_emit(const ch_lasm *a, ch_buf *out)
+{
+    size_t i;
+    ch_buf_init(out);
+    ch_buf_reserve(out, 4 * a->n);
+    for (i = 0; i < a->n; i++) {
+        uint32_t here = a->base + 4u * (uint32_t)i, to, x = a->w[i];
+        if (a->kind[i] >= 0) {
+            if (a->label[i] == LA_ABS) {
+                to = a->abs_to[i];
+            } else {
+                if (!a->lab_set[a->label[i]])
+                    ch_die("stub assembler: undefined label");
+                to = a->base + a->lab[a->label[i]];
+            }
+            switch (a->kind[i]) {
+            case LA_BEQ: x = pef_ppc_bc(here, to, 0x41820000u); break;
+            case LA_BNE: x = pef_ppc_bc(here, to, 0x40820000u); break;
+            case LA_BGE: x = pef_ppc_bc(here, to, 0x40800000u); break;
+            default: x = ch_ppc_branch(here, to, a->kind[i] == LA_BL); break;
+            }
+        }
+        ch_buf_u32(out, x);
+    }
+}
+
+/* ------------------------------------------------------------------ quickdraw_gqg_guard
+ * (FBB-6, owner 2026-12-05 "Guard _eGetQDGlobals"; frozen install_quickdraw_gqg_guard /
+ * quickdraw_gqg_guard_pef / _quickdraw_gqg_guard). When a classic program dies through the 68K
+ * exception exit its 68K A5 can be left pointing one byte past CurrentA5, and the CFM termination
+ * routines that run during ExitTask read the QuickDraw globals through it and fault. Every reader
+ * goes through _eGetQDGlobals, which now returns private, valid globals when the A5 world is
+ * unusable (A5 odd or unmapped, *A5 odd, or the globals unmapped; Kernel CurrentAddressSpaceID +
+ * GetAreaFromAddress decide "mapped"). The last good (A5, p) pair is cached. Must run after the
+ * b2s QuickDraw patches (F-01, F-24q). */
+
+#define QUICKDRAW_PATH ":System Libraries:Quickdraw"
+#define QUICKDRAW_B2S_SHA256 "8d72342923a6d843adba2fa6b3552f1b9b0a65883907a1f15cce517b3ce739a3"
+#define QUICKDRAW_TOC 0xAD4u
+#define QUICKDRAW_GQG_SITE 0xAB30u     /* lwz r4,0(r3) (r3 = the 68K A5) */
+#define QUICKDRAW_GQG_EPILOGUE 0xAB48u /* addi r1,r1,0x40; lwz r0,8(r1); mtlr r0; blr */
+#define QD_PRIVATE_PORT 208u
+#define QD_PRIVATE_RGN 316u
+#define QD_PRIVATE_MASTER 328u
+#define QD_PRIVATE_SIZE 332u
+
+static const uint8_t quickdraw_gqg_bytes[56] = { /* code +0xAB20 .. +0xAB58 */
+    0x38, 0x60, 0x00, 0x0d, 0x54, 0x63, 0x04, 0x3e, 0x48, 0x05, 0xd9, 0x29, 0x80, 0x41, 0x00, 0x14,
+    0x80, 0x83, 0x00, 0x00, 0x90, 0x81, 0x00, 0x38, 0x80, 0x61, 0x00, 0x38, 0x38, 0xa0, 0x00, 0xca,
+    0x38, 0xa5, 0x00, 0x00, 0x7c, 0x65, 0x18, 0x10, 0x38, 0x21, 0x00, 0x40, 0x80, 0x01, 0x00, 0x08,
+    0x7c, 0x08, 0x03, 0xa6, 0x4e, 0x80, 0x00, 0x20
+};
+static const uint16_t qd_arrow_cursor[34] = {
+    0x0000, 0x4000, 0x6000, 0x7000, 0x7800, 0x7C00, 0x7E00, 0x7F00, 0x7F80, 0x7C00, 0x6C00,
+    0x4600, 0x0600, 0x0300, 0x0300, 0x0000,
+    0xC000, 0xE000, 0xF000, 0xF800, 0xFC00, 0xFE00, 0xFF00, 0xFF80, 0xFFC0, 0xFFE0, 0xFE00,
+    0xEF00, 0xCF00, 0x8780, 0x0780, 0x0380, 0x0001, 0x0001
+};
+
+enum { QG_SLOW, QG_FALLBACK, QG_DONE, QG_MAPPED, QG_SPACE_GLUE, QG_AREA_GLUE };
+
+static uint32_t qd_d16(int32_t x)
+{
+    if (x < -0x8000 || x >= 0x8000)
+        ch_die("displacement 0x%lx out of range", (long)x);
+    return (uint32_t)x & 0xFFFFu;
+}
+
+static void quickdraw_gqg_guard(uint32_t base, int32_t cache_disp, int32_t block_disp,
+                                int32_t space_disp, int32_t area_disp, ch_buf *out)
+{
+    ch_lasm a;
+    uint32_t ca5 = qd_d16(cache_disp), cp = qd_d16(cache_disp + 4), blk = qd_d16(block_disp);
+    unsigned k;
+
+    la_init(&a, base);
+    la_w(&a, 0x70600001u); la_br(&a, LA_BNE, QG_FALLBACK, 0);            /* andi. r0,r3,1 (odd A5) */
+    la_w(&a, 0x80A20000u | ca5); la_w(&a, 0x7C032840u); la_br(&a, LA_BNE, QG_SLOW, 0);
+    la_w(&a, 0x80830000u); la_w(&a, 0x80A20000u | cp); la_w(&a, 0x7C042840u);
+    la_br(&a, LA_BNE, QG_SLOW, 0);
+    la_w(&a, 0x3864FF36u); la_br(&a, LA_B, LA_ABS, QUICKDRAW_GQG_EPILOGUE); /* addi r3,r4,-0xCA */
+    la_label(&a, QG_SLOW);
+    la_w(&a, 0x90610038u); la_w(&a, 0x7C641B78u); la_br(&a, LA_BL, QG_MAPPED, 0);
+    la_br(&a, LA_BNE, QG_FALLBACK, 0);
+    la_w(&a, 0x80810038u); la_w(&a, 0x38840003u); la_br(&a, LA_BL, QG_MAPPED, 0);
+    la_br(&a, LA_BNE, QG_FALLBACK, 0);
+    la_w(&a, 0x80610038u); la_w(&a, 0x80830000u); la_w(&a, 0x70800001u);
+    la_br(&a, LA_BNE, QG_FALLBACK, 0);
+    la_w(&a, 0x9081003Cu); la_w(&a, 0x3884FF36u); la_br(&a, LA_BL, QG_MAPPED, 0);
+    la_br(&a, LA_BNE, QG_FALLBACK, 0);
+    la_w(&a, 0x8081003Cu); la_w(&a, 0x38840003u); la_br(&a, LA_BL, QG_MAPPED, 0);
+    la_br(&a, LA_BNE, QG_FALLBACK, 0);
+    la_w(&a, 0x80610038u); la_w(&a, 0x90620000u | ca5); la_w(&a, 0x8081003Cu);
+    la_w(&a, 0x90820000u | cp);
+    la_w(&a, 0x3864FF36u); la_br(&a, LA_B, LA_ABS, QUICKDRAW_GQG_EPILOGUE);
+    la_label(&a, QG_FALLBACK);
+    la_w(&a, 0x38C20000u | blk);                                          /* addi r6,r2,block */
+    la_w(&a, 0x80060000u | QD_PRIVATE_MASTER); la_w(&a, 0x2C000000u);
+    la_br(&a, LA_BNE, QG_DONE, 0);                                        /* initialized */
+    la_w(&a, 0x38000001u); la_w(&a, 0x9006004Cu);                         /* randSeed (+0x4C) = 1 */
+    for (k = 0; k < 34; k++) {                                            /* arrow (+0x5E) */
+        la_w(&a, 0x38000000u | qd_arrow_cursor[k]);
+        la_w(&a, 0xB0060000u | (0x5Eu + 2u * k));
+    }
+    la_w(&a, 0x38000000u | 10u); la_w(&a, 0xB0060000u | QD_PRIVATE_RGN);  /* rgnSize = 10 */
+    la_w(&a, 0x38A60000u | QD_PRIVATE_RGN);                               /* addi r5,r6,region */
+    la_w(&a, 0x38060000u | QD_PRIVATE_MASTER);                            /* addi r0,r6,master */
+    la_w(&a, 0x90060000u | (QD_PRIVATE_PORT + 24u));                      /* visRgn = &master */
+    la_w(&a, 0x90060000u | (QD_PRIVATE_PORT + 28u));                      /* clipRgn = &master */
+    la_w(&a, 0x38060000u | QD_PRIVATE_PORT);                              /* addi r0,r6,port */
+    la_w(&a, 0xB00600CCu); la_w(&a, 0x5400843Eu); la_w(&a, 0xB00600CAu);  /* thePort (+0xCA) = &port */
+    la_w(&a, 0x90A60000u | QD_PRIVATE_MASTER);                            /* master = &region (last) */
+    la_label(&a, QG_DONE);
+    la_w(&a, 0x7CC33378u); la_br(&a, LA_B, LA_ABS, QUICKDRAW_GQG_EPILOGUE); /* mr r3,r6 */
+    la_label(&a, QG_MAPPED); /* cr0 eq <=> the address in r4 is mapped */
+    la_w(&a, 0x7C0802A6u); la_w(&a, 0x90010008u); la_w(&a, 0x9421FFB0u); la_w(&a, 0x9081003Cu);
+    la_br(&a, LA_BL, QG_SPACE_GLUE, 0); la_w(&a, 0x80410014u);
+    la_w(&a, 0x8081003Cu); la_w(&a, 0x38A10040u);
+    la_br(&a, LA_BL, QG_AREA_GLUE, 0); la_w(&a, 0x80410014u);
+    la_w(&a, 0x2C030000u);
+    la_w(&a, 0x38210050u); la_w(&a, 0x80010008u); la_w(&a, 0x7C0803A6u); la_w(&a, 0x4E800020u);
+    for (k = 0; k < 2; k++) {
+        la_label(&a, k == 0 ? QG_SPACE_GLUE : QG_AREA_GLUE);
+        la_w(&a, 0x81820000u | qd_d16(k == 0 ? space_disp : area_disp));
+        la_w(&a, 0x90410014u); la_w(&a, 0x800C0000u); la_w(&a, 0x804C0004u);
+        la_w(&a, 0x7C0903A6u); la_w(&a, 0x4E800420u);
+    }
+    la_emit(&a, out);
+}
+
+static void apply_quickdraw_gqg_guard(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, QUICKDRAW_PATH);
+    ch_pef p;
+    ch_buf old, code, relaid, imp1, imp2, grown_d, body, grown;
+    char sha[65];
+    uint32_t space_slot = 0, area_slot = 0, cache, block, guard, grow_at, code_off, toc;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, QUICKDRAW_B2S_SHA256) != 0)
+        ch_die("QuickDraw is not the known D11E4 + F-01 + F-24q build; refusing the FBB-6 guard");
+    ch_pef_open(old.p, old.len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    if (0xAB20u + sizeof quickdraw_gqg_bytes > code.len ||
+        memcmp(code.p + 0xAB20u, quickdraw_gqg_bytes, sizeof quickdraw_gqg_bytes) != 0)
+        ch_die("unexpected _eGetQDGlobals bytes");
+    toc = ch_pef_fragment_toc(&p);
+    ch_pef_close(&p);
+    if (toc != QUICKDRAW_TOC)
+        ch_die("unexpected QuickDraw TOC");
+    guard = (uint32_t)code.len;
+    ch_buf_free(&code);
+    ch_pef_loader_last(old.p, old.len, &relaid);
+    ch_buf_free(&old);
+    ch_pef_append_import(relaid.p, relaid.len, "Kernel", "CurrentAddressSpaceID", CH_PEF_TVECT_SYMBOL,
+                         0, &imp1, &space_slot, NULL);
+    ch_buf_free(&relaid);
+    ch_pef_append_import(imp1.p, imp1.len, "Kernel", "GetAreaFromAddress", CH_PEF_TVECT_SYMBOL, 0,
+                         &imp2, &area_slot, NULL);
+    ch_buf_free(&imp1);
+    pef_grow_data_zero_fill(imp2.p, imp2.len, 8u + QD_PRIVATE_SIZE, &grown_d, &cache);
+    ch_buf_free(&imp2);
+    block = cache + 8u;
+    quickdraw_gqg_guard(guard, (int32_t)(cache - QUICKDRAW_TOC), (int32_t)(block - QUICKDRAW_TOC),
+                        (int32_t)(space_slot - QUICKDRAW_TOC), (int32_t)(area_slot - QUICKDRAW_TOC),
+                        &body);
+    ch_pef_grow_code_section(grown_d.p, grown_d.len, body.p, body.len, &grown, &grow_at);
+    ch_buf_free(&body);
+    ch_buf_free(&grown_d);
+    if (grow_at != guard)
+        ch_die("code growth offset mismatch");
+    code_off = ch_rd32(grown.p + 40 + 20); /* section-0 container offset */
+    ch_wr32(grown.p + code_off + QUICKDRAW_GQG_SITE, ch_ppc_branch(QUICKDRAW_GQG_SITE, guard, 0));
+    install_d_fork(work, v, ent, "QuickDraw", &grown, ct);
+    ch_buf_free(&grown);
+}
+
+/* ------------------------------------------------------------------ navigation_default_location
+ * (D8 completion, adopted by the owner 2026-12-05; frozen install_navigation_default_location).
+ * Every Navigation dialog starts where MetaNavigationPanel::GetDefaultLocation puts it, and D11E4's
+ * implementation always returns the Desktop. It now returns the folder named by
+ * SFSaveDisk/CurDirStore (validated with FSMakeFSSpec), and the Desktop when they are unset or
+ * invalid. The function's prologue branches to a new body appended to the code section. */
+
+#define NAVIGATION_PATH ":System Libraries:Navigation"
+#define NAVIGATION_SHA256 "bc8850aa0b8c2751010081c2285dab86073c6c41969266419730f30a11104721" /* D11E4 original */
+#define NAV_D8_SHA256 "125e11e6755ff69286ce027d3c6058500f5b2107f4cff06c4706c07dcfbcfe21"     /* after D8 */
+#define NAV_GETDEFLOC 0x41A44u        /* MetaNavigationPanelGetDefaultLocation */
+#define NAV_DESKTOP_CTOR 0x196Cu      /* __ct__15DesktopIconInfoFv */
+#define NAV_DESKTOP_MAKEDESC 0x2124u  /* MakeAEDesc__15DesktopIconInfoCFR6AEDescUcUc */
+#define NAV_GLUE_SFSAVEDISK 0x5F364u  /* glue first word 8182fae8 */
+#define NAV_GLUE_CURDIRSTORE 0x5F6DCu /* glue first word 8182fad4 */
+#define NAV_GLUE_FSMAKEFSSPEC 0x60954u /* glue first word 8182fa70 */
+#define NAV_GLUE_AECREATEDESC 0x5F484u /* glue first word 8182f934 */
+
+static const uint8_t nav_getdefloc_bytes[32] = {
+    0x7c, 0x08, 0x02, 0xa6, 0x93, 0xe1, 0xff, 0xfc, 0x90, 0x01, 0x00, 0x08, 0x94, 0x21, 0xff, 0xa0,
+    0x90, 0x61, 0x00, 0x78, 0x90, 0x81, 0x00, 0x7c, 0x90, 0xa1, 0x00, 0x80, 0x80, 0x62, 0xf8, 0xf0
+};
+
+enum { NV_DESKTOP, NV_DONE };
+
+static void navigation_default_location(uint32_t base, ch_buf *out)
+{
+    ch_lasm a;
+    la_init(&a, base);
+    la_w(&a, 0x7C0802A6u); la_w(&a, 0x93E1FFFCu); la_w(&a, 0x90010008u); la_w(&a, 0x9421FF60u);
+    la_w(&a, 0x7CBF2B78u);                                                /* mr r31,r5 (result) */
+    la_br(&a, LA_BL, LA_ABS, NAV_GLUE_SFSAVEDISK); la_w(&a, 0x80410014u);
+    la_w(&a, 0x7C630734u); la_w(&a, 0x7C6300D0u); la_w(&a, 0xB0610088u);  /* vRefNum = -SFSaveDisk */
+    la_br(&a, LA_BL, LA_ABS, NAV_GLUE_CURDIRSTORE); la_w(&a, 0x80410014u);
+    la_w(&a, 0x7C641B79u); la_br(&a, LA_BEQ, NV_DESKTOP, 0);              /* mr. r4,r3 (dirID) */
+    la_w(&a, 0xA8610088u); la_w(&a, 0x2C030000u); la_br(&a, LA_BGE, NV_DESKTOP, 0);
+    la_w(&a, 0x38000000u); la_w(&a, 0x9801008Cu); la_w(&a, 0x38A1008Cu); la_w(&a, 0x38C10038u);
+    la_br(&a, LA_BL, LA_ABS, NAV_GLUE_FSMAKEFSSPEC); la_w(&a, 0x80410014u);
+    la_w(&a, 0x2C030000u); la_br(&a, LA_BNE, NV_DESKTOP, 0);
+    la_w(&a, 0x3C606673u); la_w(&a, 0x60637320u); la_w(&a, 0x38810038u); la_w(&a, 0x38A00046u);
+    la_w(&a, 0x7FE6FB78u);                                                /* 'fss ', &spec, 70, result */
+    la_br(&a, LA_BL, LA_ABS, NAV_GLUE_AECREATEDESC); la_w(&a, 0x80410014u);
+    la_w(&a, 0x2C030000u); la_br(&a, LA_BEQ, NV_DONE, 0);
+    la_label(&a, NV_DESKTOP);
+    la_w(&a, 0x38610038u); la_br(&a, LA_BL, LA_ABS, NAV_DESKTOP_CTOR); la_w(&a, 0x60000000u);
+    la_w(&a, 0x38610038u); la_w(&a, 0x7FE4FB78u); la_w(&a, 0x38A00000u); la_w(&a, 0x38C00000u);
+    la_br(&a, LA_BL, LA_ABS, NAV_DESKTOP_MAKEDESC); la_w(&a, 0x60000000u);
+    la_label(&a, NV_DONE);
+    la_w(&a, 0x382100A0u); la_w(&a, 0x80010008u); la_w(&a, 0x7C0803A6u); la_w(&a, 0x83E1FFFCu);
+    la_w(&a, 0x4E800020u);
+    la_emit(&a, out);
+}
+
+static void apply_navigation_default_location(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, NAVIGATION_PATH);
+    static const struct { uint32_t off, first; const char *name; } glue[4] = {
+        { NAV_GLUE_SFSAVEDISK, 0x8182fae8u, "LMGetSFSaveDisk" },
+        { NAV_GLUE_CURDIRSTORE, 0x8182fad4u, "LMGetCurDirStore" },
+        { NAV_GLUE_FSMAKEFSSPEC, 0x8182fa70u, "FSMakeFSSpec" },
+        { NAV_GLUE_AECREATEDESC, 0x8182f934u, "AECreateDesc" },
+    };
+    ch_pef p;
+    ch_buf old, code, body, grown;
+    char sha[65];
+    uint32_t at, code_off;
+    unsigned k;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, NAVIGATION_SHA256) != 0)
+        ch_die("Navigation is not the known D11E4 original; refusing the D8 start-folder patch");
+    ch_pef_open(old.p, old.len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    ch_pef_close(&p);
+    if ((size_t)NAV_GETDEFLOC + sizeof nav_getdefloc_bytes > code.len ||
+        memcmp(code.p + NAV_GETDEFLOC, nav_getdefloc_bytes, sizeof nav_getdefloc_bytes) != 0)
+        ch_die("unexpected GetDefaultLocation bytes");
+    for (k = 0; k < 4; k++)
+        if ((size_t)glue[k].off + 4 > code.len || ch_rd32(code.p + glue[k].off) != glue[k].first)
+            ch_die("unexpected %s glue", glue[k].name);
+    navigation_default_location((uint32_t)code.len, &body);
+    ch_buf_free(&code);
+    ch_pef_grow_code_section(old.p, old.len, body.p, body.len, &grown, &at);
+    ch_buf_free(&body);
+    ch_buf_free(&old);
+    code_off = ch_rd32(grown.p + 40 + 20); /* section-0 container offset */
+    ch_wr32(grown.p + code_off + NAV_GETDEFLOC, ch_ppc_branch(NAV_GETDEFLOC, at, 0));
+    install_d_fork(work, v, ent, "Navigation", &grown, ct);
+    ch_buf_free(&grown);
+}
+
+/* ------------------------------------------------------------------ navigation_putname_select
+ * (adopted by the owner 2026-12-05; frozen install_navigation_putname_select). PutFileDialog's
+ * InitDialog puts the default name into the name item but never selects it, so typing goes in
+ * front of "untitled". The text-setter call now goes through a stub that makes it and then selects
+ * the whole name (SelectItemText(item, 0, 32767)), as 7.5.5's Standard File does. */
+
+#define NAV_PUTNAME_CALL 0x24078u
+#define NAV_SELECT_ITEM_TEXT 0x3BF6Cu /* SelectItemText__7CDialogFsss */
+#define NAV_PTR_GLUE 0x60C9Cu         /* pointer glue (r12 = transition vector) */
+
+static const uint8_t nav_putname_bytes[24] = { /* +0x24064..+0x2407b */
+    0xa8, 0x89, 0x06, 0x3c, 0x80, 0x61, 0x01, 0x68, 0x81, 0x41, 0x01, 0x68,
+    0x81, 0x6a, 0x00, 0x00, 0x81, 0x8b, 0x00, 0x3c, 0x48, 0x03, 0xcc, 0x25
+};
+
+static void apply_navigation_putname_select(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                            const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, NAVIGATION_PATH);
+    ch_pef p;
+    ch_buf old, code, body, grown;
+    ch_lasm a;
+    char sha[65];
+    uint32_t at, code_off;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, NAVIGATION_SHA256) != 0 && strcmp(sha, NAV_D8_SHA256) != 0)
+        ch_die("Navigation is not a known build; refusing the default-name patch");
+    ch_pef_open(old.p, old.len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    ch_pef_close(&p);
+    if ((size_t)NAV_PUTNAME_CALL + 4 > code.len ||
+        memcmp(code.p + NAV_PUTNAME_CALL - 0x14, nav_putname_bytes, sizeof nav_putname_bytes) != 0)
+        ch_die("unexpected PutFileDialog::InitDialog bytes");
+    /* frozen _navigation_putname_select */
+    la_init(&a, (uint32_t)code.len);
+    ch_buf_free(&code);
+    la_w(&a, 0x90410014u);                                                /* stw r2,20(r1) */
+    la_w(&a, 0x7C0802A6u); la_w(&a, 0x90010008u); la_w(&a, 0x9421FFC0u);
+    la_w(&a, 0x90610038u); la_w(&a, 0xB081003Cu);                         /* stw r3; sth r4 */
+    la_br(&a, LA_BL, LA_ABS, NAV_PTR_GLUE); la_w(&a, 0x80410014u);        /* the original call */
+    la_w(&a, 0x80610038u); la_w(&a, 0xA881003Cu); la_w(&a, 0x38A00000u); la_w(&a, 0x38C07FFFu);
+    la_br(&a, LA_BL, LA_ABS, NAV_SELECT_ITEM_TEXT);
+    la_w(&a, 0x38210040u); la_w(&a, 0x80010008u); la_w(&a, 0x7C0803A6u); la_w(&a, 0x4E800020u);
+    la_emit(&a, &body);
+    ch_pef_grow_code_section(old.p, old.len, body.p, body.len, &grown, &at);
+    ch_buf_free(&body);
+    ch_buf_free(&old);
+    code_off = ch_rd32(grown.p + 40 + 20); /* section-0 container offset */
+    ch_wr32(grown.p + code_off + NAV_PUTNAME_CALL, ch_ppc_branch(NAV_PUTNAME_CALL, at, 1));
+    install_d_fork(work, v, ent, "Navigation", &grown, ct);
+    ch_buf_free(&grown);
+}
+
+/* ------------------------------------------------------------------ same-size code-site patches (ops 39-44)
+ * Frozen _code_site_patch_pef / _install_pef_transform and the fscommon / fontobjects / wrapper
+ * variants: the data fork must be the known D11E4 original, the bytes at code+site must match, they
+ * are replaced in place, and the fork goes back padded to its physical length. Same size, so the
+ * frozen installs never touch the catalog. */
+
+typedef struct {
+    uint32_t site;
+    const uint8_t *old_b;
+    const uint8_t *new_b;
+    size_t n;
+} ch_site_patch;
+
+/* sha_msg / site_msg: the frozen error messages (site_msg gets the site offset as %x) */
+static void install_site_patches(ch_buf *work, ch_hfs *v, const ch_hfs_file *files, size_t n_files,
+                                 const char *path, const char *sha256, const char *sha_msg,
+                                 const char *site_msg, const ch_site_patch *ps, size_t n_ps)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, path);
+    ch_buf old;
+    char sha[65];
+    size_t code_off, k;
+
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, sha256) != 0)
+        ch_die("%s", sha_msg);
+    code_off = ch_rd32(old.p + 40 + 20); /* section-0 container offset */
+    for (k = 0; k < n_ps; k++) {
+        size_t at = code_off + ps[k].site;
+        if (at + ps[k].n > old.len || memcmp(old.p + at, ps[k].old_b, ps[k].n) != 0)
+            ch_die(site_msg, ps[k].site);
+    }
+    for (k = 0; k < n_ps; k++)
+        memcpy(old.p + code_off + ps[k].site, ps[k].new_b, ps[k].n);
+    ch_buf_zero(&old, ent->d_py_len - old.len);
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* op 39 fscommon_trash_closed_buffers (owner decision 2026-12-05, Option 3): TrashBlockRange's
+ * early exit on an empty fork buffer queue becomes unconditional-continue, so a _SetEOF right after
+ * an _Open trashes the closed file's stale cached buffers (truncate-and-rewrite data loss). */
+static const uint8_t fscommon_old[4] = { 0x41, 0x86, 0x00, 0x0C }; /* beq cr1,+0xC */
+static const uint8_t fscommon_new[4] = { 0x48, 0x00, 0x00, 0x0C }; /* b +0xC */
+
+static void apply_fscommon_trash_closed_buffers(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const ch_site_patch ps[1] = { { 0x17600u, fscommon_old, fscommon_new, 4 } };
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":System Libraries:FSCommon",
+                         "d77e5afe4c7de599fc8b1d10eb76610f8b3533ab70e87bec23b9bca7bb8deeb0",
+                         "FSCommon is not the known D11E4 original; refusing the TrashBlockRange patch",
+                         "unexpected TrashBlockRange bytes (code+0x%x)", ps, 1);
+}
+
+/* op 40 fontobjects_keep_family_set (FBB-7, owner Option 1, 2026-12-07): NewFontFamilySet keeps
+ * the family record it replaces (every process's font cache still points at it): the free call and
+ * its TOC reload become no-ops. */
+static const uint8_t fontobjects_old[8] = { 0x48, 0x00, 0x58, 0x95, 0x80, 0x41, 0x00, 0x14 };
+static const uint8_t fontobjects_new[8] = { 0x60, 0x00, 0x00, 0x00, 0x60, 0x00, 0x00, 0x00 };
+
+static void apply_fontobjects_keep_family_set(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const ch_site_patch ps[1] = { { 0x8B54u, fontobjects_old, fontobjects_new, 8 } };
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":System Libraries:FontObjectsBundle",
+                         "3695f54e541f056aa4d757276531b21a126a1c7cc6043e68b7d0fe6d7460d332",
+                         "FontObjectsBundle is not the known D11E4 original; refusing the family-set patch",
+                         "unexpected NewFontFamilySet bytes (code+0x%x)", ps, 1);
+}
+
+/* op 41 interrupt_wrappers_full_context (FBB-8, owner Option A, 2026-12-07): SoundBundle's
+ * SoundCooperativeTaskWrapper and Retrace's ContextWrapper save and restore all 17 emulator
+ * registers (mask -1) instead of 0x4F0F. The frozen install patches both files and records one op. */
+static const uint8_t wrapper_mask_old[4] = { 0x38, 0x60, 0x4f, 0x0f }; /* li r3,0x4F0F */
+static const uint8_t wrapper_mask_new[4] = { 0x38, 0x60, 0xff, 0xff }; /* li r3,-1 */
+
+static void apply_interrupt_wrappers_full_context(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                  const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const ch_site_patch sound[2] = { { 0xE9CCu, wrapper_mask_old, wrapper_mask_new, 4 },
+                                            { 0xE9ECu, wrapper_mask_old, wrapper_mask_new, 4 } };
+    static const ch_site_patch retrace[2] = { { 0xC0Cu, wrapper_mask_old, wrapper_mask_new, 4 },
+                                              { 0xC3Cu, wrapper_mask_old, wrapper_mask_new, 4 } };
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":System Libraries:SoundBundle",
+                         "2b1fc13e696016349d1dfd9a7eda4fc1cb35e90db11cb295e8d566e4fdf2e321",
+                         "SoundBundle is not the known D11E4 original; refusing the FBB-8 patch",
+                         "unexpected SoundBundle bytes at code+0x%x", sound, 2);
+    install_site_patches(work, v, files, n_files, ":System Libraries:Retrace",
+                         "40553330409a5abf527fd30fab27eddbe680a37f280d6c5419c24a07bd4e7e37",
+                         "Retrace is not the known D11E4 original; refusing the FBB-8 patch",
+                         "unexpected Retrace bytes at code+0x%x", retrace, 2);
+}
+
+/* op 42 inputdevices_name_from_record (F-26, owner option 1, 2026-12-06): each input device's
+ * registry name comes from its record's address ((rec >> 3) & 0xFFFFFF), not from gDeviceCount. */
+static const uint8_t inputdevices_old[8] = { 0x80, 0x62, 0xff, 0xc0, 0x80, 0xa3, 0x00, 0x00 };
+static const uint8_t inputdevices_new[8] = { 0x80, 0xa1, 0x00, 0xac, 0x54, 0xa5, 0xea, 0x3e };
+
+static void apply_inputdevices_name_from_record(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const ch_site_patch ps[1] = { { 0x6ECu, inputdevices_old, inputdevices_new, 8 } };
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":Hardware Support:InputDevicesServer",
+                         "49c538b0183a03bdf669928c240a5b94c4f61b26e80ce767f8d1b0d505bcf562",
+                         "InputDevicesServer is not the known D11E4 original; refusing the patch",
+                         "unexpected InputDevicesServer bytes at code+0x%x", ps, 1);
+}
+
+/* op 43 devices_refnum0_badunit (F-27, same owner decision): Io_Common's Read/Write/Control/Status
+ * with ioRefNum 0 return badUnitErr (-21), as the classic Device Manager does. */
+static const uint8_t devices_old[40] = {
+    0x80, 0x61, 0x00, 0x7c, 0x80, 0x81, 0x00, 0x78, 0xb0, 0x64, 0x00, 0x06, 0x80, 0x61, 0x00, 0x78,
+    0x38, 0x81, 0x00, 0x38, 0x4b, 0xff, 0xed, 0x5d, 0x60, 0x00, 0x00, 0x00, 0xb0, 0x61, 0x00, 0x3c,
+    0xa8, 0x81, 0x00, 0x3c, 0x2c, 0x04, 0x00, 0x00
+};
+static const uint8_t devices_new[40] = {
+    0xb0, 0x83, 0x00, 0x06, 0xa8, 0x03, 0x00, 0x18, 0x38, 0x60, 0xff, 0xeb, 0x2c, 0x00, 0x00, 0x00,
+    0x41, 0x82, 0x00, 0x10, 0x80, 0x61, 0x00, 0x78, 0x38, 0x81, 0x00, 0x38, 0x4b, 0xff, 0xed, 0x55,
+    0xb0, 0x61, 0x00, 0x3c, 0x2c, 0x03, 0x00, 0x00
+};
+
+static void apply_devices_refnum0_badunit(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const ch_site_patch ps[1] = { { 0x69C4u, devices_old, devices_new, 40 } };
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":System Libraries:Devices",
+                         "226117a9a88f07989d771e95adfd87afb9fd604820f8aa2d70fbdeec16775f23",
+                         "Devices is not the known D11E4 original; refusing the patch",
+                         "unexpected Devices bytes at code+0x%x", ps, 1);
+}
+
+/* op 44 kernelcore_evnt_max (F-29, owner 2026-12-07): the 'EVNT' ID category maximum rises from
+ * 32,767 (li r4,32767) to 131,072 (lis r4,2), so the File Manager cache's buffer locks fit above
+ * 512 MB. */
+static const uint8_t kernelcore_old[4] = { 0x38, 0x80, 0x7f, 0xff };
+static const uint8_t kernelcore_new[4] = { 0x3c, 0x80, 0x00, 0x02 };
+
+static void apply_kernelcore_evnt_max(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const ch_site_patch ps[1] = { { 0xB594u, kernelcore_old, kernelcore_new, 4 } };
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":System Libraries:KernelCore",
+                         "8181a09947a4855cdd8254f39d35e576ada3b3d36e03d2222c48fca14ab80f9d",
+                         "KernelCore is not the known D11E4 original; refusing the patch",
+                         "unexpected KernelCore bytes at code+0x%x", ps, 1);
+}
+
+/* ------------------------------------------------------------------ early_pool_for_ceiling
+ * (F-28, owner Option 1 + per-machine sizing, 2026-12-07; frozen install_early_pool_for_ceiling /
+ * set_early_pool_layout / early_pool_layout / _mag_exports). The kernel-resident early pool's
+ * static buffers in MemAllocatorGlobals grow to the tested size for the machine's RAM ceiling
+ * (section size + export offsets), and MemAllocators _eMemAllocatorsInitializeEarly passes the
+ * matching sizes. The resident-pool buffers keep their size. goldenpatch.c accepts only the machine
+ * default ceiling (pm7500 1024, gossamer 768), so the frozen `ceiling > 256` branch always runs. */
+
+#define MAG_PATH ":System Libraries:MemAllocatorGlobals"
+#define MA_PATH ":System Libraries:MemAllocators"
+#define EP_MB 0x100000u
+
+static const char *const mag_exports[5] = {
+    "ggDefaultGlobalSysAllocator", "ggKernelResidentBigBlockSpace", "ggKernelResidentPageSpace",
+    "ggResidentBigBlockSpace", "ggResidentPageSpace"
+};
+static const uint32_t ma_early_size_sites[2] = { 0x440Cu, 0x442Cu }; /* lis r6,MB*16 / lis r10,MB*16 */
+static const uint32_t ma_early_size_ops[2] = { 0x3CC00000u, 0x3D400000u };
+
+/* frozen _mag_exports: pos[k] = file offset of export k's value word, val[k] = its value */
+static void mag_export_table(const uint8_t *buf, size_t len, size_t pos[5], uint32_t val[5])
+{
+    uint32_t loader_off, str_off, eh_off, eh_p, exp_c, i;
+    size_t str_base, sym_base;
+    unsigned seen = 0, k;
+
+    if (len < 92)
+        ch_die("MemAllocatorGlobals is too short");
+    loader_off = ch_rd32(buf + 88);
+    if ((size_t)loader_off + 56 > len)
+        ch_die("MemAllocatorGlobals loader header runs past the end of the fork");
+    str_off = ch_rd32(buf + loader_off + 40);
+    eh_off = ch_rd32(buf + loader_off + 44);
+    eh_p = ch_rd32(buf + loader_off + 48);
+    exp_c = ch_rd32(buf + loader_off + 52);
+    if (eh_p > 20)
+        ch_die("MemAllocatorGlobals export hash table is implausibly large");
+    str_base = (size_t)loader_off + str_off;
+    sym_base = (size_t)loader_off + eh_off + ((size_t)1 << eh_p) * 4 + (size_t)exp_c * 4;
+    for (i = 0; i < exp_c; i++) {
+        size_t eo = sym_base + (size_t)i * 10, name;
+        uint32_t cls_name, v;
+        int key = -1;
+        if (eo + 8 > len)
+            ch_die("MemAllocatorGlobals export table runs past the end of the fork");
+        cls_name = ch_rd32(buf + eo);
+        v = ch_rd32(buf + eo + 4);
+        name = str_base + (cls_name & 0xFFFFFFu);
+        for (k = 0; k < 5 && key < 0; k++) {
+            size_t kl = strlen(mag_exports[k]);
+            /* frozen: name = buf[name : name + 64]; name.startswith(key) */
+            if (kl <= 64 && name + kl <= len && memcmp(buf + name, mag_exports[k], kl) == 0)
+                key = (int)k;
+        }
+        if (key < 0)
+            ch_die("unexpected MemAllocatorGlobals export");
+        pos[key] = eo + 4;
+        val[key] = v;
+        seen |= 1u << key;
+    }
+    if (seen != 0x1Fu)
+        ch_die("MemAllocatorGlobals exports are not the expected five");
+}
+
+static void apply_early_pool_for_ceiling(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    /* frozen F28_LAYOUTS: ceiling MB -> (kernel BigBlock MB, kernel page MB) */
+    static const struct { long long ceiling; uint32_t krbb, krp; } layouts[4] = {
+        { 256, 1, 1 }, { 768, 3, 2 }, { 1024, 4, 3 }, { 1280, 4, 4 }
+    };
+    const ch_hfs_file *mag_e = ch_hfs_find(files, n_files, MAG_PATH);
+    const ch_hfs_file *ma_e = ch_hfs_find(files, n_files, MA_PATH);
+    ch_buf mag, ma;
+    size_t pos[5];
+    uint32_t val[5], offs[5], old_mb[4], sizes[4], code, off;
+    long long want;
+    unsigned k;
+    int li = -1;
+
+    (void)ct;
+    if (in->ram_ceiling_mb <= 256)
+        ch_die("early_pool_for_ceiling needs a RAM ceiling above 256 MB");
+    want = in->ram_ceiling_mb < 1280 ? in->ram_ceiling_mb : 1280;
+    for (k = 0; k < 4 && li < 0; k++)
+        if (layouts[k].ceiling >= want)
+            li = (int)k;
+    if (li < 0)
+        ch_die("no tested F-28 layout for %lld MB", in->ram_ceiling_mb);
+    /* frozen early_pool_layout */
+    ch_hfs_read_fork_buf(v, work, mag_e->d_exts, mag_e->d_lg_len, &mag);
+    if (mag.len < 52 || memcmp(mag.p, "Joy!peffpwpc", 12) != 0)
+        ch_die("MemAllocatorGlobals missing Joy!peffpwpc magic");
+    mag_export_table(mag.p, mag.len, pos, val);
+    offs[0] = val[1];
+    offs[1] = val[2];
+    offs[2] = val[3];
+    offs[3] = val[4];
+    offs[4] = ch_rd32(mag.p + 48);
+    if (val[0] != 0 || offs[0] != 8)
+        ch_die("MemAllocatorGlobals layout not recognised");
+    for (k = 0; k < 4; k++) {
+        if (offs[k + 1] <= offs[k] || (offs[k + 1] - offs[k]) % EP_MB)
+            ch_die("MemAllocatorGlobals buffer sizes are not whole MB");
+        old_mb[k] = (offs[k + 1] - offs[k]) / EP_MB;
+    }
+    /* frozen set_early_pool_layout */
+    sizes[0] = layouts[li].krbb;
+    sizes[1] = layouts[li].krp;
+    sizes[2] = old_mb[2];
+    sizes[3] = old_mb[3];
+    ch_hfs_read_fork_buf(v, work, ma_e->d_exts, ma_e->d_lg_len, &ma);
+    code = ch_rd32(ma.p + 40 + 20);
+    for (k = 0; k < 2; k++) {
+        size_t at = (size_t)code + ma_early_size_sites[k];
+        if (at + 4 > ma.len || ch_rd32(ma.p + at) != (ma_early_size_ops[k] | (old_mb[k] * 16u)))
+            ch_die("MemAllocators code+0x%x = %08x, expected %08x", ma_early_size_sites[k],
+                   at + 4 > ma.len ? 0u : ch_rd32(ma.p + at), ma_early_size_ops[k] | (old_mb[k] * 16u));
+    }
+    off = 8;
+    for (k = 0; k < 4; k++) {
+        ch_wr32(mag.p + pos[k + 1], off);
+        off += sizes[k] * EP_MB;
+    }
+    ch_wr32(mag.p + 48, off);
+    for (k = 0; k < 2; k++)
+        ch_wr32(ma.p + code + ma_early_size_sites[k], ma_early_size_ops[k] | (sizes[k] * 16u));
+    ch_hfs_write_fork(v, work, mag_e->d_exts, mag.p, mag.len);
+    ch_hfs_write_fork(v, work, ma_e->d_exts, ma.p, ma.len);
+    ch_buf_free(&mag);
+    ch_buf_free(&ma);
+}
+
 typedef void (*ch_stage4b_fn)(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                               const ch_hfs_file *files, size_t n_files, ch_buf *ct);
 
@@ -2338,20 +3337,20 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "menus_nil_out_guard", 0, apply_menus_nil_out_guard },
     { "menus_mdef0_menuproc", 0, apply_menus_mdef0_menuproc },
     { "memory_handle_check", 0, apply_memory_handle_check },
-    { "patchesserver_nil_guard", 0, NULL },
-    { "patches_trap_hook", 0, NULL },
-    { "qtdil_weak_import", 0, NULL },
-    { "dialogs_classic_focus", 0, NULL },
-    { "quickdraw_gqg_guard", 0, NULL },
-    { "navigation_default_location", 0, NULL },
-    { "navigation_putname_select", 0, NULL },
-    { "fscommon_trash_closed_buffers", 0, NULL },
-    { "fontobjects_keep_family_set", 0, NULL },
-    { "interrupt_wrappers_full_context", 0, NULL },
-    { "inputdevices_name_from_record", 0, NULL },
-    { "devices_refnum0_badunit", 0, NULL },
-    { "kernelcore_evnt_max", 0, NULL },
-    { "early_pool_for_ceiling", 0, NULL },
+    { "patchesserver_nil_guard", 0, apply_patchesserver_nil_guard },
+    { "patches_trap_hook", 0, apply_patches_trap_hook },
+    { "qtdil_weak_import", 0, apply_qtdil_weak_import },
+    { "dialogs_classic_focus", 0, apply_dialogs_classic_focus },
+    { "quickdraw_gqg_guard", 0, apply_quickdraw_gqg_guard },
+    { "navigation_default_location", 0, apply_navigation_default_location },
+    { "navigation_putname_select", 0, apply_navigation_putname_select },
+    { "fscommon_trash_closed_buffers", 0, apply_fscommon_trash_closed_buffers },
+    { "fontobjects_keep_family_set", 0, apply_fontobjects_keep_family_set },
+    { "interrupt_wrappers_full_context", 0, apply_interrupt_wrappers_full_context },
+    { "inputdevices_name_from_record", 0, apply_inputdevices_name_from_record },
+    { "devices_refnum0_badunit", 0, apply_devices_refnum0_badunit },
+    { "kernelcore_evnt_max", 0, apply_kernelcore_evnt_max },
+    { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
     { "gestalt_hardware_hook", 0, NULL },
     { "block_storage_server", 0, NULL },
     { "add_vectors_file", 0, NULL },
