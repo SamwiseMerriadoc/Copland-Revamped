@@ -1229,7 +1229,13 @@ int main(int argc, char **argv)
         free(nv);
         free(pr);
     }
-    seed_nvram_if_absent(g_workdir);
+    /* Harness parity (copland_stress_env.py _seed_nvram_files): the seeds are
+     * pm7500 Open Firmware NVRAM/PRAM files, and PDM boards have no OF to
+     * read them, so pm7100 starts without them, as the verified 7100 boots do. */
+    if (m->kind != M_PM7100)
+        seed_nvram_if_absent(g_workdir);
+    else
+        log_line("pm7100: NVRAM/PRAM seeding skipped (PDM, no Open Firmware; harness parity)");
 
     /* pmg3dt: native G3 root check on the boot image (decides the shim's
      * LEGACY-ROOT-7200 block). */
