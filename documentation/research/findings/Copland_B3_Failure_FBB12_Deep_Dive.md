@@ -4,7 +4,7 @@
 **Date:** 2026-12-15  
 **Target Platform:** Power Mac 7500 (`pm7500`, Open Firmware `1.0.5`, PowerPC `601`) under DingusPPC, 256 MB. The defect is in machine-independent R1 code (`68kExceptionVectors`), so it is expected on `pmg3dt` and `pm7100` as well (`STRONGLY SUPPORTED`, not run there).  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"), Blue Box (68K runtime). Evidence image: copies of the B4 programs image `build/compare/b4/copland_b4_programs_pm7500.img` (`a52c94dd…`) with a trace build of `68kExceptionVectors` injected (`hfsinject`); the image itself was not changed.  
-**Status:** **FAILURE FBB-12 DISSECTED & FIXED IN SOURCE (`VERIFIED` on `pm7500`)** — committed on `feat/f22-b2s-ndrv-live`, not pushed; not promoted; the canonical `68kExceptionVectors.pef` (`e9faf417…`) and the goldens still carry the defect. The owner gave the number on 2026-12-15.
+**Status:** **FAILURE FBB-12 DISSECTED & FIXED IN SOURCE (`VERIFIED` on `pm7500`)** — committed on `feat/f22-b2s-ndrv-live` (fix `c821ee0`; follow-up §3.1 clears each process's entries once its exit is complete); not promoted; the canonical `68kExceptionVectors.pef` (`e9faf417…`) and the goldens still carry the defect. The owner gave the number on 2026-12-15.
 
 **Failure-series note:** FBB-12 belongs to the FBB sub-series (68K-runtime failures) of the Beta F-Series. It was not found by a failing test: the full code review of 2026-12-15 (`CODE_REVIEW_2026-12-15.md`, workspace root, finding C1) found it in the source and a trace build confirmed it. It is the first FBB number of Beta B4.
 
@@ -119,6 +119,22 @@ All changes are in `source/copland/system/blue_box_68k_exception_vectors.c` (`gi
 
 All four change only at promotion.
 
+### 3.1 Follow-up: entries removed once the exit is complete (owner decision, 2026-12-15)
+
+The supervising review of `c821ee0` found that nothing ever removed a process from either set. In the Blue Box instance both sets live for the whole boot. If a later program were given the ID of a process that had already crashed, `FirstTimeForProcess` would return 0 and that program's crash would skip its cleanup: the FBB-12 failure again, only rarer. Whether kernel process IDs are ever reused is `UNKNOWN`. The traces show them rising within one boot (`10004`, `10008`, `10009`, then `1000a`, `1000b`, `1000c` for the launched programs, while instance addresses *were* reused), so reuse in a short session is unlikely (`STRONGLY SUPPORTED`), but nothing rules it out over a long one. The owner chose to close the gap before pushing.
+
+| Lines (follow-up) | Change |
+| --- | --- |
+| `ExitProcessKey()` (new) | The `0 → 0xFFFFFFFF` key rule, shared by both helpers. |
+| `FirstTimeForProcess` | Takes the first free slot before falling back to round-robin reuse, so a freed slot is used first. |
+| `ForgetExitProcess()` (new) | Clears the current process's slot in a set. |
+| `gHiddenProcesses` (new file-scope set) | Was `HideApplicationLayer`'s function-local `hidden`; it moved to file scope so the exception exit can clear it. Still one set per instance, as before. |
+| `BlueBox68KExceptionExit` | After `ForgetProcessWindows()`, the last cleanup step, it calls `ForgetExitProcess` on `gHiddenProcesses` and `gExceptionExitProcesses`, then `ExitTask` as before. |
+
+**Why the removal comes last:** the set's other job is to send a nested exception *during* the cleanup straight to `ExitTask`. Because the entry is removed only after the last cleanup step, a nested exception still finds it. Between the removal and `ExitTask` there is no 68K code left to fault. The compiled order was checked in the `make check` build's object file (`objdump -dr`): `DisposeProcessGXClients`, the inlined `ForgetProcessWindows`, two `ForgetExitProcess` calls, then `ExitTask`.
+
+**The ExitToShell path is not changed.** There the set belongs to the program's own instance, which CFM discards when the program quits, so nothing stale can survive into a later program.
+
 ## 4. Verification Matrix
 
 All runs: `pm7500`, 256 MB, `run_compare.py`, copy of `copland_b4_programs_pm7500.img` (`a52c94dd…`) with the named R1 build injected, memory gate passed (available ≥ 3 GB before each boot), one emulator at a time. The stress environment's raw session verdicts (`DEBUG_ASSERT_HALT` for A-01 from known asserts, `FATAL_EXCEPTION` for A-05 from the deliberate bus errors) are not the comparison verdict; the comparison verdict is the program verdict below.
@@ -132,6 +148,7 @@ All runs: `pm7500`, 256 MB, `run_compare.py`, copy of `copland_b4_programs_pm750
 | `make check` (log `build/review_exitflag/make_check_fix.log`) | fixed source | build, CTest, toolchain equivalence, link check | `100% tests passed, 0 tests failed out of 17`; `equivalence: 16 identical, 0 different`; `0 broken relative links`; expected `NOTE` that the canonical `68kExceptionVectors.pef` differs from today's build | — | **PASS** |
 
 - **TattleTech quit once in `20261215_060842` (`STRONGLY SUPPORTED`: harness timing, not the fix).** The first Cmd-Q went to TattleTech while its splash screen was up (`tt_a01_launch.png`) and did not quit it; `tt_a01_closed.png` shows the program still open. The second launch step found it running, and the second Cmd-Q quit it (`hide pid 1000b` at 185.41 s). A Cmd-Q that does not take is handled before any quit code runs, so the fix cannot affect it. The pre-fix run quit twice. How often this timing miss happens is `UNKNOWN`. The A-01 regression at promotion will show it again if it recurs.
+- **Follow-up (§3.1), `make check`:** log `build/logs/make_check_fbb12_followup_20261215.log` (a separate build directory, `build/claude_fbb12`): `100% tests passed, 0 tests failed out of 25`, `equivalence: 16 identical, 0 different`, `0 broken relative links`, `MAKE_CHECK_RC=0`; `68kExceptionVectors.pef` 23,040 B. **PASS.** The emulator re-test of the follow-up (A-05 BusErrProbe ×2, A-01) is requested from Strata and recorded in the development log when run.
 - **Not run:** `pmg3dt`, `pm7100`, the CST, and a two-crash test with a program that has windows (§2.5).
 
 ## 5. Synchronized Documentation & Next Failure Isolation

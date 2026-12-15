@@ -87,32 +87,63 @@ static void DisposeProcessGXClients(void); /* D13, see below */
 static void ForgetProcessWindows(void);    /* FBB-4 Windows lookups, see CallWindows1 */
 
 /* FBB-12 (owner 2026-12-15): once per kernel process (each classic application is its own process).
- * Records the processes that have started an exit step. The 68K vectors in shared low memory are installed by the first instance only (the
- * Blue Box's own), so every application's exception exit runs on that instance's data, not on its own: a
- * plain flag here was set by the first exception exit of a boot and made every later one skip its cleanup
- * (VERIFIED, trace runs 20261215_055104 and 20261215_055458). A process seen again is a nested exception
- * inside its own cleanup and goes straight to ExitTask. Eight slots, oldest reused; process ID 0 (not seen
- * in practice) gets a key of its own so it is never mistaken for an empty slot. */
+ * Records the processes that have started an exit step. The 68K vectors in shared low memory are
+ * installed by the first instance only (the Blue Box's own), so every application's exception exit runs
+ * on that instance's data, not on its own: a plain flag here was set by the first exception exit of a boot
+ * and made every later one skip its cleanup (VERIFIED, trace runs 20261215_055104 and 20261215_055458).
+ * A process seen again is a nested exception inside its own cleanup and goes straight to ExitTask. A
+ * process is removed again once its exception exit is complete (ForgetExitProcess). Eight slots, a free
+ * one taken first, round robin when all are in use; process ID 0 (not seen in practice) gets a key of its
+ * own so it is never mistaken for an empty slot. */
 enum { kExitProcessSlots = 8 };
 typedef struct ExitProcessSet {
     uint32_t process[kExitProcessSlots];    /* 0: free */
     uint32_t next;
 } ExitProcessSet;
 
-static int FirstTimeForProcess(volatile ExitProcessSet *set)
+static uint32_t ExitProcessKey(void)
 {
     uint32_t process = CurrentKernelProcessID();
-    uint32_t key = process != 0 ? process : 0xFFFFFFFFu;
+    return process != 0 ? process : 0xFFFFFFFFu;
+}
+
+static int FirstTimeForProcess(volatile ExitProcessSet *set)
+{
+    uint32_t key = ExitProcessKey();
+    uint32_t slot = kExitProcessSlots;
     for (uint32_t i = 0; i < kExitProcessSlots; i++) {
         if (set->process[i] == key) {
             return 0;
         }
+        if (set->process[i] == 0 && slot == kExitProcessSlots) {
+            slot = i;   /* first free slot, freed by ForgetExitProcess */
+        }
     }
-    set->process[set->next++ % kExitProcessSlots] = key;
+    if (slot == kExitProcessSlots) {
+        slot = set->next++ % kExitProcessSlots;   /* all in use: reuse one, round robin */
+    }
+    set->process[slot] = key;
     return 1;
 }
 
+/* Removes the current process once its exit step is complete, so that a later process given the same ID
+ * starts clean (FBB-12 follow-up, 2026-12-15). IDs rose within one boot in the FBB-12 traces (10004 ...
+ * 1000c, no reuse seen), but reuse over a long session is UNKNOWN, and a stale entry would silently skip
+ * that later process's cleanup -- the FBB-12 failure again. */
+static void ForgetExitProcess(volatile ExitProcessSet *set)
+{
+    uint32_t key = ExitProcessKey();
+    for (uint32_t i = 0; i < kExitProcessSlots; i++) {
+        if (set->process[i] == key) {
+            set->process[i] = 0;
+        }
+    }
+}
+
 static volatile ExitProcessSet gExceptionExitProcesses;
+/* HideApplicationLayer's set. Each instance has its own: the ExitToShell hook uses the program's own
+ * instance (gone when the program quits), the exception exit the Blue Box instance (lives all boot). */
+static volatile ExitProcessSet gHiddenProcesses;
 
 /* End the faulting application exactly once with its 7.5.5 error number as the exit status. First its
  * windows are hidden (FBB-6) and its QuickDraw GX clients are disposed, as ExitToShell does for a normal
@@ -128,6 +159,10 @@ static void BlueBox68KExceptionExit(OSStatus errorNumber)
         HideApplicationLayer();
         DisposeProcessGXClients();
         ForgetProcessWindows();
+        /* Cleanup is complete: forget this process only now, so that a nested exception during the
+         * cleanup above still finds it and goes straight to ExitTask. */
+        ForgetExitProcess(&gHiddenProcesses);
+        ForgetExitProcess(&gExceptionExitProcesses);
     }
     for (;;) {
         (void)ExitTask(0, errorNumber);   /* does not return for the current task */
@@ -1544,15 +1579,15 @@ static void InstallLayerDispatchFrontEnd(void)
  * library sees -- ExitToShell (through the D13 hook) and the 68K exception exit -- while the application's
  * context, A5 included, is still intact. The activation then happens at this point, and TERM_Windows
  * later disposes a hidden layer without activating anything. To the user, the application's windows go
- * away as it quits, as on System 7.5.5. Once per process (FBB-12, 2026-12-15: was once per instance, which on the
- * exception exit meant once per boot). Windows is looked up through CFM in the quitting application's context (as for FBB-4). A context without a primary layer is left alone.
+ * away as it quits, as on System 7.5.5. Once per process (FBB-12, 2026-12-15: was once per instance, which
+ * on the exception exit meant once per boot). Windows is looked up through CFM in the quitting
+ * application's context (as for FBB-4). A context without a primary layer is left alone.
  * =================================================================================================== */
 static void HideApplicationLayer(void)
 {
     /* Once per process, not once per instance: the ExitToShell hook runs in the application's own instance,
-     * but the exception exit runs in the Blue Box's (see FirstTimeForProcess). */
-    static volatile ExitProcessSet hidden;
-    if (!FirstTimeForProcess(&hidden)) {
+     * but the exception exit runs in the Blue Box's (see FirstTimeForProcess and gHiddenProcesses). */
+    if (!FirstTimeForProcess(&gHiddenProcesses)) {
         return;
     }
     uintptr_t layer = (uintptr_t)CallWindows1(kWinPrimaryLayer, 0);
