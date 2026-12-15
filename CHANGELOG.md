@@ -3,7 +3,7 @@
 ## [Unreleased] - 2026-12-14 — ADR-0009 Phase 3: `goldenpatch` C99 Port (B2-S Golden Patcher)
 ### Added
 - `tools/host/goldenpatch`: C99 port of the frozen `b2s_golden_patcher.py` image-patching path (ADR-0009 Phase 3 — the B4 exit gate, Python removal). The ported prefix reproduces the reference op-for-op on both goldens — pm7500 to op 25, gossamer to op 38 — and the stage-4b+ install table ports 11 installs through `windows_dead_stack_windows`; the remaining 25 are unported (production stops at the first), so the FINAL goldens are the next increment.
-- New CTests: moved-file (relocates every stage-4b target, compares data + resource forks byte-for-byte, canary-proven non-vacuous), resource-fork guards (from the 10:09 crash fix), generated-table size, and a non-ASCII `--finder-menu-title` refusal check. `libcoplandhost` gains `hfs_expand.{h,c}` and 8 `static inline` PPC helpers. `make check` 17/17; ASan green; MSVC `/W4 /WX` rescan clean.
+- New CTests: moved-file (relocates every stage-4b target, compares data + resource forks byte-for-byte, canary-proven non-vacuous), resource-fork guards (from the 10:09 crash fix), generated-table size, and a non-ASCII `--finder-menu-title` refusal check. `libcoplandhost` gains `hfs_expand.{h,c}` and 8 `static inline` PPC helpers. `make check` 17/17; ASan green; MSVC `/W4 /WX` was red in CI on this commit (C4267 in `pef.c`, C4702 in `hfsinject.c`; fixed in the follow-up `fix(b4)` commit).
 
 ## [Unreleased] - 2026-12-13 — Interim Developer Play Mode (`copland_play`)
 ### Added

@@ -618,7 +618,8 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
     unsigned i, nsec, loader_idx = 0, data_idx = 0;
     int found_l = 0, found_d = 0, k_data = -1;
     size_t lh_off, dh_off, coff, packed, sym_tab, rh_tab, strs_len, pad, x;
-    size_t lib_noff, sym_noff;
+    size_t lib_noff;
+    uint32_t sym_noff; /* 24-bit name offset in the import symbol entry */
     uint32_t nlibs, nsyms, nrel, rel_off, str_off, hash_off, hash_pow, nexp;
     uint32_t h0, h1, h2, h3, h4, h5, h8, h12, h13;
     uint32_t data_total, new_slot, new_str_off, new_hash_off, out_len;
@@ -694,7 +695,9 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
     ch_buf_put(&ns, ld + str_off, strs_len);
     ch_buf_put(&ns, lib_name, strlen(lib_name));
     ch_buf_u8(&ns, 0);
-    sym_noff = ns.len;
+    if (ns.len > 0xFFFFFFu) /* PEF import symbols hold a 24-bit name offset */
+        ch_die("import name table too large for a 24-bit name offset (%zu bytes)", ns.len);
+    sym_noff = (uint32_t)ns.len;
     ch_buf_put(&ns, sym_name, strlen(sym_name));
     ch_buf_u8(&ns, 0);
     x = (size_t)str_off + 28 + 6 + ns.len;

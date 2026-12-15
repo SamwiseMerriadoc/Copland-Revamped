@@ -60,8 +60,7 @@ static uint64_t ct_phys(const ch_hfs *v, uint64_t log_off)
             return v->ab_base + (uint64_t)st * v->dr_al_blk_siz + rem;
         rem -= plen;
     }
-    ch_die("Catalog offset out of bounds");
-    return 0; /* not reached */
+    ch_die("Catalog offset out of bounds"); /* noreturn: no return statement needed */
 }
 
 int main(int argc, char **argv)
