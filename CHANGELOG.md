@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased] - 2026-12-15 — ADR-0009 Phase 3: `goldenpatch` ops 26–31
+### Added
+- `tools/host/goldenpatch`: six more stage-4b+ installs ported (`aelib_coercion_fix`, `mixedmode_zero_fill`, `textcommon_nil_out_guard`, `menus_nil_out_guard`, `menus_mdef0_menuproc`, `memory_handle_check`). The ported prefix now reproduces the reference op-for-op through pm7500 op 31 and gossamer op 44. `libcoplandhost` gains `ch_pef_fragment_toc` and `ch_pef_loader_last`. The moved-file test's op-count guard is 31 / 44. `make check` 25/25.
+
 ## [Unreleased] - 2026-12-15 — FBB-12: 68K Exception-Exit Cleanup per Process
 ### Fixed
 - **FBB-12** (owner numbered 2026-12-15; committed on `feat/f22-b2s-ndrv-live`, not pushed): `source/copland/system/blue_box_68k_exception_vectors.c`. The exception exit's once-flag `gExceptionExitStarted` and `HideApplicationLayer`'s `hidden` are now per-process sets (`ExitProcessSet`, `FirstTimeForProcess()`, 8 slots keyed by `CurrentKernelProcessID()`). Every program's 68K exception exit runs on the Blue Box's own library instance, so the plain flags made every crash after the first in a boot skip its cleanup (released-stack range, layer hide, GX disposal, Windows cache). Re-test on `pm7500`: A-05 BusErrProbe ×2 `20261215_060351`, A-01 `20261215_060842`, `make check` PASS. R1 build 22,672 B → 23,040 B; the canonical `68kExceptionVectors.pef` is unchanged until promotion. [FBB-12 Deep Dive](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)

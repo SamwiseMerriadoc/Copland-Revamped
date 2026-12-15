@@ -380,6 +380,63 @@ size_t ch_pef_import_slots(const ch_pef *p, ch_pef_slot **out)
     return st.nslots;
 }
 
+/* Frozen b2s_golden_patcher.py _fragment_toc: the data-section offset of the fragment's TOC is
+ * word 1 of any of its own exported transition vectors (class 2, section 1). pef_dump.parse_pef
+ * sorts exports by name before _fragment_toc picks tv[0], so the first candidate in NAME order
+ * wins: UTF-8 byte order preserves code-point order (the sort key is the mac_roman-decoded
+ * name), and equal names keep file order like Python's stable sort. */
+typedef struct {
+    char *name; /* UTF-8, malloc'd */
+    uint32_t val;
+} ch_fragment_tvect;
+
+uint32_t ch_pef_fragment_toc(const ch_pef *p)
+{
+    size_t key_base = p->lo + p->hash_off + ((size_t)1 << p->hash_pow) * 4;
+    size_t sym_base = key_base + (size_t)p->n_exp * 4;
+    size_t strs = p->lo + p->str_off;
+    ch_fragment_tvect *cand;
+    ch_buf img;
+    size_t i, j, n_cand = 0;
+    uint32_t toc;
+
+    if (p->n_exp == 0)
+        ch_die("PEF exports no symbols");
+    cand = (ch_fragment_tvect *)ch_xmalloc_array(p->n_exp, sizeof *cand);
+    for (i = 0; i < p->n_exp; i++) {
+        uint32_t key = ch_pef_u32(p, key_base + i * 4);
+        uint32_t ca = ch_pef_u32(p, sym_base + i * 10);
+        uint32_t val = ch_pef_u32(p, sym_base + i * 10 + 4);
+        int16_t sec = (int16_t)ch_pef_u16(p, sym_base + i * 10 + 8);
+        uint32_t nlen = key >> 16;
+        size_t noff = strs + (ca & 0xFFFFFF);
+        if (((ca >> 24) & 0xF) != CH_PEF_TVECT_SYMBOL || sec != 1)
+            continue;
+        if (noff + nlen > p->len)
+            ch_die("PEF export name runs past the end of the container");
+        cand[n_cand].val = val;
+        cand[n_cand].name = ch_macroman_to_utf8(p->data + noff, nlen);
+        n_cand++;
+    }
+    if (n_cand == 0)
+        ch_die("fragment exports no transition vector of its own");
+    for (i = 1; i < n_cand; i++) { /* stable insertion sort by name */
+        ch_fragment_tvect c = cand[i];
+        for (j = i; j > 0 && strcmp(cand[j - 1].name, c.name) > 0; j--)
+            cand[j] = cand[j - 1];
+        cand[j] = c;
+    }
+    ch_pef_section_image(p, 1, &img);
+    if ((size_t)cand[0].val + 8 > img.len)
+        ch_die("transition vector runs past the end of the data section");
+    toc = ch_rd32(img.p + cand[0].val + 4);
+    ch_buf_free(&img);
+    for (i = 0; i < n_cand; i++)
+        free(cand[i].name);
+    free(cand);
+    return toc;
+}
+
 /* ---- container writers (mirror b2s_golden_patcher.py pidata_encode / pef_grow_code_section /
  * pef_replace_last_pidata) ---- */
 
@@ -762,4 +819,63 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
 
     if (slot) *slot = new_slot;
     if (di) *di = data_idx;
+}
+
+void ch_pef_loader_last(const uint8_t *pef, size_t len, ch_buf *out)
+{
+    unsigned i, nsec, loader_idx = 0, a, b;
+    int found = 0;
+    size_t max_off = 0;
+    unsigned order_n = 0;
+    unsigned *order;
+
+    if (len < 12 || memcmp(pef, "Joy!peff", 8) != 0 || memcmp(pef + 8, "pwpc", 4) != 0)
+        ch_die("not a PowerPC PEF container");
+    nsec = ch_rd16(pef + 32);
+    if (40 + 28 * (size_t)nsec > len)
+        ch_die("section headers run past the end of the PEF");
+    for (i = 0; i < nsec; i++) {
+        size_t h_off = 40 + 28 * (size_t)i;
+        if (pef[h_off + 24] == 4 && !found) {
+            loader_idx = i;
+            found = 1; /* first wins, like the frozen [..][0] */
+        }
+        if (ch_rd32(pef + h_off + 16) && (size_t)ch_rd32(pef + h_off + 20) > max_off)
+            max_off = ch_rd32(pef + h_off + 20); /* packed @16, container offset @20 */
+    }
+    if (!found)
+        ch_die("PEF has no loader section");
+    if ((size_t)ch_rd32(pef + 40 + 28 * (size_t)loader_idx + 20) == max_off) {
+        ch_buf_init(out); /* the loader is already last: pass the container through unchanged */
+        ch_buf_reserve(out, len);
+        ch_buf_put(out, pef, len);
+        return;
+    }
+    order = (unsigned *)ch_xmalloc_array(nsec, sizeof *order);
+    for (i = 0; i < nsec; i++)
+        if (i != loader_idx && ch_rd32(pef + 40 + 28 * (size_t)i + 16))
+            order[order_n++] = i;
+    for (a = 1; a < order_n; a++) { /* stable insertion sort by old file offset */
+        unsigned key = order[a];
+        uint32_t koff = ch_rd32(pef + 40 + 28 * (size_t)key + 20);
+        for (b = a; b > 0 && ch_rd32(pef + 40 + 28 * (size_t)order[b - 1] + 20) > koff; b--)
+            order[b] = order[b - 1];
+        order[b] = key;
+    }
+    order[order_n++] = loader_idx;
+
+    ch_buf_init(out);
+    ch_buf_reserve(out, len + 16 * nsec + 64);
+    ch_buf_put(out, pef, 40 + 28 * (size_t)nsec);
+    for (a = 0; a < order_n; a++) {
+        size_t h_off = 40 + 28 * (size_t)order[a];
+        size_t off = ch_rd32(pef + h_off + 20);
+        uint32_t packed = ch_rd32(pef + h_off + 16);
+        if (off + packed > len)
+            ch_die("section runs past the end of the PEF");
+        ch_buf_zero(out, (16 - (out->len % 16)) % 16);
+        ch_wr32(out->p + h_off + 20, (uint32_t)out->len);
+        ch_buf_put(out, pef + off, packed);
+    }
+    free(order);
 }

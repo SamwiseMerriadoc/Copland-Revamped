@@ -67,6 +67,11 @@ typedef struct {
 } ch_pef_slot;
 size_t ch_pef_import_slots(const ch_pef *p, ch_pef_slot **out);
 
+/* Frozen b2s_golden_patcher.py _fragment_toc: data-section offset of the fragment's TOC — word 1
+ * of the fragment's first own exported transition vector (class 2, section 1) in pef_dump's
+ * name-sorted export order. Dies if the fragment exports no such vector. */
+uint32_t ch_pef_fragment_toc(const ch_pef *p);
+
 /* ---- PowerPC instruction encodings used by the compatibility stubs (mirror b2s_golden_patcher.py
  * _ppc / _ppc_branch; displacements and immediates mask to their field width like the Python) ---- */
 static inline uint32_t ch_ppc_lwz(unsigned d, int disp, unsigned ra)
@@ -128,6 +133,15 @@ void ch_pef_add_weak_import_library(const uint8_t *pef, size_t len, const char *
  * within the data section in *slot and the data section index in *di (either may be NULL). */
 void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, const char *sym_name,
                           uint32_t sym_class, int weak, ch_buf *out, uint32_t *slot, uint32_t *di);
+
+/* Re-lay a PEF container so its loader section is stored last (mirror b2s_golden_patcher.py
+ * pef_loader_last; some D11E4 fragments store it first). Section headers keep their order; each
+ * section's bytes move unchanged to a 16-byte-aligned offset, in the order: every non-loader
+ * section with a nonzero packed size by its old file offset, then the loader. Sections with a zero
+ * packed size drop out of the container body. Loader-internal offsets and relocations are
+ * section-relative, so nothing else changes. If the loader is already the last section stored, the
+ * container passes through unchanged. */
+void ch_pef_loader_last(const uint8_t *pef, size_t len, ch_buf *out);
 
 #ifdef __cplusplus
 }

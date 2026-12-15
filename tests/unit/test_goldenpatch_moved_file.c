@@ -488,10 +488,11 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     size_t t;
     int failures = 0;
     int op = 0;
-    /* Ported reference prefix: pm7500 = 25 ops (1 staging + 1 expand + 13 b2s + 10 stage-4b),
-     * gossamer = 38 ops (1 staging + 12 prepatches + 1 expand + 13 b2s + 11 stage-4b incl.
-     * gossamer_identity). The hook must run the whole prefix, not silently apply nothing. */
-    const int expect_ops = gossamer ? 38 : 25;
+    /* Ported reference prefix: pm7500 = 31 numbered ops (staging + b2s batch + the stage-4b
+     * installs through op 31 memory_handle_check), gossamer = 44 numbered ops (same installs plus
+     * gossamer_identity; expand is numbered there). The hook must run the whole prefix, not
+     * silently apply nothing. */
+    const int expect_ops = gossamer ? 44 : 31;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);

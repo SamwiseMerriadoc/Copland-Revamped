@@ -1129,6 +1129,52 @@ static void pef_grow_data_zero_fill(const uint8_t *pef, size_t len, uint32_t ext
     ch_wr32(out->p + 40 + 28 * (size_t)di + 8, *slot + extra);
 }
 
+/* frozen pef_nil_out_guard: make the function at code+entry treat NIL output-pointer arguments
+ * (in regs[]) as pointers to private zero-initialized scratch words (the data section grows by
+ * 4 bytes per register), so its stores through them no longer land on 68K low memory $0000. The
+ * first instruction (mflr r0) becomes a branch to a stub that substitutes the pointers and
+ * continues at entry+4; the stub is 8 words for two registers, keeping the container 16-byte
+ * aligned. *out receives the new PEF, *stub the stub's code-section offset, *slot the first
+ * scratch word's data-section offset. */
+static void pef_nil_out_guard(const uint8_t *pef, size_t len, uint32_t entry,
+                              const uint32_t *regs, size_t n_regs,
+                              ch_buf *out, uint32_t *stub, uint32_t *slot)
+{
+    ch_pef p;
+    ch_buf code, data_grown, words, grown;
+    uint32_t toc, stub_at, start, code_off, i;
+
+    ch_pef_open(pef, len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    if ((size_t)entry + 4 > code.len || ch_rd32(code.p + entry) != 0x7C0802A6u)
+        ch_die("code+0x%x does not start with mflr r0", entry);
+    toc = ch_pef_fragment_toc(&p);
+    ch_pef_close(&p);
+    stub_at = (uint32_t)code.len; /* the stub is appended at the end of the code section */
+    ch_buf_free(&code);
+    pef_grow_data_zero_fill(pef, len, (uint32_t)(4 * n_regs), &data_grown, slot);
+    ch_buf_init(&words);
+    for (i = 0; i < n_regs; i++) {
+        ch_buf_u32(&words, ch_ppc_cmpwi(regs[i], 0));
+        ch_buf_u32(&words, 0x40820008u); /* bne +8: a real pointer stays a pointer */
+        ch_buf_u32(&words, ch_ppc_addi(regs[i], 2, (int)(*slot + 4 * i - toc)));
+    }
+    ch_buf_u32(&words, 0x7C0802A6u); /* mflr r0 (the replaced instruction) */
+    ch_buf_u32(&words, ch_ppc_branch(stub_at + (uint32_t)words.len, entry + 4, 0));
+    ch_pef_grow_code_section(data_grown.p, data_grown.len, words.p, words.len, &grown, &start);
+    ch_buf_free(&words);
+    ch_buf_free(&data_grown);
+    if (start != stub_at)
+        ch_die("code growth offset mismatch");
+    code_off = ch_rd32(grown.p + 40 + 20); /* section-0 container offset */
+    ch_buf_init(out);
+    ch_buf_reserve(out, grown.len);
+    ch_buf_put(out, grown.p, grown.len);
+    ch_buf_free(&grown);
+    ch_wr32(out->p + code_off + entry, ch_ppc_branch(entry, stub_at, 0));
+    *stub = stub_at;
+}
+
 static void apply_processes_exit_hook(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
 {
@@ -1415,6 +1461,852 @@ static void apply_windows_dead_stack_windows(ch_buf *work, ch_hfs *v, const ch_s
     ch_buf_free(&grown);
 }
 
+/* ------------------------------------------------------------------ aelib_coercion_fix
+ * (MacDraw Pro second launch, 2026-12-03, owner-approved; frozen install_aelib_coercion_fix).
+ * One word in AppleEventsLib: the CAEInstallCoercionHandler stub check at code+0x5C00 — "the
+ * existing entry is not our classic stub" — retargets to the allocate-and-install path at
+ * code+0x5C40, so an existing non-stub default coercion entry is replaced with a new
+ * {handler, refcon, flag} record (as AEInstallCoercionHandler does on System 7.5.5) instead of
+ * being written through that entry's refcon (NIL for the Blue Box's native 'alis' -> 'fss '
+ * coercion, which destroyed 68K low memory $0000-$0008 and the bus-error vector). Same-size
+ * fork patch: the frozen install does not touch the catalog. */
+
+#define AELIB_PATH ":System Libraries:AppleEventsBundle:AppleEventsLib"
+#define AELIB_SHA256 "c78dda584b9e8ef63a4c7a7756146593b79b8f6c1183ce34689fccba37062880" /* D11E4 original */
+#define AELIB_STUB_CHECK 0x5C00    /* _eCAEInstallCoercionHandler: bne cr1 (existing entry is not our stub) */
+#define AELIB_ALLOCATE_PATH 0x5C40 /* ... AEAllocate('thnk', 0, 12): new record, then AEInstallDefaultCoercion */
+
+static void apply_aelib_coercion_fix(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                     const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, AELIB_PATH);
+    ch_buf old, new_pef, padded;
+    char sha[65];
+    size_t at;
+
+    (void)in;
+    (void)ct; /* the fork size does not change, so the frozen install leaves the catalog alone */
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, AELIB_SHA256) != 0)
+        ch_die("AppleEventsLib is not the known D11E4 original; refusing the coercion fix");
+    at = (size_t)ch_rd32(old.p + 40 + 20) + AELIB_STUB_CHECK; /* section-0 container offset */
+    if (at + 4 > old.len || ch_rd32(old.p + at) != 0x40860008u)
+        ch_die("unexpected CAEInstallCoercionHandler stub check");
+    ch_buf_init(&new_pef);
+    ch_buf_reserve(&new_pef, old.len);
+    ch_buf_put(&new_pef, old.p, old.len);
+    ch_buf_free(&old);
+    /* bne cr1, code+0x5C40 (allocate-and-install path) */
+    ch_wr32(new_pef.p + at, 0x40860000u | ((AELIB_ALLOCATE_PATH - AELIB_STUB_CHECK) & 0xFFFC));
+    ch_buf_init(&padded);
+    ch_buf_put(&padded, new_pef.p, new_pef.len);
+    ch_buf_zero(&padded, ent->d_py_len - new_pef.len);
+    ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
+    ch_buf_free(&padded);
+    ch_buf_free(&new_pef);
+}
+
+/* ------------------------------------------------------------------ mixedmode_zero_fill
+ * (D4, MacDraw Pro first launch, owner-approved 2026-12-03; frozen install_mixedmode_zero_fill).
+ * D11E4's MixedMode fills the words just below the stack pointer with the debug patterns
+ * 0xCCCCCCCC (68K -> native switch) and 0xDDDDDDDD / 0xDEADBEEF (native -> 68K). The Blue Box's
+ * 68K stack is that stack, so a classic program that reads a function result its callee never
+ * wrote gets 0xCCCCCCCC (MacDraw Pro: _HGetState on it). The three words are only ever stored as
+ * fill, never compared; they become 0. The pattern is stored literally in the pattern-initialized
+ * data, so the 12 bytes change in place. Same-size fork patch: the frozen install does not touch
+ * the catalog. */
+
+#define MIXEDMODE_PATH ":System Libraries:68kEnvironment:MixedMode"
+#define MIXEDMODE_SHA256 "76d299be8556c8b2aaec0cdac12f0c63d36c012ad219959799994075b68addf2" /* D11E4 original */
+/* data+0xF4: the debug fill words */
+static const uint8_t mixedmode_fill[12] = {
+    0xCC, 0xCC, 0xCC, 0xCC, 0xDD, 0xDD, 0xDD, 0xDD, 0xDE, 0xAD, 0xBE, 0xEF
+};
+
+static void apply_mixedmode_zero_fill(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MIXEDMODE_PATH);
+    ch_buf old, new_pef, padded;
+    char sha[65];
+    size_t at;
+
+    (void)in;
+    (void)ct; /* the fork size does not change, so the frozen install leaves the catalog alone */
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, MIXEDMODE_SHA256) != 0)
+        ch_die("MixedMode is not the known D11E4 original; refusing the D4 fill change");
+    if (count_occ(old.p, old.len, mixedmode_fill, sizeof mixedmode_fill) != 1)
+        ch_die("MixedMode debug fill not found exactly once");
+    at = find_first(old.p, old.len, mixedmode_fill, sizeof mixedmode_fill);
+    ch_buf_init(&new_pef);
+    ch_buf_reserve(&new_pef, old.len);
+    ch_buf_put(&new_pef, old.p, old.len);
+    ch_buf_free(&old);
+    memset(new_pef.p + at, 0, sizeof mixedmode_fill);
+    ch_buf_init(&padded);
+    ch_buf_put(&padded, new_pef.p, new_pef.len);
+    ch_buf_zero(&padded, ent->d_py_len - new_pef.len);
+    ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
+    ch_buf_free(&padded);
+    ch_buf_free(&new_pef);
+}
+
+/* ------------------------------------------------------------------ textcommon_nil_out_guard
+ * (D4, owner-approved 2026-12-03; frozen install_textcommon_nil_out_guard). TextCommon's
+ * VerifyScriptInfoParams stores its results through its two output pointers (r8, r9)
+ * unconditionally. RevertLocaleIdentifierToScriptInfo passes NIL for the ones its caller did not
+ * ask for, so every application launch wrote a zero halfword onto 68K low memory $0000
+ * (VERIFIED, DingusPPC store watch). NIL outputs now go to private scratch words. */
+
+#define TEXTCOMMON_PATH ":System Libraries:TextCommon"
+#define TEXTCOMMON_SHA256 "c2900ff6bf387d0840ccc077387ce718b7f7a2d10a3e5bd37b9a10f9a1d9bb8a" /* D11E4 original */
+#define TEXTCOMMON_VERIFY_SCRIPT_INFO 0x208u /* VerifyScriptInfoParams(ctx, script, lang, region, font, *lang, *script) */
+
+static void apply_textcommon_nil_out_guard(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, TEXTCOMMON_PATH);
+    ch_buf old, new_pef;
+    char sha[65];
+    static const uint32_t out_regs[2] = { 8u, 9u }; /* the two output pointers */
+    uint32_t stub, slot;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, TEXTCOMMON_SHA256) != 0)
+        ch_die("TextCommon is not the known D11E4 original; refusing the NIL-output guard");
+    pef_nil_out_guard(old.p, old.len, TEXTCOMMON_VERIFY_SCRIPT_INFO, out_regs, 2, &new_pef, &stub,
+                      &slot);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "TextCommon", &new_pef, ct);
+    ch_buf_free(&new_pef);
+}
+
+/* ------------------------------------------------------------------ menus_nil_out_guard / menus_mdef0_menuproc
+ * (ops 29-30; frozen install_menus_nil_out_guard / install_menus_mdef0_menuproc). Menus is member 1
+ * of the MenusBundle cfrg (data-fork offset 0x1F0, length 0x1FF90), so when the member's PEF
+ * fragment grows the members after it move down by the growth: the cfrg member table is edited in
+ * place in the resource fork, then both forks and the catalog filLgLen go back. Op 29 (D4,
+ * owner-approved 2026-12-03): Menus' PtInMenus stores the menu and item it finds through its two
+ * output pointers and its caller passes NIL for the item, so menu tracking wrote item numbers
+ * (0-3) onto 68K low memory $0000 (VERIFIED, DingusPPC store watch, code+0xF460); NIL outputs now
+ * go to private scratch words. Op 30 (FBB-5, owner-approved 2026-12-04, "GetMenu + NewMenu"): on
+ * System 7.5.5 a standard menu's menuProc is the handle of the System file's 'MDEF' 0 resource,
+ * both for GetMenu and for NewMenu. Copland's GetMenu skips InstallMenuDefinitions when the 'MENU'
+ * resource says MDEF 0 (menuProc word 0) and NewMenu never sets one, so menuProc stays nil and
+ * HyperCard 2.3 (which inserts only menus with a non-nil menuProc) lost all its menus but Tools.
+ * GetMenu's menuProc == 0 branch now goes to its own InstallMenuDefinitions(menu, 'MDEF', 0, 0)
+ * call, and NewMenu makes the same call before setting the title. Op 30 runs after op 29 (same
+ * member). */
+
+#define MENUSBUNDLE_PATH ":System Libraries:MenusBundle"
+#define MENUSBUNDLE_SHA256 "5cce5056560c4a2bf4d44e6edc1fb582afded65dbc4022f1b346c58a45eb931c" /* D11E4 original */
+#define MENUSBUNDLE_D4_SHA256 "d8f05dbe44fbba474dfce36c70af7fc589a7713398db1c251531c542b0ef92ae" /* D11E4 + op 29 */
+#define MENUS_MEMBER 1u           /* cfrg member 'Menus' */
+#define MENUS_PT_IN_MENUS 0xF1E0u /* _ePtInMenus(pt, MenuRef *menu, short *item) */
+/* op 30 sites (FBB-5) */
+#define MENUS_GETMENU_NIL_PROC 0x13208u       /* _eGetMenu: beq <skip> when the 'MENU' resource's menuProc word is 0 */
+#define MENUS_GETMENU_INSTALL 0x132A4u        /* _eGetMenu: InstallMenuDefinitions(menu, 'MDEF', id, 0) */
+#define MENUS_NEWMENU_SITE 0x12FC4u           /* _eNewMenu: lwz r3,0x38(r1) (menu), before SetMenuItemText(menu, 0, title) */
+#define MENUS_INSTALL_MENU_DEFINITIONS 0x948u /* InstallMenuDefinitions(menu, defType, defID, 0): menuProc = def handle */
+
+typedef struct {
+    size_t p;     /* position of the member entry in the resource fork, for in-place editing */
+    uint32_t off; /* data-fork offset of the member */
+    uint32_t ln;  /* member length */
+} ch_menus_member;
+
+/* frozen _cfrg_members: locate 'cfrg' 0 in a resource fork; *out receives a malloc'd member table
+ * in member order (the caller frees it). Returns the member count. */
+static size_t cfrg_members(const uint8_t *rsrc, size_t len, ch_menus_member **out)
+{
+    uint32_t doff = ch_rd32(rsrc);
+    uint32_t moff = ch_rd32(rsrc + 4);
+    uint32_t mlen = ch_rd32(rsrc + 12);
+    const uint8_t *m;
+    uint32_t tlo, nres, k;
+    size_t i;
+    ch_menus_member *mem;
+
+    if ((size_t)moff + mlen > len)
+        ch_die("resource map runs past the end of the resource fork");
+    if (mlen < 26)
+        ch_die("resource map is too short for its type-list offset");
+    m = rsrc + moff;
+    tlo = ch_rd16(m + 24);
+    if ((size_t)tlo + 2 > mlen)
+        ch_die("resource map type list runs past the end of the map");
+    nres = ch_rd16(m + tlo);
+    for (k = 0; k <= nres; k++) {
+        size_t e = (size_t)tlo + 2 + (size_t)k * 8;
+        int16_t rid;
+        uint32_t ro, attr_off, n, p;
+        if (e + 8 > mlen)
+            ch_die("resource map type entry runs past the end of the map");
+        if (ch_rd32(m + e) != 0x63667267u) /* 'cfrg' */
+            continue;
+        ro = ch_rd16(m + e + 6);
+        if ((size_t)tlo + ro + 8 > mlen)
+            ch_die("cfrg resource header runs past the end of the map");
+        rid = (int16_t)ch_rd16(m + tlo + ro);
+        if (rid != 0)
+            ch_die("expected cfrg 0");
+        attr_off = ch_rd32(m + tlo + ro + 4);
+        p = doff + (attr_off & 0xFFFFFF) + 4; /* cfrg body */
+        if ((size_t)p + 32 > len)
+            ch_die("cfrg body runs past the end of the resource fork");
+        n = ch_rd32(rsrc + p + 28);
+        mem = (ch_menus_member *)ch_xmalloc_array(n, sizeof *mem);
+        p += 32;
+        for (i = 0; i < n; i++) {
+            if ((size_t)p + 42 > len)
+                ch_die("cfrg member entry runs past the end of the resource fork");
+            mem[i].p = p;
+            mem[i].off = ch_rd32(rsrc + p + 24);
+            mem[i].ln = ch_rd32(rsrc + p + 28);
+            p += ch_rd16(rsrc + p + 40);
+        }
+        *out = mem;
+        return (size_t)n;
+    }
+    ch_die("no cfrg resource"); /* noreturn: no return statement needed (MSVC C4702) */
+}
+
+/* frozen _ppc_bc: conditional branch (no link) from here to target; bo_bi selects the condition.
+ * Dies if the displacement is not a multiple of 4 or does not fit the 16-bit signed field. */
+static uint32_t pef_ppc_bc(uint32_t here, uint32_t target, uint32_t bo_bi)
+{
+    int32_t disp = (int32_t)(target - here);
+    if ((disp & 3) || disp < -0x8000 || disp >= 0x8000)
+        ch_die("bc displacement out of range");
+    return bo_bi | ((uint32_t)disp & 0xFFFCu);
+}
+
+/* frozen _menus_newmenu_stub: NewMenu's menu gets the standard menu definition the way GetMenu
+ * gives it to an MDEF 0 menu: InstallMenuDefinitions(menu, 'MDEF', 0, 0), then r3 = menu (the
+ * replaced instruction). 16 words. */
+static void menus_newmenu_stub(uint32_t stub, ch_buf *out)
+{
+    ch_buf_init(out);
+    ch_buf_reserve(out, 64);
+    ch_buf_u32(out, 0x7C0802A6u); /* mflr r0 */
+    ch_buf_u32(out, 0x90010008u); /* stw r0,8(r1) */
+    ch_buf_u32(out, 0x9421FFC0u); /* stwu r1,-0x40(r1) */
+    ch_buf_u32(out, 0x80610078u); /* lwz r3,0x78(r1) (the caller's 0x38(r1): the menu) */
+    ch_buf_u32(out, 0x3C804D44u); /* lis r4,'MD' */
+    ch_buf_u32(out, 0x60844546u); /* ori r4,r4,'EF' */
+    ch_buf_u32(out, 0x38A00000u); /* li r5,0 */
+    ch_buf_u32(out, 0x38C00000u); /* li r6,0 */
+    ch_buf_u32(out, ch_ppc_branch(stub + 32, MENUS_INSTALL_MENU_DEFINITIONS, 1));
+    ch_buf_u32(out, 0x80610078u); /* lwz r3,0x78(r1) */
+    ch_buf_u32(out, 0x38210040u); /* addi r1,r1,0x40 */
+    ch_buf_u32(out, 0x80010008u); /* lwz r0,8(r1) */
+    ch_buf_u32(out, 0x7C0803A6u); /* mtlr r0 */
+    ch_buf_u32(out, CH_PPC_BLRR);
+    ch_buf_u32(out, 0x60000000u); /* nop */
+    ch_buf_u32(out, 0x60000000u); /* nop */
+}
+
+/* frozen menus_mdef0_menuproc_pef: FBB-5 transform on the (D4-guarded) Menus fragment. *out
+ * receives the new fragment, *stub_out the NewMenu stub's code-section offset. */
+static void menus_mdef0_menuproc_pef(const uint8_t *frag, size_t len, ch_buf *out, uint32_t *stub_out)
+{
+    static const uint8_t pat_getmenu_nil[20] = {
+        0x90, 0xa1, 0x00, 0x4c, 0x80, 0xc1, 0x00, 0x4c, 0x28, 0x06, 0x00, 0x00,
+        0x41, 0x82, 0x00, 0xb8, 0x80, 0x61, 0x00, 0x4c
+    };
+    static const uint8_t pat_getmenu_install[24] = {
+        0x80, 0x61, 0x00, 0x38, 0xa8, 0xa1, 0x00, 0x4c, 0x38, 0x80, 0x45, 0x46,
+        0x3c, 0x84, 0x4d, 0x44, 0x38, 0xc0, 0x00, 0x00, 0x4b, 0xfe, 0xd6, 0x91
+    };
+    static const uint8_t pat_newmenu_site[20] = {
+        0x80, 0x61, 0x00, 0x38, 0x38, 0x80, 0x00, 0x00, 0x7c, 0x84, 0x07, 0x34,
+        0x80, 0xa1, 0x00, 0x5c, 0x48, 0x00, 0x55, 0xa1
+    };
+    static const uint8_t pat_imd_prologue[12] = {
+        0x7c, 0x08, 0x02, 0xa6, 0x90, 0x01, 0x00, 0x08, 0x94, 0x21, 0xff, 0xb0
+    };
+    ch_pef p;
+    ch_buf code, words, grown;
+    uint32_t stub, start, code_off;
+
+    ch_pef_open(frag, len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(frag, 0) */
+    ch_pef_close(&p);
+    if ((size_t)MENUS_GETMENU_NIL_PROC + 8 > code.len ||
+        memcmp(code.p + MENUS_GETMENU_NIL_PROC - 12, pat_getmenu_nil, sizeof pat_getmenu_nil) != 0)
+        ch_die("unexpected _eGetMenu bytes at the menuProc == 0 test");
+    if ((size_t)MENUS_GETMENU_INSTALL + 0x18 > code.len ||
+        memcmp(code.p + MENUS_GETMENU_INSTALL, pat_getmenu_install, sizeof pat_getmenu_install) != 0)
+        ch_die("unexpected _eGetMenu bytes at the InstallMenuDefinitions call");
+    if ((size_t)MENUS_NEWMENU_SITE + 20 > code.len ||
+        memcmp(code.p + MENUS_NEWMENU_SITE, pat_newmenu_site, sizeof pat_newmenu_site) != 0)
+        ch_die("unexpected _eNewMenu bytes before SetMenuItemText");
+    if ((size_t)MENUS_INSTALL_MENU_DEFINITIONS + 12 > code.len ||
+        memcmp(code.p + MENUS_INSTALL_MENU_DEFINITIONS, pat_imd_prologue, sizeof pat_imd_prologue) != 0)
+        ch_die("unexpected InstallMenuDefinitions prologue");
+    stub = (uint32_t)code.len; /* the stub is appended at the end of the code section */
+    ch_buf_free(&code);
+    menus_newmenu_stub(stub, &words);
+    ch_pef_grow_code_section(frag, len, words.p, words.len, &grown, &start);
+    ch_buf_free(&words);
+    if (start != stub)
+        ch_die("code growth offset mismatch");
+    ch_buf_init(out);
+    ch_buf_reserve(out, grown.len);
+    ch_buf_put(out, grown.p, grown.len);
+    ch_buf_free(&grown);
+    code_off = ch_rd32(out->p + 40 + 20); /* section-0 container offset */
+    ch_wr32(out->p + code_off + MENUS_GETMENU_NIL_PROC,
+            pef_ppc_bc(MENUS_GETMENU_NIL_PROC, MENUS_GETMENU_INSTALL, 0x41820000u));
+    ch_wr32(out->p + code_off + MENUS_NEWMENU_SITE, ch_ppc_branch(MENUS_NEWMENU_SITE, stub, 1));
+    *stub_out = stub;
+}
+
+/* Shared tail for the two MenusBundle member installs (frozen cfrg edit + write_fork x3 + catalog
+ * filLgLen): the Menus cfrg member grew by `grow`, so its length field takes the new length and
+ * every member after it shifts by grow; then the grown data fork, the edited resource fork and the
+ * catalog go back. `new_pef` and `rsrc` are consumed. */
+static void install_menus_growth(ch_buf *work, ch_hfs *v, const ch_hfs_file *ent,
+                                 const ch_menus_member *members, size_t n_members, uint32_t m_off,
+                                 uint32_t grow, ch_buf *new_pef, ch_buf *rsrc, ch_buf *ct)
+{
+    ch_buf padded;
+    size_t i, dlen_off;
+    uint32_t new_len = (uint32_t)new_pef->len;
+
+    for (i = 0; i < n_members; i++) {
+        if (i == MENUS_MEMBER)
+            ch_wr32(rsrc->p + members[i].p + 28, members[i].ln + grow);
+        else if (members[i].off > m_off)
+            ch_wr32(rsrc->p + members[i].p + 24, members[i].off + grow);
+    }
+    if (new_len > ent->d_py_len)
+        ch_die("MenusBundle grows to %lu B, beyond its %u B allocation", (unsigned long)new_len,
+               ent->d_py_len);
+    ch_buf_init(&padded);
+    ch_buf_put(&padded, new_pef->p, new_pef->len);
+    ch_buf_zero(&padded, ent->d_py_len - new_pef->len);
+    ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
+    ch_buf_free(&padded);
+    ch_buf_free(new_pef);
+    ch_buf_init(&padded);
+    ch_buf_put(&padded, rsrc->p, rsrc->len);
+    ch_buf_zero(&padded, ent->r_py_len - rsrc->len);
+    ch_hfs_write_fork(v, work, ent->r_exts, padded.p, padded.len);
+    ch_buf_free(&padded);
+    ch_buf_free(rsrc);
+    dlen_off = (size_t)ent->leaf_node * 512 + ent->data_off + 26;
+    if (dlen_off + 4 > ct->len)
+        ch_die("catalog record runs past the end of the catalog fork");
+    ch_wr32(ct->p + dlen_off, new_len);
+    ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
+}
+
+static void apply_menus_nil_out_guard(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MENUSBUNDLE_PATH);
+    ch_buf old, rsrc, frag, new_frag, new;
+    ch_menus_member *members;
+    size_t n_members, m_off, m_len, grow;
+    char sha[65];
+    static const uint32_t out_regs[2] = { 4u, 5u }; /* the two output pointers of _ePtInMenus */
+    uint32_t stub, slot;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, MENUSBUNDLE_SHA256) != 0)
+        ch_die("MenusBundle is not the known D11E4 original; refusing the NIL-output guard");
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= MENUS_MEMBER)
+        ch_die("MenusBundle has no Menus cfrg member");
+    m_off = members[MENUS_MEMBER].off;
+    m_len = members[MENUS_MEMBER].ln;
+    if ((size_t)m_off + m_len > old.len)
+        ch_die("Menus member runs past the end of the data fork");
+    frag.p = old.p + m_off;
+    frag.len = m_len;
+    pef_nil_out_guard(frag.p, frag.len, MENUS_PT_IN_MENUS, out_regs, 2, &new_frag, &stub, &slot);
+    grow = (uint32_t)(new_frag.len - frag.len);
+    if (grow % 16)
+        ch_die("Menus member must grow by a multiple of 16 bytes");
+    ch_buf_init(&new);
+    ch_buf_reserve(&new, old.len + grow);
+    ch_buf_put(&new, old.p, m_off);
+    ch_buf_put(&new, new_frag.p, new_frag.len);
+    ch_buf_put(&new, old.p + m_off + m_len, old.len - m_off - m_len);
+    ch_buf_free(&old);
+    ch_buf_free(&new_frag);
+    install_menus_growth(work, v, ent, members, n_members, (uint32_t)m_off, (uint32_t)grow, &new, &rsrc, ct);
+    free(members);
+}
+
+static void apply_menus_mdef0_menuproc(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MENUSBUNDLE_PATH);
+    ch_buf old, rsrc, frag, new_frag, new;
+    ch_menus_member *members;
+    size_t n_members, m_off, m_len, grow;
+    char sha[65];
+    uint32_t stub;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, MENUSBUNDLE_D4_SHA256) != 0)
+        ch_die("MenusBundle is not D11E4 + the D4 PtInMenus guard; refusing the FBB-5 menuProc fix");
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= MENUS_MEMBER)
+        ch_die("MenusBundle has no Menus cfrg member");
+    m_off = members[MENUS_MEMBER].off;
+    m_len = members[MENUS_MEMBER].ln;
+    if ((size_t)m_off + m_len > old.len)
+        ch_die("Menus member runs past the end of the data fork");
+    frag.p = old.p + m_off;
+    frag.len = m_len;
+    menus_mdef0_menuproc_pef(frag.p, frag.len, &new_frag, &stub);
+    grow = (uint32_t)(new_frag.len - frag.len);
+    if (grow % 16)
+        ch_die("Menus member must grow by a multiple of 16 bytes");
+    ch_buf_init(&new);
+    ch_buf_reserve(&new, old.len + grow);
+    ch_buf_put(&new, old.p, m_off);
+    ch_buf_put(&new, new_frag.p, new_frag.len);
+    ch_buf_put(&new, old.p + m_off + m_len, old.len - m_off - m_len);
+    ch_buf_free(&old);
+    ch_buf_free(&new_frag);
+    install_menus_growth(work, v, ent, members, n_members, (uint32_t)m_off, (uint32_t)grow, &new, &rsrc, ct);
+    free(members);
+}
+
+/* ------------------------------------------------------------------ memory_handle_check
+ * (op 31; frozen memory_handle_check_pef / install_memory_handle_check). FBB-5 (owner-approved
+ * 2026-12-04, "GetHandleHeap check"): HyperCard 2.3 builds fake handles for its definition
+ * procedures (windowDefProc = address of a global that points at a routine descriptor), and
+ * Copland's Window Manager calls HGetState/HLock/HSetState on windowDefProc. System 7.5.5's Memory
+ * Manager does not validate handles; Copland's debug Memory library looks the block up
+ * (GetHandleHeap -> IsHandleFree reads the master-pointer block header) and faults on the fake
+ * handle. Before the lookup, each of the 12 handle calls checks that the handle is a real master
+ * pointer of a real heap; if it is not, the call does nothing and returns noErr (HGetState 0,
+ * GetHandleSize 0, HandleZone TheZone). */
+
+#define MEMORY_PATH ":System Libraries:Memory"
+#define MEMORY_SHA256 "04d02601ae7e2a072fec2f75c5cb89f4f60df538d8bc14fe2d1cf7c8e00ba175" /* D11E4 original */
+#define MEMORY_GET_HANDLE_HEAP 0x4DF4u /* GetHandleHeap(h, &heap, &block): every handle call's lookup */
+/* helper call targets inside the Memory fragment */
+#define MEMORY_IS_ADDRESS_IN_SYS_ZONE 0x669Cu
+#define MEMORY_IS_ADDRESS_IN_APP_ZONE 0x672Cu
+#define MEMORY_IS_ADDRESS_IN_TEMP_ZONE 0x67BCu
+#define MEMORY_GET_SYSTEM_ZONE 0x10C18u
+#define MEMORY_GET_APPLICATION_ZONE 0x109ACu
+#define MEMORY_GET_TEMP_ZONE 0x10AF0u
+#define MEMORY_GET_THE_ZONE 0x10D54u
+#define MEMORY_FIND_IN_HEAP_TREE 0x5B90u
+#define MEMORY_LM_GET_APPL_ZONE 0x16B00u /* cross-fragment glue (LowMem) */
+#define MEMORY_LM_GET_SYS_ZONE 0x16B18u  /* cross-fragment glue (LowMem) */
+#define MEMORY_CURRENT_ADDRESS_SPACE_ID 0x168F0u /* cross-fragment glue (Kernel) */
+#define MEMORY_TOC 0x1DCu                /* data-section offset of the TOC */
+#define MEMORY_NOT_A_HANDLE 1u           /* private return code of the checked lookup (OSErrs are <= 0) */
+
+/* (bl GetHandleHeap, the error halfword at disp(r1), the function's own error-path continuation) */
+static const struct {
+    const char *name;
+    uint32_t site;    /* the bl GetHandleHeap site in the code section */
+    uint32_t err;     /* error halfword displacement: sth r3,err(r1) */
+    uint32_t exit_to; /* the function's own error-path continuation */
+} memory_ghh_sites[12] = {
+    { "c_DisposeHandle", 0x12E8, 0x3C, 0x13BC },
+    { "c_GetHandleSize", 0x1554, 0x3C, 0x15A4 },
+    { "c_SetHandleSize", 0x17F4, 0x3C, 0x1A38 },
+    { "c_HandleZone",    0x1B60, 0x38, 0x1B6C },
+    { "c_ReallocHandle", 0x2010, 0x38, 0x21D8 },
+    { "c_EmptyHandle",   0x38D4, 0x38, 0x3980 },
+    { "c_SetHandleLock", 0x3AB4, 0x38, 0x3BFC },
+    { "c_SetHandlePurge", 0x3D34, 0x38, 0x3DB8 },
+    { "c_MoveHandle",    0x3F70, 0x38, 0x4124 },
+    { "c_SetResourceBit", 0x45D0, 0x38, 0x4640 },
+    { "c_HGetState",     0x478C, 0x3A, 0x47F0 },
+    { "c_HSetState",     0x4930, 0x38, 0x4AEC },
+};
+
+/* branch kinds and labels of the checked lookup's fixup pass */
+enum { MEMK_B, MEMK_BL, MEMK_BEQ, MEMK_BNE, MEMK_BLT, MEMK_BGE };
+enum { MEM_L_APP, MEM_L_TMP, MEM_L_LMAPPL, MEM_L_LMSYS, MEM_L_ZONE, MEM_L_TYPE, MEM_L_REAL,
+       MEM_L_OUTZONE, MEM_L_OUTBOUNDS, MEM_L_FAKE, MEM_L_GLUE };
+
+/* frozen _memory_checked_lookup(base, area_disp): GetHandleHeap with a front check (r3 h, r4 &heap,
+ * r5 &block). h is a real handle when it lies in a zone (system / application / temp),
+ * FindInHeapTree gives the innermost heap containing it, and its master pointer p = *h passes:
+ * p == 0 (empty handle, left to GetHandleHeap), or p-0x10 .. p inside that heap, heap2 = h - *(p-4)
+ * is that heap (IsMasterPointer) or a heap inside it that contains h, and heap2's type is 3 or 7
+ * (the test GetHandleHeap itself makes). The zones are the process's own (system, application,
+ * temp) and the classic ones in low memory (ApplZone, SysZone). A real handle tail-calls
+ * GetHandleHeap unchanged; anything else returns MEMORY_NOT_A_HANDLE with heap = TheZone, block = 0,
+ * touching nothing else. `area_disp` is the TOC displacement of the appended Kernel
+ * GetAreaFromAddress import. */
+static void memory_checked_lookup(uint32_t base, uint32_t area_disp, ch_buf *out)
+{
+    ch_buf w;
+    struct {
+        uint32_t i;
+        unsigned kind;
+        unsigned label;
+    } fix[64];
+    size_t n_fix = 0;
+    uint32_t lab[MEM_L_GLUE + 1];
+    unsigned a;
+#define MEM_AT() (base + (uint32_t)w.len)
+#define MEM_BL(t) ch_buf_u32(&w, ch_ppc_branch(MEM_AT(), (t), 1u))
+#define MEM_FIX(k, l) \
+    do { \
+        fix[n_fix].i = (uint32_t)(w.len / 4); \
+        fix[n_fix].kind = (k); \
+        fix[n_fix].label = (l); \
+        ch_buf_u32(&w, 0); \
+        n_fix++; \
+    } while (0)
+
+    ch_buf_init(&w);
+    ch_buf_reserve(&w, 1024);
+    ch_buf_u32(&w, 0x7C0802A6u); /* mflr r0 */
+    ch_buf_u32(&w, 0x90010008u); /* stw r0,8(r1) */
+    ch_buf_u32(&w, 0x9421FFB0u); /* stwu r1,-0x50(r1) */
+    ch_buf_u32(&w, 0x90610038u); /* stw r3,0x38(r1) */
+    ch_buf_u32(&w, 0x9081003Cu); /* stw r4,0x3c(r1) */
+    ch_buf_u32(&w, 0x90A10040u); /* stw r5,0x40(r1) */
+    MEM_BL(MEMORY_IS_ADDRESS_IN_SYS_ZONE);
+    ch_buf_u32(&w, 0x2C030000u); /* cmpwi r3,0 */
+    MEM_FIX(MEMK_BEQ, MEM_L_APP);
+    MEM_BL(MEMORY_GET_SYSTEM_ZONE);
+    MEM_FIX(MEMK_B, MEM_L_ZONE);
+    lab[MEM_L_APP] = MEM_AT();
+    ch_buf_u32(&w, 0x80610038u); /* lwz r3,0x38(r1) */
+    MEM_BL(MEMORY_IS_ADDRESS_IN_APP_ZONE);
+    ch_buf_u32(&w, 0x2C030000u);
+    MEM_FIX(MEMK_BEQ, MEM_L_TMP);
+    MEM_BL(MEMORY_GET_APPLICATION_ZONE);
+    MEM_FIX(MEMK_B, MEM_L_ZONE);
+    lab[MEM_L_TMP] = MEM_AT();
+    ch_buf_u32(&w, 0x80610038u);
+    MEM_BL(MEMORY_IS_ADDRESS_IN_TEMP_ZONE);
+    ch_buf_u32(&w, 0x2C030000u);
+    MEM_FIX(MEMK_BEQ, MEM_L_LMAPPL);
+    MEM_BL(MEMORY_GET_TEMP_ZONE);
+    MEM_FIX(MEMK_B, MEM_L_ZONE);
+    /* the classic zones (low memory ApplZone / SysZone): a classic application's partition heap is
+     * not one of its Copland process's zones, but the Toolbox running in that process uses its
+     * handles */
+    lab[MEM_L_LMAPPL] = MEM_AT();
+    MEM_BL(MEMORY_LM_GET_APPL_ZONE);
+    ch_buf_u32(&w, 0x80410014u); /* lwz r2,0x14(r1) */
+    ch_buf_u32(&w, 0x2C030000u); /* cmpwi r3,0 */
+    MEM_FIX(MEMK_BEQ, MEM_L_LMSYS);
+    ch_buf_u32(&w, 0x80E10038u); /* lwz r7,0x38(r1) */
+    ch_buf_u32(&w, 0x81030018u); /* lwz r8,0x18(r3) */
+    ch_buf_u32(&w, 0x7C074040u); /* cmplw r7,r8 */
+    MEM_FIX(MEMK_BLT, MEM_L_LMSYS);
+    ch_buf_u32(&w, 0x81030040u); /* lwz r8,0x40(r3) */
+    ch_buf_u32(&w, 0x7C074040u); /* cmplw r7,r8 */
+    MEM_FIX(MEMK_BGE, MEM_L_LMSYS);
+    MEM_FIX(MEMK_B, MEM_L_ZONE);
+    lab[MEM_L_LMSYS] = MEM_AT();
+    MEM_BL(MEMORY_LM_GET_SYS_ZONE);
+    ch_buf_u32(&w, 0x80410014u);
+    ch_buf_u32(&w, 0x2C030000u);
+    MEM_FIX(MEMK_BEQ, MEM_L_OUTZONE);
+    ch_buf_u32(&w, 0x80E10038u);
+    ch_buf_u32(&w, 0x81030018u);
+    ch_buf_u32(&w, 0x7C074040u);
+    MEM_FIX(MEMK_BLT, MEM_L_OUTZONE);
+    ch_buf_u32(&w, 0x81030040u);
+    ch_buf_u32(&w, 0x7C074040u);
+    MEM_FIX(MEMK_BGE, MEM_L_OUTZONE);
+    lab[MEM_L_ZONE] = MEM_AT();
+    ch_buf_u32(&w, 0x7C641B78u); /* mr r4,r3 (zone) */
+    ch_buf_u32(&w, 0x80610038u); /* lwz r3,0x38(r1) (h) */
+    MEM_BL(MEMORY_FIND_IN_HEAP_TREE);
+    ch_buf_u32(&w, 0x2C030000u);
+    MEM_FIX(MEMK_BEQ, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7C661B78u); /* mr r6,r3 (heap) */
+    ch_buf_u32(&w, 0x80E10038u); /* lwz r7,0x38(r1) (h) */
+    ch_buf_u32(&w, 0x81070000u); /* lwz r8,0(r7) (p = *h) */
+    ch_buf_u32(&w, 0x2C080000u); /* cmpwi r8,0 */
+    MEM_FIX(MEMK_BEQ, MEM_L_REAL);
+    ch_buf_u32(&w, 0x81260018u); /* lwz r9,0x18(r6) */
+    ch_buf_u32(&w, 0x81460040u); /* lwz r10,0x40(r6) (heap bounds) */
+    ch_buf_u32(&w, 0x3968FFF0u); /* addi r11,r8,-0x10 */
+    ch_buf_u32(&w, 0x7C0B4840u); /* cmplw r11,r9 */
+    MEM_FIX(MEMK_BLT, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7C085040u); /* cmplw r8,r10 */
+    MEM_FIX(MEMK_BGE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x8168FFFCu); /* lwz r11,-4(r8) */
+    ch_buf_u32(&w, 0x7D6B3850u); /* subf r11,r11,r7 (heap2 = h - off) */
+    ch_buf_u32(&w, 0x716C0003u); /* andi. r12,r11,3 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7C0B3040u); /* cmplw r11,r6 (heap2 == heap: IsMasterPointer) */
+    MEM_FIX(MEMK_BEQ, MEM_L_TYPE);
+    ch_buf_u32(&w, 0x7C0B4840u); /* cmplw r11,r9 */
+    MEM_FIX(MEMK_BLT, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7C0B5040u); /* cmplw r11,r10 */
+    MEM_FIX(MEMK_BGE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x818B0018u); /* lwz r12,0x18(r11) */
+    ch_buf_u32(&w, 0x7C076040u); /* cmplw r7,r12 */
+    MEM_FIX(MEMK_BLT, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x818B0040u); /* lwz r12,0x40(r11) */
+    ch_buf_u32(&w, 0x7C076040u); /* cmplw r7,r12 */
+    MEM_FIX(MEMK_BGE, MEM_L_FAKE);
+    lab[MEM_L_TYPE] = MEM_AT();
+    ch_buf_u32(&w, 0x898B001Eu); /* lbz r12,0x1e(r11) (heap type) */
+    ch_buf_u32(&w, 0x2C0C0003u); /* cmpwi r12,3 */
+    MEM_FIX(MEMK_BEQ, MEM_L_REAL);
+    ch_buf_u32(&w, 0x2C0C0007u); /* cmpwi r12,7 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    lab[MEM_L_REAL] = MEM_AT();
+    ch_buf_u32(&w, 0x80610038u); /* reload h, &heap, &block */
+    ch_buf_u32(&w, 0x8081003Cu);
+    ch_buf_u32(&w, 0x80A10040u);
+    ch_buf_u32(&w, 0x38210050u); /* addi r1,r1,0x50 */
+    ch_buf_u32(&w, 0x80010008u); /* lwz r0,8(r1) */
+    ch_buf_u32(&w, 0x7C0803A6u); /* mtlr r0 */
+    ch_buf_u32(&w, ch_ppc_branch(MEM_AT(), MEMORY_GET_HANDLE_HEAP, 0)); /* tail-call GetHandleHeap */
+    /* outside every zone of this process: Toolbox heaps shared between processes (window regions)
+     * are real heaps here, so check the handle's own heap structurally: heap2 = h - *(p-4), 4-byte
+     * aligned, below h and within 64 MB of it, type 3 or 7, and holding both h and p-0x10 .. p. */
+    lab[MEM_L_OUTZONE] = MEM_AT();
+    MEM_BL(MEMORY_CURRENT_ADDRESS_SPACE_ID);
+    ch_buf_u32(&w, 0x80410014u); /* lwz r2,0x14(r1) */
+    ch_buf_u32(&w, 0x90610048u); /* stw r3,0x48(r1) */
+    ch_buf_u32(&w, 0x80E10038u); /* lwz r7,0x38(r1) (h) */
+    ch_buf_u32(&w, 0x81070000u); /* lwz r8,0(r7) (p) */
+    ch_buf_u32(&w, 0x2C080000u); /* cmpwi r8,0 */
+    MEM_FIX(MEMK_BEQ, MEM_L_REAL);
+    ch_buf_u32(&w, 0x710C0003u); /* andi. r12,r8,3 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x80610048u); /* lwz r3,0x48(r1) (space) */
+    ch_buf_u32(&w, 0x3888FFFCu); /* addi r4,r8,-4 */
+    ch_buf_u32(&w, 0x38A10044u); /* addi r5,r1,0x44 (&area) */
+    MEM_FIX(MEMK_BL, MEM_L_GLUE);
+    ch_buf_u32(&w, 0x80410014u); /* lwz r2,0x14(r1) */
+    ch_buf_u32(&w, 0x2C030000u); /* cmpwi r3,0 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x80E10038u); /* reload h, p */
+    ch_buf_u32(&w, 0x81070000u);
+    ch_buf_u32(&w, 0x8168FFFCu); /* lwz r11,-4(r8) */
+    ch_buf_u32(&w, 0x7D6B3850u); /* subf r11,r11,r7 (heap2 = h - off) */
+    ch_buf_u32(&w, 0x716C0003u); /* andi. r12,r11,3 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7C0B3840u); /* cmplw r11,r7 (heap2 < h) */
+    MEM_FIX(MEMK_BGE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7D8B3850u); /* subf r12,r11,r7 */
+    ch_buf_u32(&w, 0x3C000400u); /* lis r0,0x400 */
+    ch_buf_u32(&w, 0x7C0C0040u); /* cmplw r12,r0 */
+    MEM_FIX(MEMK_BGE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x9161004Cu); /* stw r11,0x4c(r1) (heap2) */
+    ch_buf_u32(&w, 0x80610048u); /* lwz r3,0x48(r1) (space) */
+    ch_buf_u32(&w, 0x7D645B78u); /* mr r4,r11 (heap2) */
+    ch_buf_u32(&w, 0x38A10044u); /* addi r5,r1,0x44 (&area) */
+    MEM_FIX(MEMK_BL, MEM_L_GLUE);
+    ch_buf_u32(&w, 0x80410014u); /* lwz r2,0x14(r1) */
+    ch_buf_u32(&w, 0x2C030000u); /* cmpwi r3,0 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x80610048u); /* lwz r3,0x48(r1) (space) */
+    ch_buf_u32(&w, 0x8081004Cu); /* lwz r4,0x4c(r1) */
+    ch_buf_u32(&w, 0x38840040u); /* addi r4,r4,0x40 */
+    ch_buf_u32(&w, 0x38A10044u); /* addi r5,r1,0x44 (&area) */
+    MEM_FIX(MEMK_BL, MEM_L_GLUE);
+    ch_buf_u32(&w, 0x80410014u); /* lwz r2,0x14(r1) */
+    ch_buf_u32(&w, 0x2C030000u); /* cmpwi r3,0 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x80E10038u); /* reload h, p, heap2 */
+    ch_buf_u32(&w, 0x81070000u);
+    ch_buf_u32(&w, 0x8161004Cu);
+    ch_buf_u32(&w, 0x898B001Eu); /* lbz r12,0x1e(r11) */
+    ch_buf_u32(&w, 0x2C0C0003u); /* cmpwi r12,3 */
+    MEM_FIX(MEMK_BEQ, MEM_L_OUTBOUNDS);
+    ch_buf_u32(&w, 0x2C0C0007u); /* cmpwi r12,7 */
+    MEM_FIX(MEMK_BNE, MEM_L_FAKE);
+    lab[MEM_L_OUTBOUNDS] = MEM_AT();
+    ch_buf_u32(&w, 0x812B0018u); /* lwz r9,0x18(r11) */
+    ch_buf_u32(&w, 0x814B0040u); /* lwz r10,0x40(r11) */
+    ch_buf_u32(&w, 0x7C074840u); /* cmplw r7,r9 */
+    MEM_FIX(MEMK_BLT, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7C075040u); /* cmplw r7,r10 */
+    MEM_FIX(MEMK_BGE, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x3968FFF0u); /* addi r11,r8,-0x10 */
+    ch_buf_u32(&w, 0x7C0B4840u); /* cmplw r11,r9 */
+    MEM_FIX(MEMK_BLT, MEM_L_FAKE);
+    ch_buf_u32(&w, 0x7C085040u); /* cmplw r8,r10 */
+    MEM_FIX(MEMK_BGE, MEM_L_FAKE);
+    MEM_FIX(MEMK_B, MEM_L_REAL);
+    lab[MEM_L_FAKE] = MEM_AT();
+    MEM_BL(MEMORY_GET_THE_ZONE);
+    ch_buf_u32(&w, 0x8081003Cu); /* lwz r4,0x3c(r1) */
+    ch_buf_u32(&w, 0x90640000u); /* stw r3,0(r4) (heap = TheZone) */
+    ch_buf_u32(&w, 0x38000000u); /* li r0,0 */
+    ch_buf_u32(&w, 0x80A10040u); /* lwz r5,0x40(r1) */
+    ch_buf_u32(&w, 0x90050000u); /* stw r0,0(r5) (block = 0) */
+    ch_buf_u32(&w, 0x38600000u | MEMORY_NOT_A_HANDLE); /* li r3,1 */
+    ch_buf_u32(&w, 0x38210050u); /* addi r1,r1,0x50 */
+    ch_buf_u32(&w, 0x80010008u); /* lwz r0,8(r1) */
+    ch_buf_u32(&w, 0x7C0803A6u); /* mtlr r0 */
+    ch_buf_u32(&w, CH_PPC_BLRR);
+    lab[MEM_L_GLUE] = MEM_AT(); /* the cross-fragment call through the new TOC slot */
+    ch_buf_u32(&w, 0x81820000u | (area_disp & 0xFFFFu)); /* lwz r12,disp(r2) */
+    ch_buf_u32(&w, 0x90410014u); /* stw r2,0x14(r1) */
+    ch_buf_u32(&w, 0x800C0000u); /* lwz r0,0(r12) */
+    ch_buf_u32(&w, 0x804C0004u); /* lwz r2,4(r12) */
+    ch_buf_u32(&w, 0x7C0903A6u); /* mtctr r0 */
+    ch_buf_u32(&w, 0x4E800420u); /* bctr */
+    for (a = 0; a < n_fix; a++) { /* resolve the branch fixups */
+        uint32_t here = base + 4 * fix[a].i;
+        uint32_t target = lab[fix[a].label];
+        uint32_t enc;
+        switch (fix[a].kind) {
+        case MEMK_B:
+            enc = ch_ppc_branch(here, target, 0);
+            break;
+        case MEMK_BL:
+            enc = ch_ppc_branch(here, target, 1);
+            break;
+        case MEMK_BEQ:
+            enc = pef_ppc_bc(here, target, 0x41820000u);
+            break;
+        case MEMK_BNE:
+            enc = pef_ppc_bc(here, target, 0x40820000u);
+            break;
+        case MEMK_BLT:
+            enc = pef_ppc_bc(here, target, 0x41800000u);
+            break;
+        default: /* MEMK_BGE */
+            enc = pef_ppc_bc(here, target, 0x40800000u);
+            break;
+        }
+        ch_wr32(w.p + 4 * (size_t)fix[a].i, enc);
+    }
+    for (a = 0; a < (4 - (unsigned)(w.len / 4) % 4) % 4; a++)
+        ch_buf_u32(&w, 0x60000000u); /* pad to a multiple of 4 words */
+    ch_buf_init(out);
+    ch_buf_reserve(out, w.len);
+    ch_buf_put(out, w.p, w.len);
+    ch_buf_free(&w);
+#undef MEM_AT
+#undef MEM_BL
+#undef MEM_FIX
+}
+
+/* frozen _memory_site_stub: replaces the caller's `sth r3,err(r1)` after the lookup: a real handle
+ * stores the lookup's result and continues; MEMORY_NOT_A_HANDLE stores noErr and leaves through the
+ * function's own error-path continuation (outputs stay at their zero initial values). 8 words. */
+static void memory_site_stub(uint32_t stub, uint32_t site, uint32_t err_disp, uint32_t exit_to,
+                             ch_buf *out)
+{
+    uint32_t sth = 0xB0610000u | err_disp;
+    ch_buf_init(out);
+    ch_buf_reserve(out, 32);
+    ch_buf_u32(out, 0x2C030000u | MEMORY_NOT_A_HANDLE);            /* cmpwi r3,1 */
+    ch_buf_u32(out, pef_ppc_bc(stub + 4, stub + 16, 0x41820000u)); /* beq not_a_handle */
+    ch_buf_u32(out, sth);                                          /* sth r3,err(r1) */
+    ch_buf_u32(out, ch_ppc_branch(stub + 12, site + 12, 0));       /* b back */
+    ch_buf_u32(out, 0x38600000u);                                  /* not_a_handle: li r3,0 */
+    ch_buf_u32(out, sth);                                          /* sth r3,err(r1) */
+    ch_buf_u32(out, ch_ppc_branch(stub + 24, exit_to, 0));
+    ch_buf_u32(out, 0x60000000u);                                  /* nop */
+}
+
+/* frozen memory_handle_check_pef: FBB-5 transform on the Memory fragment. */
+static void memory_handle_check_pef(const uint8_t *old, size_t old_len, ch_buf *out)
+{
+    ch_pef p;
+    ch_buf code, relaid, with_import, body, stubs, s, extra;
+    uint32_t slot = 0, lookup, body_len, grew_at, new_code_off;
+    size_t k;
+    const size_t n_sites = sizeof memory_ghh_sites / sizeof memory_ghh_sites[0];
+
+    ch_pef_open(old, old_len, 0, &p);
+    ch_pef_section_image(&p, 0, &code); /* frozen code = pef_dump.section_image(old, 0) */
+    lookup = (uint32_t)code.len;
+    if (ch_pef_fragment_toc(&p) != MEMORY_TOC) {
+        ch_pef_close(&p);
+        ch_die("unexpected Memory TOC");
+    }
+    ch_pef_close(&p);
+    for (k = 0; k < n_sites; k++) {
+        uint8_t want[12];
+        uint32_t site = memory_ghh_sites[k].site;
+        if ((size_t)site + 12 > code.len)
+            ch_die("GetHandleHeap call site runs past the end of the code section");
+        ch_wr32(want + 0, ch_ppc_branch(site, MEMORY_GET_HANDLE_HEAP, 1));
+        ch_wr32(want + 4, 0x60000000u);
+        ch_wr32(want + 8, 0xB0610000u | memory_ghh_sites[k].err);
+        if (memcmp(code.p + site, want, sizeof want) != 0)
+            ch_die("unexpected %s bytes at its GetHandleHeap call", memory_ghh_sites[k].name);
+    }
+    ch_buf_free(&code);
+    ch_pef_loader_last(old, old_len, &relaid);
+    /* sym_class 2 (tvect) and weak = 0 are the frozen pef_append_import defaults. */
+    ch_pef_append_import(relaid.p, relaid.len, "Kernel", "GetAreaFromAddress", CH_PEF_TVECT_SYMBOL,
+                         0, &with_import, &slot, NULL);
+    ch_buf_free(&relaid);
+    memory_checked_lookup(lookup, slot - MEMORY_TOC, &body);
+    body_len = (uint32_t)body.len;
+    ch_buf_init(&stubs);
+    for (k = 0; k < n_sites; k++) {
+        memory_site_stub(lookup + body_len + 32u * (uint32_t)k, memory_ghh_sites[k].site,
+                         memory_ghh_sites[k].err, memory_ghh_sites[k].exit_to, &s);
+        ch_buf_put(&stubs, s.p, s.len);
+        ch_buf_free(&s);
+    }
+    ch_buf_init(&extra);
+    ch_buf_reserve(&extra, body.len + stubs.len);
+    ch_buf_put(&extra, body.p, body.len);
+    ch_buf_put(&extra, stubs.p, stubs.len);
+    ch_buf_free(&body);
+    ch_buf_free(&stubs);
+    ch_pef_grow_code_section(with_import.p, with_import.len, extra.p, extra.len, out, &grew_at);
+    ch_buf_free(&extra);
+    ch_buf_free(&with_import);
+    if (grew_at != lookup)
+        ch_die("code growth offset mismatch");
+    new_code_off = ch_rd32(out->p + 40 + 20); /* section-0 container offset */
+    for (k = 0; k < n_sites; k++) {
+        uint32_t stub = lookup + body_len + 32u * (uint32_t)k;
+        ch_wr32(out->p + new_code_off + memory_ghh_sites[k].site,
+                ch_ppc_branch(memory_ghh_sites[k].site, lookup, 1));
+        ch_wr32(out->p + new_code_off + memory_ghh_sites[k].site + 8,
+                ch_ppc_branch(memory_ghh_sites[k].site + 8, stub, 0));
+    }
+}
+
+static void apply_memory_handle_check(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MEMORY_PATH);
+    ch_buf old, new_pef;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, MEMORY_SHA256) != 0)
+        ch_die("Memory is not the known D11E4 original; refusing the FBB-5 handle check");
+    memory_handle_check_pef(old.p, old.len, &new_pef);
+    ch_buf_free(&old);
+    if (new_pef.len > ent->d_py_len)
+        ch_die("Memory grows to %lu B, beyond its %u B allocation", (unsigned long)new_pef.len,
+               ent->d_py_len);
+    install_d_fork(work, v, ent, "Memory", &new_pef, ct);
+    ch_buf_free(&new_pef);
+}
+
 /* ------------------------------------------------------------------ op dispatch */
 
 typedef void (*ch_stage4b_fn)(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
@@ -1440,12 +2332,12 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "resources_term_close", 0, apply_resources_term_close },
     { "resources_shadow_map", 0, apply_resources_shadow_map },
     { "windows_dead_stack_windows", 0, apply_windows_dead_stack_windows },
-    { "aelib_coercion_fix", 0, NULL },
-    { "mixedmode_zero_fill", 0, NULL },
-    { "textcommon_nil_out_guard", 0, NULL },
-    { "menus_nil_out_guard", 0, NULL },
-    { "menus_mdef0_menuproc", 0, NULL },
-    { "memory_handle_check", 0, NULL },
+    { "aelib_coercion_fix", 0, apply_aelib_coercion_fix },
+    { "mixedmode_zero_fill", 0, apply_mixedmode_zero_fill },
+    { "textcommon_nil_out_guard", 0, apply_textcommon_nil_out_guard },
+    { "menus_nil_out_guard", 0, apply_menus_nil_out_guard },
+    { "menus_mdef0_menuproc", 0, apply_menus_mdef0_menuproc },
+    { "memory_handle_check", 0, apply_memory_handle_check },
     { "patchesserver_nil_guard", 0, NULL },
     { "patches_trap_hook", 0, NULL },
     { "qtdil_weak_import", 0, NULL },
