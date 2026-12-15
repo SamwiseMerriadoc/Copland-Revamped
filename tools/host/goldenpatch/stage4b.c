@@ -183,8 +183,7 @@ static const uint8_t *rsrc_find_title(const rsrc_fork *f, unsigned *n)
             *n = payload_len - 13; /* Python slice clamp */
         return f->data_sec + pstart + 13;
     }
-    ch_die("fmnu 512: no resource carries the title");
-    return NULL;
+    ch_die("fmnu 512: no resource carries the title"); /* noreturn: no return statement needed (MSVC C4702) */
 }
 
 /* title_pstring(): even-length (zero-padded) Pascal string; the C port encodes UTF-8-decoded
