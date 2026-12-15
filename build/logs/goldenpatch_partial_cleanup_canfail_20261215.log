@@ -1,0 +1,26 @@
+MUTATION: comment out remove(g_tmp_path) inside cleanup_tmp() in tools/host/goldenpatch/goldenpatch.c (the atexit-registered cleanup path) to prove the new unit_goldenpatch_partial_cleanup CTest is non-vacuous: with the removal gone, the <dst>.partial staging copy must survive the fail-loud stop and the test must FAIL.
+RESTORED: remove(g_tmp_path) back in place; source byte-exact (sha256 f8a982524a0692d3a7faf774545b0eb56a1d120b0402e6dd1416ce406be10387, identical before mutation and after restore); rebuilt; unit_goldenpatch_partial_cleanup passes again.
+COMMAND: ctest -R unit_goldenpatch_partial_cleanup --output-on-failure (build/Release)
+=== mutated run (raw) ===
+Test project /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Release
+    Start 22: unit_goldenpatch_partial_cleanup
+1/1 Test #22: unit_goldenpatch_partial_cleanup ...***Failed   15.59 sec
+goldenpatch: stage 4b+ installs not yet ported (stopping after op 25)
+FAIL: staging copy survived the fail-loud stop: /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Release/goldenpatch_partial_cleanup/golden.img.partial
+FAILED: 1 assertion(s)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =  15.59 sec
+
+The following tests FAILED:
+	 22 - unit_goldenpatch_partial_cleanup (Failed)
+Errors while running CTest
+=== restored run (raw, tail) ===
+1/1 Test #22: unit_goldenpatch_partial_cleanup ...   Passed   15.62 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =  15.63 sec
+EXIT=0

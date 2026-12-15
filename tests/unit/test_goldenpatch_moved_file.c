@@ -55,7 +55,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "coplandhost/buf.h"
 #include "coplandhost/hfs.h"
@@ -91,8 +90,8 @@ static char *g_geom_tmp_pm;
 static char *g_geom_tmp_gs;
 static void cleanup_geom(void)
 {
-    if (g_geom_tmp_pm) { unlink(g_geom_tmp_pm); free(g_geom_tmp_pm); }
-    if (g_geom_tmp_gs) { unlink(g_geom_tmp_gs); free(g_geom_tmp_gs); }
+    if (g_geom_tmp_pm) { remove(g_geom_tmp_pm); free(g_geom_tmp_pm); }
+    if (g_geom_tmp_gs) { remove(g_geom_tmp_gs); free(g_geom_tmp_gs); }
 }
 
 /* ------------------------------------------------------------------ allocation-bitmap helpers
@@ -650,16 +649,12 @@ int main(int argc, char **argv)
 
     /* Stage the 256 MiB geometry temps on disk under the build tree (CTest passes a build-dir path),
      * never /tmp, so a crash that bypasses atexit leaves the leak on disk, not in RAM (Claude ruling
-     * 2026-12-14 22:05, same rule as goldenpatch's portability item). */
+     * 2026-12-14 22:05, same rule as goldenpatch's portability item). Fixed names, no getpid (MSVC
+     * portability): CTest gives this test a dedicated staging dir, so the names cannot collide. */
     if (ch_mkdirs(stage_dir) != 0)
         ch_die("cannot create staging dir: %s", stage_dir);
-    {
-        char nm[96];
-        snprintf(nm, sizeof nm, "goldenpatch-moved-pm-%ld.img", (long)getpid());
-        g_geom_tmp_pm = ch_path_join(stage_dir, nm);
-        snprintf(nm, sizeof nm, "goldenpatch-moved-gs-%ld.img", (long)getpid());
-        g_geom_tmp_gs = ch_path_join(stage_dir, nm);
-    }
+    g_geom_tmp_pm = ch_path_join(stage_dir, "goldenpatch-moved-pm.img");
+    g_geom_tmp_gs = ch_path_join(stage_dir, "goldenpatch-moved-gs.img");
     atexit(cleanup_geom);
 
     /* Both machines in one binary: pm7500 (no prepatches) then gossamer (twelve winref prepatches

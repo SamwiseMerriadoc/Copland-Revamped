@@ -43,7 +43,8 @@
  *  - argparse's usage line and help wrapping are not reproduced; --help prints a plain
  *    listing. Unknown-flag and missing-required-argument errors keep argparse's wording and
  *    exit status 2. Invalid --expand-mb/--ram-ceiling-mb values likewise exit 2.
- *  - Path.resolve() symlink semantics: realpath() where the path exists, absolute-path
+ *  - Path.resolve() symlink semantics: ch_abspath() resolves symlinks where the path exists
+ *    (realpath on POSIX; MSVC _fullpath is lexical — symlinks unresolved there), absolute-path
  *    fallback otherwise.
  *  - --expand-mb beyond uint32 is refused (the frozen Python would attempt a gigantic
  *    allocation); --expand-mb <= 0 skips expansion exactly as the frozen "if expand_mb > 0".
@@ -51,7 +52,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "coplandhost/buf.h"
 #include "coplandhost/sha256.h"
@@ -82,7 +82,8 @@ typedef struct {
     const char *json_report;  /* --json-report; still refused (report not ported) */
 } opts;
 
-/* Rule-15 geometry temp file for stage 4a; removed on every exit path, including ch_die. */
+/* Rule-15 geometry staging file (<dst>.partial next to the output image) for stage 4a;
+ * removed on every exit path, including ch_die. */
 static char *g_tmp_path;
 
 static void cleanup_tmp(void)
@@ -174,13 +175,6 @@ static long long parse_int(const char *s, const char *flag)
 bad:
     fprintf(stderr, "goldenpatch: error: argument %s: invalid int value: '%s'\n", flag, s);
     exit(2);
-}
-
-/* Python Path.resolve() analogue: resolve symlinks where possible, absolute otherwise. */
-static char *resolve_path(const char *p)
-{
-    char *r = realpath(p, NULL);
-    return r ? r : ch_abspath(p);
 }
 
 static void hex_encode(const uint8_t *p, size_t n, char *out)
@@ -342,9 +336,9 @@ int main(int argc, char **argv)
     if (o.out == NULL && !o.in_place) {
         ch_die("Refusing in-place write without --in-place or distinct --out path (Rule 15)");
     }
-    char *src_res = resolve_path(o.src);
+    char *src_res = ch_abspath(o.src);
     const char *dst_path = o.out ? o.out : o.src;
-    char *dst_res = resolve_path(dst_path);
+    char *dst_res = ch_abspath(dst_path);
     if (o.out != NULL && strcmp(dst_res, src_res) == 0 && !o.in_place) {
         ch_die("Refusing src == dst write without explicit --in-place (Rule 15)");
     }
@@ -417,21 +411,22 @@ int main(int argc, char **argv)
         work = out;
     }
 
-    /* ------------------------------------------------- stage 4a + 4b: geometry temp file */
+    /* ------------------------------------------------- stage 4a + 4b: geometry staging file */
     /* apply_b2s_patches and the stage-4b+ installs: the expanded image lives in `work`, so
-     * the catalog/extents geometry is re-parsed from a temp copy of the CURRENT work bytes
+     * the catalog/extents geometry is re-parsed from a staging copy of the CURRENT work bytes
      * (the C analogue of Python re-parsing the bytearray) — while every fork read and write
-     * below goes against `work` itself; re-reading forks from the temp copy would see stale
-     * bytes and lose earlier batches' writes. The temp file is Rule-15 scratch (/tmp,
-     * matching the frozen tool's own /tmp staging copy) and is removed on every exit path. */
+     * below goes against `work` itself; re-reading forks from the staging copy would see stale
+     * bytes and lose earlier batches' writes. The staging file is Rule-15 scratch: `<dst>.partial`
+     * next to the output image (same-filesystem locality; no /tmp dependency — the frozen tool's
+     * /tmp staging copy is deliberately not reproduced), removed on every exit path. */
     {
-        char tmp_name[64];
         ch_hfs v2;
         ch_hfs_file *files = NULL;
         size_t n_files;
         ch_stage4b_inputs in4b;
-        snprintf(tmp_name, sizeof tmp_name, "goldenpatch-geom-%ld.img", (long)getpid());
-        g_tmp_path = ch_path_join("/tmp", tmp_name);
+        size_t plen = strlen(dst_path) + sizeof ".partial"; /* strlen + ".partial" + NUL */
+        g_tmp_path = ch_xmalloc(plen);
+        snprintf(g_tmp_path, plen, "%s.partial", dst_path);
         if (ch_write_file(g_tmp_path, work.p, work.len) != 0) {
             ch_die("cannot write geometry temp file: %s", g_tmp_path);
         }

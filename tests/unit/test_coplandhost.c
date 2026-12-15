@@ -12,6 +12,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <sys/stat.h> /* mkdir() for the ch_abspath symlink-resolution case (POSIX only) */
+#include <unistd.h>   /* symlink(), rmdir() */
+#endif
+
 static int failures;
 
 #define CHECK(cond)                                                                                  \
@@ -172,6 +177,45 @@ static void test_paths(void)
     char *r = ch_abspath("x.json");
     CHECK(ch_path_is_absolute(r) && strcmp(ch_basename(r), "x.json") == 0);
     CHECK(ch_path_is_absolute("/x") && !ch_path_is_absolute("x/y"));
+#ifndef _WIN32
+    /* Symlink resolution (Path.resolve() semantics, goldenpatch.c header): where the path
+     * exists, ch_abspath follows file and directory symlinks; the lexical cases above cover
+     * nonexistent paths. MSVC _fullpath is lexical — the case is skipped on Windows. */
+    {
+        remove("ch_abspath_target.tmp");
+        remove("ch_abspath_link.tmp");
+        remove("ch_abspath_dirlink.tmp");
+        remove("ch_abspath_dir.tmp/inner.tmp");
+        rmdir("ch_abspath_dir.tmp");
+        FILE *tf = fopen("ch_abspath_target.tmp", "w");
+        CHECK(tf != NULL);
+        if (tf) {
+            fputc('x', tf);
+            fclose(tf);
+        }
+        CHECK(symlink("ch_abspath_target.tmp", "ch_abspath_link.tmp") == 0);
+        char *sl = ch_abspath("ch_abspath_link.tmp");
+        CHECK(ch_path_is_absolute(sl) && strcmp(ch_basename(sl), "ch_abspath_target.tmp") == 0);
+        free(sl);
+        CHECK(mkdir("ch_abspath_dir.tmp", 0777) == 0);
+        tf = fopen("ch_abspath_dir.tmp/inner.tmp", "w");
+        CHECK(tf != NULL);
+        if (tf) {
+            fputc('x', tf);
+            fclose(tf);
+        }
+        CHECK(symlink("ch_abspath_dir.tmp", "ch_abspath_dirlink.tmp") == 0);
+        char *sl2 = ch_abspath("ch_abspath_dirlink.tmp/inner.tmp");
+        CHECK(strstr(sl2, "ch_abspath_dir.tmp") != NULL);
+        CHECK(strcmp(ch_basename(sl2), "inner.tmp") == 0);
+        free(sl2);
+        remove("ch_abspath_target.tmp");
+        remove("ch_abspath_link.tmp");
+        remove("ch_abspath_dir.tmp/inner.tmp");
+        rmdir("ch_abspath_dir.tmp");
+        remove("ch_abspath_dirlink.tmp");
+    }
+#endif
     free(d), free(d2), free(d3), free(d4), free(j), free(a), free(r);
 }
 

@@ -1,0 +1,23 @@
+MUTATION: expect_msg for case 111_type_list in test_goldenpatch_rsrc_guard.c ("type list out of range" -> "type list OUT OF RANGE (MUTATED)") to prove the child-process verifier is non-vacuous: a wrong expectation must FAIL the WILL_FAIL CTest, not pass silently.
+RESTORED: expect_msg back to "type list out of range"; source byte-exact (sha256 741054bd10a2ab0dc4be234d590e3f0096fe3e6a6176292a3acc2d98c646dd2b, identical before mutation and after restore); rebuilt; all 8 unit_goldenpatch_rsrc* CTests pass again.
+COMMAND: ctest -R unit_goldenpatch_rsrc_111_type_list --output-on-failure (build/Release)
+=== mutated run (raw) ===
+Test project /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Release
+    Start 13: unit_goldenpatch_rsrc_111_type_list
+1/1 Test #13: unit_goldenpatch_rsrc_111_type_list ...***Failed    0.00 sec
+FAIL 111_type_list: stderr missing 'type list OUT OF RANGE (MUTATED)'; got: coplandhost: Resource fork map: type list out of range
+
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.00 sec
+
+The following tests FAILED:
+	 13 - unit_goldenpatch_rsrc_111_type_list (Failed)
+Errors while running CTest
+=== restored run (raw, tail) ===
+100% tests passed, 0 tests failed out of 8
+
+Total Test time (real) =   0.01 sec
+EXIT=0

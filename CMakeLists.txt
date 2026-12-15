@@ -134,32 +134,53 @@ if(COPLAND_BUILD_TESTS)
     # goldenpatch resource-fork bounds guards (Claude ruling 2026-12-14 15:35, malformed-fork
     # CTest): hand-built forks that trip exactly one guard each (header offset/length past end,
     # type list, type entry, resource entry, data length prefix, payload range, output too large)
-    # must exit non-zero with the frozen "out of range" message and not crash; run in the normal
-    # build and in build/asan. Compiles stage4b.c directly (it only depends on coplandhost) with
-    # the GOLDENPATCH_RSRC_TEST hook enabled. Linux only: it forks/uses POSIX pipes, and stage4b.c
-    # is part of goldenpatch, which the MSVC lane skips.
-    if(NOT WIN32)
-        add_executable(test_goldenpatch_rsrc_guard
-                     tests/unit/test_goldenpatch_rsrc_guard.c
-                     tools/host/goldenpatch/stage4b.c)
-        target_compile_definitions(test_goldenpatch_rsrc_guard PRIVATE GOLDENPATCH_RSRC_TEST)
-        target_link_libraries(test_goldenpatch_rsrc_guard PRIVATE coplandhost)
-        add_test(NAME unit_goldenpatch_rsrc_guard COMMAND test_goldenpatch_rsrc_guard)
-    endif()
+    # must exit non-zero with the frozen "out of range" message and not crash; plus one positive
+    # rename control. Child-process form (Claude 2026-12-15 08:50 item 4): one CTest per case,
+    # `test_goldenpatch_rsrc_guard --child <case>`; the child captures its own stderr (tmpfile +
+    # dup2) and an atexit handler verifies the frozen message and the absence of sanitizer/crash
+    # output, then lets ch_die's exit(1) stand. CTest WILL_FAIL inverts the expected failure; a
+    # crash is NOT inverted (a signal raises a CTest exception, which counts as FAILED even under
+    # WILL_FAIL — verified 2026-12-15 with a throwaway two-test project), so a segfaulting guard
+    # fails its test instead of passing. A guard that returns or prints the wrong message forces
+    # exit(0), which counts as FAILED under WILL_FAIL. Portable C99 — no fork/pipe — so it builds
+    # on Windows too, where stage4b.c is compiled as part of goldenpatch. Runs in the normal build
+    # and in build/asan.
+    add_executable(test_goldenpatch_rsrc_guard
+                 tests/unit/test_goldenpatch_rsrc_guard.c
+                 tools/host/goldenpatch/stage4b.c)
+    target_compile_definitions(test_goldenpatch_rsrc_guard PRIVATE GOLDENPATCH_RSRC_TEST)
+    target_link_libraries(test_goldenpatch_rsrc_guard PRIVATE coplandhost)
+    set(GP_RSRC_GUARD_CASES
+        104_header_past_end
+        111_type_list
+        117_type_entry
+        125_resource_entry
+        136_length_prefix
+        277_payload_range
+        353_output_too_large)
+    foreach(gp_case IN LISTS GP_RSRC_GUARD_CASES)
+        add_test(NAME unit_goldenpatch_rsrc_${gp_case}
+                 COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
+        set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
+    endforeach()
+    add_test(NAME unit_goldenpatch_rsrc_positive_rename_ok
+             COMMAND test_goldenpatch_rsrc_guard --child positive_rename_ok)
 
     # Moved-file CTest (Claude ruling 2026-12-14 17:05, moved-file requirement): relocate every
     # ported stage-4b+ target to fresh allocation blocks (copy, delete original, rename), run the
     # ported op chain, and compare each target's file-level content against the untouched run. A port
     # that replayed a delta or resolved targets by offset could never pass this; a catalog-driven port
     # does. Compiles stage4b.c/b2s_apply.c/golden_b2s.c/golden_prepatches.c directly (they only
-    # depend on coplandhost) with the GOLDENPATCH_MOVED_TEST hook enabled. Needs the B2 source asset
-    # (assets/ is .gitignore'd) and POSIX getpid/unlink, so the MSVC lane skips it and it is
-    # registered only when the asset exists at configure time. The gossamer pass applies the twelve
-    # winref prepatches pre-expansion (Claude 2026-12-14 gossamer-coverage ruling), so the generated
-    # prepatch table golden_prepatches.c is compiled in here too. The 256 MiB geometry temps are
-    # staged in a build-tree dir passed as argv[2] (on disk, never /tmp — Claude ruling 2026-12-14
-    # 22:05), matching the hfs_expand/hfsinject_fixture staging-dir convention.
-    if(NOT WIN32 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
+    # depend on coplandhost) with the GOLDENPATCH_MOVED_TEST hook enabled. Needs the B2 source
+    # asset (assets/ is .gitignore'd), so it is registered only when the asset exists at
+    # configure time; the test itself is portable C99 (fixed-name staging, remove() cleanup —
+    # no getpid/unlink since the portability batch, Claude 2026-12-15 08:50 item 3). The gossamer
+    # pass applies the twelve winref prepatches pre-expansion (Claude 2026-12-14 gossamer-coverage
+    # ruling), so the generated prepatch table golden_prepatches.c is compiled in here too. The
+    # 256 MiB geometry temps are staged in a build-tree dir passed as argv[2] (on disk, never /tmp
+    # — Claude ruling 2026-12-14 22:05), matching the hfs_expand/hfsinject_fixture staging-dir
+    # convention.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
         add_executable(test_goldenpatch_moved_file
                      tests/unit/test_goldenpatch_moved_file.c
                      tools/host/goldenpatch/stage4b.c
@@ -182,8 +203,8 @@ if(COPLAND_BUILD_TESTS)
     # "Pièdmont" is built inside the wrapper from octal printf escapes so the check is
     # locale-independent. goldenpatch refuses in golden-path validation before any image is
     # opened, so the B2 source asset is only a placeholder for the required --src; registered
-    # only when it exists, and Linux-only because the goldenpatch target itself is (the MSVC
-    # lane skips it).
+    # only when it exists, and Linux-only because the expect-fail wrapper is a POSIX sh script
+    # (no sh in the MSVC lane); a C spawn-wrapper port is a follow-up item.
     if(NOT WIN32 AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
         add_test(NAME unit_goldenpatch_finder_title_reject
                  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/goldenpatch_finder_title_reject.sh
@@ -191,20 +212,40 @@ if(COPLAND_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
     endif()
 
+    # .partial-survival CTest (Claude 2026-12-15 08:50 item 4): goldenpatch stages its geometry
+    # copy as <dst>.partial next to the output image and must remove it on every exit path; the
+    # fail-loud stop (stage 4b+ not yet ported, ch_die at op 26 pm / op 39 gossamer) exits AFTER
+    # the .partial is written, so a leaked .partial here means the removal-on-exit contract broke.
+    # Runs the real goldenpatch (pm mode) on the real B2 asset in a dedicated build-tree work dir;
+    # asserts non-zero rc, at least one OP line (the run got past staging — no vacuous pass), and
+    # no golden.img / golden.img.partial left. Needs the B2 source asset (assets/ is .gitignore'd),
+    # so it is registered only when the asset exists. Portable C99 (_popen on Windows), and
+    # goldenpatch builds on Windows too since the portability batch.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
+        add_executable(test_goldenpatch_partial_cleanup
+                     tests/unit/test_goldenpatch_partial_cleanup.c)
+        target_link_libraries(test_goldenpatch_partial_cleanup PRIVATE coplandhost)
+        add_test(NAME unit_goldenpatch_partial_cleanup
+                 COMMAND test_goldenpatch_partial_cleanup
+                         $<TARGET_FILE:goldenpatch>
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img
+                         ${CMAKE_CURRENT_BINARY_DIR}/goldenpatch_partial_cleanup
+                         ${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical)
+    endif()
+
     # Per-site patch-table size guard (Claude ruling 2026-12-14, moved-file gap list): "fail the
     # build if any site's old or new bytes exceed ~4 KB; report the largest site." Walks the two
     # generated tables (ch_golden_b2s_ops[] unique-byte before/after specs and ch_golden_prepatches[]
     # winref expected/replacement specs), compiled in here, and checks every site's old/new byte
     # counts against a 4 KiB ceiling; a violation fails `make check`. Prints the largest site. No
-    # asset needed; Linux-only with the other goldenpatch tests (the MSVC lane skips goldenpatch).
-    if(NOT WIN32)
-        add_executable(test_goldenpatch_table_size
-                     tests/unit/test_goldenpatch_table_size.c
-                     tools/host/goldenpatch/golden_b2s.c
-                     tools/host/goldenpatch/golden_prepatches.c)
-        target_link_libraries(test_goldenpatch_table_size PRIVATE coplandhost)
-        add_test(NAME unit_goldenpatch_table_size COMMAND test_goldenpatch_table_size)
-    endif()
+    # asset needed; portable C99 (the tables and libcoplandhost are), so it builds on Windows too
+    # (portability batch, Claude 2026-12-15 08:50 item 3).
+    add_executable(test_goldenpatch_table_size
+                 tests/unit/test_goldenpatch_table_size.c
+                 tools/host/goldenpatch/golden_b2s.c
+                 tools/host/goldenpatch/golden_prepatches.c)
+    target_link_libraries(test_goldenpatch_table_size PRIVATE coplandhost)
+    add_test(NAME unit_goldenpatch_table_size COMMAND test_goldenpatch_table_size)
 
     # TLLNub wire protocol, responder policy and notification decoders (port of
     # copland_stress_env, ADR-0009 Phase 3, B4 step 3 interim play mode): checksum vectors,

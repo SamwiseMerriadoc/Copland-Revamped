@@ -1,39 +1,54 @@
 /*
- * test_goldenpatch_rsrc_guard.c — malformed-fork CTest for goldenpatch's resource-fork parsers.
+ * test_goldenpatch_rsrc_guard.c — malformed-fork CTests for goldenpatch's resource-fork parsers.
  *
- * Claude ruling 2026-12-14 15:35: the direct test of the guards added after the 2026-12-14 10:09
+ * Claude ruling 2026-12-14 15:35: direct tests of the guards added after the 2026-12-14 10:09
  * crash. Each case hand-builds a classic resource fork that trips exactly ONE bounds guard in
- * rsrc_parse / rename_menu_title, runs it in a forked child (the guards ch_die, i.e. exit(1)), and
- * asserts:
- *   - the child exited normally with rc == 1,
+ * rsrc_parse / rename_menu_title and asserts:
+ *   - the process exited normally with rc == 1 (ch_die),
  *   - stderr carries the frozen "out of range" message,
  *   - no ASan / LSan / SEGV output (i.e. it did not crash).
  * Plus one positive rename control (well-formed fork, rename succeeds, rc == 0) so the harness is
  * shown to distinguish success from the guard trips.
  *
+ * Child-process form (Claude 2026-12-15 08:50 item 4): ONE case per CTest, run as
+ * `test_goldenpatch_rsrc_guard --child <case>` — no fork/pipe harness. The child redirects its
+ * own stderr into a tmpfile (dup2), and an atexit handler — which runs after ch_die's exit(1)
+ * but before the process is gone — verifies the captured message and the absence of sanitizer
+ * output, then lets the exit code stand. CTest inverts the expected failure with WILL_FAIL.
+ * A crash is NOT inverted by WILL_FAIL (a signal raises a CTest exception, which counts as
+ * FAILED even under WILL_FAIL — verified 2026-12-15 with a throwaway two-test project), so a
+ * segfaulting guard fails its test instead of passing. A guard that returns without dying, or
+ * dies with the wrong message, is reported by the handler as a forced exit(0): under WILL_FAIL
+ * exit 0 counts as FAILED. The positive control needs no inversion: rc 0 passes, and any
+ * verifier failure forces exit(1).
+ *
+ * LeakSanitizer does not interfere: the guards ch_die while the fork buffer is still on the
+ * stack, so the only unfreed blocks are reachable and LSan stays silent (verified by probe at
+ * -O0 and -O2 under the old fork harness; the child form keeps the same liveness).
+ *
  * The forks are built by a C port of build_fork() from tests/unit/test_finder_menu_title.py (the
  * frozen Python reference), so the well-formed baseline is the one that test already uses.
  * rsrc_parse / rename_menu_title stay static; the test reaches them through the GOLDENPATCH_RSRC_TEST
  * hooks declared in stage4b_test.h — the production functions are not copied here.
- *
- * Why a child per case: ch_die calls exit(1), which would end the whole test process. Forking lets
- * each case be observed independently (exit status + captured stderr). LeakSanitizer does not
- * interfere: the guards ch_die while the rsrc_fork locals are still on the stack, so the only
- * unfreed blocks are reachable and LSan stays silent (verified by probe at -O0 and -O2); the exit
- * code is preserved.
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <sys/types.h>
-#include <sys/wait.h>
+
+#ifdef _WIN32
+# include <io.h> /* _dup, _dup2, _close */
+# define fd_dup(f)    _dup(f)
+# define fd_dup2(a, b) _dup2(a, b)
+# define fd_close(f)  _close(f)
+#else
+# include <unistd.h> /* dup, dup2, close */
+# define fd_dup(f)    dup(f)
+# define fd_dup2(a, b) dup2(a, b)
+# define fd_close(f)  close(f)
+#endif
 
 #include "../../tools/host/goldenpatch/stage4b_test.h"
-
-static int failures = 0;
-static int cases = 0;
 
 /* ------------------------------------------------------------------ big-endian helpers
  * Resource forks are big-endian; ch_rd16/ch_rd32 in the tool read them the same way. */
@@ -214,193 +229,316 @@ static size_t build_fork(const tf_res *res, size_t n, size_t slack, uint8_t **ou
 }
 
 /* ------------------------------------------------------------------ child harness
- * Run one case in a forked child, capture its stderr, and check the exit status, the expected
- * message, and the absence of any sanitizer/crash output. expect_rc == 0 is the positive control. */
-static void run_case(const char *name, const uint8_t *rsrc, size_t rlen, int use_rename,
-                     const uint8_t *old_ps, size_t old_len, const uint8_t *new_ps, size_t new_len,
-                     int expect_rc, const char *expect_msg)
+ * One case per process. The child redirects its own stderr into a tmpfile, runs the case (the
+ * guard ch_dies, i.e. exit(1), or returns for the positive control), and the atexit handler
+ * verifies the verdict once exit() has flushed but before the process is gone. */
+static const char *g_case_name;
+static int g_expect_rc;        /* 1 = the guard must ch_die; 0 = positive control */
+static const char *g_expect_msg; /* NULL for the positive control */
+static int g_hook_returned;    /* set when the guarded call returns without ch_die */
+static int g_capture_failed;
+static FILE *g_errfile;
+static int g_saved_fd2 = -1;
+
+static void capture_stderr_start(void)
 {
-    int pfd[2];
-    int status = 0;
-    pid_t pid;
-    char buf[8192];
-    size_t got = 0;
-    ssize_t n;
-    int ok = 1;
-
-    cases++;
-    if (pipe(pfd) != 0) {
-        fprintf(stderr, "FAIL %s: pipe failed\n", name);
-        failures++;
+    /* Never exit on a capture failure: set the flag and let main register the verdict anyway,
+     * so a broken setup produces a FAIL verdict and a forced failing exit instead of silently
+     * exiting 0 under WILL_FAIL (which would invert a broken setup into a pass). */
+    g_errfile = tmpfile();
+    if (!g_errfile) {
+        g_capture_failed = 1;
         return;
     }
-    pid = fork();
-    if (pid < 0) {
-        fprintf(stderr, "FAIL %s: fork failed\n", name);
-        failures++;
-        close(pfd[0]);
-        close(pfd[1]);
+    g_saved_fd2 = fd_dup(fileno(stderr));
+    if (g_saved_fd2 < 0) {
+        fclose(g_errfile);
+        g_errfile = NULL;
+        g_capture_failed = 1;
         return;
     }
-    if (pid == 0) {
-        close(pfd[0]);
-        if (dup2(pfd[1], STDERR_FILENO) < 0)
-            _exit(2);
-        close(pfd[1]);
-        if (use_rename)
-            ch_stage4b_test_rename_menu_title(rsrc, rlen, old_ps, old_len, new_ps, new_len);
-        else
-            ch_stage4b_test_rsrc_parse(rsrc, rlen);
-        _exit(0); /* reached only when no guard tripped */
+    if (fd_dup2(fileno(g_errfile), 2) < 0) {
+        g_capture_failed = 1; /* fd 2 is still the real stderr; the verdict reports on it */
     }
-    close(pfd[1]);
-    while ((n = read(pfd[0], buf + got, sizeof buf - 1 - got)) > 0) {
-        got += (size_t)n;
-        if (got >= sizeof buf - 1)
-            break;
-    }
-    buf[got] = '\0';
-    close(pfd[0]);
-    waitpid(pid, &status, 0);
-
-    if (!WIFEXITED(status)) {
-        fprintf(stderr, "FAIL %s: child killed by signal %d (crash, not a clean ch_die)\n", name,
-                WTERMSIG(status));
-        ok = 0;
-    } else if (WEXITSTATUS(status) != expect_rc) {
-        fprintf(stderr, "FAIL %s: expected exit %d, got %d\n", name, expect_rc, WEXITSTATUS(status));
-        ok = 0;
-    }
-    if (expect_msg != NULL && strstr(buf, expect_msg) == NULL) {
-        fprintf(stderr, "FAIL %s: stderr missing '%s'; got: %s\n", name, expect_msg, buf);
-        ok = 0;
-    }
-    if (strstr(buf, "AddressSanitizer") != NULL || strstr(buf, "LeakSanitizer") != NULL
-        || strstr(buf, "UndefinedBehaviorSanitizer") != NULL || strstr(buf, "runtime error") != NULL
-        || strstr(buf, "SEGV") != NULL || strstr(buf, "segmentation fault") != NULL) {
-        fprintf(stderr, "FAIL %s: sanitizer/crash output in stderr: %s\n", name, buf);
-        ok = 0;
-    }
-    if (ok)
-        printf("PASS %s\n", name);
-    else
-        failures++;
 }
 
-/* ------------------------------------------------------------------ cases */
-int main(void)
+static void verdict_atexit(void)
 {
-    /* Keep the parent's stdout unbuffered: ch_die calls exit(), which flushes stdio, and a forked
-     * child inherits the parent's stdout buffer — with block buffering each child would re-print
-     * the PASS lines buffered so far. Unbuffered stdout means the inherited buffer is always empty. */
-    setvbuf(stdout, NULL, _IONBF, 0);
+    char buf[16384];
+    size_t got = 0;
+    size_t n;
+    int ok = 1;
 
-    /* Baseline one-resource fork for the rsrc_parse guard cases (:104..:136). */
-    static const uint8_t body16[16] = {
-        0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
-        0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50
-    };
-    tf_res one[1];
-    uint8_t *fork;
-    size_t rlen, moff, mlen;
+    if (g_capture_failed || g_errfile == NULL) {
+        /* fd 2 is still the real stderr on every capture-failure path (dup2 never ran, or ran
+         * and failed), so the report below lands in the CTest log. */
+        fprintf(stderr, "FAIL %s: stderr capture failed\n", g_case_name);
+        ok = 0;
+    } else {
+        fflush(NULL); /* make sure everything written sits in the capture file */
+        rewind(g_errfile);
+        while (got < sizeof buf - 1
+               && (n = fread(buf + got, 1, sizeof buf - 1 - got, g_errfile)) > 0)
+            got += n;
+        buf[got] = '\0';
+        /* Close the capture and restore the real stderr BEFORE evaluating: the verdict
+         * diagnostics must land in the CTest log, not in the (now unread) capture file. */
+        fclose(g_errfile);
+        g_errfile = NULL;
+        if (g_saved_fd2 >= 0) {
+            fd_dup2(g_saved_fd2, 2);
+            fd_close(g_saved_fd2);
+            g_saved_fd2 = -1;
+        }
 
+        if (g_expect_rc == 1) {
+            if (g_hook_returned) {
+                fprintf(stderr, "FAIL %s: guard did not fire (call returned)\n", g_case_name);
+                ok = 0;
+            } else if (g_expect_msg != NULL && strstr(buf, g_expect_msg) == NULL) {
+                fprintf(stderr, "FAIL %s: stderr missing '%s'; got: %s\n", g_case_name,
+                        g_expect_msg, buf);
+                ok = 0;
+            }
+        } else if (!g_hook_returned) {
+            fprintf(stderr, "FAIL %s: positive control died (a guard fired where none must)\n",
+                    g_case_name);
+            ok = 0;
+        }
+        if (strstr(buf, "AddressSanitizer") != NULL || strstr(buf, "LeakSanitizer") != NULL
+            || strstr(buf, "UndefinedBehaviorSanitizer") != NULL || strstr(buf, "runtime error") != NULL
+            || strstr(buf, "SEGV") != NULL || strstr(buf, "segmentation fault") != NULL) {
+            fprintf(stderr, "FAIL %s: sanitizer/crash output in stderr: %s\n", g_case_name, buf);
+            ok = 0;
+        }
+    }
+
+    if (ok) {
+        printf("PASS %s\n", g_case_name);
+        return; /* good path: let exit() complete — rc 1 under ch_die (WILL_FAIL inverts),
+                 * or rc 0 for the positive control — and let LSan run on a clean process */
+    }
+    /* Bad path: exit with a code this test's CTest setting counts as a failure. */
+    if (g_expect_rc == 1)
+        _exit(0); /* under WILL_FAIL, exit 0 counts as FAILED */
+    _exit(1);     /* no WILL_FAIL: exit 1 counts as FAILED */
+}
+
+/* ------------------------------------------------------------------ cases
+ * Baseline one-resource fork for the rsrc_parse guard cases (stage4b.c :104..:136). */
+static const uint8_t body16[16] = {
+    0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
+    0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50
+};
+
+static void fill_one(tf_res *one)
+{
     memcpy(one[0].type, "TEST", 4);
     one[0].id = 1;
     one[0].payload = body16;
     one[0].plen = sizeof body16;
+}
 
-    /* Case 1 — header length past the end (:104). dlen huge so doff+dlen > rlen. */
+/* Case 1 — header length past the end (:104). dlen huge so doff+dlen > rlen. */
+static void case_104_header_past_end(void)
+{
+    tf_res one[1];
+    uint8_t *fork;
+    size_t rlen;
+    fill_one(one);
     rlen = build_fork(one, 1, 0, &fork);
     put32(fork + 8, 0x7FFFFFF0u); /* dlen */
-    run_case("guard_104_header_past_end", fork, rlen, 0, NULL, 0, NULL, 0, 1,
-             "header points outside the fork");
+    ch_stage4b_test_rsrc_parse(fork, rlen);
+    g_hook_returned = 1;
     free(fork);
+}
 
-    /* Case 2 — type list out of range (:111). tlist_off set to mlen so tlist_off+2 > mlen. */
+/* Case 2 — type list out of range (:111). tlist_off set to mlen so tlist_off+2 > mlen. */
+static void case_111_type_list(void)
+{
+    tf_res one[1];
+    uint8_t *fork;
+    size_t rlen;
+    uint32_t moff, mlen;
+    fill_one(one);
     rlen = build_fork(one, 1, 0, &fork);
     moff = get32(fork + 4);
     mlen = get32(fork + 12);
     put16(fork + moff + 24, mlen);
-    run_case("guard_111_type_list", fork, rlen, 0, NULL, 0, NULL, 0, 1, "type list out of range");
+    ch_stage4b_test_rsrc_parse(fork, rlen);
+    g_hook_returned = 1;
     free(fork);
+}
 
-    /* Case 3 — type entry out of range (:117). tlist_off = mlen-4 so to = mlen-2, to+8 > mlen. */
+/* Case 3 — type entry out of range (:117). tlist_off = mlen-4 so to = mlen-2, to+8 > mlen. */
+static void case_117_type_entry(void)
+{
+    tf_res one[1];
+    uint8_t *fork;
+    size_t rlen;
+    uint32_t moff, mlen;
+    fill_one(one);
     rlen = build_fork(one, 1, 0, &fork);
     moff = get32(fork + 4);
     mlen = get32(fork + 12);
     put16(fork + moff + 24, (uint32_t)(mlen - 4));
-    run_case("guard_117_type_entry", fork, rlen, 0, NULL, 0, NULL, 0, 1, "type entry out of range");
+    ch_stage4b_test_rsrc_parse(fork, rlen);
+    g_hook_returned = 1;
     free(fork);
+}
 
-    /* Case 4 — resource entry out of range (:125). Type-entry ref_off pushed to mlen so
-     * ro = tlist_off + mlen and ro+12 > mlen. */
+/* Case 4 — resource entry out of range (:125). Type-entry ref_off pushed to mlen so
+ * ro = tlist_off + mlen and ro+12 > mlen. */
+static void case_125_resource_entry(void)
+{
+    tf_res one[1];
+    uint8_t *fork;
+    size_t rlen;
+    uint32_t moff, mlen;
+    fill_one(one);
     rlen = build_fork(one, 1, 0, &fork);
     moff = get32(fork + 4);
     mlen = get32(fork + 12);
     put16(fork + moff + 36, mlen);
-    run_case("guard_125_resource_entry", fork, rlen, 0, NULL, 0, NULL, 0, 1,
-             "resource entry out of range");
+    ch_stage4b_test_rsrc_parse(fork, rlen);
+    g_hook_returned = 1;
     free(fork);
+}
 
-    /* Case 5 — data length prefix out of range (:136). Resource-entry attr_off low 24 bits set to
-     * 0xFFFFFF so rel_off+4 > dlen. */
+/* Case 5 — data length prefix out of range (:136). Resource-entry attr_off low 24 bits set to
+ * 0xFFFFFF so rel_off+4 > dlen. */
+static void case_136_length_prefix(void)
+{
+    tf_res one[1];
+    uint8_t *fork;
+    size_t rlen;
+    uint32_t moff;
+    fill_one(one);
     rlen = build_fork(one, 1, 0, &fork);
     moff = get32(fork + 4);
     put32(fork + moff + 42, 0x00FFFFFFu);
-    run_case("guard_136_length_prefix", fork, rlen, 0, NULL, 0, NULL, 0, 1,
-             "length prefix out of range");
+    ch_stage4b_test_rsrc_parse(fork, rlen);
+    g_hook_returned = 1;
     free(fork);
+}
 
-    /* Case 6 — payload range (:277) via rename. One resource whose data section is too small to
-     * hold a 4-byte length prefix plus 4 payload bytes: rsrc_parse passes, rename's pstart+4 > dlen.
-     * old/new pstrings are dummies; the guard fires before they are used. */
-    {
-        static const uint8_t tiny[2] = { 0x01, 0x02 };
-        static const uint8_t old_ps[] = { 0x03, 'a', 'b', 'c' };
-        static const uint8_t new_ps[] = { 0x03, 'x', 'y', 'z' };
-        tf_res t[1];
-        memcpy(t[0].type, "TEST", 4);
-        t[0].id = 1;
-        t[0].payload = tiny;
-        t[0].plen = sizeof tiny;
-        rlen = build_fork(t, 1, 0, &fork);
-        run_case("guard_277_payload_range", fork, rlen, 1, old_ps, sizeof old_ps, new_ps,
-                 sizeof new_ps, 1, "payload out of range");
-        free(fork);
+/* Case 6 — payload range (:277) via rename. One resource whose data section is too small to
+ * hold a 4-byte length prefix plus 4 payload bytes: rsrc_parse passes, rename's pstart+4 > dlen.
+ * old/new pstrings are dummies; the guard fires before they are used. */
+static void case_277_payload_range(void)
+{
+    static const uint8_t tiny[2] = { 0x01, 0x02 };
+    static const uint8_t old_ps[] = { 0x03, 'a', 'b', 'c' };
+    static const uint8_t new_ps[] = { 0x03, 'x', 'y', 'z' };
+    tf_res t[1];
+    uint8_t *fork;
+    size_t rlen;
+    memcpy(t[0].type, "TEST", 4);
+    t[0].id = 1;
+    t[0].payload = tiny;
+    t[0].plen = sizeof tiny;
+    rlen = build_fork(t, 1, 0, &fork);
+    ch_stage4b_test_rename_menu_title(fork, rlen, old_ps, sizeof old_ps, new_ps, sizeof new_ps);
+    g_hook_returned = 1;
+    free(fork);
+}
+
+/* Case 7 + positive control — fmnu 512/518 carrying the title "Outer Banks".
+ * Case 7: slack=0 and a longer title, so the rebuilt fork is larger than rlen => :353.
+ * Positive: a shorter title, so the rename succeeds => rc 0 (proves the harness can pass). */
+static void case_353_output_too_large(void)
+{
+    uint8_t pay_a[64], pay_b[64], old_ps[16], new_long[40];
+    size_t pa = fmnu_title_payload("Outer Banks", pay_a);
+    size_t pb = fmnu_title_payload("Outer Banks", pay_b);
+    size_t old_len = title_pstring("Outer Banks", old_ps);
+    size_t new_long_len = title_pstring("A Much Longer Milestone Codename", new_long);
+    tf_res fm[2];
+    uint8_t *fork;
+    size_t rlen;
+    memcpy(fm[0].type, "fmnu", 4);
+    fm[0].id = 512;
+    fm[0].payload = pay_a;
+    fm[0].plen = pa;
+    memcpy(fm[1].type, "fmnu", 4);
+    fm[1].id = 518;
+    fm[1].payload = pay_b;
+    fm[1].plen = pb;
+    rlen = build_fork(fm, 2, 0, &fork);
+    ch_stage4b_test_rename_menu_title(fork, rlen, old_ps, old_len, new_long, new_long_len);
+    g_hook_returned = 1;
+    free(fork);
+}
+
+static void case_positive_rename_ok(void)
+{
+    uint8_t pay_a[64], pay_b[64], old_ps[16], new_short[16];
+    size_t pa = fmnu_title_payload("Outer Banks", pay_a);
+    size_t pb = fmnu_title_payload("Outer Banks", pay_b);
+    size_t old_len = title_pstring("Outer Banks", old_ps);
+    size_t new_short_len = title_pstring("Piedmont", new_short);
+    tf_res fm[2];
+    uint8_t *fork;
+    size_t rlen;
+    memcpy(fm[0].type, "fmnu", 4);
+    fm[0].id = 512;
+    fm[0].payload = pay_a;
+    fm[0].plen = pa;
+    memcpy(fm[1].type, "fmnu", 4);
+    fm[1].id = 518;
+    fm[1].payload = pay_b;
+    fm[1].plen = pb;
+    rlen = build_fork(fm, 2, 40, &fork);
+    ch_stage4b_test_rename_menu_title(fork, rlen, old_ps, old_len, new_short, new_short_len);
+    g_hook_returned = 1;
+    free(fork);
+}
+
+/* ------------------------------------------------------------------ case table */
+typedef struct {
+    const char *name;
+    int expect_rc;          /* 1 = guard must ch_die; 0 = positive control */
+    const char *expect_msg; /* NULL for the positive control */
+    void (*fn)(void);
+} tc_case;
+
+static const tc_case g_cases[] = {
+    { "104_header_past_end", 1, "header points outside the fork", case_104_header_past_end },
+    { "111_type_list", 1, "type list out of range", case_111_type_list },
+    { "117_type_entry", 1, "type entry out of range", case_117_type_entry },
+    { "125_resource_entry", 1, "resource entry out of range", case_125_resource_entry },
+    { "136_length_prefix", 1, "length prefix out of range", case_136_length_prefix },
+    { "277_payload_range", 1, "payload out of range", case_277_payload_range },
+    { "353_output_too_large", 1, "more bytes than the existing logical length",
+      case_353_output_too_large },
+    { "positive_rename_ok", 0, NULL, case_positive_rename_ok },
+};
+
+#define N_CASES (sizeof g_cases / sizeof g_cases[0])
+
+int main(int argc, char **argv)
+{
+    size_t i;
+
+    if (argc == 3 && strcmp(argv[1], "--child") == 0) {
+        for (i = 0; i < N_CASES; i++) {
+            if (strcmp(argv[2], g_cases[i].name) != 0)
+                continue;
+            g_case_name = g_cases[i].name;
+            g_expect_rc = g_cases[i].expect_rc;
+            g_expect_msg = g_cases[i].expect_msg;
+            capture_stderr_start();
+            atexit(verdict_atexit);
+            g_cases[i].fn();
+            return 0; /* reached only when the guarded call returned and nothing ch_die'd */
+        }
+        fprintf(stderr, "unknown case '%s'\n", argv[2]);
+        return 2;
     }
 
-    /* Case 7 + positive control — fmnu 512/518 carrying the title "Outer Banks".
-     * Case 7: slack=0 and a longer title, so the rebuilt fork is larger than rlen => :353.
-     * Positive: a shorter title, so the rename succeeds => rc 0 (proves the harness can pass). */
-    {
-        uint8_t pay_a[64], pay_b[64];
-        uint8_t old_ps[16], new_long[40], new_short[16];
-        size_t pa = fmnu_title_payload("Outer Banks", pay_a);
-        size_t pb = fmnu_title_payload("Outer Banks", pay_b);
-        size_t old_len = title_pstring("Outer Banks", old_ps);
-        size_t new_long_len = title_pstring("A Much Longer Milestone Codename", new_long);
-        size_t new_short_len = title_pstring("Piedmont", new_short);
-        tf_res fm[2];
-        memcpy(fm[0].type, "fmnu", 4);
-        fm[0].id = 512;
-        fm[0].payload = pay_a;
-        fm[0].plen = pa;
-        memcpy(fm[1].type, "fmnu", 4);
-        fm[1].id = 518;
-        fm[1].payload = pay_b;
-        fm[1].plen = pb;
-
-        rlen = build_fork(fm, 2, 0, &fork);
-        run_case("guard_353_output_too_large", fork, rlen, 1, old_ps, old_len, new_long,
-                 new_long_len, 1, "more bytes than the existing logical length");
-        free(fork);
-
-        rlen = build_fork(fm, 2, 40, &fork);
-        run_case("positive_rename_ok", fork, rlen, 1, old_ps, old_len, new_short, new_short_len, 0,
-                 NULL);
-        free(fork);
-    }
-
-    printf("%s: %d case(s), %d failure(s)\n", failures ? "FAILED" : "PASSED", cases, failures);
-    return failures ? 1 : 0;
+    fprintf(stderr, "usage: %s --child <case>\ncases:", argv[0]);
+    for (i = 0; i < N_CASES; i++)
+        fprintf(stderr, " %s", g_cases[i].name);
+    fprintf(stderr, "\n");
+    return 2;
 }

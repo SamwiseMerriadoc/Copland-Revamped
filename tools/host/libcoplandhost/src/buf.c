@@ -276,14 +276,26 @@ static void normalise(char *p)
 
 char *ch_abspath(const char *path)
 {
-    char *r;
-    if (ch_path_is_absolute(path)) {
-        r = ch_xstrdup(path);
-    } else {
-        char cwd[4096];
-        if (!getcwd(cwd, sizeof cwd))
-            ch_die("cannot read the current directory: %s", strerror(errno));
-        r = ch_path_join(cwd, path);
+    /* Path.resolve() semantics (goldenpatch.c header): resolve symlinks where the path
+     * exists, absolute-path fallback otherwise. POSIX realpath() does both; MSVC
+     * _fullpath() is lexical only — symlinks/reparse points stay unresolved (documented
+     * shortfall). A missing or failed resolution falls back to the lexical absolute path;
+     * the result is normalised either way. */
+    char *r = NULL;
+#ifdef _WIN32
+    r = _fullpath(NULL, path, 0);
+#else
+    r = realpath(path, NULL);
+#endif
+    if (!r) {
+        if (ch_path_is_absolute(path)) {
+            r = ch_xstrdup(path);
+        } else {
+            char cwd[4096];
+            if (!getcwd(cwd, sizeof cwd))
+                ch_die("cannot read the current directory: %s", strerror(errno));
+            r = ch_path_join(cwd, path);
+        }
     }
     normalise(r);
     return r;

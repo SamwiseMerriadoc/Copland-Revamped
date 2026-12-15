@@ -58,8 +58,10 @@ void ch_wr32(uint8_t *p, uint32_t v);
 int ch_read_file(const char *path, ch_buf *out);
 int ch_write_file(const char *path, const void *data, size_t n);
 
-/* Path helpers. ch_abspath returns a malloc'd absolute path (no symlink resolution required);
- * ch_dirname returns a malloc'd parent directory; ch_basename points into its argument. */
+/* Path helpers. ch_abspath returns a malloc'd absolute path: symlinks are resolved when the
+ * path exists (realpath on POSIX; MSVC _fullpath is lexical — symlinks unresolved there);
+ * a nonexistent path falls back to a lexical absolute path. ch_dirname returns a malloc'd
+ * parent directory; ch_basename points into its argument. */
 char *ch_abspath(const char *path);
 char *ch_dirname(const char *path);
 const char *ch_basename(const char *path);
