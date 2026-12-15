@@ -508,7 +508,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
         int fin = ch_stage4b_test_apply_ported(&base, &v2, &in, &op_n);
         printf("stage 4b baseline: ops applied through %d (expect %d)\n", fin, expect_ops);
         if (fin != expect_ops) {
-            printf("FAIL: baseline ran only through op %d, expected %d (a ported op did not run)\n",
+            printf("FAIL: baseline ran through op %d, expected %d (op count mismatch)\n",
                    fin, expect_ops);
             failures++;
         }
@@ -543,8 +543,8 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
         int fin = ch_stage4b_test_apply_ported(&work, &v2, &in, &op_n);
         printf("stage 4b moved: ops applied through %d (expect %d)\n", fin, expect_ops);
         if (fin != expect_ops) {
-            printf("FAIL: moved run applied only through op %d, expected %d "
-                   "(a ported op did not run under relocation)\n",
+            printf("FAIL: moved run applied through op %d, expected %d "
+                   "(op count mismatch under relocation)\n",
                    fin, expect_ops);
             failures++;
         }

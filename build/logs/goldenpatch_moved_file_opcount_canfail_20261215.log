@@ -1,0 +1,107 @@
+MUTATION: expect_ops 25->24 (pm7500 pass) in test_goldenpatch_moved_file.c:495 to prove the op-count guard is non-vacuous; gossamer pass (expect 38) untouched.
+RESTORED: expect_ops back to 25; source byte-exact (sha256 d50755516c8dcbde009dd9c6208689450e30a54db48b377142d4c68a4b162d04); rebuilt.
+COMMAND: build/Release/test_goldenpatch_moved_file assets/disk-images/copland_b2_outer_banks.img build/opcount_canfail_stage
+=== machine=pm7500 (gossamer=0) ===
+stage 3: expanded 125894656 -> 268435456 bytes, al 4096, 36600 free blocks
+OP 03 b2s_Timer babf56bd7598ca8d3ad013b0a046a4a3b2b4d42b137b7564f61118e4f6a5ef4f
+OP 04 b2s_OpenTptATalk 72d0e2cd2c6f21645768529c738bb3936f9867c2cd705af156f011be122e384a
+OP 05 b2s_MemAllocatorGlobals 71b8f73564cf18d349b236cbb63281721cdd80948dc4c6c9031e9bce6ea7a389
+OP 06 b2s_MemAllocators 0418bdf2db848f682be7f8a900bd8190d7eb155ec191093e664eeb483c1e7bf6
+OP 07 b2s_Quickdraw_F01 52ddbf53066f5ce27d877e8dc84bab56a7854316c31001c55f73343d87d6481b
+OP 08 b2s_Quickdraw_F24q 5ff981102eef05998dbba6ef0af7f07da399967d6478073071c78af896820971
+OP 09 b2s_Finder 04585b3b40f45db699cf2634512461f197241dd4f2a1434587c52725da32d5f4
+OP 10 b2s_Windows_F04 1ba3fd593d44b4aa10f59a89b4c36cb102268242271c7cbd07d4aebd1f3d5a63
+OP 11 b2s_IconServer c6a796df58072fc8154e546a3b69516681a3a14872421e2f58a17bda0766ee9f
+OP 12 b2s_Navigation 1dc84eb20c859e9c190f3d972771166494b279cd2c0e93b595c6881cee379960
+OP 13 b2s_Dialogs 97877169b89bf9d75902b65cd4ef55d776a658bd01579cefe6c39ae40d369520
+OP 14 b2s_Windows_F23a c6ec2622832290308567e1d4d470b6f8e6809ed2cf51f65819e4de9f46fb2cee
+OP 15 b2s_Windows_F23b e0279c12f422c9609b644b4ea56b2ea3ca362b62537e234df393decb5934930c
+stage 4a: b2s batches applied (reference op counter 15)
+stage 4b baseline: ops applied through 25 (expect 24)
+FAIL: baseline ran through op 25, expected 24 (op count mismatch)
+moved :Mac OS Folder:Finder                          data[28917..29336) resource[29336..29418)
+moved :System Libraries:68kEnvironment:68kEnvironment data[29418..29419) resource[29419..29420)
+moved :Server Libraries:ProcessServer                data[29420..29432) resource[29432..29433)
+moved :System Libraries:HIPanelsBundle:HILists       data[29433..29452) resource[29452..29453)
+moved :System Libraries:Files                        data[29453..29503) resource[29503..29504)
+moved :System Libraries:HFSFileSystem                data[29504..29543) resource[29543..29544)
+moved :System Libraries:Processes                    data[29544..29552) resource[29552..29553)
+moved :System Libraries:Resources                    data[29553..29575) resource[29575..29576)
+moved :System Libraries:Windows:Windows              data[29576..29622) resource[29622..29623)
+moved :Hardware Support:PSMotherboard                data[29623..29632) resource[29632..29633)
+stage 4b moved: ops applied through 25 (expect 24)
+FAIL: moved run applied through op 25, expected 24 (op count mismatch under relocation)
+ok: :Mac OS Folder:Finder                          identical after relocation (data 1716224 B, resource 335872 B)
+ok: :System Libraries:68kEnvironment:68kEnvironment identical after relocation (data 4096 B, resource 4096 B)
+ok: :Server Libraries:ProcessServer                identical after relocation (data 49152 B, resource 4096 B)
+ok: :System Libraries:HIPanelsBundle:HILists       identical after relocation (data 77824 B, resource 4096 B)
+ok: :System Libraries:Files                        identical after relocation (data 204800 B, resource 4096 B)
+ok: :System Libraries:HFSFileSystem                identical after relocation (data 159744 B, resource 4096 B)
+ok: :System Libraries:Processes                    identical after relocation (data 32768 B, resource 4096 B)
+ok: :System Libraries:Resources                    identical after relocation (data 90112 B, resource 4096 B)
+ok: :System Libraries:Windows:Windows              identical after relocation (data 188416 B, resource 4096 B)
+ok: :Hardware Support:PSMotherboard                identical after relocation (data 36864 B, resource 4096 B)
+=== machine=gossamer (gossamer=1) ===
+stage 2: 12 winref prepatches applied and verified (gossamer path)
+stage 3: expanded 125894656 -> 268435456 bytes, al 4096, 36600 free blocks
+OP 15 b2s_Timer 098a8909b9a8250d067e12f51915efeed2865fba0394702a44e11fa2ecc6718b
+OP 16 b2s_OpenTptATalk 299d9292d38cf9a6ad8c8277673f54237b5c27bce9b9a9fb04b629ca538e116e
+OP 17 b2s_MemAllocatorGlobals ee70b2e53ea8cd00fb1a82798e0d334d12a7b7263234d4e8db271a731ff37f0b
+OP 18 b2s_MemAllocators 343649dd32110f1002348a7434c88fede3395b915742d9d77c852b88a2d48f76
+OP 19 b2s_Quickdraw_F01 ee6d4c8adc1f1476c4723fb48808fae9b4dfc2589c8fb1a19dc1f68174255f90
+OP 20 b2s_Quickdraw_F24q efefc993cbcb019064ceee9afa105d19f5ba53f635d41afdce07f3f561525a78
+OP 21 b2s_Finder b2780da3d8ac8c6c04be4a16b7d58202e2fb63a53e9233c14d649ba8fcf96c72
+OP 22 b2s_Windows_F04 83e1e391c49f2ef07553e1929625761621c3309eb7776f69a3d6cfe2bf575e75
+OP 23 b2s_IconServer c9f4e687cd03ceadf6954d2706b69dbc058acd6ff7372d61ad7c212f0b314426
+OP 24 b2s_Navigation a48992ce5bd29c55aebe03b055ba90c5429da30792648980b256f4430b6c1b2e
+OP 25 b2s_Dialogs 07a4a8d1c0edfde930d925be28402be673a9d59a140da7ae428a59bf28690d99
+OP 26 b2s_Windows_F23a 4849015c7fbc87043cdabceb355723a99e3cd94053ae539e53e5b1de58cde086
+OP 27 b2s_Windows_F23b b810f85ffd48f69f4573a01b1f033e4d6e8d0fd93a90cf96afece8fd8f8a2440
+stage 4a: b2s batches applied (reference op counter 27)
+stage 4b baseline: ops applied through 38 (expect 38)
+moved :Mac OS Folder:Finder                          data[28917..29336) resource[29336..29418)
+moved :System Libraries:68kEnvironment:68kEnvironment data[29418..29419) resource[29419..29420)
+moved :Server Libraries:ProcessServer                data[29420..29432) resource[29432..29433)
+moved :System Libraries:HIPanelsBundle:HILists       data[29433..29452) resource[29452..29453)
+moved :System Libraries:Files                        data[29453..29503) resource[29503..29504)
+moved :System Libraries:HFSFileSystem                data[29504..29543) resource[29543..29544)
+moved :System Libraries:Processes                    data[29544..29552) resource[29552..29553)
+moved :System Libraries:Resources                    data[29553..29575) resource[29575..29576)
+moved :System Libraries:Windows:Windows              data[29576..29622) resource[29622..29623)
+moved :Hardware Support:PSMotherboard                data[29623..29632) resource[29632..29633)
+stage 4b moved: ops applied through 38 (expect 38)
+ok: :Mac OS Folder:Finder                          identical after relocation (data 1716224 B, resource 335872 B)
+ok: :System Libraries:68kEnvironment:68kEnvironment identical after relocation (data 4096 B, resource 4096 B)
+ok: :Server Libraries:ProcessServer                identical after relocation (data 49152 B, resource 4096 B)
+ok: :System Libraries:HIPanelsBundle:HILists       identical after relocation (data 77824 B, resource 4096 B)
+ok: :System Libraries:Files                        identical after relocation (data 204800 B, resource 4096 B)
+ok: :System Libraries:HFSFileSystem                identical after relocation (data 159744 B, resource 4096 B)
+ok: :System Libraries:Processes                    identical after relocation (data 32768 B, resource 4096 B)
+ok: :System Libraries:Resources                    identical after relocation (data 90112 B, resource 4096 B)
+ok: :System Libraries:Windows:Windows              identical after relocation (data 188416 B, resource 4096 B)
+ok: :Hardware Support:PSMotherboard                identical after relocation (data 36864 B, resource 4096 B)
+relocation coverage:
+  covered under relocation (ported stage4b ops whose targets are the moved files):
+    finder_menu_title, blue_box_vectors, obit_interaction, hilists_menuproc_guard,
+    files_zero_write, hfsfs_mapped_append, processes_exit_hook, resources_term_close,
+    resources_shadow_map, windows_dead_stack_windows (plus gossamer_identity, gossamer only)
+  NOT covered under relocation:
+    - staging_copy, expand: structural stages that run before relocation by design
+    - b2s_Timer, b2s_OpenTptATalk, b2s_MemAllocatorGlobals, b2s_MemAllocators,
+      b2s_Quickdraw_F01, b2s_Quickdraw_F24q, b2s_Finder, b2s_Windows_F04, b2s_IconServer,
+      b2s_Navigation, b2s_Dialogs, b2s_Windows_F23a, b2s_Windows_F23b (13 b2s ops):
+      applied in stage 4a BEFORE relocation; verified by the normal gate's per-op hashes
+    - the 12 gossamer winref prepatch sites: pre-expansion, before relocation by design
+    - 25 ops not ported yet (the C port stops at the first unported op, preserving the
+      frozen reference order):
+      aelib_coercion_fix, mixedmode_zero_fill, textcommon_nil_out_guard, menus_nil_out_guard,
+      menus_mdef0_menuproc, memory_handle_check, patchesserver_nil_guard, patches_trap_hook,
+      qtdil_weak_import, dialogs_classic_focus, quickdraw_gqg_guard,
+      navigation_default_location, navigation_putname_select, fscommon_trash_closed_buffers,
+      fontobjects_keep_family_set, interrupt_wrappers_full_context,
+      inputdevices_name_from_record, devices_refnum0_badunit, kernelcore_evnt_max,
+      early_pool_for_ceiling, gestalt_hardware_hook, block_storage_server,
+      add_vectors_file, add_gestalt_library, add_keepsake
+MOVED-FILE TEST FAILED: 2 check(s) failed
+TOOL_RC=1
+EXIT=0
