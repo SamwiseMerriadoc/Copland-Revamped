@@ -1,5 +1,11 @@
 # Development Log
 
+- **2026-12-15 (Study C: the three no-host options tested live):** Claude, at the owner's request ("Study all three first"). Report: [Study_C_Debugger_Free_Options_2026-12-15.md](../research/findings/Study_C_Debugger_Free_Options_2026-12-15.md). Study only; nothing adopted; all patches on scratch copies.
+  - **Cause (VERIFIED):** with no host, every assert ends in `ConnectToHost` waiting for a serial byte, and in D11E4 that wait never times out. The flag that enables the deadline starts at 0, and its only writer (`ConfigureSCC`) stores 0.
+  - **(a) Nub switched off from boot** (KernelCore `li r4,1`→`0`, confirmed loaded): **still freezes**; the kernel's forced-break path re-enables the nub.
+  - **(b) 13 `tw` traps in the Debugger library → `nop`**: **SystemProcess and Chooser open/close stay responsive.** 283 of 428 fragments assert through this library.
+  - **(c) Byte timeouts on** (KernelCore `ConfigureSCC` `li r4,0`→`1`): retries advance, but there was no recovery within about 6 min; finishing it needs more KernelCore patches.
+  - One invalid run (`opta_pm7100_160232`) shared a display with the previous emulator. It is excluded and disclosed; the runner now refuses to start while one is up.
 - **2026-12-15 (Finder menu-bar sweep on pm7100 and pm7500; the no-host freeze located):** Claude, at the owner's request (~14:20), after she froze a visible pm7100 by choosing SystemProcess. Full report: [Menu_Bar_Sweep_2026-12-15.md](../testing/Menu_Bar_Sweep_2026-12-15.md). Findings only; no fixes, no numbers.
   - Every Finder menu item was chosen on pm7100 and pm7500, with a liveness probe after each. pmg3dt was not swept (play-mode defect).
   - **Asserts (VERIFIED):**
