@@ -1,0 +1,151 @@
+# Copland D11E4 Beta B4 "Appalachia" — Failure FBB-12 Comprehensive Technical Report
+
+**Document ID:** `COPLAND-B4-FBB12-REPORT`  
+**Date:** 2026-12-15  
+**Target Platform:** Power Mac 7500 (`pm7500`, Open Firmware `1.0.5`, PowerPC `601`) under DingusPPC, 256 MB. The defect is in machine-independent R1 code (`68kExceptionVectors`), so it is expected on `pmg3dt` and `pm7100` as well (`STRONGLY SUPPORTED`, not run there).  
+**Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"), Blue Box (68K runtime). Evidence image: copies of the B4 programs image `build/compare/b4/copland_b4_programs_pm7500.img` (`a52c94dd…`) with a trace build of `68kExceptionVectors` injected (`hfsinject`); the image itself was not changed.  
+**Status:** **FAILURE FBB-12 DISSECTED & FIXED IN SOURCE (`VERIFIED` on `pm7500`)** — committed on `feat/f22-b2s-ndrv-live`, not pushed; not promoted; the canonical `68kExceptionVectors.pef` (`e9faf417…`) and the goldens still carry the defect. The owner gave the number on 2026-12-15.
+
+**Failure-series note:** FBB-12 belongs to the FBB sub-series (68K-runtime failures) of the Beta F-Series. It was not found by a failing test: the full code review of 2026-12-15 (`CODE_REVIEW_2026-12-15.md`, workspace root, finding C1) found it in the source and a trace build confirmed it. It is the first FBB number of Beta B4.
+
+---
+
+## 1. Executive Summary
+
+**Symptom (`VERIFIED`, trace evidence; no user-visible failure observed).** When a classic program dies by a 68K exception, R1's exception exit (`BlueBox68KExceptionExit`) should run four cleanup steps once for that program before ending it:
+- `MarkReleasedStackForWindows()` (FBB-11);
+- `HideApplicationLayer()` (FBB-6);
+- `DisposeProcessGXClients()` (D13);
+- `ForgetProcessWindows()` (FBB-4 cache).
+
+In a boot where BusErrProbe crashes twice, the first crash ran all four, but **the second crash ran none of them**: trace line `EXF exc pid 1000c inst 12ebe94 started 1 err 1`, with no `hide` line after it (run `20261215_055458`). The program still ended with the right alert ("…unexpectedly quit, because an error of type 1 occurred") and the Finder stayed up, because `ExitTask` runs either way.
+
+**Cause (`VERIFIED`).** The once-guards were plain statics:
+- `static volatile int gExceptionExitStarted` in the exception exit;
+- `static volatile int hidden` in `HideApplicationLayer`.
+
+Their comments assumed one library instance per program ("CFM gives every classic application its own instance"). That holds for the ExitToShell hook. It does **not** hold for the exception exit. The 68K exception vectors in shared low memory are installed by the first instance only: the Blue Box's own, kernel process `10004`, the only instance that sees vector 2 = `0xFFFFFFFF` at init. So every program's exception exit runs on that instance's data (`inst 12ebe94` for every exception exit, whatever process crashed). The first exception exit of a boot set both flags for good, and every later exception exit in the same boot skipped its cleanup.
+
+**Fix (`VERIFIED`; committed, not promoted).** Both guards became an `ExitProcessSet`: 8 slots of kernel process IDs, oldest reused. `FirstTimeForProcess()` returns 1 the first time a given process asks, and 0 after that. The cleanup and the layer hide now run once per process, whichever instance runs them. A nested exception inside a process's own cleanup still goes straight to `ExitTask`, as before. Re-test: in the same two-crash boot, both exits now show `first 1` followed by `hide` (run `20261215_060351`). Normal quits are unchanged (run `20261215_060842`). `make check` passes.
+
+**Still `UNKNOWN`/open:** the user-visible damage the defect could do to a program that has windows or GX clients and crashes second in a boot (§2.5) was reasoned from the code, not observed. Promotion, CST on all current builds and the commit are the owner's decisions.
+
+## 2. Diagnostic Investigation & Reverse Engineering Findings
+
+### 2.1 Method: a trace build of R1 (`VERIFIED`)
+- **Source:** a scratch copy of `source/copland/system/blue_box_68k_exception_vectors.c` at `HEAD` `8dc6ced` (`build/review_exitflag/bbv_trace.c`). It adds `dprintf(0, fmt, …)` traces, imported from `Debugger` in a scratch manifest (`bbv_trace.json`; the FBB-6 `FBB6_TRACE` method). The traces fire at:
+  - library init (`EXF init`: kernel process ID, the address of `&gExceptionExitStarted` as an instance marker, and the bus-error vector at low memory `0x08`);
+  - ExitToShell hook install (`EXF hook`);
+  - `HideApplicationLayer` after its guard (`EXF hide`, with the old `hidden` value);
+  - the exception exit (`EXF exc`, with `started` before the test).
+- **Build:** project flags (`-mcpu=601 -O2 -std=c99 -Wall -Wextra -Werror …`) and the C99 `elf2pef`; the trace PEF is 23,088 B (`16a8458c…`). It was injected with `hfsinject` into a copy of the B4 programs image. The copy's original `68kExceptionVectors` data fork is 22,672 B, the canonical size; that it is the canonical `e9faf417…` is `STRONGLY SUPPORTED` (the size matches; its hash was not taken).
+- **Runs:** `run_compare.py --machine copland_pm7500`, one emulator at a time, under the memory gate. The nub `PrintfMsg` events are in each stress session's `result.json`.
+- **A-05 twice:** the A-05 recipe (BusErrProbe, deliberate bus error) was doubled in memory (scratch driver `a05_twice.py`), giving two crashes in one boot.
+
+### 2.2 Which instance runs what (`VERIFIED`, runs `20261215_055104` and `20261215_055458`)
+- Each process that loads the library gets its own instance: `10004` at `12ebe94`, `10008` at `2219e94`, `10009` at `250fe94`, then one per launched program (`1000a`, `1000b`, `1000c`; addresses are reused after a program quits, e.g. `384fe94`).
+- Only `10004` sees vector 2 = `ffffffff` at init. Every later instance sees it already pointing into the first instance's data (`12eb754` in the trace build, `12eb734` in the fixed trace build). So the vectors belong to the Blue Box instance.
+- The ExitToShell hook is installed in each program's own instance (`EXF hook pid 1000a inst 384fe94 hook 0 …`), so a normal quit runs in the program's own instance.
+- Every exception exit runs in the Blue Box instance:
+
+  ```
+  116.33 EXF exc pid 1000b inst 12ebe94 started 0 err 1
+  116.36 EXF hide pid 1000b inst 12ebe94 hidden 0
+  200.56 EXF exc pid 1000c inst 12ebe94 started 1 err 1
+  ```
+  (run `20261215_055458`, stress session `20261215_055459_cmp_20261215_055458_A-05_copland_pm7500`; times in seconds from boot)
+
+- The second exception exit, from a different process (`1000c`), finds `started 1` and skips its cleanup; no `hide` follows. The exception path's `hidden` flag is the Blue Box instance's too, so it was also already set.
+
+### 2.3 Normal quits are per program (`DISPROVEN` for that path)
+The review's first reading was that all of C1 might apply to normal quits as well. A-01 TattleTech (run `20261215_055104`, 0 task halts) shows each quitting process hiding its layer in its own instance, with `hidden 0` each time:
+- `1000a` at 86.64 s;
+- `1000b` at 137.1 s;
+- `1000c` at 188.77 s.
+
+So FBB-12 is limited to the exception exit.
+
+### 2.4 Why the guard existed (`VERIFIED`, source history)
+Both plain guards entered the repository in commit `81e4cb4` (2026-12-06), which promoted the FBB-6 work of 2026-12-05:
+- `hidden` came with `HideApplicationLayer` (FBB-6 option A);
+- `gExceptionExitStarted` came with the GX cleanup at the exception exit (owner, 2026-12-05).
+
+Its purpose, which the fix keeps: if the cleanup itself takes a second 68K exception, the nested exit must go straight to `ExitTask` instead of re-entering the cleanup. FBB-11 (2026-12-08) later added `MarkReleasedStackForWindows()` under the same guard.
+
+Whether any earlier test run had two exception exits in one boot is `UNKNOWN`; none was reported, and no scenario before this one crashed two programs in one boot on purpose.
+
+### 2.5 What a skipped cleanup would do (`STRONGLY SUPPORTED` from the code; not observed)
+For a program that crashes after another program has already crashed in the same boot:
+- **No `HideApplicationLayer`:** its windows are still shown when D11E4's `TERM_Windows` disposes the layer. That is the FBB-6 TattleTech quit-time crash chain (activation → `ActivatePalette` → `_eLocalToGlobal` through the dying A5).
+- **No `MarkReleasedStackForWindows`:** windows whose records live on the dead 68K stack are walked. That is the FBB-11 `−2,418` fault chain.
+- **No `DisposeProcessGXClients`:** its QuickDraw GX clients leak ("not disposed").
+- **No `ForgetProcessWindows`:** its `gWindowsCache` entry stays until the 8-slot ring reuses it. Whether a stale entry can be hit (kernel process ID reuse) is `UNKNOWN`.
+
+BusErrProbe has no layer of its own on screen and no GX client. The two-crash screenshots are pixel-identical before and after the fix (§4), so this run could not show the damage. A two-crash test with a program that has windows, such as a TattleTech exception exit after a BusErrProbe crash, has not been run.
+
+### 2.6 Hypotheses ruled out
+- **"The once-flag is per program, as the comment says" — `DISPROVEN`** for the exception path (§2.2). It is true for the ExitToShell hook (§2.3).
+- **"The second crash is not reaching R1 at all" — `DISPROVEN`:** the second `EXF exc` line is there, from `1000c`, and the alert is the R1 exit's type-1 alert.
+
+## 3. Code, Shim, or Patch Changes
+
+All changes are in `source/copland/system/blue_box_68k_exception_vectors.c` (`git diff --stat` against `8dc6ced`: 35 insertions, 13 deletions). There are no binary patches and no manifest change.
+
+| Where (current lines) | Before (`HEAD` `8dc6ced`) | After |
+| --- | --- | --- |
+| 40 | — | `extern uint32_t CurrentKernelProcessID(void);` moved here from two later declarations (old lines 756 and 1382, removed) |
+| 89–115 | `static volatile int gExceptionExitStarted;` (line 91) with a comment saying it is per application | `kExitProcessSlots = 8`, `typedef struct ExitProcessSet { uint32_t process[8]; uint32_t next; }`, `FirstTimeForProcess(volatile ExitProcessSet *)`, `static volatile ExitProcessSet gExceptionExitProcesses;`. The comment records the mechanism and the trace runs. |
+| 126 | `if (!gExceptionExitStarted) { gExceptionExitStarted = 1; …` (lines 102–103) | `if (FirstTimeForProcess(&gExceptionExitProcesses)) { …` |
+| 1550–1557 | `static volatile int hidden;   /* per context: CFM gives every classic application its own instance */` (line 1531), `if (hidden) return; hidden = 1;` | `static volatile ExitProcessSet hidden; if (!FirstTimeForProcess(&hidden)) return;` with a comment on why |
+| 1547–1548 (header comment of `HideApplicationLayer`) | "Once per context" | "Once per process (FBB-12 …)" |
+
+**`FirstTimeForProcess`:**
+- It keys on `CurrentKernelProcessID()`. Process ID 0 is stored as `0xFFFFFFFF`, so it can never match a free slot (not seen in practice).
+- It scans the 8 slots. If the process is already there, it returns 0. Otherwise it stores the process at `next++ % 8` and returns 1.
+- It does not lock. The exception exit runs on the crashing program's task, and two simultaneous exception exits in the single Blue Box are not expected (`HYPOTHESIS`, as for the old flag).
+
+**Why two sets instead of one:** the ExitToShell hook calls `HideApplicationLayer` in the program's own instance. The exception exit calls it in the Blue Box instance. Each instance has its own `hidden` set, which is right: a process takes only one of the two paths.
+
+**Sizes:**
+- `68kExceptionVectors` build: 22,672 B (canonical `e9faf417…`; code 9,968 B, data 10,512 B) → 23,040 B (code 10,272 B, data 10,576 B): code +304 B, data +64 B (two 36-byte sets in place of two 4-byte `int`s).
+- `make pef` output: `build/pef/68kExceptionVectors.pef` `1772b0c2…`; `elf2pef` embeds a timestamp, so compare code, not hashes.
+- The FBB-12 comment-only edits after the re-test do not change the generated code. The `objdump -d` output is identical to the re-tested build (`fbb12.o` vs `fixed.o`).
+
+**Not changed:**
+- the canonical PEF;
+- `config/pef/canonical/README.md`;
+- `CANONICAL_68K_VECTORS_SHA256`, in `tools/image-analysis/b2s_golden_patcher.py:999` and `tools/host/goldenpatch/goldenpatch.c:200`;
+- the goldens.
+
+All four change only at promotion.
+
+## 4. Verification Matrix
+
+All runs: `pm7500`, 256 MB, `run_compare.py`, copy of `copland_b4_programs_pm7500.img` (`a52c94dd…`) with the named R1 build injected, memory gate passed (available ≥ 3 GB before each boot), one emulator at a time. The stress environment's raw session verdicts (`DEBUG_ASSERT_HALT` for A-01 from known asserts, `FATAL_EXCEPTION` for A-05 from the deliberate bus errors) are not the comparison verdict; the comparison verdict is the program verdict below.
+
+| Run (compare / stress session) | R1 build | Scenario | Log signature | Screenshots (`build/compare/runs/<run>/screenshots/`) | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| `20261215_055104` / `20261215_055104_cmp_…A-01_02…` | trace of `HEAD` (`16a8458c…`) | A-01 TattleTech, launch + quit ×2 | three `EXF hide … hidden 0` (`1000a`, `1000b`, `1000c`), each in its own instance; 0 task halts | `tt_a01_*`, `tt_a02_*` | **PASS**; normal quit per program (§2.3) |
+| `20261215_055458` / `20261215_055459_cmp_…A-05…` | trace of `HEAD` | A-05 BusErrProbe ×2 in one boot | `exc pid 1000b … started 0` + `hide`; **`exc pid 1000c … started 1`, no `hide`**; 10 task halts (`0x044d`, deliberate) | `bep_bep_alert.png`, `bep_bep_alert2.png`, `bep_bep_after_ok2.png` | **PASS** (alerts, Finder alive), **defect shown** |
+| `20261215_060351` / `20261215_060352_cmp_…A-05…` | trace of the fix (`198ead37…`, 23,296 B) | A-05 BusErrProbe ×2 in one boot | `exc pid 1000b … first 1` + `hide pid 1000b`; **`exc pid 1000c … first 1` + `hide pid 1000c`**; 10 task halts, as before | same six names; each PNG has the same SHA-256 as in `20261215_055458` (`alert2` `7bc1b1a8…`, `after_ok2` `256d73d0…`) | **PASS, fixed** |
+| `20261215_060842` / `20261215_060842_cmp_…A-01_02…` | trace of the fix | A-01 TattleTech | `hide pid 1000a`, `hide pid 1000b`, each in its own instance; 0 task halts | `tt_a01_closed.png` shows TattleTech still open (first Cmd-Q did not take) | **PASS**; normal quit unchanged |
+| `make check` (log `build/review_exitflag/make_check_fix.log`) | fixed source | build, CTest, toolchain equivalence, link check | `100% tests passed, 0 tests failed out of 17`; `equivalence: 16 identical, 0 different`; `0 broken relative links`; expected `NOTE` that the canonical `68kExceptionVectors.pef` differs from today's build | — | **PASS** |
+
+- **TattleTech quit once in `20261215_060842` (`STRONGLY SUPPORTED`: harness timing, not the fix).** The first Cmd-Q went to TattleTech while its splash screen was up (`tt_a01_launch.png`) and did not quit it; `tt_a01_closed.png` shows the program still open. The second launch step found it running, and the second Cmd-Q quit it (`hide pid 1000b` at 185.41 s). A Cmd-Q that does not take is handled before any quit code runs, so the fix cannot affect it. The pre-fix run quit twice. How often this timing miss happens is `UNKNOWN`. The A-01 regression at promotion will show it again if it recurs.
+- **Not run:** `pmg3dt`, `pm7100`, the CST, and a two-crash test with a program that has windows (§2.5).
+
+## 5. Synchronized Documentation & Next Failure Isolation
+
+- **Synced:**
+  - Ledger: B3 Native Comparison defect table, FBB-12 row.
+  - History: Stage 44.
+  - `current-status.md`, `development-log.md` (2026-12-15).
+  - Index: `documentation/README.md`.
+  - `CHANGELOG.md`.
+  - The review report `CODE_REVIEW_2026-12-15.md` (workspace root, outside the repository) holds the review context and the C1 sections.
+- **Owner's decisions, open** (the commit was made at her request on 2026-12-15):
+  - promotion of the FBB-12 build as the canonical `68kExceptionVectors.pef`, with the SHA in `config/pef/canonical/README.md` and `CANONICAL_68K_VECTORS_SHA256` (Python + C99 `goldenpatch`), and the golden rebuild;
+  - the `pm7100` rebuild and the CST on all current builds;
+  - whether to keep the screenshot rows the two pre-fix trace runs added to `screenshots/index.csv` (`screenshots/2026-12-15/`).
+- **Suggested test at promotion:** a two-crash boot where the second program has windows, e.g. BusErrProbe, then a TattleTech exception exit. TattleTech's quit exceptions are rare since FBB-8, so a scripted crash is more practical.
+- **Next failure:** none isolated. Other findings of the same review (C2 F-28 resident buffers, C3 `BSReqFinished` NULL dereference) are not FBB failures and have no numbers.

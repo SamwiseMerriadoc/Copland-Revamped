@@ -37,6 +37,7 @@ typedef int32_t OSStatus;
 typedef uint32_t TerminateOptions;
 
 extern OSStatus ExitTask(TerminateOptions options, OSStatus exitStatus); /* Kernel */
+extern uint32_t CurrentKernelProcessID(void);                           /* Kernel */
 
 /* Mixed Mode routine descriptor (D11E4 MixedMode.h layout; 32 bytes, natural alignment matches). */
 typedef struct RoutineRecord {
@@ -85,10 +86,33 @@ static void MarkReleasedStackForWindows(void);   /* FBB-11, see the end of this 
 static void DisposeProcessGXClients(void); /* D13, see below */
 static void ForgetProcessWindows(void);    /* FBB-4 Windows lookups, see CallWindows1 */
 
-/* Set once this application instance has started its exception exit. CFM gives every classic application
- * its own instance of this library, so the flag is per application. If the cleanup below takes a second
- * 68K exception, the nested exit goes straight to ExitTask. */
-static volatile int gExceptionExitStarted;
+/* FBB-12 (owner 2026-12-15): once per kernel process (each classic application is its own process).
+ * Records the processes that have started an exit step. The 68K vectors in shared low memory are installed by the first instance only (the
+ * Blue Box's own), so every application's exception exit runs on that instance's data, not on its own: a
+ * plain flag here was set by the first exception exit of a boot and made every later one skip its cleanup
+ * (VERIFIED, trace runs 20261215_055104 and 20261215_055458). A process seen again is a nested exception
+ * inside its own cleanup and goes straight to ExitTask. Eight slots, oldest reused; process ID 0 (not seen
+ * in practice) gets a key of its own so it is never mistaken for an empty slot. */
+enum { kExitProcessSlots = 8 };
+typedef struct ExitProcessSet {
+    uint32_t process[kExitProcessSlots];    /* 0: free */
+    uint32_t next;
+} ExitProcessSet;
+
+static int FirstTimeForProcess(volatile ExitProcessSet *set)
+{
+    uint32_t process = CurrentKernelProcessID();
+    uint32_t key = process != 0 ? process : 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < kExitProcessSlots; i++) {
+        if (set->process[i] == key) {
+            return 0;
+        }
+    }
+    set->process[set->next++ % kExitProcessSlots] = key;
+    return 1;
+}
+
+static volatile ExitProcessSet gExceptionExitProcesses;
 
 /* End the faulting application exactly once with its 7.5.5 error number as the exit status. First its
  * windows are hidden (FBB-6) and its QuickDraw GX clients are disposed, as ExitToShell does for a normal
@@ -99,8 +123,7 @@ static volatile int gExceptionExitStarted;
 static void BlueBox68KExceptionExit(OSStatus errorNumber)
 {
     *(volatile int16_t *)(gLowMemoryBase + kDSErrCode) = (int16_t)errorNumber;
-    if (!gExceptionExitStarted) {
-        gExceptionExitStarted = 1;
+    if (FirstTimeForProcess(&gExceptionExitProcesses)) {
         MarkReleasedStackForWindows();
         HideApplicationLayer();
         DisposeProcessGXClients();
@@ -753,7 +776,6 @@ extern int16_t PBHOpenRFSync(void *paramBlock);   /* Files */
 extern int16_t PBGetEOFSync(void *paramBlock);    /* Files */
 extern int16_t PBReadSync(void *paramBlock);      /* Devices */
 extern int16_t PBCloseSync(void *paramBlock);     /* Devices */
-extern uint32_t CurrentKernelProcessID(void);     /* Kernel */
 
 enum {
     kResForkTraps = 4,
@@ -1379,7 +1401,6 @@ enum {
  * is keyed by kernel process ID, because which instance of this library a trap-table routine descriptor
  * reaches does not decide which process's Windows instance the call needs. A process's entry is dropped
  * when it quits (ExitToShell hook) or dies (68K exception exit). */
-extern uint32_t CurrentKernelProcessID(void);   /* Kernel */
 
 enum {
     kWindowsCacheSlots = 8,
@@ -1523,16 +1544,17 @@ static void InstallLayerDispatchFrontEnd(void)
  * library sees -- ExitToShell (through the D13 hook) and the 68K exception exit -- while the application's
  * context, A5 included, is still intact. The activation then happens at this point, and TERM_Windows
  * later disposes a hidden layer without activating anything. To the user, the application's windows go
- * away as it quits, as on System 7.5.5. Once per context; Windows is looked up through CFM in the
- * quitting application's context (as for FBB-4). A context without a primary layer is left alone.
+ * away as it quits, as on System 7.5.5. Once per process (FBB-12, 2026-12-15: was once per instance, which on the
+ * exception exit meant once per boot). Windows is looked up through CFM in the quitting application's context (as for FBB-4). A context without a primary layer is left alone.
  * =================================================================================================== */
 static void HideApplicationLayer(void)
 {
-    static volatile int hidden;   /* per context: CFM gives every classic application its own instance */
-    if (hidden) {
+    /* Once per process, not once per instance: the ExitToShell hook runs in the application's own instance,
+     * but the exception exit runs in the Blue Box's (see FirstTimeForProcess). */
+    static volatile ExitProcessSet hidden;
+    if (!FirstTimeForProcess(&hidden)) {
         return;
     }
-    hidden = 1;
     uintptr_t layer = (uintptr_t)CallWindows1(kWinPrimaryLayer, 0);
     if (layer == 0 || (layer & 3u) != 0 || layer < 0x10000u ||
         *(const volatile uint32_t *)(layer + 0x40) != kLayerSignature) {

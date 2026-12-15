@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased] - 2026-12-15 — FBB-12: 68K Exception-Exit Cleanup per Process
+### Fixed
+- **FBB-12** (owner numbered 2026-12-15; committed on `feat/f22-b2s-ndrv-live`, not pushed): `source/copland/system/blue_box_68k_exception_vectors.c`. The exception exit's once-flag `gExceptionExitStarted` and `HideApplicationLayer`'s `hidden` are now per-process sets (`ExitProcessSet`, `FirstTimeForProcess()`, 8 slots keyed by `CurrentKernelProcessID()`). Every program's 68K exception exit runs on the Blue Box's own library instance, so the plain flags made every crash after the first in a boot skip its cleanup (released-stack range, layer hide, GX disposal, Windows cache). Re-test on `pm7500`: A-05 BusErrProbe ×2 `20261215_060351`, A-01 `20261215_060842`, `make check` PASS. R1 build 22,672 B → 23,040 B; the canonical `68kExceptionVectors.pef` is unchanged until promotion. [FBB-12 Deep Dive](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
+
 ## [Unreleased] - 2026-12-14 — ADR-0009 Phase 3: `goldenpatch` C99 Port (B2-S Golden Patcher)
 ### Added
 - `tools/host/goldenpatch`: C99 port of the frozen `b2s_golden_patcher.py` image-patching path (ADR-0009 Phase 3 — the B4 exit gate, Python removal). The ported prefix reproduces the reference op-for-op on both goldens — pm7500 to op 25, gossamer to op 38 — and the stage-4b+ install table ports 11 installs through `windows_dead_stack_windows`; the remaining 25 are unported (production stops at the first), so the FINAL goldens are the next increment.
