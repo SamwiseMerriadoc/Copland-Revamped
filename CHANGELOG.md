@@ -1,8 +1,9 @@
 # Changelog
 
-## [Unreleased] - 2026-12-15 — ADR-0009 Phase 3: `goldenpatch` ops 26–47
+## [Unreleased] - 2026-12-15 — ADR-0009 Phase 3: `goldenpatch` ops 26–50 (every golden-path op)
 ### Added
-- `tools/host/goldenpatch`: `gestalt_hardware_hook` and `block_storage_server` ported (pm7500 ops 46–47, gossamer 59–60); only the three file additions remain.
+- `tools/host/goldenpatch`: the last three installs ported (`add_vectors_file`, `add_gestalt_library`, `add_keepsake`; pm7500 ops 48–50, gossamer 61–63). The frozen tool makes them with `hfsutils` (`hmount`/`hcopy -m`/`humount`) on the written image; the new `hfs_hcopy.c` reproduces the bytes that sequence leaves (bitmap allocation, fork data, catalog B*-tree insert with node splits, folder valence, MDB rewrite, then the frozen timestamp restore). It is an independent C implementation; no `hfsutils` code is used. **The full per-op list and the FINAL hash now match the frozen Python on both machines** (pm7500 `aa291f15…`, gossamer `055017bc…`). The moved-file test runs all 50 / 63 ops and compares the three added files; the `.partial` test now checks the success path against the pinned pm7500 golden hash and a die-after-staging path. Still not ported: the `--json-report` build report. `make check` 25/25.
+- `tools/host/goldenpatch`: `gestalt_hardware_hook` and `block_storage_server` ported (pm7500 ops 46–47, gossamer 59–60).
 - `tools/host/goldenpatch`: fourteen more stage-4b+ installs ported (ops 32–45, `patchesserver_nil_guard` through `early_pool_for_ceiling`). The ported prefix now reproduces the reference op-for-op through pm7500 op 45 and gossamer op 58; five ops remain. The moved-file test relocates all 30 files the ported ops patch (was 10) and guards op counts 45 / 58.
 - `tools/host/goldenpatch`: six more stage-4b+ installs ported (`aelib_coercion_fix`, `mixedmode_zero_fill`, `textcommon_nil_out_guard`, `menus_nil_out_guard`, `menus_mdef0_menuproc`, `memory_handle_check`). The ported prefix now reproduces the reference op-for-op through pm7500 op 31 and gossamer op 44. `libcoplandhost` gains `ch_pef_fragment_toc` and `ch_pef_loader_last`. The moved-file test's op-count guard is 31 / 44. `make check` 25/25.
 

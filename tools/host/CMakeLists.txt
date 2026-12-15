@@ -45,8 +45,13 @@ target_link_libraries(pefdump PRIVATE coplandhost)
 # resolution is ch_abspath() — _fullpath on Windows), so the target builds on Windows
 # too (portability batch, Claude 2026-12-15 08:50 item 3).
 add_executable(goldenpatch goldenpatch/goldenpatch.c goldenpatch/golden_prepatches.c
-               goldenpatch/golden_b2s.c goldenpatch/b2s_apply.c goldenpatch/stage4b.c)
+               goldenpatch/golden_b2s.c goldenpatch/b2s_apply.c goldenpatch/stage4b.c
+               goldenpatch/hfs_hcopy.c)
 target_link_libraries(goldenpatch PRIVATE coplandhost)
+# Ops 48-50 read one tracked build input from the source tree, as the frozen tool does from its
+# REPO_ROOT (copland-os/).
+get_filename_component(GOLDENPATCH_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+target_compile_definitions(goldenpatch PRIVATE GOLDENPATCH_SOURCE_ROOT="${GOLDENPATCH_SOURCE_ROOT}")
 
 # ADR-0009 Phase 3 hfsinject tool (port of tools/image-analysis/hfs_inject_pef.py, ruling Q3):
 # non-destructive data-fork injection preserving the cfrg resource fork; fixture in

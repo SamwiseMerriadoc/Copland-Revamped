@@ -1,0 +1,42 @@
+/*
+ * hfs_hcopy.h — goldenpatch: add one file to a classic HFS volume exactly as the frozen golden
+ * patcher's _hcopy_macbinary_keep_dates() does (ADR-0009 Phase 3, ops 48-50).
+ *
+ * The frozen tool runs hfsutils 3.2.6 (`hmount IMG 1`, `hcopy -m FILE.bin FOLDER:`, `humount`) on
+ * the output image and then restores the timestamps hfsutils takes from the clock. This module
+ * reproduces the bytes that sequence leaves on the image without running hfsutils: the volume
+ * bitmap allocation (clump-sized requests from the allocation pointer, trimmed on close), the fork
+ * data written in place with no zero fill, the catalog B*-tree insert (including node splits), the
+ * parent folder valence, and the MDB rewrite at unmount. It is an independent C implementation of
+ * that observable behaviour (hfsutils is GPL; no hfsutils code is used).
+ *
+ * Paths the golden path never takes die (ch_die) rather than guess: an unmounted-dirty or locked
+ * volume, B*-tree growth, extents-overflow records, B*-tree map nodes.
+ */
+#ifndef COPLANDHOST_GOLDEN_HFS_HCOPY_H
+#define COPLANDHOST_GOLDEN_HFS_HCOPY_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "coplandhost/buf.h"
+#include "coplandhost/hfs.h"
+
+typedef struct {
+    uint32_t folder_id;      /* parent folder CNID (the sibling's parent) */
+    const char *name;        /* new file name, Mac Roman bytes, 1-31 chars */
+    const uint8_t *type;     /* 4 bytes */
+    const uint8_t *creator;  /* 4 bytes */
+    const uint8_t *data;     /* data fork */
+    size_t data_len;
+    const uint8_t *rsrc;     /* resource fork (may be NULL when rsrc_len is 0) */
+    size_t rsrc_len;
+    uint32_t cr_dat, md_dat; /* the MacBinary header dates hcopy stores on the file */
+    const char *label;       /* the frozen error label (sibling path) */
+} ch_hcopy_file;
+
+/* Add f to the volume in *img (v parsed from the same bytes), then restore the folder dirMdDat and
+ * the MDB drLsMod as the frozen tool does. Dies on any path the golden build never takes. */
+void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f);
+
+#endif /* COPLANDHOST_GOLDEN_HFS_HCOPY_H */

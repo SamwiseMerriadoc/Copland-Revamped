@@ -4,10 +4,16 @@
  * Install-by-install port of the remaining build_golden_image() installs in
  * tools/image-analysis/b2s_golden_patcher.py (frozen @ 6899163), in the reference order of
  * build/goldenpatch_src/golden_ops_ref_{pm7500,gossamer}.txt. Ops are gated line-for-line
- * against the reference OP list; an op that is not yet ported stops the tool with the frozen
- * fail-loud message before any output is written.
+ * against the reference OP list; every op is ported (2026-12-15). A NULL entry in the op table
+ * would stop the tool with the fail-loud message before any output is written.
  *
  * Divergences from the frozen Python (all documented):
+ *  - ops 48-50 (add_vectors_file, add_gestalt_library, add_keepsake): the frozen tool writes the
+ *    image to disk and runs hfsutils (hmount / hcopy -m / humount) on it; here hfs_hcopy.c
+ *    reproduces the bytes that leaves, in memory. Paths the golden build never takes (a dirty or
+ *    locked volume, B*-tree growth, extents-overflow records, an existing file of the same name,
+ *    which hcopy would replace) die instead of being emulated. Malformed sibling resource forks
+ *    die with a bounds message where the frozen slicing would truncate silently.
  *  - finder_menu_title: the frozen tool round-trips the title through Python's mac_roman
  *    codec (decode the on-disk title, re-encode both titles). mac_roman is a bijection over
  *    all 256 byte values, so the round-trip is the identity on the on-disk bytes; the C port
@@ -30,6 +36,8 @@
 #include "coplandhost/hfs.h"
 #include "coplandhost/hfs_write.h"
 #include "coplandhost/pef.h"
+
+#include "hfs_hcopy.h"
 
 /* ------------------------------------------------------------------ shared helpers */
 
@@ -3430,6 +3438,193 @@ static void apply_block_storage_server(ch_buf *work, ch_hfs *v, const ch_stage4b
     ch_buf_free(&new_pef);
 }
 
+/* ------------------------------------------------------------------ ops 48-50: post-write file adds
+ * The frozen tool writes the image and then adds three files to it with hfsutils
+ * (_hcopy_macbinary_keep_dates: hmount / hcopy -m / humount, then a timestamp restore).
+ * hfs_hcopy.c reproduces that sequence's bytes; these wrappers build the file contents exactly as
+ * the frozen add_library_file() / add_keepsake_file() do. */
+
+/* frozen library_cfrg(): the sibling's one-member cfrg 0, re-sized for the new member name */
+static void library_cfrg(const uint8_t *tmpl, size_t tmpl_len, const char *lib_name, ch_buf *out)
+{
+    size_t name_len = strlen(lib_name), size = 42 + 1 + name_len, body_len;
+    uint8_t member[42];
+    if (tmpl_len < 32 + 43 || ch_rd32(tmpl + 28) != 1)
+        ch_die("expected a one-member cfrg resource");
+    size += (4 - size % 4) % 4;
+    memcpy(member, tmpl + 32, sizeof member);
+    ch_wr16(member + 40, (uint16_t)size);
+    ch_buf_put(out, tmpl, 32);
+    ch_buf_put(out, member, sizeof member);
+    ch_buf_u8(out, (uint8_t)name_len);
+    ch_buf_put(out, lib_name, name_len);
+    body_len = sizeof member + 1 + name_len;
+    ch_buf_zero(out, size - body_len);
+}
+
+/* frozen _resource_fork_single(): a resource fork holding one resource */
+static void resource_fork_single(uint32_t rtype, int16_t rid, const uint8_t *body, size_t body_len, ch_buf *out)
+{
+    uint8_t hdr[16], map[50];
+    uint32_t data_len = (uint32_t)(4 + body_len);
+    memset(map, 0, sizeof map);
+    ch_wr32(hdr, 256);
+    ch_wr32(hdr + 4, 256 + data_len);
+    ch_wr32(hdr + 8, data_len);
+    ch_wr32(hdr + 12, (uint32_t)sizeof map);
+    memcpy(map, hdr, 16);
+    ch_wr16(map + 24, 28);              /* type list offset */
+    ch_wr16(map + 26, (uint16_t)sizeof map); /* name list offset */
+    ch_wr16(map + 28, 0);               /* types - 1 */
+    ch_wr32(map + 30, rtype);
+    ch_wr16(map + 34, 0);               /* resources - 1 */
+    ch_wr16(map + 36, 2 + 8);           /* reference list offset */
+    ch_wr16(map + 38, (uint16_t)rid);
+    ch_wr16(map + 40, 0xFFFF);          /* no name */
+    ch_wr32(map + 42, 0);               /* attributes + data offset 0 */
+    ch_buf_put(out, hdr, sizeof hdr);
+    ch_buf_zero(out, 240);
+    ch_buf_u32(out, (uint32_t)body_len);
+    ch_buf_put(out, body, body_len);
+    ch_buf_put(out, map, sizeof map);
+}
+
+/* frozen add_library_file(): the sibling's last 'cfrg' type entry, its first resource */
+static void sibling_cfrg(const uint8_t *r, size_t len, const char *sibling_path,
+                         const uint8_t **tmpl, size_t *tmpl_len)
+{
+    uint32_t doff, moff, tl, i, n;
+    const uint8_t *t;
+    *tmpl = NULL;
+    if (len < 16)
+        ch_die("%s: resource fork too short", sibling_path);
+    doff = ch_rd32(r);
+    moff = ch_rd32(r + 4);
+    if ((uint64_t)moff + 28 > len)
+        ch_die("%s: resource map runs past the fork", sibling_path);
+    tl = ch_rd16(r + moff + 24);
+    if ((uint64_t)moff + tl + 2 > len)
+        ch_die("%s: resource type list runs past the fork", sibling_path);
+    t = r + moff + tl;
+    n = (uint32_t)ch_rd16(t) + 1;
+    for (i = 0; i < n; i++) {
+        uint32_t ro, ao, ln;
+        uint64_t at;
+        if ((uint64_t)moff + tl + 10 + 8 * i > len)
+            ch_die("%s: resource type list runs past the fork", sibling_path);
+        if (ch_rd32(t + 2 + 8 * i) != 0x63667267u) /* 'cfrg' */
+            continue;
+        ro = ch_rd16(t + 2 + 8 * i + 6);
+        if ((uint64_t)moff + tl + ro + 8 > len)
+            ch_die("%s: cfrg reference runs past the fork", sibling_path);
+        ao = ch_rd32(t + ro + 4) & 0xFFFFFFu;
+        at = (uint64_t)doff + ao;
+        if (at + 4 > len)
+            ch_die("%s: cfrg data runs past the fork", sibling_path);
+        ln = ch_rd32(r + at);
+        if (at + 4 + ln > len)
+            ch_die("%s: cfrg data runs past the fork", sibling_path);
+        *tmpl = r + at + 4;
+        *tmpl_len = ln;
+    }
+    if (!*tmpl)
+        ch_die("%s has no cfrg resource", sibling_path);
+}
+
+static void add_library_file(ch_buf *work, ch_hfs *v, const ch_hfs_file *files, size_t n_files,
+                             const ch_buf *ct, const char *sibling_path, const char *lib_name,
+                             const char *pef_path)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, sibling_path);
+    ch_buf rsrc, cfrg, fork, pef;
+    const uint8_t *tmpl;
+    size_t tmpl_len, rec = (size_t)ent->leaf_node * 512 + ent->data_off;
+    ch_hcopy_file f;
+
+    ch_buf_init(&cfrg);
+    ch_buf_init(&fork);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    sibling_cfrg(rsrc.p, rsrc.len, sibling_path, &tmpl, &tmpl_len);
+    library_cfrg(tmpl, tmpl_len, lib_name, &cfrg);
+    resource_fork_single(0x63667267u /* 'cfrg' */, 0, cfrg.p, cfrg.len, &fork);
+    if (ch_read_file(pef_path, &pef) != 0)
+        ch_die("cannot read %s", pef_path);
+    if (rec + 52 > ct->len)
+        ch_die("%s: catalog record runs past the catalog", sibling_path);
+
+    memset(&f, 0, sizeof f);
+    f.folder_id = ent->par_id;
+    f.name = lib_name;
+    f.type = (const uint8_t *)"shlb";
+    f.creator = (const uint8_t *)"maxx";
+    f.data = pef.p;
+    f.data_len = pef.len;
+    f.rsrc = fork.p;
+    f.rsrc_len = fork.len;
+    f.cr_dat = ch_rd32(ct->p + rec + 44); /* filCrDat / filMdDat of the sibling */
+    f.md_dat = ch_rd32(ct->p + rec + 48);
+    f.label = sibling_path;
+    ch_hcopy_add_file(work, v, &f);
+
+    ch_buf_free(&rsrc);
+    ch_buf_free(&cfrg);
+    ch_buf_free(&fork);
+    ch_buf_free(&pef);
+}
+
+static void apply_add_vectors_file(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                   const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    add_library_file(work, v, files, n_files, ct, SIXTYEIGHTK_ENV_PATH, BLUE_BOX_VECTORS_LIB,
+                     in->vectors_pef);
+}
+
+#define GESTALT_HARDWARE_LIB "GestaltHardware"
+
+static void apply_add_gestalt_library(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    add_library_file(work, v, files, n_files, ct, GESTALT_PATH, GESTALT_HARDWARE_LIB, in->gestalt_pef);
+}
+
+/* frozen KEEPSAKE_* (tracked build input, read from the source tree as the frozen REPO_ROOT does) */
+#define KEEPSAKE_PICT GOLDENPATCH_SOURCE_ROOT "/config/pict/keepsake.pict"
+#define KEEPSAKE_SHA256 "5f4038661b9dd1746c5a169624eb43070511cbe078a01df0fc999fafa3036b2b"
+#define KEEPSAKE_NAME "Bikes In Beaufort"
+#define KEEPSAKE_SIBLING ":Mac OS Folder:Preferences:ColorSync\xE2\x84\xA2 Profiles:Default System Profile"
+
+static void apply_add_keepsake(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                               const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *sib = ch_hfs_find(files, n_files, KEEPSAKE_SIBLING);
+    size_t rec = (size_t)sib->leaf_node * 512 + sib->data_off;
+    ch_buf pict;
+    char sha[65];
+    ch_hcopy_file f;
+    (void)in;
+
+    if (ch_read_file(KEEPSAKE_PICT, &pict) != 0)
+        ch_die("cannot read %s", KEEPSAKE_PICT);
+    ch_sha256_hex(pict.p, pict.len, sha);
+    if (strcmp(sha, KEEPSAKE_SHA256) != 0)
+        ch_die("%s does not match its pinned hash (%.16s...)", KEEPSAKE_PICT, KEEPSAKE_SHA256);
+    if (rec + 52 > ct->len)
+        ch_die("%s: catalog record runs past the catalog", KEEPSAKE_SIBLING);
+
+    memset(&f, 0, sizeof f);
+    f.folder_id = sib->par_id;
+    f.name = KEEPSAKE_NAME;
+    f.type = (const uint8_t *)"PICT";
+    f.creator = (const uint8_t *)"ttxt";
+    f.data = pict.p;
+    f.data_len = pict.len;
+    f.cr_dat = ch_rd32(ct->p + rec + 44);
+    f.md_dat = ch_rd32(ct->p + rec + 48);
+    f.label = KEEPSAKE_SIBLING;
+    ch_hcopy_add_file(work, v, &f);
+    ch_buf_free(&pict);
+}
+
 typedef void (*ch_stage4b_fn)(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                               const ch_hfs_file *files, size_t n_files, ch_buf *ct);
 
@@ -3475,9 +3670,9 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
     { "gestalt_hardware_hook", 0, apply_gestalt_hardware_hook },
     { "block_storage_server", 0, apply_block_storage_server },
-    { "add_vectors_file", 0, NULL },
-    { "add_gestalt_library", 0, NULL },
-    { "add_keepsake", 0, NULL },
+    { "add_vectors_file", 0, apply_add_vectors_file },
+    { "add_gestalt_library", 0, apply_add_gestalt_library },
+    { "add_keepsake", 0, apply_add_keepsake },
 };
 static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b_ops[0];
 
@@ -3543,4 +3738,13 @@ int ch_stage4b_test_apply_ported(ch_buf *work, ch_hfs *v, const ch_stage4b_input
     (void)stage4b_run(work, v, in, op, 0);
     return *op;
 }
+
+/* The files ops 48-50 add (paths as ch_hfs_find resolves them), for the moved-file comparison. */
+const char *const ch_stage4b_test_added_files[] = {
+    ":System Libraries:68kEnvironment:" BLUE_BOX_VECTORS_LIB,
+    ":System Libraries:" GESTALT_HARDWARE_LIB,
+    ":Mac OS Folder:Preferences:ColorSync\xE2\x84\xA2 Profiles:" KEEPSAKE_NAME,
+};
+const size_t ch_stage4b_test_n_added_files =
+    sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];
 #endif /* GOLDENPATCH_MOVED_TEST */

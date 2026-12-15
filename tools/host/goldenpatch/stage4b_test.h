@@ -37,9 +37,14 @@ void ch_stage4b_test_rename_menu_title(const uint8_t *rsrc, size_t rlen, const u
  * *op is the running op counter: the caller seeds it with the reference number reached before
  * stage 4b (pm7500 = 15, gossamer = 27), it advances by one per op actually run, and the return
  * value is that final op number, so the moved-file CTest can assert the whole ported prefix ran
- * (25 / 38) instead of passing on a silent zero-op no-op (Claude ruling 2026-12-14 21:05).
+ * (50 / 63) instead of passing on a silent zero-op no-op (Claude ruling 2026-12-14 21:05).
  * Defined in stage4b.c only under -DGOLDENPATCH_MOVED_TEST (the moved-file CTest target) and never
  * compiled into goldenpatch itself. Claude ruling 2026-12-14 17:05, moved-file CTest. */
 int ch_stage4b_test_apply_ported(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, int *op);
+
+/* The files the post-write adds (ops 48-50) create, as catalog path suffixes, so the moved-file
+ * CTest can compare them between its baseline and relocated runs. Same build condition. */
+extern const char *const ch_stage4b_test_added_files[];
+extern const size_t ch_stage4b_test_n_added_files;
 
 #endif /* COPLANDHOST_STAGE4B_TEST_H */

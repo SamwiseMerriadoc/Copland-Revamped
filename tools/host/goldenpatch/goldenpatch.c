@@ -16,8 +16,11 @@
  *   stage 4b+ the remaining golden-path installs (stage4b.c), ported install by install and
  *            gated line-for-line against build/goldenpatch_src/golden_ops_ref_*.txt (Claude
  *            review 2026-12-14 09:06: each frozen install must be ported — replaying
- *            whole-image byte deltas is not a port). The tool stops at the first install
- *            that is not yet ported and writes no output.
+ *            whole-image byte deltas is not a port). All of them are ported (2026-12-15),
+ *            including the three post-write file adds the frozen tool makes with hfsutils
+ *            (hfs_hcopy.c reproduces their bytes); the full per-op list and FINAL hash match
+ *            the frozen tool on both machines. A NULL entry in the op table would still stop
+ *            the tool before any output is written.
  * The tool builds golden-path images only: the stage-4b+ flags are required, and their
  * values are validated against the golden path (canonical PEF hashes, "Piedmont" title,
  * machine-default RAM ceiling, 256 MiB expansion, perm-pool off) before any work, so the
@@ -32,9 +35,9 @@
  * Divergences from the frozen Python (all documented):
  *  - stdout carries the per-op hash list instead of the JSON summary (--json-report stays
  *    refused until the report port lands).
- *  - stage 4b+ is being ported install by install: the tool dies with "stage 4b+ installs
- *    not yet ported" at the first install not yet ported and writes no output. The frozen
- *    tool's canonical-PEF hash mismatch is a warning that proceeds with the given PEF, while
+ *  - the frozen tool writes the output image and then runs hfsutils on it for the last three
+ *    installs; here those adds run in memory (hfs_hcopy.c) and the image is written once,
+ *    with the same final bytes. The frozen tool's canonical-PEF hash mismatch is a warning that proceeds with the given PEF, while
  *    here a non-canonical PEF dies before any work. Likewise --expand-mb must be exactly 256
  *    and --perm-pool-2mb is refused: the golden path is fixed (256 MiB expansion, perm-pool
  *    off).
@@ -71,7 +74,7 @@ typedef struct {
     int gossamer;
     int perm_pool_2mb; /* last explicit --perm(-no)-pool-2mb wins; absent = frozen None -> off */
     /* Stage-4b+ flags: parsed here, then validated against the golden-path values before
-     * any work runs (stage 4b+ itself is not yet ported — see the header note). */
+     * any work runs (see the header note). */
     const char *finder_title; /* --finder-menu-title; must be "Piedmont" */
     int classic_compat;       /* --classic-compat; required on the golden path */
     const char *vectors_pef;  /* --blue-box-68k-vectors; must hash canonical */
@@ -462,10 +465,10 @@ int main(int argc, char **argv)
     ch_sha256_hex(work.p, work.len, sha);
     printf("FINAL %s\n", sha);
 
-    /* dst receives the final golden image. The frozen tool writes dst after the remaining
-     * stage-4 patches land and then performs the post-write adds on dst (hash-list ops
-     * add_vectors_file / add_gestalt_library / add_keepsake); the port must reproduce that
-     * ordering when stage 4b+ lands. */
+    /* dst receives the final golden image. The frozen tool writes dst before its post-write
+     * adds (hash-list ops add_vectors_file / add_gestalt_library / add_keepsake) and runs
+     * hfsutils on that file; here the adds already ran in memory in stage 4b+, with the same
+     * resulting bytes, so dst is written once. */
     if (ch_write_file(dst_path, work.p, work.len) != 0) {
         ch_die("cannot write output image: %s", dst_path);
     }

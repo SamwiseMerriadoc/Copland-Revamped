@@ -3,21 +3,22 @@
  *
  * Claude 2026-12-15 08:50 item 4: goldenpatch stages its geometry copy as <dst>.partial next to
  * the output image (portability batch: no /tmp, no getpid) and must remove it on EVERY exit path.
- * The fail-loud stop — "stage 4b+ installs not yet ported", ch_die at op 26 (pm7500) / op 39
- * (gossamer) — exits AFTER the .partial is written and BEFORE the output image is written, so it
- * is exactly the scenario in which a leaked .partial means the removal-on-exit contract broke.
+ * Until ops 48-50 were ported the fail-loud "not yet ported" stop exercised the die path; with the
+ * full op list ported (Claude 2026-12-15) the test runs two cases instead:
  *
- * The test runs the real goldenpatch (pm mode) on the real B2 asset with a dedicated work dir,
- * and asserts:
- *   1. non-zero exit (the fail-loud stop happened),
- *   2. at least one "OP " line on stdout — the run got past staging, so the absence of a .partial
- *      below is not a vacuous pass (a run that died before staging would leave neither),
- *   3. no <workdir>/golden.img.partial (the staging copy was removed),
- *   4. no <workdir>/golden.img (the stop happens before the output image is written).
+ *  1. success: the real goldenpatch (pm mode) on the real B2 asset must exit 0, print every
+ *     numbered op (50 "OP " lines), write the output image, leave no .partial, and end with the
+ *     pinned pm7500 golden hash on its FINAL line (the frozen Python's output, ADR-0009 Phase 3:
+ *     this is also the end-to-end equivalence check on every `make check`);
+ *  2. die after staging: the same run on a copy of the asset with one byte of ProcessServer's data
+ *     fork flipped must die at the ProcessServer hash guard (stage 4b, after the .partial is
+ *     written and before the output image is), print at least one "OP " line (so the absence of a
+ *     .partial is not a vacuous pass), and leave neither <dst>.partial nor <dst>.
  *
  * argv: [1] goldenpatch exe  [2] B2 source asset  [3] work dir (build tree)  [4] PEF config dir.
  * Portable C99: _popen/_pclose on Windows. Needs the B2 source asset (assets/ is .gitignore'd),
- * so CTest registers it only when the asset exists.
+ * so CTest registers it only when the asset exists. The corrupted copy (126 MB) is written to the
+ * work dir in the build tree, never /tmp, and removed at the end.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -33,6 +34,12 @@
 #endif
 
 #include "coplandhost/buf.h"
+#include "coplandhost/hfs.h"
+
+/* Frozen b2s_golden_patcher.py output for the pm7500 golden path (build/goldenpatch_src/
+ * golden_ops_ref_pm7500.txt, FINAL line). */
+#define PM7500_GOLDEN_SHA256 "aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7"
+#define PM7500_OPS 50
 
 static int file_exists(const char *path)
 {
@@ -43,14 +50,71 @@ static int file_exists(const char *path)
     return 1;
 }
 
+/* Run goldenpatch on src -> out; returns its exit status, counts OP lines and keeps the FINAL hash. */
+static int run_goldenpatch(const char *exe, const char *src, const char *out, const char *pefdir,
+                           int *op_lines, char final_sha[65])
+{
+    char cmd[4096], line[512];
+    FILE *p;
+    *op_lines = 0;
+    final_sha[0] = 0;
+    snprintf(cmd, sizeof cmd,
+             "\"%s\" --src \"%s\" --out \"%s\" --finder-menu-title Piedmont --classic-compat "
+             "--blue-box-68k-vectors \"%s/68kExceptionVectors.pef\" "
+             "--gestalt-hardware \"%s/GestaltHardware.pef\" "
+             "--block-storage-server \"%s/BlockStorageServer.pef\"",
+             exe, src, out, pefdir, pefdir, pefdir);
+    /* stdout is captured (the OP lines); stderr flows through to the CTest log. */
+    p = gp_popen(cmd, "r");
+    if (!p) {
+        fprintf(stderr, "FAIL: cannot run goldenpatch: %s\n", cmd);
+        exit(2);
+    }
+    while (fgets(line, sizeof line, p) != NULL) {
+        if (strncmp(line, "OP ", 3) == 0)
+            (*op_lines)++;
+        else if (strncmp(line, "FINAL ", 6) == 0 && strlen(line) >= 6 + 64) {
+            memcpy(final_sha, line + 6, 64);
+            final_sha[64] = 0;
+        }
+    }
+    return gp_pclose(p);
+}
+
+/* Copy the asset to dst with one byte of ProcessServer's data fork flipped. */
+static void write_corrupt_copy(const char *asset, const char *dst)
+{
+    ch_hfs v;
+    ch_hfs_file *files = NULL;
+    size_t n;
+    const ch_hfs_file *ps;
+    ch_buf img;
+    uint64_t at;
+    ch_hfs_open(asset, &v);
+    n = ch_hfs_catalog(&v, &files);
+    ps = ch_hfs_find(files, n, ":Server Libraries:ProcessServer");
+    if (ps->d_exts[1] == 0 || ps->d_lg_len <= 64)
+        ch_die("ProcessServer has no data fork to corrupt");
+    at = v.ab_base + (uint64_t)ps->d_exts[0] * v.dr_al_blk_siz + 64;
+    ch_hfs_free_catalog(files, n);
+    ch_hfs_close(&v);
+    if (ch_read_file(asset, &img) != 0)
+        ch_die("cannot read %s", asset);
+    if (at >= img.len)
+        ch_die("ProcessServer data fork is past the end of the asset");
+    img.p[at] ^= 0xFF;
+    if (ch_write_file(dst, img.p, img.len) != 0)
+        ch_die("cannot write %s", dst);
+    ch_buf_free(&img);
+}
+
 int main(int argc, char **argv)
 {
     const char *exe, *asset, *workdir, *pefdir;
-    char *out_img, *partial, cmd[4096];
-    FILE *p;
-    char line[512];
-    int rc, op_lines = 0, failures = 0;
+    char *out_img, *partial, *bad_src, final_sha[65];
+    int rc, op_lines, failures = 0;
 
+    ch_set_progname("test_goldenpatch_partial_cleanup");
     if (argc != 5) {
         fprintf(stderr,
                 "usage: %s <goldenpatch exe> <B2 asset> <work dir> <PEF config dir>\n", argv[0]);
@@ -67,56 +131,76 @@ int main(int argc, char **argv)
     }
     out_img = ch_path_join(workdir, "golden.img");
     partial = ch_path_join(workdir, "golden.img.partial");
+    bad_src = ch_path_join(workdir, "source_processserver_flipped.img");
     /* Clear any residue from a previous run so the assertions below cannot pass on stale state. */
     remove(out_img);
     remove(partial);
+    remove(bad_src);
 
-    snprintf(cmd, sizeof cmd,
-             "\"%s\" --src \"%s\" --out \"%s\" --finder-menu-title Piedmont --classic-compat "
-             "--blue-box-68k-vectors \"%s/68kExceptionVectors.pef\" "
-             "--gestalt-hardware \"%s/GestaltHardware.pef\" "
-             "--block-storage-server \"%s/BlockStorageServer.pef\"",
-             exe, asset, out_img, pefdir, pefdir, pefdir);
-
-    /* stdout is captured (the OP lines); stderr flows through to the CTest log. */
-    p = gp_popen(cmd, "r");
-    if (!p) {
-        fprintf(stderr, "FAIL: cannot run goldenpatch: %s\n", cmd);
-        return 2;
-    }
-    while (fgets(line, sizeof line, p) != NULL) {
-        if (strncmp(line, "OP ", 3) == 0)
-            op_lines++;
-    }
-    rc = gp_pclose(p);
-
-    if (rc == 0) {
-        fprintf(stderr, "FAIL: goldenpatch exited 0; the fail-loud stop did not happen\n");
+    /* case 1: success */
+    rc = run_goldenpatch(exe, asset, out_img, pefdir, &op_lines, final_sha);
+    if (rc != 0) {
+        fprintf(stderr, "FAIL: success run exited %d\n", rc);
         failures++;
     }
-    if (op_lines == 0) {
-        fprintf(stderr, "FAIL: no OP lines on stdout; the run never reached the ops, so the "
-                        "no-.partial assertions below would be vacuous\n");
+    if (op_lines != PM7500_OPS) {
+        fprintf(stderr, "FAIL: success run printed %d OP lines, expected %d\n", op_lines, PM7500_OPS);
+        failures++;
+    }
+    if (strcmp(final_sha, PM7500_GOLDEN_SHA256) != 0) {
+        fprintf(stderr, "FAIL: FINAL %s != pinned golden %s\n", final_sha[0] ? final_sha : "(none)",
+                PM7500_GOLDEN_SHA256);
+        failures++;
+    }
+    if (!file_exists(out_img)) {
+        fprintf(stderr, "FAIL: success run wrote no output image: %s\n", out_img);
         failures++;
     }
     if (file_exists(partial)) {
-        fprintf(stderr, "FAIL: staging copy survived the fail-loud stop: %s\n", partial);
+        fprintf(stderr, "FAIL: staging copy survived the success run: %s\n", partial);
         failures++;
     }
-    if (file_exists(out_img)) {
-        fprintf(stderr, "FAIL: output image written despite the fail-loud stop: %s\n", out_img);
-        failures++;
+    if (!failures)
+        printf("PASS (success): exit 0, %d OP lines, FINAL = pinned golden, output written, no .partial\n",
+               op_lines);
+    remove(out_img);
+    remove(partial);
+
+    /* case 2: die after staging */
+    write_corrupt_copy(asset, bad_src);
+    {
+        int before = failures;
+        rc = run_goldenpatch(exe, bad_src, out_img, pefdir, &op_lines, final_sha);
+        if (rc == 0) {
+            fprintf(stderr, "FAIL: corrupted-source run exited 0; the ProcessServer guard did not stop it\n");
+            failures++;
+        }
+        if (op_lines == 0) {
+            fprintf(stderr, "FAIL: no OP lines on stdout; the run never reached the ops, so the "
+                            "no-.partial assertions below would be vacuous\n");
+            failures++;
+        }
+        if (file_exists(partial)) {
+            fprintf(stderr, "FAIL: staging copy survived the die path: %s\n", partial);
+            failures++;
+        }
+        if (file_exists(out_img)) {
+            fprintf(stderr, "FAIL: output image written despite the die path: %s\n", out_img);
+            failures++;
+        }
+        if (failures == before)
+            printf("PASS (die after staging): rc %d, %d OP lines, no %s and no %s\n", rc, op_lines,
+                   partial, out_img);
     }
 
     if (failures)
         printf("FAILED: %d assertion(s)\n", failures);
-    else
-        printf("PASS: fail-loud stop left no %s and no %s (%d OP lines, rc %d)\n", partial,
-               out_img, op_lines, rc);
 
     remove(out_img);
     remove(partial);
+    remove(bad_src);
     free(out_img);
     free(partial);
+    free(bad_src);
     return failures ? 1 : 0;
 }

@@ -42,8 +42,8 @@
  * is not vacuous); the test then exits non-zero.
  *
  * Op-count guard (Claude ruling 2026-12-14 21:05): the stage-4b+ hook returns the final reference op
- * number and each machine's baseline AND moved runs must reach the full ported prefix (pm7500 = 25,
- * gossamer = 38), so a run in which no ported op applies can never pass silently; the gossamer pass
+ * number and each machine's baseline AND moved runs must reach the full reference list (pm7500 = 50,
+ * gossamer = 63), so a run in which no ported op applies can never pass silently; the gossamer pass
  * also prints the twelve winref prepatches it applied and verified.
  *
  * Exit codes: 0 = all checks passed (targets identical after relocation, former extents untouched,
@@ -65,7 +65,7 @@
 #include "../../tools/host/goldenpatch/golden_prepatches.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 
-/* The 32 distinct target files the ported stage-4b+ ops patch (31 shared + PSMotherboard). These
+/* The 32 distinct target files the stage-4b+ ops patch (31 shared + PSMotherboard). These
  * are the exact path suffixes the ops resolve targets with (stage4b.c path macros and literals), so
  * ch_hfs_find resolves each uniquely. PSMotherboard is patched only by gossamer_identity
  * (gossamer-gated), so it is a no-op comparison on the pm7500 pass and load-bearing on the gossamer
@@ -422,6 +422,61 @@ static void extract_forks(ch_buf *img, ch_hfs *v, const char *suffix, ch_buf *d_
     ch_buf_free(&ct);
 }
 
+/* ------------------------------------------------------------------ files added by ops 48-50
+ * The post-write adds create new files, so there is nothing to relocate; their siblings are moved
+ * targets and the new files' blocks land at a different place in the moved run. hfsutils writes
+ * fork data in place with no zero fill, so the bytes past each fork's logical end are whatever the
+ * blocks held before and legitimately differ by location: the comparison covers the logical
+ * length only. */
+#define MAX_ADDED 3
+
+static void extract_added(ch_buf *img, ch_hfs *v, ch_buf *out)
+{
+    ch_buf ct;
+    ch_hfs_file *files = NULL;
+    size_t n_files, i;
+    if (ch_stage4b_test_n_added_files > MAX_ADDED)
+        ch_die("more added files than MAX_ADDED");
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    for (i = 0; i < ch_stage4b_test_n_added_files; i++) {
+        const ch_hfs_file *f = ch_hfs_find(files, n_files, ch_stage4b_test_added_files[i]);
+        ch_buf_init(&out[2 * i]);
+        ch_buf_init(&out[2 * i + 1]);
+        if (f->d_lg_len > 0u)
+            ch_hfs_read_fork_buf(v, img, f->d_exts, f->d_lg_len, &out[2 * i]);
+        if (f->r_lg_len > 0u)
+            ch_hfs_read_fork_buf(v, img, f->r_exts, f->r_lg_len, &out[2 * i + 1]);
+    }
+    ch_hfs_free_catalog(files, n_files);
+    ch_buf_free(&ct);
+}
+
+static int compare_added(const ch_buf *base, const ch_buf *mov)
+{
+    size_t i;
+    int failures = 0;
+    for (i = 0; i < 2 * ch_stage4b_test_n_added_files; i++) {
+        if (base[i].len != mov[i].len || (base[i].len != 0 && memcmp(base[i].p, mov[i].p, base[i].len) != 0)) {
+            printf("FAIL: added file %zu %s fork differs (baseline %zu B vs moved %zu B)\n", i / 2,
+                   (i % 2) ? "resource" : "data", base[i].len, mov[i].len);
+            failures++;
+        } else {
+            printf("ok: added file %zu %s fork identical after relocation (%zu B)\n", i / 2,
+                   (i % 2) ? "resource" : "data", base[i].len);
+        }
+    }
+    return failures;
+}
+
+static void free_added(ch_buf *b)
+{
+    size_t i;
+    for (i = 0; i < 2 * ch_stage4b_test_n_added_files; i++)
+        ch_buf_free(&b[i]);
+}
+
 /* ------------------------------------------------------------------ stages 1 -> 4a (both machines)
  * Mirror goldenpatch.c: read the B2 source, optionally apply the twelve winref prepatches (gossamer
  * only, stage 2), expand to 256 MiB / 4096-byte allocation blocks, persist the expanded image to
@@ -509,14 +564,15 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     ch_hfs v2;
     ch_stage4b_inputs in;
     ch_buf *base_d, *base_r, *mov_d, *mov_r;
+    ch_buf added_base[2 * MAX_ADDED], added_mov[2 * MAX_ADDED];
     size_t t;
     int failures = 0;
     int op = 0;
-    /* Ported reference prefix: pm7500 = 47 numbered ops (staging + b2s batch + the stage-4b
-     * installs through op 47 block_storage_server), gossamer = 60 numbered ops (same installs plus
-     * gossamer_identity; expand is numbered there). The hook must run the whole prefix, not
+    /* Full reference list: pm7500 = 50 numbered ops (staging + b2s batch + every stage-4b
+     * install through op 50 add_keepsake), gossamer = 63 numbered ops (same installs plus
+     * gossamer_identity; expand is numbered there). The hook must run the whole list, not
      * silently apply nothing. */
-    const int expect_ops = gossamer ? 60 : 47;
+    const int expect_ops = gossamer ? 63 : 50;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);
@@ -527,7 +583,9 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     memset(&in, 0, sizeof in);
     in.finder_title = "Piedmont";
     in.gossamer = gossamer;
-    in.bss_pef = GOLDENPATCH_TEST_BSS_PEF; /* canonical PEF, path from CMake */
+    in.bss_pef = GOLDENPATCH_TEST_BSS_PEF; /* canonical PEFs, paths from CMake */
+    in.vectors_pef = GOLDENPATCH_TEST_VECTORS_PEF;
+    in.gestalt_pef = GOLDENPATCH_TEST_GESTALT_PEF;
     in.ram_ceiling_mb = gossamer ? 768 : 1024; /* the machine default goldenpatch.c accepts (frozen F28_DEFAULT_CEILING) */
     {
         int op_n = op; /* seed with the post-4a reference number (15 pm7500 / 27 gossamer) */
@@ -546,6 +604,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     mov_r = ch_xmalloc_array(n_moved_targets, sizeof(ch_buf));
     for (t = 0; t < n_moved_targets; t++)
         extract_forks(&base, &v2, moved_targets[t], &base_d[t], &base_r[t]);
+    extract_added(&base, &v2, added_base);
     ch_buf_free(&base);
 
     /* Moved: two-phase relocation. Phase 1 allocates every target's new location and snapshots the
@@ -579,6 +638,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
         failures += check_old_unchanged(&work, &v2, &g_moves[t]);
     for (t = 0; t < n_moved_targets; t++)
         extract_forks(&work, &v2, moved_targets[t], &mov_d[t], &mov_r[t]);
+    extract_added(&work, &v2, added_mov);
     ch_hfs_close(&v2);
 
     /* File-level comparison: identical content at a different allocation layout. */
@@ -598,6 +658,10 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
                    moved_targets[t], base_d[t].len, base_r[t].len);
         }
     }
+
+    failures += compare_added(added_base, added_mov);
+    free_added(added_base);
+    free_added(added_mov);
 
     for (t = 0; t < n_moved_targets; t++) {
         ch_buf_free(&base_d[t]);
@@ -633,7 +697,9 @@ static void print_coverage_note(void)
     printf("    dialogs_classic_focus, quickdraw_gqg_guard, navigation_default_location,\n");
     printf("    navigation_putname_select, fscommon_trash_closed_buffers, fontobjects_keep_family_set,\n");
     printf("    interrupt_wrappers_full_context, inputdevices_name_from_record, devices_refnum0_badunit,\n");
-    printf("    kernelcore_evnt_max, early_pool_for_ceiling, gestalt_hardware_hook, block_storage_server\n");
+    printf("    kernelcore_evnt_max, early_pool_for_ceiling, gestalt_hardware_hook, block_storage_server,\n");
+    printf("    add_vectors_file, add_gestalt_library, add_keepsake (the files they add are compared\n");
+    printf("    by logical fork content: their siblings are relocated and their blocks land elsewhere)\n");
     printf("    (plus gossamer_identity, gossamer only)\n");
     printf("  NOT covered under relocation:\n");
     printf("    - staging_copy, expand: structural stages that run before relocation by design\n");
@@ -642,9 +708,6 @@ static void print_coverage_note(void)
     printf("      b2s_Navigation, b2s_Dialogs, b2s_Windows_F23a, b2s_Windows_F23b (13 b2s ops):\n");
     printf("      applied in stage 4a BEFORE relocation; verified by the normal gate's per-op hashes\n");
     printf("    - the 12 gossamer winref prepatch sites: pre-expansion, before relocation by design\n");
-    printf("    - 3 ops not ported yet (the C port stops at the first unported op, preserving the\n");
-    printf("      frozen reference order):\n");
-    printf("      add_vectors_file, add_gestalt_library, add_keepsake\n");
 }
 
 int main(int argc, char **argv)

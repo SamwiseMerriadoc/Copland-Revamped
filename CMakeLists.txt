@@ -147,8 +147,10 @@ if(COPLAND_BUILD_TESTS)
     # and in build/asan.
     add_executable(test_goldenpatch_rsrc_guard
                  tests/unit/test_goldenpatch_rsrc_guard.c
-                 tools/host/goldenpatch/stage4b.c)
-    target_compile_definitions(test_goldenpatch_rsrc_guard PRIVATE GOLDENPATCH_RSRC_TEST)
+                 tools/host/goldenpatch/stage4b.c
+                 tools/host/goldenpatch/hfs_hcopy.c)
+    target_compile_definitions(test_goldenpatch_rsrc_guard PRIVATE GOLDENPATCH_RSRC_TEST
+        GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(test_goldenpatch_rsrc_guard PRIVATE coplandhost)
     set(GP_RSRC_GUARD_CASES
         104_header_past_end
@@ -186,10 +188,15 @@ if(COPLAND_BUILD_TESTS)
                      tools/host/goldenpatch/stage4b.c
                      tools/host/goldenpatch/b2s_apply.c
                      tools/host/goldenpatch/golden_b2s.c
-                     tools/host/goldenpatch/golden_prepatches.c)
-        # block_storage_server reads the canonical replacement PEF (tracked build input).
+                     tools/host/goldenpatch/golden_prepatches.c
+                     tools/host/goldenpatch/hfs_hcopy.c)
+        # block_storage_server and the post-write file adds (ops 48-50) read the canonical PEFs and
+        # one more tracked build input from the source tree.
         target_compile_definitions(test_goldenpatch_moved_file PRIVATE GOLDENPATCH_MOVED_TEST
-            GOLDENPATCH_TEST_BSS_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/BlockStorageServer.pef")
+            GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+            GOLDENPATCH_TEST_BSS_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/BlockStorageServer.pef"
+            GOLDENPATCH_TEST_VECTORS_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/68kExceptionVectors.pef"
+            GOLDENPATCH_TEST_GESTALT_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/GestaltHardware.pef")
         target_link_libraries(test_goldenpatch_moved_file PRIVATE coplandhost)
         add_test(NAME unit_goldenpatch_moved_file
                  COMMAND test_goldenpatch_moved_file
@@ -215,14 +222,14 @@ if(COPLAND_BUILD_TESTS)
     endif()
 
     # .partial-survival CTest (Claude 2026-12-15 08:50 item 4): goldenpatch stages its geometry
-    # copy as <dst>.partial next to the output image and must remove it on every exit path; the
-    # fail-loud stop (stage 4b+ not yet ported, ch_die at op 26 pm / op 39 gossamer) exits AFTER
-    # the .partial is written, so a leaked .partial here means the removal-on-exit contract broke.
-    # Runs the real goldenpatch (pm mode) on the real B2 asset in a dedicated build-tree work dir;
-    # asserts non-zero rc, at least one OP line (the run got past staging — no vacuous pass), and
-    # no golden.img / golden.img.partial left. Needs the B2 source asset (assets/ is .gitignore'd),
-    # so it is registered only when the asset exists. Portable C99 (_popen on Windows), and
-    # goldenpatch builds on Windows too since the portability batch.
+    # copy as <dst>.partial next to the output image and must remove it on every exit path. Two
+    # cases since every op is ported (2026-12-15): (1) success on the real B2 asset (pm mode):
+    # exit 0, 50 OP lines, output written, no .partial, FINAL = the pinned pm7500 golden hash (the
+    # end-to-end Python equivalence check); (2) die after staging: a build-tree copy of the asset
+    # with one ProcessServer byte flipped must die at that op's hash guard and leave neither
+    # golden.img nor golden.img.partial, with at least one OP line (no vacuous pass). Needs the B2
+    # source asset (assets/ is .gitignore'd), so it is registered only when the asset exists.
+    # Portable C99 (_popen on Windows), and goldenpatch builds on Windows too.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
         add_executable(test_goldenpatch_partial_cleanup
                      tests/unit/test_goldenpatch_partial_cleanup.c)
