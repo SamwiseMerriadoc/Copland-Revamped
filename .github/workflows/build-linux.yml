@@ -1,4 +1,4 @@
-name: Build & Test (Linux - Debian & Fedora)
+name: Build & Test (Linux - Ubuntu & Fedora)
 
 on:
   push:
@@ -7,7 +7,11 @@ on:
     branches: [ main, develop ]
 
 jobs:
-  debian-build:
+  # RV-04 relabel (2026-12-16): the README's "Debian 12 VERIFIED (2026-11-22)" is a local
+  # verification on a Debian host; this CI job runs on Ubuntu 24.04 as a Debian-family
+  # proxy, so it is labelled as such rather than as Debian.
+  ubuntu-build:
+    name: Ubuntu 24.04 build (Debian-family proxy)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -32,3 +36,30 @@ jobs:
           cmake --build build/Release -j
           ctest --test-dir build/Release --output-on-failure
           make lint docs
+
+  # RV-04 / B3 (2026-12-16): does CI reproduce the canonical PEF bytes? Fedora 45 (the
+  # reference host's Fedora) with the powerpc64 cross gcc, running the ADR-0009
+  # equivalence gate. Recorded honestly either way: OK = the C build equals the pinned
+  # canonical PEF (timestamp masked); NOTE = the canonical differs from today's build
+  # (source or toolchain drift since pinning); FAIL = the C99 port diverges from the
+  # frozen Python. No continue-on-error: a red job is the honest record.
+  fedora-toolchain-eq:
+    name: Fedora 45 toolchain equivalence (ADR-0009 gate)
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Fedora dependencies (incl. powerpc64 cross gcc)
+        run: |
+          # diffutils (cmp/diff) is NOT in the fedora:45 base image (podman dry run
+          # 2026-12-16 caught every equivalence comparison failing without it).
+          dnf install -y cmake gcc gcc-c++ make python3 gcc-powerpc64-linux-gnu diffutils
+      - name: Build host tools and PEF objects
+        run: make build
+      - name: Build CST guest probes (ELF objects the equivalence gate checks)
+        run: |
+          make cst-guest
+          bash tests/hw_probe/build_hw_probe.sh
+          bash tests/mt_probe/build_mt_probe.sh
+      - name: Toolchain equivalence (C99 vs frozen Python, byte-for-byte)
+        run: make toolchain-eq

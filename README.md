@@ -31,7 +31,7 @@ Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and repro
 | --- | --- | --- | --- | --- |
 | **Fedora 45 (`x86_64`)** | **VERIFIED** (main development host) | **VERIFIED** (`powerpc64-linux-gnu-gcc -m32`) | **VERIFIED** | [Fedora Guide](documentation/platforms/fedora.md) |
 | **Debian 12 (`x86_64`)** | **VERIFIED** (2026-11-22) | **VERIFIED** | **VERIFIED** | [Debian Guide](documentation/platforms/debian.md) |
-| **Windows 11** | **VERIFIED** (MSVC, 2026-11-22) | Under WSL 2 | Under WSL 2 (Ubuntu 24.04) | [Beta B3 Windows Setup Guide](documentation/platforms/Beta_B3_Windows_Setup_Guide.md) · [MSVC notes](documentation/platforms/windows-11.md) |
+| **Windows 11** | **VERIFIED in CI** (MSVC, Windows Server 2022 runner, every push); not yet run on a Windows 11 desktop | Under WSL 2 | Under WSL 2 (Ubuntu 24.04) | [Beta B3 Windows Setup Guide](documentation/platforms/Beta_B3_Windows_Setup_Guide.md) · [MSVC notes](documentation/platforms/windows-11.md) |
 
 ## Quick Start
 

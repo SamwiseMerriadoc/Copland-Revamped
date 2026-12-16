@@ -14,6 +14,13 @@
 - PEF count truth-up (12 manifests): `README.md` quick start, `documentation/platforms/debian.md`, `documentation/platforms/fedora.md`, `documentation/development/build-instructions.md`; the build-instructions toolchain line now names the C99 `tools/host/elf2pef` as what `make pef` uses, with the frozen Python kept as the equivalence gate (`make toolchain-eq`).
 - ADR-0009 status and `Python_Code_Register.md` §4: Phase 3 (images) recorded complete — the C `goldenpatch` reproduces the pm7500 golden byte-for-byte (`FINAL aa291f15…`, `cmp` identical, re-verified 2026-12-16); the canonical-only input refusal stays, so staged builds with modified PEFs remain the frozen Python's role.
 
+## [Unreleased] - 2026-12-16 — CI: Fedora toolchain-equivalence job; Debian job relabelled (B3)
+### Added
+- `.github/workflows/build-linux.yml` `fedora-toolchain-eq`: a `fedora:45` container job with the powerpc64 cross gcc that builds the host tools, the 12 PEFs and the CST guest probes, then runs the ADR-0009 equivalence gate (`make toolchain-eq`), recorded honestly either way (OK / NOTE / FAIL; no `continue-on-error`). **Tested by a podman dry run, not GitHub** (the workflow only runs on push/PR): the first dry run caught that `fedora:45` ships without `diffutils`, which made every comparison fail (`0 identical, 48 different`, `cmp: command not found`); the install line now includes it. The second dry run (fixed steps, fresh export): `EXIT=0`, `15 identical, 0 different, 1 skipped` (`build/logs/ci_dryrun_fedora45b_20261216.log`; the failing first run is `build/logs/ci_dryrun_fedora45_20261216.log`).
+### Changed
+- The workflow's Debian job is now `ubuntu-build` ("Ubuntu 24.04 build (Debian-family proxy)", RV-04) and the workflow name follows — CI no longer claims to be Debian verification; the README's Debian row stays a local-verification record.
+- `README.md` Windows row: "VERIFIED (MSVC, 2026-11-22)" → "VERIFIED in CI (MSVC, Windows Server 2022 runner, every push); not yet run on a Windows 11 desktop" — the MSVC lane (`build-windows.yml`) builds and runs the host unit tests on every push, but no Windows 11 desktop run is recorded.
+
 ## [Unreleased] - 2026-12-16 — `make check-min` for hosts without the cross toolchain (RV-01, B2)
 ### Added
 - `make check-min`: build, unit tests (CTest and the Python unit tests), lint and docs, ending with a loud SKIP that names the two gates it does not run (`cst-guest` needs a PowerPC cross gcc; `toolchain-eq` needs the canonical PEFs and `assets/`). `make check` stays the full gate on the reference host; `AGENTS.md` §3 names both (owner-delegated decision, 2026-12-16). Evidence: `build/logs/check_min_b2_20261216.log` (`EXIT=0`).
