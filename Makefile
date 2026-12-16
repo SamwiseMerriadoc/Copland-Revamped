@@ -230,16 +230,28 @@ check: build test-unit lint cst-guest toolchain-eq docs
 # everywhere: build, the unit gate (CTest plus the Python unit tests, none of
 # which need assets/), lint and docs. The two cross-dependent gates are not
 # part of it and are reported as a loud SKIP, so nobody mistakes their absence
-# for a pass:
-#   cst-guest    needs powerpc(64)-linux-gnu-gcc
-#   toolchain-eq needs the canonical PEF goldens under assets/ (gitignored)
+# for a pass. Both skips share one root cause - the cross toolchain:
+#   cst-guest    builds the guest probes with powerpc(64)-linux-gnu-gcc
+#   toolchain-eq compares the cross-built ELF objects (build/pef/*.ppc.o)
+#                that make build produces only when that toolchain is
+#                present. On a host without it, make build exits 0 (skipping
+#                the PEF cross-build), every toolchain-eq manifest self-skips
+#                ("0 identical, 0 different, 16 skipped") and the gate FAILS
+#                by design - zero comparisons prove nothing (script exit 1,
+#                make exit 2; measured 2026-12-16 on a PATH without the cross
+#                gcc: build/logs/toolchain_eq_nocross_20261216.log). It does
+#                NOT need assets/: its optional pefdump --image sub-check
+#                needs the golden image there and skips loudly without it (CI
+#                fresh checkout, no assets/, with the toolchain: 15 identical
+#                + 1 self-skip pre-fix, run 49854539610; 16 identical
+#                post-fix, build/logs/fresh_tree_toolchain_eq_20261216.log).
 # On the reference Fedora host, run the full gate: make check.
 check-min: build test-unit lint docs
 	@echo "=============================================================================="; \
 	echo "check-min: SKIP (loud) - cst-guest and toolchain-eq did NOT run here."; \
-	echo "  cst-guest needs powerpc(64)-linux-gnu-gcc; toolchain-eq needs the"; \
-	echo "  canonical PEF goldens under assets/ (gitignored, never committed)."; \
-	echo "  Full gate on the reference Fedora host: make check"; \
+	echo "  Both need the cross toolchain (powerpc(64)-linux-gnu-gcc); without it every"; \
+	echo "  toolchain-eq manifest self-skips and the gate FAILS (0 identical of 16, exit 2)."; \
+	echo "  assets/ is NOT needed. Full gate on the reference Fedora host: make check"; \
 	echo "=============================================================================="
 
 run:
