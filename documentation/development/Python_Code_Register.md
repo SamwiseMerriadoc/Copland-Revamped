@@ -143,6 +143,18 @@ re-runnable runner in `build/logs/`). Not started: volume expansion, B-tree inse
 `goldenpatch` itself, and the injector part of `test_binary_tools_fixture.py` (the Phase 3 gate is identical
 golden-image SHA-256s).
 
+**Phase 3 status (2026-12-16, B4): complete — `goldenpatch` builds the full golden path; gate passed.**
+Supersedes the "Not started" list above: volume expansion, B-tree insertion, the patch tables and
+`goldenpatch` itself all landed (2026-12-14/15), and the injector part of `test_binary_tools_fixture.py`
+landed as `hfsinject` with its CTest fixture. The C tool's per-op list and FINAL hash match the frozen
+`b2s_golden_patcher.py` on both machines (SHA-256 gate passed 2026-12-14), re-verified locally 2026-12-16:
+a canonical-PEF golden-path run reproduced the then-current `pm7500` golden byte-for-byte (`FINAL aa291f15…`, `cmp`
+identical; log `build/logs/goldenpath_C_verify_20261216.log`), and at the FBB-12 promotion the same day the C
+`goldenpatch` reproduced the newly promoted goldens byte for byte (`pm7500` `02ecfbb1…`, Gossamer `fae4d579…`;
+log `build/logs/promotion_gate_20261216.log`). The C tools refuse a non-canonical PEF
+before any work (fail-closed), so staged builds with modified PEFs stay the frozen Python's role;
+`b2s_golden_patcher.py` remains as that reference (owner decision b).
+
 **Owner decisions (2026-11-30, ADR-0009 Accepted):** (a) **C99** host tools; (b) Python tools stay in
 use until each is relegated by its port (the Python is the port's equivalence reference); (c) the
 B2-S GUI suites are **kept**, and F-23 is dissected next so they can then be retired.

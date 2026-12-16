@@ -79,7 +79,13 @@ for m in config/pef/*.json tests/b3_stress_suite/manifests/*.json tests/hw_probe
             failed=$((failed + 1))
         fi
     done
+    # B4 (2026-12-16): the D11E4-era manifest builds BlockStorageServer_D11E4.pef while the
+    # pinned canonical file carries the pre-rename name BlockStorageServer.pef (same library);
+    # map it. Anything else without a pinned canonical file gets a loud SKIP, never a silent one.
     canon=config/pef/canonical/$(basename "$c")
+    if [ ! -f "$canon" ] && [ "$(basename "$c")" = "BlockStorageServer_D11E4.pef" ]; then
+        canon=config/pef/canonical/BlockStorageServer.pef
+    fi
     if [ -f "$canon" ]; then
         masked "$canon" "$TMP/canon.m"
         if cmp -s "$TMP/canon.m" "$TMP/c.m"; then
@@ -87,6 +93,8 @@ for m in config/pef/*.json tests/b3_stress_suite/manifests/*.json tests/hw_probe
         else
             echo "NOTE  $canon differs from today's build of $m (source or toolchain changed since it was pinned)"
         fi
+    else
+        echo "SKIP  canonical for $(basename "$c"): not pinned in config/pef/canonical/"
     fi
 done
 # pefdump --image (read-only HFS layer) against pef_dump.py --image, when the promoted pm7500 golden is present

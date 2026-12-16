@@ -37,7 +37,7 @@ Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and repro
 
 ```bash
 make info     # Check installed CMake, GCC, the PowerPC cross-compiler and Python
-make check    # Build host libraries, run CTest and unit tests, build the 11 PEFs, lint, check docs
+make check    # Build host libraries, run CTest and unit tests, build the 12 PEFs, lint, check docs
 make debug    # Build the Debug configuration
 make clean    # Remove build/ outputs
 ```

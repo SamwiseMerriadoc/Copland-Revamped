@@ -10,7 +10,7 @@ sudo apt-get install -y build-essential cmake git python3 libsdl2-dev gcc-powerp
 
 ## 2. Build & Unit Test
 ```bash
-make check    # Release host library + CTest + all 9 PPC601 PEF binaries + lint + docs
+make check    # Release host library + CTest + all 12 PPC601 PEF binaries + lint + docs
 make debug    # Debug host library + CTest + PEF binaries
 ```
 

@@ -5,7 +5,15 @@
 started. **Progress (2026-12-11, B4, local, awaiting owner review):** Phase 1 (prune) done and its
 gate passed; Phase 2 (toolchain) ported `elf2pef`, `mkcfmapp` and `pefdump` to C99 on
 `tools/host/libcoplandhost` with their equivalence gates passed (`make toolchain-eq`); the Python
-references stay. Details: [register](../../development/Python_Code_Register.md) §4 status notes.
+references stay. **Progress (2026-12-16):** Phase 3 (images) done 2026-12-15 — the C99 `goldenpatch`
+builds the full golden path (all stage-4b+ installs ported; per-op list and FINAL hash match the
+frozen `b2s_golden_patcher.py` on both machines; SHA-256 gate passed 2026-12-14) and `hfsinject`
+landed with its CTest fixture. Re-verified locally 2026-12-16: a canonical-PEF golden-path run
+reproduced the then-current pm7500 golden byte-for-byte (FINAL sha `aa291f15…`, `cmp` identical); at the
+FBB-12 promotion the same day the C `goldenpatch` reproduced the newly promoted goldens byte for byte
+(`pm7500` `02ecfbb1…`, Gossamer `fae4d579…`). The C tools
+accept only canonical input — a non-canonical PEF is refused before any work — so staged builds with
+modified PEFs stay the frozen Python's role. Details: [register](../../development/Python_Code_Register.md) §4 status notes.
 
 ## Context
 The owner directed (2026-11-30) that the project "start pruning and moving away from the use of
