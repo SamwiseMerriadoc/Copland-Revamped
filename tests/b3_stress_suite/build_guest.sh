@@ -16,6 +16,11 @@ for src in tests/b3_stress_suite/guest/*.c; do
   objs+=("$obj")
 done
 $LD $LDEMU -r "${objs[@]}" -o "$OUT/cst_runner.ppc.o"
+# cst_hello.c is a standalone pipeline probe (its own entry CST_HelloMain, not the
+# runner's), so the link above skips it on purpose. Build it on its own so the
+# cst_hello manifest has an ELF for the ADR-0009 equivalence gate to compare
+# (`make toolchain-eq`); without it a fresh tree self-skips that manifest.
+$CC $CFLAGS -c tests/b3_stress_suite/guest/cst_hello.c -o "$OUT/cst_hello.ppc.o"
 # elf2pef, mkcfmapp: the C99 ports (ADR-0009 Phase 2; elf2pef.py and make_cfm_app.py are their
 # equivalence references, `make toolchain-eq`), built on demand.
 ELF2PEF=${ELF2PEF:-build/Release/tools/host/elf2pef}
