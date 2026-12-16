@@ -44,7 +44,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/GestaltHardware.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
-        test-integration test-regression format lint check run docs info toolchain-eq pack-runs
+        test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs
 
 help:
 	@echo "Copland OS Build & Verification Targets:"
@@ -61,6 +61,8 @@ help:
 	@echo "  make lint              Python syntax check (py_compile); no C static analysis yet"
 	@echo "  make toolchain-eq      ADR-0009 gate: C99 elf2pef/mkcfmapp/pefdump vs the Python, identical"
 	@echo "  make check             Run configure, build, test-unit, lint, cst-guest, toolchain-eq, docs"
+	@echo "  make check-min         Reduced gate for non-reference hosts: build, test-unit, lint, docs"
+	@echo "                         (cst-guest and toolchain-eq are reported as a loud SKIP, not run)"
 	@echo "  make pack-runs         Pack disk images + big logs of runs >= PACK_DAYS (3) days old, verified, lossless"
 	@echo "  make run               Show DingusPPC Copland boot invocation instructions"
 	@echo "  make docs              Verify documentation tree & internal Markdown links"
@@ -222,6 +224,23 @@ cst-guest:
 	fi
 
 check: build test-unit lint cst-guest toolchain-eq docs
+
+# B2 / RV-01 (2026-12-15 repository review): the reduced contributor gate for
+# machines that are not the reference Fedora host. It runs only what works
+# everywhere: build, the unit gate (CTest plus the Python unit tests, none of
+# which need assets/), lint and docs. The two cross-dependent gates are not
+# part of it and are reported as a loud SKIP, so nobody mistakes their absence
+# for a pass:
+#   cst-guest    needs powerpc(64)-linux-gnu-gcc
+#   toolchain-eq needs the canonical PEF goldens under assets/ (gitignored)
+# On the reference Fedora host, run the full gate: make check.
+check-min: build test-unit lint docs
+	@echo "=============================================================================="; \
+	echo "check-min: SKIP (loud) - cst-guest and toolchain-eq did NOT run here."; \
+	echo "  cst-guest needs powerpc(64)-linux-gnu-gcc; toolchain-eq needs the"; \
+	echo "  canonical PEF goldens under assets/ (gitignored, never committed)."; \
+	echo "  Full gate on the reference Fedora host: make check"; \
+	echo "=============================================================================="
 
 run:
 	@echo "Emulation Run Instructions:"

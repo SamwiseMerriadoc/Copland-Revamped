@@ -16,8 +16,12 @@ Read this file before modifying any code or documentation in `copland-os/`.
 
 ## 3. Mandatory Build & Verification Commands
 ```bash
-make check    # Must pass before finishing any C/Python/Markdown change
-make debug    # Verify Debug configuration
+make check      # Reference host (Fedora with the PowerPC cross-compiler and assets/): must pass
+                # before finishing any C/Python/Markdown change
+make check-min  # Any other host: build + unit tests + lint + docs; cst-guest and toolchain-eq
+                # print a loud SKIP. A change checked only this way still needs a full
+                # `make check` on the reference host before it is merged.
+make debug      # Verify Debug configuration
 ```
 
 ## 4. Strict Rules for AI Agents

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased] - 2026-12-16 — `make check-min` for hosts without the cross toolchain (RV-01, B2)
+### Added
+- `make check-min`: build, unit tests (CTest and the Python unit tests), lint and docs, ending with a loud SKIP that names the two gates it does not run (`cst-guest` needs a PowerPC cross gcc; `toolchain-eq` needs the canonical PEFs and `assets/`). `make check` stays the full gate on the reference host; `AGENTS.md` §3 names both (owner-delegated decision, 2026-12-16). Evidence: `build/logs/check_min_b2_20261216.log` (`EXIT=0`).
+
 ## [Unreleased] - 2026-12-16 — Host tools: `ch_dirname` empty-path heap overflow fixed; `enduserpatch` refuses an empty `--out`
 ### Fixed
 - `libcoplandhost` `ch_dirname("")`: the no-separator branch wrote `"."` (2 bytes) into the one-byte allocation `ch_xstrdup("")` returns — a heap overflow (2026-12-15 repository review, RV-08; reachable from `enduserpatch --out ""`, which passes the empty path to `refuse_golden_dir`). The branch now frees that allocation and returns a fresh `ch_xstrdup(".")`. Everything else is unchanged: `ch_dirname("/")` still returns `"/"` and `ch_dirname("c.json")` still returns `"."`; both are now pinned by tests.
