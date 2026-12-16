@@ -11,6 +11,8 @@
  *   D. re-run --in-place on the output: exit 0, "already applied", file unchanged
  *   E. a copy with one other byte of the Debugger fork flipped: refused ("unrecognised")
  *   F. the golden's SHA-256 is unchanged
+ *   G. --out "": refused ("non-empty path", B1 / 2026-12-15 repository review, RV-08 — the empty path used
+ *      to reach ch_dirname(""), a heap overflow since fixed in buf.c); nothing written
  * Scratch files (256 MiB each) go in argv[3], a build-tree directory, never /tmp, and are
  * removed at the end.
  *
@@ -186,6 +188,14 @@ int main(int argc, char **argv)
     file_sha(golden, golden_sha_after);
     CHECK(strcmp(golden_sha_before, golden_sha_after) == 0);
 
+    /* G runs after F on purpose: the tool must die at argument validation, before ch_hfs_open,
+     * so the golden cannot be touched. If it ever gets past that point, F would not catch it,
+     * but the refusal message check below proves the exit happened in the new guard. */
+    g_case = "G empty --out refused";
+    snprintf(args, sizeof args, "\"%s\" --out \"\" --no-debugger-traps", golden);
+    CHECK(run(args) != 0);
+    CHECK(strstr(g_log, "non-empty path") != NULL);
+
     remove(out);
     remove(bad);
     remove(bad_out);
@@ -198,6 +208,6 @@ int main(int argc, char **argv)
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
     }
-    puts("test_enduserpatch: 6 cases OK");
+    puts("test_enduserpatch: 7 cases OK");
     return 0;
 }

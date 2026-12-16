@@ -169,6 +169,15 @@ static void test_paths(void)
     CHECK(strcmp(d3, ".") == 0);
     char *d4 = ch_dirname("/x");
     CHECK(strcmp(d4, "/") == 0);
+    /* B1 / 2026-12-15 repository review, RV-08: the empty path used to write "." into the one-byte copy
+     * ch_xstrdup("") makes (heap overflow). It must return a fresh "." instead. The root's
+     * parent is "/" (matching POSIX dirname("/")); pinned here. */
+    char *d5 = ch_dirname("");
+    CHECK(d5 != NULL && strcmp(d5, ".") == 0);
+    free(d5);
+    char *d6 = ch_dirname("/");
+    CHECK(d6 != NULL && strcmp(d6, "/") == 0);
+    free(d6);
     CHECK(strcmp(ch_basename("/a/b/c.pef"), "c.pef") == 0);
     char *j = ch_path_join("/a/b", "build/x.o");
     CHECK(strcmp(j, "/a/b/build/x.o") == 0);

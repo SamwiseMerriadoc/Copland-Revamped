@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased] - 2026-12-16 — Host tools: `ch_dirname` empty-path heap overflow fixed; `enduserpatch` refuses an empty `--out`
+### Fixed
+- `libcoplandhost` `ch_dirname("")`: the no-separator branch wrote `"."` (2 bytes) into the one-byte allocation `ch_xstrdup("")` returns — a heap overflow (2026-12-15 repository review, RV-08; reachable from `enduserpatch --out ""`, which passes the empty path to `refuse_golden_dir`). The branch now frees that allocation and returns a fresh `ch_xstrdup(".")`. Everything else is unchanged: `ch_dirname("/")` still returns `"/"` and `ch_dirname("c.json")` still returns `"."`; both are now pinned by tests.
+- `tools/host/enduserpatch`: an empty `--out` is refused at argument validation, before any path resolution or image I/O, with `--out requires a non-empty path`.
+- Tests: `unit_coplandhost` adds `ch_dirname("")` → `"."` and `ch_dirname("/")` → `"/"`; `unit_enduserpatch` adds case G (`--out ""` refused). Negative check under ASan with the pre-fix code: `heap-buffer-overflow ... WRITE of size 2 ... in ch_dirname` (buf.c:318) and both tests fail; with the fix both pass in the normal build and in `build/asan` (`-fsanitize=address,undefined`). `make check` 26/26.
+
 ## [Unreleased] - 2026-12-15 — End-user builds from the `.sit` work again
 ### Fixed
 - `b2s_golden_patcher.py` `add_keepsake_file`: a fresh, never-booted volume, which is what an end-user build from the `.sit` produces, lacks the folders this step writes into, so the build stopped there. The step now creates the missing folders with `hmkdir`, dated like `Mac OS Folder`, and restores every timestamp `hfsutils` takes from the clock. The golden path never takes this branch: both goldens rebuild byte-identical (pm7500 `aa291f15…`, gossamer `055017bc…`). The C99 `goldenpatch` accepts only the canonical B2 source, so it does not need the branch.

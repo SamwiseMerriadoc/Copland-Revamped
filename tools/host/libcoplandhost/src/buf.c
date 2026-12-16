@@ -314,8 +314,14 @@ char *ch_dirname(const char *path)
         r[--n] = '\0';
     while (n > 0 && !is_sep(r[n - 1]))
         n--;
-    if (n == 0)
-        return strcpy(r, ".");
+    if (n == 0) {
+        /* No separator left: the parent is ".". This also covers the empty path, and the copy
+         * made for "" is a single byte, so it cannot hold "." — free it and return a fresh
+         * two-byte copy instead (2026-12-15 repository review, RV-08: the old strcpy wrote two bytes into
+         * that one-byte block; reachable via enduserpatch --out ""). */
+        free(r);
+        return ch_xstrdup(".");
+    }
     while (n > 1 && is_sep(r[n - 1]))
         n--;
     r[n] = '\0';

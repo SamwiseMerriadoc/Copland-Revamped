@@ -1,5 +1,10 @@
 # Development Log
 
+- **2026-12-16 (B1: `ch_dirname` empty-path overflow fixed; `enduserpatch` refuses an empty `--out`):** Strata, first task of the 2026-12-16 end-user stability plan (2026-12-15 repository review, RV-08; the tool shipped 2026-12-15).
+  - **Cause (VERIFIED):** `ch_dirname`'s no-separator branch (`return strcpy(r, ".")`) wrote two bytes into the one-byte allocation of `ch_dirname("")`. Reachable from `enduserpatch --out ""` through `refuse_golden_dir`. ASan negative check with the pre-fix code: `heap-buffer-overflow`, `WRITE of size 2`, `in ch_dirname` (buf.c:318), reached from the new test.
+  - **Fix:** the branch frees the allocation and returns `ch_xstrdup(".")`; `enduserpatch` refuses an empty `--out` at argument validation (`--out requires a non-empty path`), before any path resolution or image I/O. `ch_dirname("/")` still returns `"/"` (matches POSIX `dirname("/")`); pinned, unchanged.
+  - **Verification:** new cases in `unit_coplandhost` and `unit_enduserpatch` (case G). Negative check: with the pre-fix code both tests fail under ASan; with the fix both pass in the normal build and in `build/asan` (`-fsanitize=address,undefined`). `make check` 26/26, RC=0 (scratch log `build/logs/make_check_b1_final_20261216.log`).
+  - Host tools only; no golden image, emulator or shipped-image effect.
 - **2026-12-15 (end-user builds from the `.sit` fixed; both end-user images boot):** Claude, at the owner's request ("Yes, fix it").
   - **Cause:** the Python golden patcher's `add_keepsake_file` placed its file beside a sibling that exists only on volumes that have already booted once. A fresh `.sit` build has never booted, so the step failed and the end-user build stopped.
   - **Fix:** that case is now handled by `_ensure_keepsake_folder`, which creates the missing folders with `hmkdir` and restores clock timestamps.

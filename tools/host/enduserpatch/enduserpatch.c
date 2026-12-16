@@ -149,6 +149,10 @@ int main(int argc, char **argv)
     }
     if (!out && !in_place)
         ch_die("Refusing in-place write without --in-place or distinct --out path (Rule 15)");
+    /* B1 / 2026-12-15 repository review, RV-08: an empty --out used to flow into ch_dirname("") (a heap
+     * overflow, since fixed in buf.c) and then try to write to "". Refuse it here. */
+    if (out && out[0] == '\0')
+        ch_die("--out requires a non-empty path");
     const char *dst = out ? out : src;
     char *src_abs = ch_abspath(src), *dst_abs = ch_abspath(dst);
     if (out && strcmp(src_abs, dst_abs) == 0 && !in_place)
