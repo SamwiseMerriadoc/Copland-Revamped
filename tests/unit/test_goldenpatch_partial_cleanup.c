@@ -36,9 +36,11 @@
 #include "coplandhost/buf.h"
 #include "coplandhost/hfs.h"
 
-/* Frozen b2s_golden_patcher.py output for the pm7500 golden path (build/goldenpatch_src/
- * golden_ops_ref_pm7500.txt, FINAL line). */
-#define PM7500_GOLDEN_SHA256 "aa291f150bacd51ff208125bbeb12b3e0b7b060fd42dfc62f6d9d668133e01e7"
+/* The pm7500 golden hash, re-pinned at the FBB-12 promotion (2026-12-16): the canonical
+ * 68kExceptionVectors.pef is now fef2a8cd… (per-process exception-exit cleanup, commits c821ee0 +
+ * 3a64c89), and the promoted pm7500 golden is 02ecfbb1… (frozen b2s_golden_patcher.py output for
+ * the pm7500 golden path, FINAL line). */
+#define PM7500_GOLDEN_SHA256 "02ecfbb1f60a623824f56ccca556a4c510ead36d5c65e0582801c0170afb0ee2"
 #define PM7500_OPS 50
 
 static int file_exists(const char *path)

@@ -217,8 +217,10 @@ with that day's uncommitted B4 edits) are the first full CST per B4 machine fami
 The 2026-12-11 evening batch (`20261211_171922`, `20261211_172118`, `20261211_172311`; 128 MB, emulator
 `88503546…`, git `f7017dd`) is the CST batch on all current builds (`pm7500`, `pmg3dt`, `pm7100`) and the
 first run under the run-retention policy ([test strategy](test-strategy.md) item 7): each `cst_report.json`
-records the source-image SHA-256 under `provenance` (matching the on-disk goldens `aa291f15…` / `055017bc…` /
-`c617c994…`) and the post-run disk SHA-256 with `deleted: true`; the run folders keep no disk images. `pm7500`
+records the source-image SHA-256 under `provenance` (matching the on-disk goldens at that time —
+`aa291f15…` / `055017bc…` / `c617c994…`; the current goldens after the 2026-12-16 FBB-12 promotion are
+`02ecfbb1…` / `fae4d579…` / `db42664a…`) and the post-run disk SHA-256 with `deleted: true`; the run folders
+keep no disk images. `pm7500`
 and `pmg3dt` PASS CST-01..15; `pm7100` PASSes CST-03..15 (CST-01/02 N/A, the PDM ROM has no Open Firmware).
 All three: 72/72 propagated nub halts, 0 unexpected, CST-15 alert check PASS, `suite_end_seen`.
 

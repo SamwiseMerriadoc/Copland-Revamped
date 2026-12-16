@@ -4,7 +4,7 @@
 **Date:** 2026-12-15  
 **Target Platform:** Power Mac 7500 (`pm7500`, Open Firmware `1.0.5`, PowerPC `601`) under DingusPPC, 128 MB (corrected 2026-12-15: every FBB-12 run's `result.json` has `ram_mb` 128; this header said 256 MB). The defect is in machine-independent R1 code (`68kExceptionVectors`), so it is expected on `pmg3dt` and `pm7100` as well (`STRONGLY SUPPORTED`, not run there).  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"), Blue Box (68K runtime). Evidence image: copies of the B4 programs image `build/compare/b4/copland_b4_programs_pm7500.img` (`a52c94dd…`) with a trace build of `68kExceptionVectors` injected (`hfsinject`); the image itself was not changed.  
-**Status:** **FAILURE FBB-12 DISSECTED & FIXED IN SOURCE (`VERIFIED` on `pm7500`)** — committed on `feat/f22-b2s-ndrv-live` (fix `c821ee0`; follow-up §3.1 clears each process's entries once its exit is complete); not promoted; the canonical `68kExceptionVectors.pef` (`e9faf417…`) and the goldens still carry the defect. The owner gave the number on 2026-12-15.
+**Status:** **FAILURE FBB-12 DISSECTED, FIXED IN SOURCE, AND PROMOTED (`VERIFIED`)** — fix commits `c821ee0` + follow-up `3a64c89` on `feat/f22-b2s-ndrv-live` (not pushed); the owner gave the number on 2026-12-15. Promoted 2026-12-16 (owner-delegated decision #3, `documentation/progress/delegated-decisions-2026-12-16.md`): the follow-up build is now the canonical `68kExceptionVectors.pef` (`fef2a8cd…`, 23,072 B; was `e9faf417…`), its hash is updated in both image builders, and the goldens carry the fix: `pm7500` `02ecfbb1…`, Gossamer `fae4d579…`, `pm7100` `db42664a…` (rebuilt from the staged `pm7500`; the local 7100 builder stamps 6 date bytes and is not bit-reproducible). The C `goldenpatch` reproduces the staged `pm7500` and Gossamer byte for byte (`build/logs/promotion_gate_20261216.log`, `GATE_EXIT=0`). Evidence: full CST PASS on all current builds (`20261216_084918`, `20261216_085335`, `20261216_085757`; 0 unexpected), A-05 ×2 PASS (`20261216_090211`), A-01 PASS (`20261216_090715`), post-pin `make check` PASS (`build/logs/make_check_promotion_20261216.log`; 26/26, `EXIT=0`); §4.1. Previous goldens kept as `*.pre_fbb12.img`.
 
 **Failure-series note:** FBB-12 belongs to the FBB sub-series (68K-runtime failures) of the Beta F-Series. It was not found by a failing test: the full code review of 2026-12-15 (`CODE_REVIEW_2026-12-15.md`, workspace root, finding C1) found it in the source and a trace build confirmed it. It is the first FBB number of Beta B4.
 
@@ -26,9 +26,9 @@ In a boot where BusErrProbe crashes twice, the first crash ran all four, but **t
 
 Their comments assumed one library instance per program ("CFM gives every classic application its own instance"). That holds for the ExitToShell hook. It does **not** hold for the exception exit. The 68K exception vectors in shared low memory are installed by the first instance only: the Blue Box's own, kernel process `10004`, the only instance that sees vector 2 = `0xFFFFFFFF` at init. So every program's exception exit runs on that instance's data (`inst 12ebe94` for every exception exit, whatever process crashed). The first exception exit of a boot set both flags for good, and every later exception exit in the same boot skipped its cleanup.
 
-**Fix (`VERIFIED`; committed, not promoted).** Both guards became an `ExitProcessSet`: 8 slots of kernel process IDs, oldest reused. `FirstTimeForProcess()` returns 1 the first time a given process asks, and 0 after that. The cleanup and the layer hide now run once per process, whichever instance runs them. A nested exception inside a process's own cleanup still goes straight to `ExitTask`, as before. Re-test: in the same two-crash boot, both exits now show `first 1` followed by `hide` (run `20261215_060351`). Normal quits are unchanged (run `20261215_060842`). `make check` passes.
+**Fix (`VERIFIED`; committed and promoted 2026-12-16, §4.1).** Both guards became an `ExitProcessSet`: 8 slots of kernel process IDs, oldest reused. `FirstTimeForProcess()` returns 1 the first time a given process asks, and 0 after that. The cleanup and the layer hide now run once per process, whichever instance runs them. A nested exception inside a process's own cleanup still goes straight to `ExitTask`, as before. Re-test: in the same two-crash boot, both exits now show `first 1` followed by `hide` (run `20261215_060351`). Normal quits are unchanged (run `20261215_060842`). `make check` passes.
 
-**Still `UNKNOWN`/open:** the user-visible damage the defect could do to a program that has windows or GX clients and crashes second in a boot (§2.5) was reasoned from the code, not observed. Promotion, CST on all current builds and the commit are the owner's decisions.
+**Still `UNKNOWN`/open:** the user-visible damage the defect could do to a program that has windows or GX clients and crashes second in a boot (§2.5) was reasoned from the code, not observed; the suggested two-crash test with a program that has windows (§5) is still open. Promotion and the CST on all current builds were done 2026-12-16 (owner-delegated decision #3; §4.1); the fix commits were made at the owner's request on 2026-12-15.
 
 ## 2. Diagnostic Investigation & Reverse Engineering Findings
 
@@ -111,13 +111,14 @@ All changes are in `source/copland/system/blue_box_68k_exception_vectors.c` (`gi
 - `make pef` output: `build/pef/68kExceptionVectors.pef` `1772b0c2…`; `elf2pef` embeds a timestamp, so compare code, not hashes.
 - The FBB-12 comment-only edits after the re-test do not change the generated code. The `objdump -d` output is identical to the re-tested build (`fbb12.o` vs `fixed.o`).
 
-**Not changed:**
-- the canonical PEF;
-- `config/pef/canonical/README.md`;
-- `CANONICAL_68K_VECTORS_SHA256`, in `tools/image-analysis/b2s_golden_patcher.py:999` and `tools/host/goldenpatch/goldenpatch.c:200`;
-- the goldens.
+**Changed at the promotion (2026-12-16, owner-delegated decision #3):**
+- the canonical PEF `config/pef/canonical/68kExceptionVectors.pef` was replaced with the follow-up build (`fef2a8cd…`, 23,072 B; was `e9faf417…`);
+- `config/pef/canonical/README.md` (the vectors row);
+- `CANONICAL_68K_VECTORS_SHA256`, in `tools/image-analysis/b2s_golden_patcher.py:1066` and `tools/host/goldenpatch/goldenpatch.c:196–197`;
+- the goldens: `pm7500` `02ecfbb1…`, Gossamer `fae4d579…`, `pm7100` `db42664a…` (previous images kept as `*.pre_fbb12.img`);
+- the golden pin of `unit_goldenpatch_partial_cleanup` (`tests/unit/test_goldenpatch_partial_cleanup.c`, `PM7500_GOLDEN_SHA256` → `02ecfbb1…`).
 
-All four change only at promotion.
+The pin's provenance: the staged build log `build/logs/staging_py_pm7500_20261216.log` records the installed PEF as `pef_sha256: fef2a8cd…` (`VERIFIED`), and the post-pin `make check` toolchain equivalence reports `config/pef/canonical/68kExceptionVectors.pef = C build of config/pef/blue_box_68k_exception_vectors.json (timestamp masked)` (`VERIFIED`; `build/logs/make_check_promotion_20261216.log`).
 
 ### 3.1 Follow-up: entries removed once the exit is complete (owner decision, 2026-12-15)
 
@@ -153,20 +154,43 @@ All runs: `pm7500`, 128 MB (`result.json` `ram_mb`; corrected from 256 MB), `run
   - `20261215_111140` A-05 BusErrProbe ×2 in one boot: **PASS**; all 7 screenshots byte-identical (SHA-256) to the fixed run `20261215_060351` (`bep_alert2` `7bc1b1a8…`, `bep_after_ok2` `256d73d0…`); probe log sequence identical (addresses differ only as plain vs trace build).
   - `20261215_112948` A-01 TattleTech launch and quit ×2: **PASS**.
   - An earlier A-01_02 session, `20261215_111817`, ran the ClarisWorks and HyperCard steps and has no `result.json`; it is not counted.
-- **Not run:** `pmg3dt`, `pm7100`, the CST, and a two-crash test with a program that has windows (§2.5).
+- **Not run at fix time (run later, at the promotion):** `pmg3dt`, `pm7100` and the CST — all PASS on the staged images 2026-12-16 (§4.1). **Still not run:** a two-crash test with a program that has windows (§2.5).
+
+### 4.1 Promotion verification (2026-12-16, owner-delegated decision #3)
+
+The owner delegated the promotion decision to the supervisor for 2026-12-16 (`documentation/progress/delegated-decisions-2026-12-16.md`, decision #3, with the conditions of decision #2). Every gate below ran on this working tree before the goldens were written.
+
+| Step | Evidence | Verdict |
+| --- | --- | --- |
+| PIN provenance | `build/logs/staging_py_pm7500_20261216.log` records the installed `68kExceptionVectors` PEF as `pef_sha256: fef2a8cd…` (23,072 B); fix commits `c821ee0` + `3a64c89` are ancestors of `HEAD`; `source/copland/system/blue_box_68k_exception_vectors.c` and its manifest clean | **PASS** |
+| Staged-vs-golden diff | `build/logs/staged_vs_golden_hfsdiff_20261216.log`: the staged images differ from the then-goldens only in the `68kExceptionVectors` data fork and its catalog length field | **PASS** |
+| C/Python parity gate (decision #2 condition) | `build/logs/promotion_gate_20261216.log`: the C `goldenpatch` (pinned canonical `fef2a8cd…`) rebuilds `pm7500` (`FINAL 02ecfbb1…`) and Gossamer (`FINAL fae4d579…`); both `cmp` equal the staged Python builds; `GATE_EXIT=0` | **PASS** |
+| Full CST on all current builds (staged images) | `20261216_084918` (`pm7500`, `02ecfbb1…`), `20261216_085335` (`pmg3dt`, `fae4d579…`), `20261216_085757` (`pm7100`, `db42664a…`): `VERDICT PASS`, 0 unexpected; CST-01/02 N/A on `pm7100` (rule 7) | **PASS** |
+| Same-day baseline (pre-promotion images) | `20261216_083018` (`pm7500`, `aa291f15…`), `20261216_083441` (`pmg3dt`, `055017bc…`), `20261216_083803` (`pm7100`, `99ecd214…`): all PASS | **PASS** |
+| A-05 ×2 re-test on the staged images | compare run `20261216_090211`, verdict **PASS** (`bep` completed), on the staged programs image `b413136b…`; `bep_bep_alert2` `7bc1b1a8…` and `bep_bep_after_ok2` `256d73d0…` byte-identical (SHA-256) to the fixed trace run `20261215_060351` | **PASS** |
+| A-01 re-test on the staged images | compare run `20261216_090715`, verdict **PASS** (TattleTech 2.84 completed) | **PASS** |
+| Post-pin `make check` | `build/logs/make_check_promotion_20261216.log`: 26/26 CTest (incl. `unit_goldenpatch_partial_cleanup`, re-pinned to `02ecfbb1…`); `equivalence: 16 identical, 0 different, 0 skipped`, incl. `canonical/68kExceptionVectors.pef = C build … (timestamp masked)`; 81 Markdown files, 0 broken links; `EXIT=0` | **PASS** |
+| Golden write | `build/logs/promotion_golden_write_20261216.log`: the three staged images copied into `assets/disk-images/`, sha256-verified; previous images kept as `*.pre_fbb12.img` (`aa291f15…` / `055017bc…` / `99ecd214…`) | **PASS** |
+
+- **`pm7100`:** rebuilt from the staged `pm7500` golden with `build/pm7100_tools/build_pm7100.sh` → `db42664a…` (268,500,992 B). The local 7100 builder is **not bit-reproducible**: it stamps 6 date bytes, so a rebuild on another day gives a different hash. The pre-rebuild `pm7100` (`c617c994…`) is in `build/fallback_2026-12-16/pm7100_pre_3.1_rebuild/`.
+- **Fallbacks (supervisor, 2026-12-16):** git tag `backup/2026-12-16/3-fbb12-promotion` = `977870a`; file copies with `SHA256SUMS` in `build/fallback_2026-12-16/3-fbb12-promotion/` (the pre-promotion goldens, the old canonical PEF `e9faf417…`, both builder sources, the frozen new PEF). Revert: copy the images and PEF back, then `git revert` the promotion commit.
+- **The two-crash test with a program that has windows (§2.5, §5) was not run at the promotion either.** It stays the open test.
 
 ## 5. Synchronized Documentation & Next Failure Isolation
 
-- **Synced:**
+- **Synced (fix, 2026-12-15):**
   - Ledger: B3 Native Comparison defect table, FBB-12 row.
   - History: Stage 44.
   - `current-status.md`, `development-log.md` (2026-12-15).
   - Index: `documentation/README.md`.
   - `CHANGELOG.md`.
   - The review report `CODE_REVIEW_2026-12-15.md` (workspace root, outside the repository) holds the review context and the C1 sections.
-- **Owner's decisions, open** (the commit was made at her request on 2026-12-15):
-  - promotion of the FBB-12 build as the canonical `68kExceptionVectors.pef`, with the SHA in `config/pef/canonical/README.md` and `CANONICAL_68K_VECTORS_SHA256` (Python + C99 `goldenpatch`), and the golden rebuild;
-  - the `pm7100` rebuild and the CST on all current builds;
+- **Synced (promotion, 2026-12-16):**
+  - This deep dive: status PROMOTED, §4.1.
+  - Ledger: the promotion paragraph of 2026-12-16 and the FBB-12 row.
+  - `current-status.md`, `development-log.md`, `CHANGELOG.md`, History (Stage appended), `tests/b2s_stress_env/README.md` (golden-hash chain).
+  - `config/pef/canonical/README.md`, `documentation/platforms/Beta_B3_Windows_Setup_Guide.md`, `documentation/testing/CST_Suite_Specification.md` (the current golden hashes), `documentation/progress/blockers.md` (the canonical-pin history chain).
+- **Owner's decisions:** the promotion, the `pm7100` rebuild and the CST on all current builds were made 2026-12-16 as owner-delegated decision #3 (with decision #2's C-parity condition), §4.1; the fix commits were made at the owner's request on 2026-12-15. Still open for the owner:
   - whether to keep the screenshot rows the two pre-fix trace runs added to `screenshots/index.csv` (`screenshots/2026-12-15/`).
-- **Suggested test at promotion:** a two-crash boot where the second program has windows, e.g. BusErrProbe, then a TattleTech exception exit. TattleTech's quit exceptions are rare since FBB-8, so a scripted crash is more practical.
+- **Suggested test, still open:** a two-crash boot where the second program has windows, e.g. BusErrProbe, then a TattleTech exception exit. TattleTech's quit exceptions are rare since FBB-8, so a scripted crash is more practical.
 - **Next failure:** none isolated. Other findings of the same review (C2 F-28 resident buffers, C3 `BSReqFinished` NULL dereference) are not FBB failures and have no numbers.

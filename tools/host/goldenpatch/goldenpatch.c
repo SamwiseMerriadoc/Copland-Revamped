@@ -103,10 +103,9 @@ static void usage(FILE *f)
     fputs("usage: goldenpatch --src SRC [options]\n"
           "\n"
           "Build Copland D11E4 B2-S (& Gossamer) golden image\n"
-          "(golden-path build: stages 1-4a ported; stage 4b+ installs are being\n"
-          "ported one by one and the tool dies at the first unported one — stage-4b+\n"
-          "flags are still required and validated against the golden path; see the\n"
-          "header comment for divergences)\n"
+          "(golden-path build: all stages ported, stage 4b+ installs included;\n"
+          "--json-report still refused; stage-4b+ flags are required and validated\n"
+          "against the golden path; see the header comment for divergences)\n"
           "\n"
           "options:\n"
           "  --src SRC                   Source B2 disk image\n"
@@ -195,7 +194,7 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
  * 999 / 1001 / 2756 @ 6899163). Golden-path validation refuses a non-canonical PEF
  * before any work runs. */
 #define CANONICAL_68K_VECTORS_SHA256 \
-    "e9faf4178fd28c6c6db3dfa51fac1fa9fa04802e7320bb9b5f71bfbb9086563f"
+    "fef2a8cd0c0059cea32e9f0404d0e29fddc4ba9132fe3347ef7248f854cc81ac"
 #define CANONICAL_GESTALT_HW_SHA256 \
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \

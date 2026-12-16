@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased] - 2026-12-16 — FBB-12 promoted: per-process 68K exception-exit cleanup in the goldens
+
+### Changed
+- `config/pef/canonical/68kExceptionVectors.pef` pinned to the per-process-cleanup build `fef2a8cd…` (23,072 B; was `e9faf417…`, the 2026-12-08 B3-closure build); its SHA updated in `tools/image-analysis/b2s_golden_patcher.py` and the C99 `tools/host/goldenpatch`, and the CTest golden pin re-pinned.
+- Promoted golden images (`VERIFIED`, owner-delegated decision #3): `copland_b3_piedmont_256mb_pm7500.img` `02ecfbb1…`, `copland_b3_piedmont_256mb_gossamer.img` `fae4d579…`, `copland_b3_piedmont_256mb_pm7100.img` `db42664a…` (rebuilt from the staged `pm7500`; the 7100 builder is not bit-reproducible — 6 date bytes). The C `goldenpatch` reproduced the staged `pm7500`/Gossamer builds byte for byte (`build/logs/promotion_gate_20261216.log`, `GATE_EXIT=0`); full CST PASS on all current builds (`20261216_084918`, `20261216_085335`, `20261216_085757`; 0 unexpected); A-05 ×2 `20261216_090211` and A-01 `20261216_090715` PASS on the staged images; post-pin `make check` 26/26 (`EXIT=0`). Previous images kept as `*.pre_fbb12.img`. [FBB-12 Deep Dive](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
+- Also: `tools/host/goldenpatch --help` and the `tools/host/CMakeLists.txt` comment: the stale "stage 4b+ installs are being ported one by one" warning replaced with the current state — all stages ported 2026-12-15, `--json-report` still refused, stage-4b+ flags required and validated against the golden path.
+
 ## [Unreleased] - 2026-12-16 — `make check-min` for hosts without the cross toolchain (RV-01, B2)
 ### Added
 - `make check-min`: build, unit tests (CTest and the Python unit tests), lint and docs, ending with a loud SKIP that names the two gates it does not run (`cst-guest` needs a PowerPC cross gcc; `toolchain-eq` needs the canonical PEFs and `assets/`). `make check` stays the full gate on the reference host; `AGENTS.md` §3 names both (owner-delegated decision, 2026-12-16). Evidence: `build/logs/check_min_b2_20261216.log` (`EXIT=0`).
