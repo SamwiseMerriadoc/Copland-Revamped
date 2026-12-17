@@ -6,7 +6,7 @@
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"), Blue Box (68K runtime). Evidence image: copies of the B4 programs image `build/compare/b4/copland_b4_programs_pm7500.img` (`a52c94dd…`) with a trace build of `68kExceptionVectors` injected (`hfsinject`); the image itself was not changed.  
 **Status:** **FAILURE FBB-12 DISSECTED, FIXED IN SOURCE, AND PROMOTED (`VERIFIED`)** — fix commits `c821ee0` + follow-up `3a64c89` on `feat/f22-b2s-ndrv-live` (pushed to Copland-Revamped); the owner gave the number on 2026-12-15. Promoted 2026-12-16 (owner-delegated decision #3, `documentation/progress/delegated-decisions-2026-12-16.md`): the follow-up build is now the canonical `68kExceptionVectors.pef` (`fef2a8cd…`, 23,072 B; was `e9faf417…`), its hash is updated in both image builders, and the goldens carry the fix: `pm7500` `02ecfbb1…`, Gossamer `fae4d579…`, `pm7100` `db42664a…` (rebuilt from the staged `pm7500`; the local 7100 builder stamps 6 date bytes and is not bit-reproducible). The C `goldenpatch` reproduces the staged `pm7500` and Gossamer byte for byte (`build/logs/promotion_gate_20261216.log`, `GATE_EXIT=0`). Evidence: full CST PASS on all current builds (`20261216_084918`, `20261216_085335`, `20261216_085757`; 0 unexpected), A-05 ×2 PASS (`20261216_090211`), A-01 PASS (`20261216_090715`), post-pin `make check` PASS (`build/logs/make_check_promotion_20261216.log`; 26/26, `EXIT=0`); §4.1. Previous goldens kept as `*.pre_fbb12.img`.
 
-**Failure-series note:** FBB-12 belongs to the FBB sub-series (68K-runtime failures) of the Beta F-Series. It was not found by a failing test: the full code review of 2026-12-15 (`CODE_REVIEW_2026-12-15.md`, workspace root, finding C1) found it in the source and a trace build confirmed it. It is the first FBB number of Beta B4.
+**Failure-series note:** FBB-12 belongs to the FBB sub-series (68K-runtime failures) of the Beta F-Series. It was not found by a failing test: the full code review of 2026-12-15 (`CODE_REVIEW_2026-12-15.md`, a local report outside the repository, finding C1) found it in the source and a trace build confirmed it. It is the first FBB number of Beta B4.
 
 ---
 
@@ -184,7 +184,7 @@ The owner delegated the promotion decision to the supervisor for 2026-12-16 (`do
   - `current-status.md`, `development-log.md` (2026-12-15).
   - Index: `documentation/README.md`.
   - `CHANGELOG.md`.
-  - The review report `CODE_REVIEW_2026-12-15.md` (workspace root, outside the repository) holds the review context and the C1 sections.
+  - The review report `CODE_REVIEW_2026-12-15.md` (local, outside the repository; in the workspace's agent-records archive since 2026-12-17) holds the review context and the C1 sections.
 - **Synced (promotion, 2026-12-16):**
   - This deep dive: status PROMOTED, §4.1.
   - Ledger: the promotion paragraph of 2026-12-16 and the FBB-12 row.

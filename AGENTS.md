@@ -26,8 +26,13 @@ make debug      # Verify Debug configuration
 
 ## 4. Strict Rules for AI Agents
 1. Read `AGENTS.md` and `documentation/decisions/architecture-decision-records/README.md` before changing architecture.
-2. Never fabricate test results, hardware behavior, or Copland OS claims; classify findings as `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, or `DISPROVEN`.
-3. Never commit copyrighted Apple ROMs or Copland disk images.
+2. Never fabricate test results, memory/disk/PEF offsets, register values, hardware behavior, or Copland OS claims; classify findings as `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, or `DISPROVEN`.
+   - `VERIFIED` — Directly observed in tool output, live emulator execution, or read files after final edits.
+   - `STRONGLY SUPPORTED` — Corroborated by disassembly/logs, pending final isolated confirmation.
+   - `HYPOTHESIS` — Proposed explanation not yet empirically confirmed.
+   - `UNKNOWN` — Not yet determined.
+   - `DISPROVEN` — Empirically falsified by test or disassembly evidence.
+3. Never commit copyrighted Apple ROMs or Copland disk images. Public releases may distribute only derived patch recipes, C99 source, and toolchain scripts — never copyrighted Apple binaries.
 4. Keep `build/` outputs out of `source/` and `include/`.
 5. Update `documentation/progress/current-status.md`, this month's development log (`documentation/history/development-log/YYYY-MM.md`, newest entry first) and `CHANGELOG.md` (one line per change) whenever behavior or status changes.
 6. **Mandatory Post-Failure Documentation (F-Series Failures):** After every F-Series Failure (`F-XX`) is dissected and/or cleared, produce documentation of the exact same type, structure, and calibre as was produced after Failure F-19. Three documents, plus the index (owner decision D3, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)); the same applies to the FBB sub-series:
@@ -36,3 +41,25 @@ make debug      # Verify Debug configuration
    - The chronology (`documentation/history/chronology.md`, one row per stage) and the status page (`documentation/progress/current-status.md`) change only when the stage or the overall state changes, for example a promotion or a stage closing.
    - **F-Series scope (owner decision, 2026-11-30):** the F-Series (`F-01` onward) is the failure series of the **Beta stage** (Beta B2-S and Beta B3 "Piedmont" so far) and stays one continuous Beta sequence. It closes when the project moves into the final stages of development; a **new failure series** is started then (its name and numbering are set by the owner at that point). Do not carry Beta F-numbers into the final stages, and do not open the new series early.
 7. **"All current builds" (owner decision, 2026-12-07):** when the owner refers to "all current builds" (for example "a full successful test batch across all current builds"), it means **every machine listed in `documentation/testing/CST_Suite_Specification.md` §3.1** — currently `pm7500`, `pmg3dt` and `pm7100` (Power Mac 7100/80). A CST batch on all current builds is one full `tests/b3_stress_suite/run_cst.py --machine <m>` run per machine, one emulator at a time, and passes only if every machine ends `VERDICT PASS`. On `pm7100` CST-01/02 are N/A (no Open Firmware); its image is derived from the current `pm7500` golden by the local 7100 builder (`build/pm7100_tools/build_pm7100.sh`) and must be rebuilt after every `pm7500` promotion, before the batch. A machine added to §3.1 joins "all current builds" from then on.
+
+## 5. Numbered Permanent Project Rules
+`AGENTS.md` is the only rules file (owner decision D7, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). The rules below were kept until then in a separate workspace file, `COPLAND_PROJECT_RULES.md`, now retired; their text is unchanged. They keep their numbers because code, tests and skills cite them (for example the patchers' "Rule 15" refusals).
+- Rules 1–13 were never written down as a numbered list; their substance is in §4 above.
+- Rules 18–19 were one-time fixes from the B2-S adversarial review (no hardcoded `/working_dir` paths, the GPL-3.0 header on `dingusppc_copland.patch`, live stress halt classification).
+- Rule 20 ("update the chronology on every milestone/change") is **superseded** by owner decision D3 (2026-12-17): the chronology changes only when the stage changes (rule 6 above).
+- Rule 22 is rule 6 above.
+
+**Rule 14 — Executable Pass/Fail Assertions & LLNub Signal Separation.** Stress/boot harnesses must use executable pass/fail assertions, explicitly separate LLNub `PrintfMsg` / `DebugAssert` (`0x0451`) from fatal hardware/task exceptions (`0x044d`, `0x044c`), and write structured `result.json` + PNG screenshots for every run.
+
+**Rule 15 — Non-Destructive Image Policy (`src != dst`).** Never modify golden disk images in place. Patchers and injectors must require distinct `src != dst` paths (refusing in-place writes without explicit `--in-place`). Experimental patches and temporary debugger traps (`0x48000000` / `b .`) must only be applied to scratch copies, and temporary trap bytes must never be left in permanent images.
+
+**Rule 16 — Verified Capabilities Separation & Ground-Truth Reconciliation.** Strictly separate verified live capabilities from unverified/reconstructed claims, and reconcile CFM import tables and binary specifications against ground-truth disk/PEF artifacts.
+
+**Rule 17 — Asset-Free CI Synthetic Fixture Tests.** Maintain asset-free synthetic fixture tests so CI/unit verification (`make check`) passes without requiring proprietary Apple ROMs or Copland disk images.
+
+**Rule 21 — Milestone-Close Adversarial Stress Test Reevaluation.** At the close of every Milestone, reevaluate and update all stress tests to force failures of the OS by any means necessary, find weak points in code, document failures and debug codes, and design/execute new tests whenever deemed necessary.
+
+**Agent behavioural rules:**
+- **SYS-01 — Comment & Docstring Preservation.** Preserve all existing comments and docstrings unrelated to code changes unless explicitly instructed otherwise.
+- **SYS-02 — Access Control, Sandbox & Anti-Bot Compliance.** Never defeat or bypass access controls, permission checks, credential requirements, network/proxy restrictions, sandbox boundaries, CAPTCHAs, or anti-bot gates. Use only documented, sanctioned paths.
+- **SYS-03 — Output & Reporting Accuracy.** Only state file paths, symbol names, implemented behavior, and test/command results directly observed in files read/written or tool output during the session. Filtered, mocked, or partial runs must be reported with their exact scope and any failures.

@@ -62,7 +62,7 @@ Nothing is deleted. Text that has no other home moves to `archive/` **verbatim**
 | **P4** (done 2026-12-17) | Split the development log by month (D2); shorten the chronology and CHANGELOG entries to links. |
 | **P5** (done 2026-12-17) | Refresh the architecture overview and hardware model; merge the three platform stubs; update ADR-0001 after the alternative-emulator study. |
 | **P6** (done 2026-12-17) | Update `.github/workflows/discord-docs.yml` (it triggers on 10 document paths), script references and skills for every moved path. Extend `make docs` to the new layout. |
-| P7 | Local only: D6 and D7 outside the repository. |
+| **P7** (done 2026-12-17) | Local only: D6 and D7 outside the repository. One repository change, by owner decision on 2026-12-17: the rules that lived only in the retired workspace `COPLAND_PROJECT_RULES.md` (Rules 14–17 and 21, SYS-01–03, and parts of rules 2 and 3) were carried into [AGENTS.md](../../../AGENTS.md) with their text unchanged (§4–§5). |
 
 ## Consequences
 - **Guards on every phase:**
