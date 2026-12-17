@@ -2,7 +2,7 @@
 
 **Document ID:** `COPLAND-B4-ALTEMU-STUDY`  
 **Started:** 2026-12-17  
-**Status:** DRAFT — DingusPPC section complete (2026-12-17); QEMU, SheepShaver, others and the networking scoping not started.  
+**Status:** DRAFT — DingusPPC and QEMU sections complete (2026-12-17); SheepShaver, others and the networking scoping not started.  
 **Question:** can our Copland run on emulators other than our patched DingusPPC, and which second emulator should end users get? ([ADR-0001](../../decisions/architecture-decision-records/ADR-0001-emulator-selection.md) chose DingusPPC on paper; this study tests it.)
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. This is research, not a failure series: no F-numbers.
@@ -87,9 +87,23 @@ Not narrowed further (optional): which files inside the SCSI group, and whether 
 
 **DingusPPC conclusion.** Our `pm7500` golden runs on DingusPPC without our patch: boot, Finder, a multi-file copy and 11 minutes of uptime (`VERIFIED`). On upstream 1.05 it needs three small, generic mist64 fixes (and a sound-drain fix on silent hosts). The Beige G3 and 7100 need some of our own emulator changes (§2.2); those subsets are what to offer upstream. For end users, the remaining dependency is host-side: the boot words and the debugger-nub responder, which the debugger-free work (Study C, task 3.2) removes.
 
-## 3. QEMU — not started
+## 3. QEMU (upstream 11.2.0)
 
-Plan: build `qemu-system-ppc` from source in a user container (no `sudo`; the 68K reference QEMU was built this way), then `g3beige` and `mac99` with OpenBIOS, any Apple-ROM path, disk and network cards.
+**Build:** release tag `v11.2.0` (2026-12-16, `8850456`), `ppc-softmmu`, built on the host without `sudo`; SDL yes, user-mode networking (`slirp`) no (library not installed). Log `altemu_build_qemu_11.2.0_20261217.log` (`EXIT=0`). Runner `build/altemu/run_qemu.sh` (memory gate, scratch copy, serial log, a monitor screendump every 15 s). The Beige G3 golden (`fae4d579…`) was attached as the IDE disk; QEMU's Power Mac machines have no SCSI controller that Copland knows.
+
+| Test | Result | Class |
+| --- | --- | --- |
+| Machines available | Only `g3beige` (Heathrow, old world) and `mac99` (new world). **No 7100, 7500, 8500 or 9500 model**, so two of our three machines cannot be tried at all. | `VERIFIED` (`-machine help`) |
+| `g3beige` + OpenBIOS (default) | OpenBIOS looks for a new-world boot file (`Trying hd:,\\:tbxi…`), finds none, prints "No valid state has been set by load or init-program" and stops at its `0 >` prompt (run `165407`). | `VERIFIED` |
+| `g3beige` + OpenBIOS, `boot-device=hd:2` (Apple's `2ldr` partition) | "Not a bootable ELF image"; the CPU then executes garbage in the data-exception vector (`0x318`) and loops on the program-exception vector `0x700` (runs `165600`, `165717` with `-d int`). Copland's loader never runs to completion. Why the low vectors are invalid: `HYPOTHESIS` (Apple's `2ldr` is Forth plus code written for Apple's Open Firmware). | `VERIFIED` (the stop) |
+| `g3beige` + the real Beige G3 ROM (`79D68D63`, `-bios`) | No display ("Guest has not initialized the display"), no serial output. QEMU logs Cuda commands it does not implement (`0x22`, `0x25`, `0x26`), then data-access faults in the ROM; after 75 s the CPU loops in the ROM's own program-exception handler at `0xfff00718` (runs `165817`, `…_firstexc_…`, `…_loop_…`). The ROM uses the Cuda's I2C path during start-up on DingusPPC, so missing Cuda I2C is the likely first blocker (`HYPOTHESIS`). | `VERIFIED` (the stop) |
+| `mac99` + OpenBIOS | The same as `g3beige`: no `tbxi` boot file, `0 >` prompt (run `170102`). Copland D11E4 predates new-world machines. | `VERIFIED` |
+| Disk | QEMU offers IDE (Heathrow ATA, CMD646) and PC SCSI cards; no MESH or 53C94. The golden contains no ATA driver (no "ATA Manager", "ATADriver", "ATA Family" in the image; MESH and SCSI Family names are there). In November the project's own IDE boot attempt on DingusPPC also failed in Open Firmware (`can't OPEN: ide0/disk@0:2`; [Beta master document, §12.2](Copland_Beta_Master_Document_v2.5_Outer_Banks_WIP.md)). | `STRONGLY SUPPORTED` (name search) |
+| Network | The goldens hold Apple's on-board Ethernet driver (`EthernetPCIBuiltIn`) and MACE names only. None of QEMU's cards (`e1000` family, `ne2k_pci`, `pcnet`, `rtl8139`, `sungem`, `tulip`, `virtio-net`, `vmxnet3`) is named in the images, and QEMU emulates neither MACE nor BMac. | `STRONGLY SUPPORTED` (name search) |
+
+**QEMU conclusion.** Upstream QEMU cannot run our Copland: it has no old-world PCI Power Mac model of the kind Copland was built for, OpenBIOS cannot run Apple's boot path, and the real Beige G3 ROM stops early on QEMU's `g3beige`. ADR-0001's paper judgement against QEMU holds on evidence.
+
+**What it would take (estimate, `HYPOTHESIS`):** a new QEMU machine model for an old-world PCI Power Mac (Bandit, Grand Central, MESH and/or 53C94, Cuda with I2C, a display Copland drives), able to run the real ROM, plus the same host-side boot words and nub responder we use on DingusPPC. That is emulator development of several weeks to months, not a configuration change. Any QEMU build that runs Copland today must carry such a model; it is not upstream QEMU.
 
 ## 4. SheepShaver — not started
 
