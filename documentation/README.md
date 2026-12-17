@@ -80,7 +80,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [Build Instructions](development/build-instructions.md) | `make check`, `make check-min`, `make debug` and the toolchains | Current |
 | [Python Code Register](development/Python_Code_Register.md) | Every Python file and its C99/POSIX replacement (ADR-0009) | Current |
 | [B4 68K Toolchain Research Brief](development/B4_68K_Toolchain_Research_Brief.md) | Dedicated 68K assembler and C toolchain | Approved 2026-12-07 (with corrections) |
-| [Fedora](platforms/fedora.md), [Debian](platforms/debian.md), [Windows 11](platforms/windows-11.md) | Short host-platform notes | Short notes (merge into one page: P5) |
+| [Host platforms](platforms/host-platforms.md) | Fedora, Debian/Ubuntu and Windows 11: what is verified, prerequisites, limits | Current (2026-12-17) |
 
 ## Research and findings
 
@@ -102,8 +102,8 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | Document | What it is | Status |
 | --- | --- | --- |
 | [Architecture Decision Records](decisions/architecture-decision-records/README.md) | Index of ADR-0001 to ADR-0011 | Current |
-| [Architecture Overview](architecture/overview.md) | System components and boot path | Outdated (2026-11-22; refresh: P5) |
-| [Target Hardware Model & Boot Sequence](architecture/hardware-model.md) | Machines, chipsets and ROMs | Outdated (2026-11-22; refresh: P5) |
+| [Architecture Overview](architecture/overview.md) | Components, image pipeline, emulator, guest and test tooling | Current (2026-12-17) |
+| [Target Hardware Model & Boot Sequence](architecture/hardware-model.md) | Machines, chipsets, ROMs and boot paths | Current (2026-12-17) |
 
 ADRs: [0001 Emulator selection](decisions/architecture-decision-records/ADR-0001-emulator-selection.md) ·
 [0002 Cross-compilation & CFM ABI](decisions/architecture-decision-records/ADR-0002-cross-compilation-cfm-abi.md) ·

@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-17** — Docs phase P5: architecture overview and hardware model rewritten for today's machines and tools; the three platform notes merged into one host-platforms page; ADR-0001 confirmed by the emulator study · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--docs-phase-p5-architecture-hardware-and-host-platforms)
 - **2026-12-17** — Roadmap: "GM first leg: networking" added (owner-approved wording from the other-emulator study); MAME not pursued · [roadmap](documentation/mvp/roadmap.md)
 - **2026-12-17** — Other-emulator study complete: networking scoping (Apple's TCP/IP modules link on D11E4; its controller lacks 25 calls) and recommendation (no second emulator for the GM) · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)
 - **2026-12-17** — Other-emulator study, other emulators: PearPC stops on Apple's boot script, MAME needs Cuda firmware we lack, the browser demo is mist64's fork; DingusPPC takes no AI-written patches · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)
