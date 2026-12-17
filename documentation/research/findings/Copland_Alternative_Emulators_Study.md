@@ -2,7 +2,7 @@
 
 **Document ID:** `COPLAND-B4-ALTEMU-STUDY`  
 **Started:** 2026-12-17  
-**Status:** DRAFT — DingusPPC and QEMU sections complete (2026-12-17); SheepShaver, others and the networking scoping not started.  
+**Status:** DRAFT — DingusPPC, QEMU and SheepShaver sections complete (2026-12-17); others and the networking scoping not started.  
 **Question:** can our Copland run on emulators other than our patched DingusPPC, and which second emulator should end users get? ([ADR-0001](../../decisions/architecture-decision-records/ADR-0001-emulator-selection.md) chose DingusPPC on paper; this study tests it.)
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. This is research, not a failure series: no F-numbers.
@@ -105,9 +105,18 @@ Not narrowed further (optional): which files inside the SCSI group, and whether 
 
 **What it would take (estimate, `HYPOTHESIS`):** a new QEMU machine model for an old-world PCI Power Mac (Bandit, Grand Central, MESH and/or 53C94, Cuda with I2C, a display Copland drives), able to run the real ROM, plus the same host-side boot words and nub responder we use on DingusPPC. That is emulator development of several weeks to months, not a configuration change. Any QEMU build that runs Copland today must carry such a model; it is not upstream QEMU.
 
-## 4. SheepShaver — not started
+## 4. SheepShaver (macemu `734d56f`)
 
-One attempt and a log, as planned.
+**Build:** `kanjitalk755/macemu` at `734d56f` (2026-12-14), SheepShaver 2.5, built in a `fedora:45` user container (no `sudo`), SDL video, no JIT. The default "real" addressing needs `vm.mmap_min_addr` = 0 (this host: 65536, and changing it needs `sudo`): that build stops with "Cannot map Low Memory Globals: Operation not permitted". Rebuilt with `--enable-addressing=direct` (log `altemu_build_sheepshaver_20261217.log`, `EXIT=0`). Run on the private Xvfb display; runner `build/altemu/run_sheep.sh`.
+
+| Test | Result | Class |
+| --- | --- | --- |
+| 7500 ROM (`9630C68B`), no disk (control) | Grey desktop with the blinking "no startup disk" floppy: the ROM runs (run `171238`) | `VERIFIED` |
+| 7500 ROM + `pm7500` golden, 128 MB | Plain grey screen from 5 s to 90 s, identical frames; no floppy, no Happy Mac, no message (run `171308`) | `VERIFIED` |
+
+**Why it stops:** SheepShaver boots the way a classic Mac OS does on its ROM: boot blocks, then the System file of the blessed folder. Our disk has classic boot blocks naming `System`, and the blessed folder is Mac OS Folder (directory 16), so the ROM loads Copland's `System` file, which is not how Copland starts (`VERIFIED` for the disk contents). Copland starts only through Open Firmware, which loads Apple's `2ldr` and then the microkernel. SheepShaver has no Open Firmware and does not emulate the hardware: it patches the ROM's own nanokernel start-up (`patch_nanokernel_boot`) and supplies its own `.Sony`, `.Disk` and `.AppleCD` drivers (`rom_patches.cpp`; `VERIFIED` in the source). Copland's microkernel replaces the nanokernel and drives the Bandit, Grand Central and SCSI chips itself (`STRONGLY SUPPORTED`).
+
+**SheepShaver conclusion.** SheepShaver cannot run Copland, by design rather than by a missing feature: it is a classic-Mac-OS-level emulator. No further attempts planned.
 
 ## 5. Other emulators — not started
 
