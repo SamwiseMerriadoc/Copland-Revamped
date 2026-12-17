@@ -128,7 +128,7 @@ All 645 files in both images were catalog-walked and both forks hashed (runtime 
 
 ### 4.4 Segment C: B2 → B3 — `VERIFIED` (previously documented)
 
-`b2s_golden_patcher.py --finder-menu-title Piedmont --blue-box-68k-vectors` (`--gossamer` for `pmg3dt`) uses the canonical `config/pef/canonical/68kExceptionVectors.pef`. It rebuilds both promoted B3 images byte-identically ([F-24 Deep Dive](Copland_B3_Failure_F24_Deep_Dive.md)).
+`b2s_golden_patcher.py --finder-menu-title Piedmont --blue-box-68k-vectors` (`--gossamer` for `pmg3dt`) uses the canonical `config/pef/canonical/68kExceptionVectors.pef`. It rebuilds both promoted B3 images byte-identically ([F-24 Deep Dive](../../failures/F-24_blue-box-68k-bus-error.md)).
 
 ### 4.5 NVRAM — `UNKNOWN` whether a seed is needed
 

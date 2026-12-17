@@ -30,7 +30,7 @@ Promoted 2026-12-16 (FBB-12). Local only, never committed (`assets/disk-images/`
   - **Boards** (A-01 PASS, 2026-12-11): Performa 6110CD, 8100/80, 7200/75, 8500/120 and 9500/120.
   - **RAM:** 32 MB minimum (F-03). The 7500 boots at 32–1024 MB and the 9500 at 1280 MB, the measured ceiling (F-28/F-29).
 - **68K programs (Blue Box):** the owner's System 7.5.5 programs pass the native side-by-side comparison A-01…A-10 on the B3 final images. The programs are TattleTech, HyperCard, ClarisWorks, MacDraw Pro, ResEdit, Lemmings and Disinfectant. An unhandled 68K exception ends only the faulting program, with the native "unexpectedly quit" alert. The cleanup now runs on every crash, not only the first of a boot (FBB-12).
-- **Failures:** every numbered failure through F-29 and FBB-12 is cleared, except **F-03**, which stays isolated: 16 MB of RAM halts with a Sad Mac, and 32 MB is the documented floor. F-07 was never assigned ([failure ledger](../testing/B2S_Standardized_Stress_Failure_Ledger.md)).
+- **Failures:** every numbered failure through F-29 and FBB-12 is cleared, except **F-03**, which stays isolated: 16 MB of RAM halts with a Sad Mac, and 32 MB is the documented floor. F-07 was never assigned ([failure ledger](../failures/LEDGER.md)).
 - **Host tools (C99):**
   - `elf2pef`, `mkcfmapp` and `pefdump` replace their Python references (ADR-0009 Phase 2);
   - `goldenpatch` and `hfsinject` build the images (Phase 3, complete 2026-12-16);
@@ -43,9 +43,9 @@ Promoted 2026-12-16 (FBB-12). Local only, never committed (`assets/disk-images/`
 | --- | --- |
 | **ADR-0009 Phases 4–5** (B4 exit gate) | Phase 4: the CST harness in C99. Phase 5: the driver checks in Forth and in-guest C. 52 Python files (17,279 lines) remain outside the exempt skill scripts ([register](../development/Python_Code_Register.md)). |
 | **Running with no debugger host** | The Finder freezes when no debugger host answers ([menu-bar sweep](../testing/Menu_Bar_Sweep_2026-12-15.md), [Study C](../research/findings/Study_C_Debugger_Free_Options_2026-12-15.md)). A run-time switch that turns the low-level nub off passes R2 and R3 on `pm7500` (2026-12-16/17, not yet committed). R4 (`pm7100`) and R5 are next. |
-| **FBB-12 follow-ups** | The two-crash test with a program that has windows ([deep dive](../research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md) §2.5). |
+| **FBB-12 follow-ups** | The two-crash test with a program that has windows ([deep dive](../failures/FBB-12_exception-exit-cleanup.md) §2.5). |
 | **B4 carry-forwards** (ADR-0010) | F-28 on a future 9500 image; the option-3 dead-stack gap. The Beige G3 motherboard expert (Option D) is a side project, pursued only if resources allow (owner, 2026-12-09). |
 | **Other emulators** | Planned study: does Copland run on unmodified DingusPPC, QEMU and SheepShaver? Starts on the owner's go-ahead. |
-| **Documentation** | [ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md) phases: P1–P2 done (2026-12-17); P3 next (failure ledger as an index, deep-dive renames, rule 6). |
+| **Documentation** | [ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md) phases: P1–P3 done (2026-12-17): the [failure ledger](../failures/LEDGER.md) is now an index table, deep dives live in `failures/`, and rule 6 asks for three documents. P4 next: the development log split by month, the chronology and CHANGELOG shortened to links. |
 
 Open blockers in detail: [blockers.md](blockers.md).

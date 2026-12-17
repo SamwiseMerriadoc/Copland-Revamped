@@ -140,6 +140,6 @@ Every scenario is run on all three machines from the same starting images. Scree
 
 * **Runner:** `tests/b3_native_reference/compare/` (`run_compare.py --machine {ref68k,refppc,copland_pm7500,copland_pmg3dt} --scenario A-xx`). One fresh boot per program; Copland at 256 colours; files read back from the disk afterwards; `montage_compare.py` puts the machines side by side. `make_copland_programs_image.py [--golden STAGED.img]` installs the reference's program files on a copy of a Copland image.
 * **Probe:** `tests/b3_native_reference/launchprobe/` (LaunchProbe, 68K): default volume/folder, `CurApRefNum` FCB, own-file opens and writes, sibling files, scrap. Scenario `X-LP` runs it next to Lemmings, HyperCard and ClarisWorks.
-* **Results and defects:** see the [failure ledger](B2S_Standardized_Stress_Failure_Ledger.md), section "B3 Native Comparison A-01..A-10" (FBB-1, D2–D11).
+* **Results and defects:** see the [failure ledger](../failures/LEDGER.md), section "B3 Native Comparison A-01..A-10" (FBB-1, D2–D11).
 * **Owner decisions (2026-12-02):** Glider PRO and the classic control panels (After Dark, SoundMaster, scenario A-07) are dropped; CST runs are paused while the 68K environment is worked on.
 

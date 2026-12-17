@@ -17,7 +17,7 @@ on:
       - CHANGELOG.md
       - documentation/mvp/roadmap.md
       - documentation/research/Copland_Project_Chronological_History.md
-      - documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md
+      - documentation/failures/LEDGER.md
       - documentation/testing/CST_Suite_Specification.md
       - documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md
   workflow_dispatch:

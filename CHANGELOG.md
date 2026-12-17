@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] - 2026-12-17 — Documentation consolidation, phase P3: failure ledger as an index, deep dives in `failures/`, rule 6 to three documents ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md))
+
+### Documented
+- **New [failure ledger](documentation/failures/LEDGER.md):** one row for every numbered failure (F-01…F-29 and FBB-1…FBB-12; F-07 marked never assigned, F-03 isolated). Each row links the failure's deep dive, its dossier in the archived ledger, or both.
+- **The old 283 KB ledger is archived verbatim** in `documentation/archive/testing/` (only relative link targets re-pointed). Its path keeps a short redirect page.
+- **The 21 deep dives moved to `documentation/failures/` as `<ID>_<slug>.md`** (decision D4). Each old path keeps a one-line redirect stub, so outside links keep working. The stubs keep the old path in use, so git records each move as a new file: the earlier history is under the old path (`git log -- <old path>`).
+- **258 relative links in 35 files** were re-pointed. Links to the ledger with no section anchor now go to the new index; links to a ledger section go to the same section in the archive.
+- **Rule 6 now asks for three documents plus the index** (decision D3): the deep dive, one ledger row and one CHANGELOG line. The chronology and status page change only when the stage or overall state changes. The change is in `AGENTS.md`, in the `f-series-deep-dive` skill and template, and in its checker, `check_sync.py`, which now also accepts FBB IDs.
+- The Discord workflow and `discord_post_docs.sh` watch the new ledger path. Two code comments that cited old paths were updated.
+- **No-loss check:** all 22 moved files match their originals line for line, link targets set aside.
+
 ## [Unreleased] - 2026-12-17 — Documentation consolidation, phase P2: one-page status, open blockers only ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md))
 
 ### Documented
@@ -26,7 +37,7 @@
 
 ### Changed
 - `config/pef/canonical/68kExceptionVectors.pef` pinned to the per-process-cleanup build `fef2a8cd…` (23,072 B; was `e9faf417…`, the 2026-12-08 B3-closure build); its SHA updated in `tools/image-analysis/b2s_golden_patcher.py` and the C99 `tools/host/goldenpatch`, and the CTest golden pin re-pinned.
-- Promoted golden images (`VERIFIED`, owner-delegated decision #3): `copland_b3_piedmont_256mb_pm7500.img` `02ecfbb1…`, `copland_b3_piedmont_256mb_gossamer.img` `fae4d579…`, `copland_b3_piedmont_256mb_pm7100.img` `db42664a…` (rebuilt from the staged `pm7500`; the 7100 builder is not bit-reproducible — 6 date bytes). The C `goldenpatch` reproduced the staged `pm7500`/Gossamer builds byte for byte (`build/logs/promotion_gate_20261216.log`, `GATE_EXIT=0`); full CST PASS on all current builds (`20261216_084918`, `20261216_085335`, `20261216_085757`; 0 unexpected); A-05 ×2 `20261216_090211` and A-01 `20261216_090715` PASS on the staged images; post-pin `make check` 26/26 (`EXIT=0`). Previous images kept as `*.pre_fbb12.img`. [FBB-12 Deep Dive](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
+- Promoted golden images (`VERIFIED`, owner-delegated decision #3): `copland_b3_piedmont_256mb_pm7500.img` `02ecfbb1…`, `copland_b3_piedmont_256mb_gossamer.img` `fae4d579…`, `copland_b3_piedmont_256mb_pm7100.img` `db42664a…` (rebuilt from the staged `pm7500`; the 7100 builder is not bit-reproducible — 6 date bytes). The C `goldenpatch` reproduced the staged `pm7500`/Gossamer builds byte for byte (`build/logs/promotion_gate_20261216.log`, `GATE_EXIT=0`); full CST PASS on all current builds (`20261216_084918`, `20261216_085335`, `20261216_085757`; 0 unexpected); A-05 ×2 `20261216_090211` and A-01 `20261216_090715` PASS on the staged images; post-pin `make check` 26/26 (`EXIT=0`). Previous images kept as `*.pre_fbb12.img`. [FBB-12 Deep Dive](documentation/failures/FBB-12_exception-exit-cleanup.md)
 - Also: `tools/host/goldenpatch --help` and the `tools/host/CMakeLists.txt` comment: the stale "stage 4b+ installs are being ported one by one" warning replaced with the current state — all stages ported 2026-12-15, `--json-report` still refused, stage-4b+ flags required and validated against the golden path.
 
 ## [Unreleased] - 2026-12-16 — ADR-0009 Phase 3 recorded complete; equivalence-gate and docs fixes (B4)
@@ -80,8 +91,8 @@
 
 ## [Unreleased] - 2026-12-15 — FBB-12: 68K Exception-Exit Cleanup per Process
 ### Fixed
-- **FBB-12** (owner numbered 2026-12-15; committed on `feat/f22-b2s-ndrv-live`, pushed to Copland-Revamped): `source/copland/system/blue_box_68k_exception_vectors.c`. The exception exit's once-flag `gExceptionExitStarted` and `HideApplicationLayer`'s `hidden` are now per-process sets (`ExitProcessSet`, `FirstTimeForProcess()`, 8 slots keyed by `CurrentKernelProcessID()`). Every program's 68K exception exit runs on the Blue Box's own library instance, so the plain flags made every crash after the first in a boot skip its cleanup (released-stack range, layer hide, GX disposal, Windows cache). Re-test on `pm7500`: A-05 BusErrProbe ×2 `20261215_060351`, A-01 `20261215_060842`, `make check` PASS. R1 build 22,672 B → 23,040 B; the canonical `68kExceptionVectors.pef` is unchanged until promotion. [FBB-12 Deep Dive](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
-- **FBB-12 follow-up** (owner decision 2026-12-15): a process's entries in both exit sets are now removed once its exception exit is complete (`ForgetExitProcess()`, called after the last cleanup step and before `ExitTask`; a free slot is taken first). Before this, nothing removed them, so a later program reusing a crashed process's ID would have skipped its cleanup. `HideApplicationLayer`'s set moved to file scope (`gHiddenProcesses`). `make check` 25/25. [FBB-12 Deep Dive §3.1](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
+- **FBB-12** (owner numbered 2026-12-15; committed on `feat/f22-b2s-ndrv-live`, pushed to Copland-Revamped): `source/copland/system/blue_box_68k_exception_vectors.c`. The exception exit's once-flag `gExceptionExitStarted` and `HideApplicationLayer`'s `hidden` are now per-process sets (`ExitProcessSet`, `FirstTimeForProcess()`, 8 slots keyed by `CurrentKernelProcessID()`). Every program's 68K exception exit runs on the Blue Box's own library instance, so the plain flags made every crash after the first in a boot skip its cleanup (released-stack range, layer hide, GX disposal, Windows cache). Re-test on `pm7500`: A-05 BusErrProbe ×2 `20261215_060351`, A-01 `20261215_060842`, `make check` PASS. R1 build 22,672 B → 23,040 B; the canonical `68kExceptionVectors.pef` is unchanged until promotion. [FBB-12 Deep Dive](documentation/failures/FBB-12_exception-exit-cleanup.md)
+- **FBB-12 follow-up** (owner decision 2026-12-15): a process's entries in both exit sets are now removed once its exception exit is complete (`ForgetExitProcess()`, called after the last cleanup step and before `ExitTask`; a free slot is taken first). Before this, nothing removed them, so a later program reusing a crashed process's ID would have skipped its cleanup. `HideApplicationLayer`'s set moved to file scope (`gHiddenProcesses`). `make check` 25/25. [FBB-12 Deep Dive §3.1](documentation/failures/FBB-12_exception-exit-cleanup.md)
 
 ## [Unreleased] - 2026-12-14 — ADR-0009 Phase 3: `goldenpatch` C99 Port (B2-S Golden Patcher)
 ### Added
@@ -146,7 +157,7 @@
 
 ## [Unreleased] - 2026-12-09 (morning) — FBB-9 Finalized CLEARED; Owner Decisions Recorded
 ### Documented
-- FBB-9 (TattleTech 2.84 quit-time 68K exception) finalized CLEARED by the owner on the 30-run confirmation of 2026-12-08: A-04 ×30 on the B4 image `b4_pm7500_programs.img` (`3ac82237…`, derived from the promoted `pm7500` golden `aa291f15…`), 30/30 CLEAN — 0 exception exits, 0 task halts, no "unexpectedly quit" alerts; P(0 in 30 at the 18/138 historical rate) = 1.5%, below the deep dive's 5% "make it final" threshold. The cause stays `STRONGLY SUPPORTED`; the trace alternative remains unrun. Ledger row, [FBB-9 deep dive](documentation/research/findings/Copland_B3_Failure_FBB9_Deep_Dive.md), FBB-8 deep dive, `documentation/README.md`, current status, development log, history Stage 42 and ADR-0010 carry-forward synced; the 30 run screenshot directories and `screenshots/index.csv` rows committed as evidence.
+- FBB-9 (TattleTech 2.84 quit-time 68K exception) finalized CLEARED by the owner on the 30-run confirmation of 2026-12-08: A-04 ×30 on the B4 image `b4_pm7500_programs.img` (`3ac82237…`, derived from the promoted `pm7500` golden `aa291f15…`), 30/30 CLEAN — 0 exception exits, 0 task halts, no "unexpectedly quit" alerts; P(0 in 30 at the 18/138 historical rate) = 1.5%, below the deep dive's 5% "make it final" threshold. The cause stays `STRONGLY SUPPORTED`; the trace alternative remains unrun. Ledger row, [FBB-9 deep dive](documentation/failures/FBB-9_tattletech-quit.md), FBB-8 deep dive, `documentation/README.md`, current status, development log, history Stage 42 and ADR-0010 carry-forward synced; the 30 run screenshot directories and `screenshots/index.csv` rows committed as evidence.
 - Owner decisions recorded 2026-12-09 (decision memo `B4_FBB9_DECISION_MEMO.md`, outside the repo): Performa naming rule 12 — the generic "Power Mac [6100 | 6150] (75)" line satisfies "shows the machine"; CST §8.1 item 2 minimum-RAM boot tests retired, the test model saved for future use; remote `develop` fast-forwarded `6899163` → `cc3939a` on both GitHub remotes (done, verified); Option D (project-authored C99 Beige G3 motherboard expert) authorized as a prototype on scratch images, not committed, with deep web research of all G3/G4 Macintosh machine identifiers granted.
 
 ## [beta-b3-closed] - 2026-12-08 (afternoon) — Beta B3 "Piedmont" Closed
@@ -174,7 +185,7 @@
 - **FBB-11** MacDraw Pro Cancel crash on both machines (above).
 ### Documented
 - Failure ledger: B3 closure-pass section (A-01…A-10 on the final images, both machines; D-series status refresh; Disinfectant and MacDraw Pro Cancel dissections). Draft [ADR-0010](documentation/decisions/architecture-decision-records/ADR-0010-b3-closure-and-b4-carry-forward.md) (B3 closure); owner decision on gates G1/G2 recorded in `blockers.md`.
-- [FBB-10](documentation/research/findings/Copland_B3_Failure_FBB10_Deep_Dive.md) and [FBB-11](documentation/research/findings/Copland_B3_Failure_FBB11_Deep_Dive.md) deep dives; [USB-MSC Block Storage Publication](documentation/research/findings/USB_MSC_Block_Storage_Publication.md); ledger rows FBB-10/FBB-11; blockers item 2 (USB publication done); ADR-0010 updated.
+- [FBB-10](documentation/failures/FBB-10_disinfectant-shadow-map.md) and [FBB-11](documentation/failures/FBB-11_macdraw-cancel-stack.md) deep dives; [USB-MSC Block Storage Publication](documentation/research/findings/USB_MSC_Block_Storage_Publication.md); ledger rows FBB-10/FBB-11; blockers item 2 (USB publication done); ADR-0010 updated.
 
 ## [Unreleased] - 2026-12-07 (late night) — Standard MIT Licence
 ### Changed
@@ -192,7 +203,7 @@
 ### Changed
 - `tools/scripts/dingusppc_copland.patch` brought up to date with the emulator used for B3 machine-model work: CPU clock-speed emulation (`--cpu-mhz`, `--cpu-ns-per-mhz`), PDM RAM layout per model and the Power Mac 8100's internal Fast SCSI chip. Its diagnostics are now opt-in (`COPLAND_PC_SAMPLE`, `COPLAND_SERIAL_LOG`, `COPLAND_SERIAL_B`); by default the emulator no longer prints `[PC]` samples or writes `/tmp/serial_*.log`. `.gitattributes` keeps the patch byte-exact (`-text`), because it carries CRLF lines from two upstream files. `tools/boot/run_gossamer_shim_boot.py` opts in to `[PC]` samples.
 ### Documented
-- [F-29 Deep Dive](documentation/research/findings/Copland_PCI_Failure_F29_Deep_Dive.md); [F-28 Deep Dive](documentation/research/findings/Copland_PCI_Failure_F28_Deep_Dive.md) updated (owner decisions, per-image sizes, B2-S buffer history corrected). Fedora guide PEF count corrected.
+- [F-29 Deep Dive](documentation/failures/F-29_pci-high-ram-lock-ids.md); [F-28 Deep Dive](documentation/failures/F-28_pci-boot-above-340mb.md) updated (owner decisions, per-image sizes, B2-S buffer history corrected). Fedora guide PEF count corrected.
 
 ## [Unreleased] - 2026-12-07 (late evening) — B4 68K Toolchain Plan Adopted
 ### Documented
@@ -200,7 +211,7 @@
 
 ## [Unreleased] - 2026-12-07 (evening) — Failure F-28 Dissected (PCI Boot above ~340 MB)
 ### Documented
-- [F-28 Deep Dive](documentation/research/findings/Copland_PCI_Failure_F28_Deep_Dive.md): the static RAM mapping exhausts the kernel pool's fixed 1 MB early buffers in `MemAllocatorGlobals` before `InitializeStacks`. The owner chose Option 1. The fix (resized buffers plus matching `MemAllocators` constants) is verified on a local candidate image at 32–1280 MB. It is not yet in `b2s_golden_patcher.py` and no golden image changed. A separate `EVNT` ID-category limit above 512 MB is isolated, and 1280 MB is measured as the ceiling. Ledger, history Stage 38, status, development log and README updated. No repository code changed.
+- [F-28 Deep Dive](documentation/failures/F-28_pci-boot-above-340mb.md): the static RAM mapping exhausts the kernel pool's fixed 1 MB early buffers in `MemAllocatorGlobals` before `InitializeStacks`. The owner chose Option 1. The fix (resized buffers plus matching `MemAllocators` constants) is verified on a local candidate image at 32–1280 MB. It is not yet in `b2s_golden_patcher.py` and no golden image changed. A separate `EVNT` ID-category limit above 512 MB is isolated, and 1280 MB is measured as the ceiling. Ledger, history Stage 38, status, development log and README updated. No repository code changed.
 
 ## [Unreleased] - 2026-12-07 (afternoon) — Golden Patcher Test Coverage
 ### Changed

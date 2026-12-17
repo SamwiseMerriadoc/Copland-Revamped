@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Check that an F-series failure is documented everywhere AGENTS.md requires.
+"""Check that an F-series or FBB failure is documented everywhere AGENTS.md rule 6 requires.
 
-  python3 check_sync.py F-23 [--deep-dive path/to/Deep_Dive.md]
+  python3 check_sync.py F-30 [--deep-dive path/to/F-30_slug.md]
+  python3 check_sync.py FBB-13
 
-Checks (from copland-os/): the deep dive exists and has the required header fields and section
-headings; the F-ID appears in the ledger, chronological history, current-status and development
-log; documentation/README.md links the deep dive. Exits 1 on any miss.
+Checks (from copland-os/, rule 6 as changed by ADR-0011 on 2026-12-17): the deep dive
+documentation/failures/<ID>_<slug>.md exists and has the required header fields, section headings
+and evidence classes; the ID has a row in documentation/failures/LEDGER.md and a line in CHANGELOG.md;
+documentation/README.md links the deep dive. Exits 1 on any miss.
 """
 import argparse
 import re
@@ -15,10 +17,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[4]
 DOC = REPO / "documentation"
 SYNCED = {
-    "ledger": DOC / "testing/B2S_Standardized_Stress_Failure_Ledger.md",
-    "history": DOC / "research/Copland_Project_Chronological_History.md",
-    "current-status": DOC / "progress/current-status.md",
-    "development-log": DOC / "progress/development-log.md",
+    "ledger": DOC / "failures/LEDGER.md",
+    "changelog": REPO / "CHANGELOG.md",
 }
 HEADER = ["Document ID", "Date", "Target Platform", "Operating System", "Status"]
 # Each entry: accepted heading spellings (F-19 uses "Testing Matrix" and "… Handoff Summary").
@@ -29,15 +29,17 @@ CLASSES = ["VERIFIED", "STRONGLY SUPPORTED", "HYPOTHESIS", "UNKNOWN", "DISPROVEN
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("fid", help="e.g. F-23")
+    ap.add_argument("fid", help="e.g. F-30 or FBB-13")
     ap.add_argument("--deep-dive", type=Path)
     a = ap.parse_args()
-    n = a.fid.upper().replace("F-", "")
-    fid = f"F-{n}"
-    dd = a.deep_dive or next(iter(sorted((DOC / "research/findings").glob(f"*Failure_F{n}_Deep_Dive.md"))), None)
+    m = re.fullmatch(r"(FBB|F)-?0*(\d+)", a.fid.upper())
+    if not m:
+        ap.error("ID must look like F-30 or FBB-13")
+    fid = f"{m.group(1)}-{m.group(2)}"
+    dd = a.deep_dive or next(iter(sorted((DOC / "failures").glob(f"{fid}_*.md"))), None)
     problems = []
     if dd is None or not Path(dd).exists():
-        problems.append(f"deep dive not found (expected documentation/research/findings/*Failure_F{n}_Deep_Dive.md)")
+        problems.append(f"deep dive not found (expected documentation/failures/{fid}_<slug>.md)")
     else:
         text = Path(dd).read_text()
         for h in HEADER:
@@ -53,7 +55,7 @@ def main() -> int:
         if Path(dd).name not in readme:
             problems.append(f"documentation/README.md does not link {Path(dd).name}")
     for name, p in SYNCED.items():
-        if fid not in p.read_text():
+        if not re.search(rf"(?<![\w-]){re.escape(fid)}(?!\d)", p.read_text()):
             problems.append(f"{name} ({p.relative_to(REPO)}) does not mention {fid}")
     for line in problems:
         print("MISSING:", line)

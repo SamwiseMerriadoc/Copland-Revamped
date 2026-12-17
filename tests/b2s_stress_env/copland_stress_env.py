@@ -86,8 +86,8 @@ LLNUB_NOTIFICATION_NAMES = {
 # all three report and then carry on correctly. They are still recorded (event "known_benign") and
 # always continued, but do not count as faults unless count_known_benign_asserts is set. Matching
 # is by message text only: a new caller of the same assert would also match, so re-capture after
-# changes in the libraries named here. Evidence: documentation/research/findings/
-# Copland_B3_Failure_F23_Deep_Dive.md section 2.6.
+# changes in the libraries named here. Evidence: documentation/
+# failures/F-23_windownudging-assert-cascade.md section 2.6.
 KNOWN_BENIGN_PRINTF: tuple[tuple[str, str], ...] = (
     # Displays DM_RedrawAll (code+0x1314): unconditional DebugStr before AdjustToNewDeviceLayout on
     # every display reconfiguration (caller: Monitors CP .ChangeColorBW -> SetDepth -> DMSetDisplayMode).

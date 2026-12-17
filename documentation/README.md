@@ -35,31 +35,31 @@ Every document in the repository, one line each, with its status. The layout is 
 
 ## Failures (F-series and FBB sub-series)
 
-The [Failure Ledger](testing/B2S_Standardized_Stress_Failure_Ledger.md) lists every failure, F-01 onward, with its dossier (Current; becomes an index table in P3). Deep dives:
+The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure, one row each, with links to its deep dive or its dossier in the [archived ledger](archive/testing/B2S_Standardized_Stress_Failure_Ledger_to_2026-12-17.md). Deep dives (all in `failures/`; the old paths keep one-line redirect stubs):
 
 | Failure | Machine | Subject | Status |
 | --- | --- | --- | --- |
-| [F-19](research/findings/Copland_Beige_G3_Failure_F19_Deep_Dive.md) ([PDF](research/findings/Copland_Beige_G3_Failure_F19_Deep_Dive.pdf)) | `pmg3dt` | Beige G3 display and `BanditDriver` (the reference calibre for all deep dives) | Cleared |
-| [F-22](research/findings/Copland_Beige_G3_Failure_F22_Deep_Dive.md) | `pmg3dt` | Live Finder desktop at 64–256 MB | Cleared |
-| [F-23](research/findings/Copland_B3_Failure_F23_Deep_Dive.md) | `pm7500`, `pmg3dt` | `WindowNudging.c` assert cascade | Cleared |
-| [F-24](research/findings/Copland_B3_Failure_F24_Deep_Dive.md) | `pm7500`, `pmg3dt` | Unhandled 68K bus error in the Blue Box | Cleared |
-| [F-25](research/findings/Copland_Beige_G3_Failure_F25_Deep_Dive.md) | `pmg3dt` | DBAT3 trampoline missing from the golden builder (256 MB) | Cleared |
-| [F-26](research/findings/Copland_PM7100_Failure_F26_Deep_Dive.md) | `pm7100` | `InputDevicesServer` registry-name race | Cleared |
-| [F-27](research/findings/Copland_PM7100_Failure_F27_Deep_Dive.md) | `pm7100` | Get Info on a disk (refNum 0) | Cleared |
-| [F-28](research/findings/Copland_PCI_Failure_F28_Deep_Dive.md) | PCI Power Macs | Boot above ~340 MB | Cleared |
-| [F-29](research/findings/Copland_PCI_Failure_F29_Deep_Dive.md) | PCI Power Macs | High-RAM failure | Cleared |
-| [FBB-1](research/findings/Copland_B3_Failure_FBB1_Deep_Dive.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
-| [FBB-2](research/findings/Copland_B3_Failure_FBB2_Deep_Dive.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
-| [FBB-3](research/findings/Copland_B3_Failure_FBB3_Deep_Dive.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
-| [FBB-4](research/findings/Copland_B3_Failure_FBB4_Deep_Dive.md) | 68K runtime | `_LayerDispatch` selectors 3/6 (HyperCard) | Cleared, promoted 2026-12-06 |
-| [FBB-5](research/findings/Copland_B3_Failure_FBB5_Deep_Dive.md) | `pm7500` | HyperCard has no menus (nil `menuProc`) | Cleared, promoted 2026-12-06 |
-| [FBB-6](research/findings/Copland_B3_Failure_FBB6_Deep_Dive.md) | `pm7500` | TattleTech crash on quit | Cleared, promoted 2026-12-06 |
-| [FBB-7](research/findings/Copland_B3_Failure_FBB7_Deep_Dive.md) | 68K runtime | ResEdit font | Cleared, promoted 2026-12-07 |
-| [FBB-8](research/findings/Copland_B3_Failure_FBB8_Deep_Dive.md) | 68K runtime | Lemmings (interrupt-mask wrappers) | Cleared, promoted 2026-12-07 |
-| [FBB-9](research/findings/Copland_B3_Failure_FBB9_Deep_Dive.md) | 68K runtime | TattleTech quit (cause strongly supported) | Cleared 2026-12-09 |
-| [FBB-10](research/findings/Copland_B3_Failure_FBB10_Deep_Dive.md) | `pm7500` | Disinfectant scan (`Resources` shadow map) | Cleared, promoted 2026-12-08 |
-| [FBB-11](research/findings/Copland_B3_Failure_FBB11_Deep_Dive.md) | 68K runtime | MacDraw Cancel (released stack) | Cleared, promoted 2026-12-08 |
-| [FBB-12](research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md) | 68K runtime | Exception-exit cleanup ran once per boot (a B4 failure) | Fixed, promoted 2026-12-16 |
+| [F-19](failures/F-19_beige-g3-display.md) ([PDF](research/findings/Copland_Beige_G3_Failure_F19_Deep_Dive.pdf)) | `pmg3dt` | Beige G3 display and `BanditDriver` (the reference calibre for all deep dives) | Cleared |
+| [F-22](failures/F-22_beige-g3-ram-above-128mb.md) | `pmg3dt` | Live Finder desktop at 64–256 MB | Cleared |
+| [F-23](failures/F-23_windownudging-assert-cascade.md) | `pm7500`, `pmg3dt` | `WindowNudging.c` assert cascade | Cleared |
+| [F-24](failures/F-24_blue-box-68k-bus-error.md) | `pm7500`, `pmg3dt` | Unhandled 68K bus error in the Blue Box | Cleared |
+| [F-25](failures/F-25_gossamer-256mb-dbat3.md) | `pmg3dt` | DBAT3 trampoline missing from the golden builder (256 MB) | Cleared |
+| [F-26](failures/F-26_pm7100-input-registry-race.md) | `pm7100` | `InputDevicesServer` registry-name race | Cleared |
+| [F-27](failures/F-27_pm7100-get-info-refnum-0.md) | `pm7100` | Get Info on a disk (refNum 0) | Cleared |
+| [F-28](failures/F-28_pci-boot-above-340mb.md) | PCI Power Macs | Boot above ~340 MB | Cleared |
+| [F-29](failures/F-29_pci-high-ram-lock-ids.md) | PCI Power Macs | High-RAM failure | Cleared |
+| [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
+| [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
+| [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
+| [FBB-4](failures/FBB-4_layerdispatch-selectors.md) | 68K runtime | `_LayerDispatch` selectors 3/6 (HyperCard) | Cleared, promoted 2026-12-06 |
+| [FBB-5](failures/FBB-5_hypercard-no-menus.md) | `pm7500` | HyperCard has no menus (nil `menuProc`) | Cleared, promoted 2026-12-06 |
+| [FBB-6](failures/FBB-6_tattletech-quit-crash.md) | `pm7500` | TattleTech crash on quit | Cleared, promoted 2026-12-06 |
+| [FBB-7](failures/FBB-7_resedit-font.md) | 68K runtime | ResEdit font | Cleared, promoted 2026-12-07 |
+| [FBB-8](failures/FBB-8_lemmings-interrupt-mask.md) | 68K runtime | Lemmings (interrupt-mask wrappers) | Cleared, promoted 2026-12-07 |
+| [FBB-9](failures/FBB-9_tattletech-quit.md) | 68K runtime | TattleTech quit (cause strongly supported) | Cleared 2026-12-09 |
+| [FBB-10](failures/FBB-10_disinfectant-shadow-map.md) | `pm7500` | Disinfectant scan (`Resources` shadow map) | Cleared, promoted 2026-12-08 |
+| [FBB-11](failures/FBB-11_macdraw-cancel-stack.md) | 68K runtime | MacDraw Cancel (released stack) | Cleared, promoted 2026-12-08 |
+| [FBB-12](failures/FBB-12_exception-exit-cleanup.md) | 68K runtime | Exception-exit cleanup ran once per boot (a B4 failure) | Fixed, promoted 2026-12-16 |
 
 ## Testing
 
@@ -127,6 +127,7 @@ ADRs: [0001 Emulator selection](decisions/architecture-decision-records/ADR-0001
 | [Repository Audit (Phase 1)](research/repository-audit.md) | The 2026-11-22 audit that started the restructuring |
 | [Status log 2026-11-22 to 2026-12-17](archive/progress/current-status_log_2026-11-22_to_2026-12-17.md) | The status page as it was before the P2 rewrite (verbatim) |
 | [Blockers to 2026-12-17](archive/progress/blockers_to_2026-12-17.md) | The full blockers list, including the closed B3 gates (items 1–7) |
+| [Failure ledger to 2026-12-17](archive/testing/B2S_Standardized_Stress_Failure_Ledger_to_2026-12-17.md) | The full ledger before the P3 split (verbatim): every dossier, the stress-test matrix and the B3 native comparison |
 
 ## Elsewhere in the repository
 

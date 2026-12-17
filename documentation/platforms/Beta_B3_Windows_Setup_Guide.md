@@ -595,4 +595,4 @@ Microsoft's documented procedure; they have not been carried out on a Windows PC
 Related technical documents (not needed to follow this guide): the
 [CST suite specification](../testing/CST_Suite_Specification.md), the
 [stress-environment README](../../tests/b2s_stress_env/README.md) and the
-[Beta stress failure ledger](../testing/B2S_Standardized_Stress_Failure_Ledger.md).
+[Beta stress failure ledger](../failures/LEDGER.md).

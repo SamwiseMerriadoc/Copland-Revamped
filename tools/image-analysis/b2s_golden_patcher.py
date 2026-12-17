@@ -2704,7 +2704,7 @@ def dialogs_focus_refresh_pef(pef: bytes) -> bytes:
     file-list panel, so the panel is never told; Navigation's later SetFocus is then skipped, the list has no
     focus and typed keys never reach its type-select. Always doing the Unset/Set notifies the panel.
     BeginInDialog calls the internal routine and is unaffected. Runtime trace and disassembly:
-    documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md (Open dialog type-select)."""
+    documentation/archive/testing/B2S_Standardized_Stress_Failure_Ledger_to_2026-12-17.md (Open dialog type-select)."""
     code_off = struct.unpack(">I", pef[40 + 20 : 40 + 24])[0]
     at = code_off + DIALOGS_SETFOCUS_SKIP
     if pef[at - 4 : at + 8] != bytes.fromhex("7C0940004182002880610038"):

@@ -1,8 +1,8 @@
 # Deep-dive template (F-19 calibre)
 
-Copy into `documentation/research/findings/Copland_<Platform>_Failure_F<NN>_Deep_Dive.md`
-(F-19/F-22 used `Copland_Beige_G3_…`; for failures seen on both machines use `Copland_B3_…` or
-whatever names the platform accurately). Replace every `<…>`. Delete guidance lines in *italics*.
+Copy into `documentation/failures/F-<NN>_<slug>.md` (FBB sub-series: `FBB-<NN>_<slug>.md`), where
+`<slug>` is a few lowercase hyphenated words naming the failure, e.g. `F-26_pm7100-input-registry-race.md`
+(naming rule: ADR-0011 D4). Replace every `<…>`. Delete guidance lines in *italics*.
 
 ```markdown
 # Copland D11E4 Beta <milestone> — <platform> Failure F-<NN> Comprehensive Technical Report

@@ -259,7 +259,7 @@ The side-by-side references were the yardstick for the fix, and the fix was chec
   * An unhandled fault ends a separate application with the native alert, and the Finder and CST Runner keep running.
 * **Still different from native:** Copland reports `SysVersion = 0x0800`. R3 was dropped by the owner on 2026-12-01 unless a program's behaviour depends on it; the comparison runs check this. Comparison scenario A-10 waits for the comparison runner.
 
-Details: [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md).
+Details: [F-24 Deep Dive](../failures/F-24_blue-box-68k-bus-error.md).
 
 ## 6. Housekeeping (Step 4) and why
 
@@ -267,7 +267,7 @@ Details: [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md).
 * **The QEMU build is in `tools/qemu-m68k/`:** Containerfile, patch, and README with the verification table. Source tarballs, ROMs, disk images and Apple software stay local, under the standing rule never to commit them.
 * **New Python files are registered** in the Python Code Register (#52–#62), with dispositions under ADR-0009. The new packager was written in C99 from the start.
 * **All 423 reference-machine screenshots are archived** in `screenshots/`, under the owner's directive that the repository holds every capture.
-* **The progress documents are synchronized** (CHANGELOG, development log, current status, blockers, F-24 ledger section, chronological history Stage 32). This follows AGENTS.md. The F-19-calibre [F-24 Deep Dive](findings/Copland_B3_Failure_F24_Deep_Dive.md) followed when F-24 was cleared (2026-12-01), as the rule requires.
+* **The progress documents are synchronized** (CHANGELOG, development log, current status, blockers, F-24 ledger section, chronological history Stage 32). This follows AGENTS.md. The F-19-calibre [F-24 Deep Dive](../failures/F-24_blue-box-68k-bus-error.md) followed when F-24 was cleared (2026-12-01), as the rule requires.
 
 ## 7. Limits and open questions
 

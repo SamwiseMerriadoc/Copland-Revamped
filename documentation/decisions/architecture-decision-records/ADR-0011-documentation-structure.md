@@ -58,7 +58,7 @@ Nothing is deleted. Text that has no other home moves to `archive/` **verbatim**
 | --- | --- |
 | **P1** (done 2026-12-17, with this ADR) | New index listing every document with its status. Orphan documents linked. Stale "not pushed" claims corrected. Historical and outdated documents get a banner. No file moves. |
 | **P2** (done 2026-12-17) | Rewrite the status page as one current page; fold `completed.md` into the roadmap; reduce blockers to open items. |
-| P3 | Split the ledger into an index table plus the deep dives; move unmatched dossier text verbatim to `archive/`; rename the deep dives (D4); change rule 6 (D3) and the `f-series-deep-dive` skill and its sync checker together. |
+| **P3** (done 2026-12-17) | Split the ledger into an index table plus the deep dives; move unmatched dossier text verbatim to `archive/`; rename the deep dives (D4); change rule 6 (D3) and the `f-series-deep-dive` skill and its sync checker together. |
 | P4 | Split the development log by month (D2); shorten the chronology and CHANGELOG entries to links. |
 | P5 | Refresh the architecture overview and hardware model; merge the three platform stubs; update ADR-0001 after the alternative-emulator study. |
 | P6 | Update `.github/workflows/discord-docs.yml` (it triggers on 10 document paths), script references and skills for every moved path. Extend `make docs` to the new layout. |
