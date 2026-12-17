@@ -2,7 +2,7 @@
 
 **Document ID:** `COPLAND-B4-ALTEMU-STUDY`  
 **Started:** 2026-12-17  
-**Status:** COMPLETE (draft for the owner's review), 2026-12-17. The roadmap wording in §6.7 is a proposal only.  
+**Status:** COMPLETE, 2026-12-17. Owner decisions the same day: the §6.7 roadmap wording is approved and in the [roadmap](../../mvp/roadmap.md); MAME is not pursued.  
 **Question:** can our Copland run on emulators other than our patched DingusPPC, and which second emulator should end users get? ([ADR-0001](../../decisions/architecture-decision-records/ADR-0001-emulator-selection.md) chose DingusPPC on paper; this study tests it.)
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. This is research, not a failure series: no F-numbers.
@@ -143,7 +143,7 @@ Not narrowed further (optional): which files inside the SCSI group, and whether 
 | `pmac6100` | 53C94 SCSI bus with hard-disk slots; our 1994 6100/7100/8100 ROM (`9FEB69B3`, CRC `a43fadbc`) matches. Our 7100 machine uses the newer 7100 ROM (`9B7A3AAD`), which MAME does not list. | `VERIFIED` |
 | `pmac6100`, no disk (control) | Does not start: "Required files are missing". MAME emulates the Cuda chip at the microcontroller level and needs its own firmware dumps (`341s0060.bin`, `341s0417.bin`, `341s0788.bin`, `341s0789.bin`, `cuda_nvram.bin`; run `172531`). None is in our ROM collection. | `VERIFIED` |
 
-**Not tested further:** the Cuda firmware would have to be downloaded from a third-party ROM source. That waits for the owner's decision. Even with it, both machines are marked not working in MAME itself, so the chance of reaching Copland's desktop is low (`HYPOTHESIS`).
+**Not tested further:** the Cuda firmware would have to be downloaded from a third-party ROM source, and both machines are marked not working in MAME itself, so the chance of reaching Copland's desktop is low (`HYPOTHESIS`). **Owner decision, 2026-12-17: MAME is not pursued.**
 
 ### 5.3 The browser Copland demo
 
@@ -246,7 +246,7 @@ Our `B2S_Drivers` MACE code (`source/copland/drivers/b2s_drivers.c`) is a host-t
 - Real internet access for a guest needs the owner's OK each time.
 - Apple's files are never shipped.
 
-**Proposed roadmap wording (for the owner's review; [`roadmap.md`](../../mvp/roadmap.md) is unchanged):**
+**Roadmap wording (approved by the owner on 2026-12-17; now in [`roadmap.md`](../../mvp/roadmap.md), "Golden Master stage"):**
 
 > **GM first leg: networking (scoped 2026-12-17).** TCP/IP on the Power Mac 7500 model: a DingusPPC MACE packet path with a user-mode (libslirp) host link, and Open Transport TCP/IP from the user's own Mac OS 7.5.x or later install (never shipped), with a clean-room shim for the configuration calls D11E4 lacks. AppleTalk printing, the Beige G3 (BMac) and the 7100 are stretch goals. A clean-room TCP/IP stack stays in LT-2.
 
@@ -260,7 +260,7 @@ Our `B2S_Drivers` MACE code (`source/copland/drivers/b2s_drivers.c`) is a host-t
 | QEMU 11.2.0 | Copland loader loaded, not run to the end | No old-world PCI Power Mac model | A new machine model | Weeks to months |
 | SheepShaver 2.5 | ROM start; nothing after | No hardware emulation | Not feasible | — |
 | PearPC | Copland loader started | No Forth interpreter; no old-world hardware | Forth interpreter and hardware models | Months |
-| MAME 0.289 | Did not start | Cuda firmware missing; machines not working in MAME | Cuda dumps (owner's decision), then unknown | Unknown |
+| MAME 0.289 | Did not start | Cuda firmware missing; machines not working in MAME | Not pursued (owner, 2026-12-17) | — |
 | Browser demo | Not run (third-party page) | — | Same engine as the unpatched row | — |
 | Mac-on-Linux | Not possible | Needs a PowerPC host | — | — |
 

@@ -13,6 +13,14 @@
 
 Alongside the milestones, the repository restructuring (`copland-os/` with CMake, the root Makefile, ADRs, CI workflows and the first CTest and PEF cross-build gates) was completed on 2026-11-22. The dated list of completed work up to 2026-11-30 is archived in [archive/progress/completed.md](../archive/progress/completed.md).
 
+## Golden Master stage
+
+Work the owner has scoped for the Golden Master stage, ahead of the long-term items below.
+
+| Item | Origin | Notes |
+| --- | --- | --- |
+| **GM first leg: networking (scoped 2026-12-17)** | Owner, 2026-12-14 (networking brought forward from LT-2); wording approved 2026-12-17 | TCP/IP on the Power Mac 7500 model: a DingusPPC MACE packet path with a user-mode (libslirp) host link, and Open Transport TCP/IP from the user's own Mac OS 7.5.x or later install (never shipped), with a clean-room shim for the configuration calls D11E4 lacks. AppleTalk printing, the Beige G3 (BMac) and the 7100 are stretch goals. A clean-room TCP/IP stack stays in LT-2. Scope, estimates (about 6–10 weeks) and risks: [other-emulator study §6](../research/findings/Copland_Alternative_Emulators_Study.md#6-networking-scoping-golden-master-first-leg). |
+
 ## Long-Term Development (after the Golden Master)
 
 Items the owner has deliberately placed after the Golden Master. They are explored separately and are not part of any Beta milestone.
@@ -20,4 +28,4 @@ Items the owner has deliberately placed after the Golden Master. They are explor
 | Item | Origin | Notes |
 | --- | --- | --- |
 | **LT-1: preemption-safe Toolbox (system-wide preemptive multitasking for applications)** | Owner, 2026-12-07 (option F4 of the [multitasking workup](../research/findings/Copland_D11E4_Multitasking_Workup.md)) | D11E4 applications multitask cooperatively inside one Blue Box. Making QuickDraw, Windows, Menus, Fonts and the other cooperative-only managers safe for preemption means rewriting thousands of routines. Beta B3 keeps F1: preemptive kernel tasks for native code. |
-| **LT-2: clean-room non-Carbon Mac OS 8.5–9.1 Blue Box expansion** | Owner, 2026-12-07 | Post-GM clean-room C99 expansion inside D11E4 (`InterfaceLib` + classic 68K / CFM-68K, no `CarbonLib`, no external end-user Mac OS 9.1 media required), targeting Appearance 1.1+, Navigation 2.x, HFS+/`FSRef`, OpenTransport TCP/IP, clean-room QuickTime imaging/playback core, and stability hardening (`~18–30` months estimated). **Prerequisite (pre-GM priority):** dedicated 68K assembler/C toolchain exploration stays before Golden Master. |
+| **LT-2: clean-room non-Carbon Mac OS 8.5–9.1 Blue Box expansion** | Owner, 2026-12-07 | Post-GM clean-room C99 expansion inside D11E4 (`InterfaceLib` + classic 68K / CFM-68K, no `CarbonLib`, no external end-user Mac OS 9.1 media required), targeting Appearance 1.1+, Navigation 2.x, HFS+/`FSRef`, OpenTransport TCP/IP (user-supplied Apple TCP/IP on the 7500 moved forward to the GM first leg, 2026-12-17; the clean-room stack stays here), clean-room QuickTime imaging/playback core, and stability hardening (`~18–30` months estimated). **Prerequisite (pre-GM priority):** dedicated 68K assembler/C toolchain exploration stays before Golden Master. |
