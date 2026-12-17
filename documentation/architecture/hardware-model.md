@@ -1,5 +1,7 @@
 # Target Hardware Model & Boot Sequence
 
+> **Out of date (noted 2026-12-17).** This page describes the machines as of 2026-11-22. Since then the Beige G3 reaches the Finder desktop (F-08…F-22, 2026-11-29) and the Power Mac 7100/80 was added; the machines tested today are listed in the [CST specification](../testing/CST_Suite_Specification.md) §3.1. A refresh is planned ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md), phase P5).
+
 ## Verified Old World Baseline (`pm7500`)
 - **CPU:** PowerPC `601` (verified), `604` (verified), `604e` (verified), `750` / G3 (`MPC750`, verified on `pm7500`).
 - **Chipset:** `Bandit` PCI host bridge, `GrandCentral` (`gc@10`) I/O controller (`53c94` external SCSI, `mesh` internal Fast SCSI, `mace` Ethernet, `awacs` audio, `via-cuda` ADB/RTC/NVRAM), `Chaos/Control` framebuffer.

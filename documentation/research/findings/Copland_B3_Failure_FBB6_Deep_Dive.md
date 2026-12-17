@@ -6,6 +6,8 @@
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B3 "Piedmont"). Evidence images are scratch builds of the comparison image with the test programs installed (`build/compare/scratch/c6_programs.img` … `c32_programs.img`); the promoted golden images are unchanged.  
 **Status:** **FAILURE FBB-6 DISSECTED & CLEARED ON SCRATCH IMAGE `c32` (`VERIFIED`); NOT YET PROMOTED.** TattleTech A-01 ×40 on `c32`: no crash. All five exception exits, three of them with the odd A5 that crashed every time on `c28`–`c31t`, end as on System 7.5.5, with the Finder's "unexpectedly quit" alert and the Finder alive. The A-01 (all seven programs), X-MN, A-05 and A-10 regressions are identical to the earlier images. Open and deferred by the owner: why TattleTech takes a 68K exception at quit (§5).
 
+**Update (2026-12-17):** promoted. The FBB-6 fix is in the Beta B3 images promoted on 2026-12-06 ([Chronological History](../Copland_Project_Chronological_History.md), Stage 35). This status line is kept as written on its date.
+
 **Failure-series note:** FBB-6 belongs to the **FBB sub-series** of the Beta F-Series: failures in the 68K runtime (the Blue Box) found by the System 7.5.5 comparison (owner decision 2026-12-02). The owner gave the number on 2026-12-05 and chose each fix approach (§3).
 
 ---

@@ -6,6 +6,8 @@
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B3 "Piedmont"). Evidence images are scratch builds of the comparison image with the test programs installed (`build/compare/scratch/c8_programs.img` … `c27_programs.img`); the promoted golden images are unchanged.  
 **Status:** **FAILURE FBB-5 DISSECTED & CLEARED ON SCRATCH IMAGE `c27` (`VERIFIED`); NOT YET PROMOTED.** HyperCard 2.3 shows its full menu bar, opens its Home stack and goes to the next card on two launches with no task exception. The A-01 regression (all seven programs) and the X-MN menu probe show no new assert or fault. Open follow-up: after HyperCard quits, the Finder's menu bar is blank and its window half drawn (§5).
 
+**Update (2026-12-17):** promoted. The FBB-5 fix is in the Beta B3 images promoted on 2026-12-06 ([Chronological History](../Copland_Project_Chronological_History.md), Stage 35). This status line is kept as written on its date.
+
 **Failure-series note:** FBB-5 belongs to the **FBB sub-series** of the Beta F-Series: failures in the 68K runtime (the Blue Box) found by the System 7.5.5 comparison (owner decision 2026-12-02). The number was given by the owner on 2026-12-04. The fake-handle crash in §2.4 is part of FBB-5 by owner decision (no new number).
 
 ---

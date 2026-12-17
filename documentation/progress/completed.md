@@ -1,5 +1,7 @@
 # Completed Work
 
+> **Out of date (noted 2026-12-17).** This list stops at 2026-11-30. Later milestones (B3 closed 2026-12-08; B4 open) are in the [roadmap](../mvp/roadmap.md), which this page will be folded into ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md), phase P2).
+
 - **2026-11-21 (Pre-Alpha `M1–M4`):** Unattended 60s standalone Copland D11E4 boot on DingusPPC `pm7500`; 694-entry HFS manifest; 15-volume Deconstruction Series (`513` pp.) + Unified Code Compendium (`819` blocks).
 - **2026-11-22 (Alpha `A1–A4`):** Built 8/8 PPC601 PEFs, `LocalDiagnostics.pef` + host unit test, 5/5 regression gates, and closed `Copland_Alpha_Master_Document_FINAL.pdf` (`106` pp.).
 - **2026-11-22 (Beta B1 "Tidewater"):** Rebuilt Finder `fmnu 512/518` (`Spaz -> Tidewater`), verified standalone debugger-free desktop boot & HFS writes (`694->701`), and proved `elf2pef.py v3.0` 56B Self-Restoring CFM Trampoline live on PPC601.

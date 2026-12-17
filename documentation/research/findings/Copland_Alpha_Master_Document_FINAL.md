@@ -1,5 +1,7 @@
 # Copland Alpha Master Document (FINAL VERSION — Alpha Stage Complete (A1–A4 + Build A4-Post)) — Full-Fat Project Specification & External Audit Mirror
 
+> **Historical document, not maintained.** Kept unchanged as a record of its date. For the current state see the [documentation index](../../README.md) ([ADR-0011](../../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)).
+
 **Produced:** New York City, New York `2026-11-22 04:11 EST` | Berlin, Germany `2026-11-22 10:11 CET`
 **Series / Revision:** Alpha Series `v5.0` (Milestone A4 Complete — Alpha Stage Final, Ready for Beta Cycle)
 **Companion Master PDF:** `Copland_Alpha_Master_Document_v5.0.pdf` (95 pages, `INTERNAL DISTRO ONLY` watermark)

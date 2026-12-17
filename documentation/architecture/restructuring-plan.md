@@ -1,5 +1,7 @@
 # Architecture & Restructuring Plan (Phase 2)
 
+> **Historical document, not maintained.** Kept unchanged as a record of its date. For the current state see the [documentation index](../README.md) ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)).
+
 - **Date:** 2026-11-22
 - **Status:** Accepted (Phase 2 Blueprint)
 

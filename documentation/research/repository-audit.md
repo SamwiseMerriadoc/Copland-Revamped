@@ -1,5 +1,7 @@
 # Repository Audit (Phase 1)
 
+> **Historical document, not maintained.** Kept unchanged as a record of its date. For the current state see the [documentation index](../README.md) ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)).
+
 - **Audit Date:** 2026-11-22
 - **Auditor:** Senior Systems Architect / Reverse Engineer (AI Agent)
 - **Source Workspace:** `/working_dir/c_ab79cfe3730618fc/artifacts/copland_emu/` & `artifacts/file_generation/ttl=63d/`

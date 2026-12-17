@@ -6,6 +6,8 @@
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B3 "Piedmont"), Blue Box (68K runtime). Evidence images: promoted goldens `83b9a155…` (`pm7500`) / `38e47c13…` (Gossamer); staged `st_pm7500_shadow.img` `a5d21015…`, `st_gossamer_shadow.img` `98364cb4…`; release candidates `st_pm7500_b3c.img` `aa291f15…`, `st_gossamer_b3c.img` `055017bc…`.  
 **Status:** **FAILURE FBB-10 CLEARED on the staged images (`VERIFIED`)**; it goes into the goldens at the next promotion, after the full CST on all current builds. Fix approved by the owner on 2026-12-08 ("Go ahead with the Disinfectant fix."). She gave the number FBB-10 the same day.
 
+**Update (2026-12-17):** promoted. The FBB-11 release candidates, which carry the FBB-10 fix, became the final B3 golden images on 2026-12-08 ([Chronological History](../Copland_Project_Chronological_History.md), Stage 41; [FBB-11 deep dive](Copland_B3_Failure_FBB11_Deep_Dive.md) §4, image check). This status line is kept as written on its date.
+
 **Failure-series note:** FBB-10 belongs to the FBB sub-series (68K-runtime failures) of the Beta F-Series. It was found by the B3 closure pass (A-09) on 2026-12-08.
 
 ---

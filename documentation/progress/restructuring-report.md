@@ -1,5 +1,7 @@
 # Final Restructuring Report (Phase 7)
 
+> **Historical document, not maintained.** Kept unchanged as a record of its date. For the current state see the [documentation index](../README.md) ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)).
+
 * **Date:** 2026-11-22
 
 * **Repository Root:** `copland-os/` (Git `main` branch)

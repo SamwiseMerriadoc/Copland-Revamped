@@ -1,5 +1,7 @@
 # Copland Beta Master Document — v2.5 ("Outer Banks" — 6/6 Raw 1 MB New World BootROMs Extracted & Gossamer G3 Test Boot Logged, IN PROGRESS — Not Closed)
 
+> **Historical document, not maintained.** Kept unchanged as a record of its date. For the current state see the [documentation index](../../README.md) ([ADR-0011](../../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)).
+
 **Produced:** New York City, New York 2026-11-22 14:55 EST | Berlin, Germany 2026-11-22 20:55 CET
 
 **Classification:** INTERNAL DISTRO ONLY

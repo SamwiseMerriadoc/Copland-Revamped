@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] - 2026-12-17 — Documentation consolidation, phase P1 ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md))
+
+### Documented
+- **ADR-0011, "one home per fact":** records the owner's documentation decisions D1–D7 of 2026-12-17 and work phases P1–P7.
+- **New `documentation/README.md` index:** every tracked document, one line each, with its status. The failure ledger, the plain-language overview and the 14 previously unlinked documents are now in it.
+- **Corrected "not pushed" claims:** in `current-status.md`, the FBB-12 deep dive, the ledger's FBB-12 row and the FBB-12 CHANGELOG entry. Those commits are on Copland-Revamped (`VERIFIED`: `origin/feat/f22-b2s-ndrv-live` = `origin/develop` = `dddea24`).
+- **Dated promotion updates** added under the status lines of the FBB-5, FBB-6, FBB-10 and FBB-11 deep dives. The original lines are kept.
+- **Banners on historical documents** (not maintained): the Alpha and Beta v2.5 master documents, the restructuring plan and report, the repository audit and the Gossamer B2-S summary.
+- **Banners on outdated documents** (refresh planned): the architecture overview, the hardware model and `completed.md`.
+- The `f-series-deep-dive` skill's index step now matches the new Failures table. No files were moved; rule 6 is unchanged until phase P3.
+
 ## [Unreleased] - 2026-12-16 — FBB-12 promoted: per-process 68K exception-exit cleanup in the goldens
 
 ### Changed
@@ -58,7 +69,7 @@
 
 ## [Unreleased] - 2026-12-15 — FBB-12: 68K Exception-Exit Cleanup per Process
 ### Fixed
-- **FBB-12** (owner numbered 2026-12-15; committed on `feat/f22-b2s-ndrv-live`, not pushed): `source/copland/system/blue_box_68k_exception_vectors.c`. The exception exit's once-flag `gExceptionExitStarted` and `HideApplicationLayer`'s `hidden` are now per-process sets (`ExitProcessSet`, `FirstTimeForProcess()`, 8 slots keyed by `CurrentKernelProcessID()`). Every program's 68K exception exit runs on the Blue Box's own library instance, so the plain flags made every crash after the first in a boot skip its cleanup (released-stack range, layer hide, GX disposal, Windows cache). Re-test on `pm7500`: A-05 BusErrProbe ×2 `20261215_060351`, A-01 `20261215_060842`, `make check` PASS. R1 build 22,672 B → 23,040 B; the canonical `68kExceptionVectors.pef` is unchanged until promotion. [FBB-12 Deep Dive](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
+- **FBB-12** (owner numbered 2026-12-15; committed on `feat/f22-b2s-ndrv-live`, pushed to Copland-Revamped): `source/copland/system/blue_box_68k_exception_vectors.c`. The exception exit's once-flag `gExceptionExitStarted` and `HideApplicationLayer`'s `hidden` are now per-process sets (`ExitProcessSet`, `FirstTimeForProcess()`, 8 slots keyed by `CurrentKernelProcessID()`). Every program's 68K exception exit runs on the Blue Box's own library instance, so the plain flags made every crash after the first in a boot skip its cleanup (released-stack range, layer hide, GX disposal, Windows cache). Re-test on `pm7500`: A-05 BusErrProbe ×2 `20261215_060351`, A-01 `20261215_060842`, `make check` PASS. R1 build 22,672 B → 23,040 B; the canonical `68kExceptionVectors.pef` is unchanged until promotion. [FBB-12 Deep Dive](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
 - **FBB-12 follow-up** (owner decision 2026-12-15): a process's entries in both exit sets are now removed once its exception exit is complete (`ForgetExitProcess()`, called after the last cleanup step and before `ExitTask`; a free slot is taken first). Before this, nothing removed them, so a later program reusing a crashed process's ID would have skipped its cleanup. `HideApplicationLayer`'s set moved to file scope (`gHiddenProcesses`). `make check` 25/25. [FBB-12 Deep Dive §3.1](documentation/research/findings/Copland_B3_Failure_FBB12_Deep_Dive.md)
 
 ## [Unreleased] - 2026-12-14 — ADR-0009 Phase 3: `goldenpatch` C99 Port (B2-S Golden Patcher)

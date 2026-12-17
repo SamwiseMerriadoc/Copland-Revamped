@@ -1,5 +1,7 @@
 # Architecture Overview
 
+> **Out of date (noted 2026-12-17).** This page describes the project as of 2026-11-22: Python tools, 9 PEFs, `pm7500`/`pmg3dt` only. It does not yet cover the Power Mac 7100, the Blue Box work or the C99 host tools (ADR-0009). A refresh is planned ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md), phase P5); until then see [Current Status](../progress/current-status.md).
+
 ## System Architecture
 
 ```mermaid

@@ -1,5 +1,7 @@
 # Copland D11E4 — Consolidated `256 MB` B2-S & Gossamer Verification Summary
 
+> **Historical document, not maintained.** Kept unchanged as a record of its date. For the current state see the [documentation index](../README.md) ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)).
+
 **Date:** 2026-11-29  
 **Builder Tool:** [b2s_golden_patcher.py](../../tools/image-analysis/b2s_golden_patcher.py)  
 **Unit Test:** [test_b2s_golden_patcher.py](../../tests/unit/test_b2s_golden_patcher.py)  

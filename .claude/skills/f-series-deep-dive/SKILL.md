@@ -56,7 +56,7 @@ Match each document's existing style — read the latest entry first and mirror 
 | `research/Copland_Project_Chronological_History.md` | Append `## Stage <next>: <title> (<date>)` with VERIFIED-tagged bullets and a **Next:** line. |
 | `progress/current-status.md` | New top bullet under **Latest Verified State**; adjust Active Stage / next steps if they changed. |
 | `progress/development-log.md` | New top bullet `- **<date> (<title>):** …` with links. |
-| `README.md` | Add `[F-<NN> Deep Dive](research/findings/<file>.md)` to the Research line. |
+| `README.md` | Add a row to the "Failures" table: `| [F-<NN>](research/findings/<file>.md) \| <machine> \| <subject> \| <status> \|` (index layout: ADR-0011). |
 | `CHANGELOG.md` (repo root, if the change touched code/tools) | Entry under Unreleased. |
 
 Then run the checker and fix every miss:
