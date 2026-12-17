@@ -86,7 +86,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 
 | Document | What it is | Status |
 | --- | --- | --- |
-| [Copland on Other Emulators](research/findings/Copland_Alternative_Emulators_Study.md) | Our images on unpatched DingusPPC (done), QEMU, SheepShaver and others; which second emulator to support | Draft (DingusPPC, QEMU, SheepShaver done) |
+| [Copland on Other Emulators](research/findings/Copland_Alternative_Emulators_Study.md) | Our images on unpatched DingusPPC (done), QEMU, SheepShaver and others; which second emulator to support | Draft (all emulators done; networking and recommendation next) |
 | [Study C: Debugger-Free Options](research/findings/Study_C_Debugger_Free_Options_2026-12-15.md) | Running Copland with no debugger host: three options compared | Record 2026-12-15 |
 | [D11E4 Multitasking Workup](research/findings/Copland_D11E4_Multitasking_Workup.md) | The scheduler, the cooperative layer and preemption feasibility | Record 2026-12-07 |
 | [USB-MSC Block Storage Publication](research/findings/USB_MSC_Block_Storage_Publication.md) | USB storage published to Block Storage on `pmg3dt` | Record 2026-12-08 |

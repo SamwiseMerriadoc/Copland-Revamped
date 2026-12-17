@@ -2,7 +2,7 @@
 
 **Document ID:** `COPLAND-B4-ALTEMU-STUDY`  
 **Started:** 2026-12-17  
-**Status:** DRAFT — DingusPPC, QEMU and SheepShaver sections complete (2026-12-17); others and the networking scoping not started.  
+**Status:** DRAFT — §2–§5 complete (2026-12-17); networking scoping and recommendation not started.  
 **Question:** can our Copland run on emulators other than our patched DingusPPC, and which second emulator should end users get? ([ADR-0001](../../decisions/architecture-decision-records/ADR-0001-emulator-selection.md) chose DingusPPC on paper; this study tests it.)
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. This is research, not a failure series: no F-numbers.
@@ -78,14 +78,14 @@ The `strt` fault that follows fits our memory-controller change: at 128 MB the s
 | `pmg3dt` | mist64 base + our SCSI group (8 files) + `atirage.cpp`. |
 | `pm7100` | mist64 base + our `soundserver_cubeb.cpp` (on hosts without audio) + `amic`, `hmc`, `machinepdm`. |
 
-Not narrowed further (optional): which files inside the SCSI group, and whether `amic` is needed beside `hmc`/`machinepdm` on the 7100. These subsets are what is worth offering upstream.
+Not narrowed further (optional): which files inside the SCSI group, and whether `amic` is needed beside `hmc`/`machinepdm` on the 7100. These subsets are the smallest each machine needs. They cannot simply be offered upstream: see §5.4.
 
 ### 2.3 Idle and file copy on the unmodified `pm7500`
 
 - **First attempt (run `162624`, 660 s):** Command-D on "System Log File" brought up Copland's alert *The file "System Log File" couldn't be read, because you do not have enough access privileges*. The system log keeps that file open, so this is Copland protecting an open file, not an emulator fault (`STRONGLY SUPPORTED`). The emulator kept running and drawing the alert for the whole 11 minutes, but the open alert blocked the final responsiveness check.
 - **Second attempt (run `163751`, 660 s):** Command-D on the folder "Mac OS 8 Applications" made "Mac OS 8 Applications copy": the window went from 4 to 5 items, used space from 114.9 to 119 MB, free space from 140.9 to 136.9 MB (`VERIFIED`, screenshots `a_disk_before`, `b_after_duplicate`). After 8 idle minutes the Finder still took keystrokes: they went into the copy's name, which was still open for editing after the duplicate (`c_after_idle_typeselect`; scratch image only). No debugger events in 11 minutes.
 
-**DingusPPC conclusion.** Our `pm7500` golden runs on DingusPPC without our patch: boot, Finder, a multi-file copy and 11 minutes of uptime (`VERIFIED`). On upstream 1.05 it needs three small, generic mist64 fixes (and a sound-drain fix on silent hosts). The Beige G3 and 7100 need some of our own emulator changes (§2.2); those subsets are what to offer upstream. For end users, the remaining dependency is host-side: the boot words and the debugger-nub responder, which the debugger-free work (Study C, task 3.2) removes.
+**DingusPPC conclusion.** Our `pm7500` golden runs on DingusPPC without our patch: boot, Finder, a multi-file copy and 11 minutes of uptime (`VERIFIED`). On upstream 1.05 it needs three small, generic mist64 fixes (and a sound-drain fix on silent hosts). The Beige G3 and 7100 need some of our own emulator changes (§2.2), which upstream will not take as written (§5.4). For end users, the remaining dependency is host-side: the boot words and the debugger-nub responder, which the debugger-free work (Study C, task 3.2) removes.
 
 ## 3. QEMU (upstream 11.2.0)
 
@@ -114,13 +114,48 @@ Not narrowed further (optional): which files inside the SCSI group, and whether 
 | 7500 ROM (`9630C68B`), no disk (control) | Grey desktop with the blinking "no startup disk" floppy: the ROM runs (run `171238`) | `VERIFIED` |
 | 7500 ROM + `pm7500` golden, 128 MB | Plain grey screen from 5 s to 90 s, identical frames; no floppy, no Happy Mac, no message (run `171308`) | `VERIFIED` |
 
-**Why it stops:** SheepShaver boots the way a classic Mac OS does on its ROM: boot blocks, then the System file of the blessed folder. Our disk has classic boot blocks naming `System`, and the blessed folder is Mac OS Folder (directory 16), so the ROM loads Copland's `System` file, which is not how Copland starts (`VERIFIED` for the disk contents). Copland starts only through Open Firmware, which loads Apple's `2ldr` and then the microkernel. SheepShaver has no Open Firmware and does not emulate the hardware: it patches the ROM's own nanokernel start-up (`patch_nanokernel_boot`) and supplies its own `.Sony`, `.Disk` and `.AppleCD` drivers (`rom_patches.cpp`; `VERIFIED` in the source). Copland's microkernel replaces the nanokernel and drives the Bandit, Grand Central and SCSI chips itself (`STRONGLY SUPPORTED`).
+**Why it stops:** SheepShaver starts a disk the classic way: boot blocks, then the System file of the blessed folder. Our disk has classic boot blocks naming `System`, and the blessed folder is Mac OS Folder (directory 16) (`VERIFIED`, disk contents). That is a real Copland start path: the 7100, which has no Open Firmware, starts Copland this way (boot blocks → `System` → `Mac OS Loader` → microkernel), though only after the 7100 builder's changes, including a boot-block patch (`build/pm7100_tools/build_pm7100.sh` steps 2–4). On SheepShaver the unpatched `pm7500` golden shows nothing after the ROM; where exactly it stops is `UNKNOWN` (SheepShaver prints no trace). Beyond the loader, SheepShaver could not carry Copland anyway: it does not emulate the hardware, but patches the ROM's own nanokernel start-up (`patch_nanokernel_boot`) and supplies its own `.Sony`, `.Disk` and `.AppleCD` drivers (`rom_patches.cpp`; `VERIFIED` in the source), while Copland's microkernel replaces the nanokernel and drives the Bandit, Grand Central and SCSI chips itself (`STRONGLY SUPPORTED`). SheepShaver also has no ROM type for the 7100's PDM ROM (its list: TNT, Alchemy, Zanzibar, Gazelle, Gossamer, New World; `VERIFIED`).
 
-**SheepShaver conclusion.** SheepShaver cannot run Copland, by design rather than by a missing feature: it is a classic-Mac-OS-level emulator. No further attempts planned.
+**SheepShaver conclusion.** SheepShaver cannot run Copland, by design rather than by a missing feature: it is an emulator at the level of the classic Mac OS, not of the hardware (`STRONGLY SUPPORTED`). No further attempts planned.
 
-## 5. Other emulators — not started
+## 5. Other emulators
 
-PearPC, MAME's Power Mac drivers, the browser Copland demo. Mac-on-Linux needs a PowerPC host: not possible here.
+### 5.1 PearPC (`2e27a1f`, 2026-07-27)
+
+**Build:** `sebastianbiallas/pearpc` in a `fedora:45` user container, X11 interface (its SDL interface now needs SDL3, which Fedora 45 does not package), `bison` as `yacc`; log `altemu_build_pearpc_20261217.log` (`EXIT=0`). PearPC has its own built-in firmware and cannot use an Apple ROM. It emulates a G3/G4 Mac with IDE (CMD646), 3Com 3c90x and Realtek 8139 network cards, USB and its own video driver.
+
+| Test | Result | Class |
+| --- | --- | --- |
+| `pm7500` golden as IDE disk | Refused: "invalid format (filesize isn't a multiple of 516096)"; PearPC wants whole 16 × 63-sector cylinders (run `172102`) | `VERIFIED` |
+| Same, scratch copy padded with zeros to 521 cylinders | The firmware reads our partition map and offers two bootable partitions: `MacOSPrep` and `Copland HD` (run `172102`, attempt 2) | `VERIFIED` |
+| Boot `MacOSPrep` (Apple's `2ldr`) | PearPC loads the 4,637-byte loader at `0x100000` and runs it. The loader hands Apple's Forth boot script (4,505 bytes) to the firmware's `interpret` call, and PearPC stops: "unknown interpret size 4505" (run `172232`) | `VERIFIED` |
+| Boot `Copland HD` | "couldn't find a Startup File in the Startup Folder", "can't open boot file": no `tbxi` file (run `172241`) | `VERIFIED` |
+
+**Why:** PearPC's `interpret` recognises only a fixed list of Forth strings by their length (39, 47, 75, 81, 593, 648, 1644, 1967, 1972 bytes and a few more): the ones Mac OS X's BootX and Linux's yaboot send (`src/io/prom/promosi.cc`; `VERIFIED`). It has no Forth interpreter for Apple's 1996 script, and none of the hardware Copland has drivers for (no MESH or 53C94, no MACE, no Bandit or Grand Central; `VERIFIED` in the source). **Not runnable; adding it would mean a Forth interpreter plus old-world hardware models: months (`HYPOTHESIS`).**
+
+### 5.2 MAME (0.289)
+
+**Build:** Fedora 45's `mame-0.289` package in a saved user container (`localhost/altemu-mame:0.289`); log `altemu_build_mame_0.289_20261217.log`. MAME 0.289 has four PowerPC Macs: `pmac6100` (Power Mac 6100/60, `apple/macpdm.cpp`), `pwrmacg3` (Beige G3, `apple/powermacg3.cpp`), `imac` (iMac G3) and `pippin`. All are marked **preliminary** (not working) (`VERIFIED`, `-listxml`).
+
+| Machine | Finding | Class |
+| --- | --- | --- |
+| `pwrmacg3` | Our Beige G3 ROM matches MAME's checksum (CRC `74a3badf`), but the machine has **no hard-disk device**: no MESH, no ATA disk, only the floppy. Copland cannot be attached. | `VERIFIED` |
+| `pmac6100` | 53C94 SCSI bus with hard-disk slots; our 1994 6100/7100/8100 ROM (`9FEB69B3`, CRC `a43fadbc`) matches. Our 7100 machine uses the newer 7100 ROM (`9B7A3AAD`), which MAME does not list. | `VERIFIED` |
+| `pmac6100`, no disk (control) | Does not start: "Required files are missing". MAME emulates the Cuda chip at the microcontroller level and needs its own firmware dumps (`341s0060.bin`, `341s0417.bin`, `341s0788.bin`, `341s0789.bin`, `cuda_nvram.bin`; run `172531`). None is in our ROM collection. | `VERIFIED` |
+
+**Not tested further:** the Cuda firmware would have to be downloaded from a third-party ROM source. That waits for the owner's decision. Even with it, both machines are marked not working in MAME itself, so the chance of reaching Copland's desktop is low (`HYPOTHESIS`).
+
+### 5.3 The browser Copland demo
+
+Michael Steil (mist64) published a browser demo in September 2026: his DingusPPC fork, compiled to WebAssembly, runs his own D11E4 image on his website. Press reports say it took 11 patches ([MacRumors](https://macrumors.com/2026/09/23/apple-copland-os-demo), [The Register](https://www.theregister.com/a/5299201)). The `copland-boot` branch tested in §2 carries exactly 11 commits over its upstream merge-base, so the demo's engine is very likely that branch (`STRONGLY SUPPORTED`). Our `pm7500` golden boots on that engine natively (§2), so the browser build should run it too, more slowly. **Not run in the browser:** that would mean loading our Apple-derived image into a third-party web page, which needs the owner's OK. Which machine model the demo uses is `UNKNOWN`. Infinite Mac (`mihaip/infinite-mac`, `main` at `d7bb257`) has no Copland disk or machine definition (`VERIFIED`).
+
+### 5.4 Upstreaming our DingusPPC changes
+
+DingusPPC's [`CONTRIBUTING.md`](https://github.com/dingusdev/dingusppc/blob/master/CONTRIBUTING.md) asks contributors not to use AI to make contributions, nor to write up issues or pull requests, citing authorship and licensing (`VERIFIED`, read 2026-12-17). Our emulator patch was written with AI, and the press reports the same for mist64's 11 patches. So neither can go upstream as written: a person would have to re-derive the fixes. Until then, end users of DingusPPC need our patched build (the `pm7500` excepted, §2).
+
+### 5.5 Mac-on-Linux
+
+Mac-on-Linux runs the Mac OS natively on a PowerPC Linux host: it needs a PowerPC computer. **Not possible on this x86-64 host.**
 
 ## 6. Networking scoping (Golden Master first leg) — not started
 

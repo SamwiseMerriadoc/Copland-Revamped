@@ -4,7 +4,8 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
-- **2026-12-17** — Other-emulator study, SheepShaver section: SheepShaver cannot run Copland (classic boot path, no Open Firmware, no hardware emulation) · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)
+- **2026-12-17** — Other-emulator study, other emulators: PearPC stops on Apple's boot script, MAME needs Cuda firmware we lack, the browser demo is mist64's fork; DingusPPC takes no AI-written patches · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)
+- **2026-12-17** — Other-emulator study, SheepShaver section: SheepShaver cannot run Copland (no hardware emulation; grey screen after the ROM) · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)
 - **2026-12-17** — Other-emulator study, QEMU section: upstream QEMU 11.2.0 cannot run our Copland (no old-world PCI Power Mac model; stops in firmware) · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)
 - **2026-12-17** — Other-emulator study, DingusPPC section: the `pm7500` golden boots without our emulator patch; minimal change sets per machine · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)
 - **2026-12-17** — Documentation consolidation, phase P4: development log by month, chronology and CHANGELOG one line per entry ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)) · [development log](documentation/history/development-log/2026-12.md#2026-12-17--documentation-consolidation-phase-p4-development-log-by-month-chronology-and-changelog-one-line-per-entry)
