@@ -16,9 +16,9 @@ Every document in the repository, one line each, with its status. The layout is 
 | Document | What it is | Status |
 | --- | --- | --- |
 | [Project README](../README.md) | What the project is and what works today | Current |
-| [Current Status](progress/current-status.md) | Stage, golden images and latest verified state | Current (rewrite as one page: P2) |
+| [Current Status](progress/current-status.md) | One page: stage, golden images, what works, open work | Current (rewritten, never appended) |
 | [MVP & Milestone Roadmap](mvp/roadmap.md) | Milestones M0 to B4 and their exit criteria | Current |
-| [Outstanding Blockers](progress/blockers.md) | Open items and B4 carry-forward | Current (open items only: P2) |
+| [Outstanding Blockers](progress/blockers.md) | Open blockers only (today: the B4 exit gate) | Current |
 | [Plain-Language Project Overview](research/Copland_Project_Overview_Layman_Guide.md) | The project explained without jargon | Written 2026-11-29 (up to Beta B2-S) |
 | [Windows setup guide (beginners)](platforms/Beta_B3_Windows_Setup_Guide.md) | Running the emulated Macs on a Windows PC, step by step | Current |
 
@@ -29,7 +29,7 @@ Every document in the repository, one line each, with its status. The layout is 
 | [CHANGELOG](../CHANGELOG.md) | One entry per change | Current |
 | [Development Log](progress/development-log.md) | Detailed day-by-day log | Current (split by month: P4) |
 | [Chronological History](research/Copland_Project_Chronological_History.md) | The project stage by stage, with the code-change ledger | Current (shorten to links: P4) |
-| [Completed Work](progress/completed.md) | Milestones completed up to 2026-11-30 | Outdated (fold into the roadmap: P2) |
+| [Completed Work (archived)](archive/progress/completed.md) | Milestones completed up to 2026-11-30; now in the roadmap | Historical |
 | [Delegated decisions 2026-12-05](progress/delegated-decisions-2026-12-05.md) | Decisions made while the owner was away | Record (moves to `archive/agent-records/`: D5) |
 | [Delegated decisions 2026-12-05/06](progress/delegated-decisions-2026-12-06.md) | Decisions made overnight | Record (moves to `archive/agent-records/`: D5) |
 
@@ -125,6 +125,8 @@ ADRs: [0001 Emulator selection](decisions/architecture-decision-records/ADR-0001
 | [Restructuring Plan (Phase 2)](architecture/restructuring-plan.md) | The 2026-11-24 repository restructuring plan |
 | [Restructuring Report (Phase 7)](progress/restructuring-report.md) | Its final report |
 | [Repository Audit (Phase 1)](research/repository-audit.md) | The 2026-11-22 audit that started the restructuring |
+| [Status log 2026-11-22 to 2026-12-17](archive/progress/current-status_log_2026-11-22_to_2026-12-17.md) | The status page as it was before the P2 rewrite (verbatim) |
+| [Blockers to 2026-12-17](archive/progress/blockers_to_2026-12-17.md) | The full blockers list, including the closed B3 gates (items 1–7) |
 
 ## Elsewhere in the repository
 

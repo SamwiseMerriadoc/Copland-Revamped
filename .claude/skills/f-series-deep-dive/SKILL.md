@@ -54,7 +54,7 @@ Match each document's existing style — read the latest entry first and mirror 
 |---|---|
 | `testing/B2S_Standardized_Stress_Failure_Ledger.md` | Update/add the `#### Failure F-<NN> — …` entry: Status, Debug Codes & Signals, Dissection & Disproven Hypotheses, Fix & Verification, link to the deep dive. Update the summary table row if the test's verdict changed. |
 | `research/Copland_Project_Chronological_History.md` | Append `## Stage <next>: <title> (<date>)` with VERIFIED-tagged bullets and a **Next:** line. |
-| `progress/current-status.md` | New top bullet under **Latest Verified State**; adjust Active Stage / next steps if they changed. |
+| `progress/current-status.md` | One page, rewritten not appended (ADR-0011): update the lines the failure changes (Failures line, Open work table, golden images if promoted). |
 | `progress/development-log.md` | New top bullet `- **<date> (<title>):** …` with links. |
 | `README.md` | Add a row to the "Failures" table: `| [F-<NN>](research/findings/<file>.md) \| <machine> \| <subject> \| <status> \|` (index layout: ADR-0011). |
 | `CHANGELOG.md` (repo root, if the change touched code/tools) | Entry under Unreleased. |

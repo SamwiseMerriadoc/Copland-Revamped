@@ -4,7 +4,7 @@
 **Accepted (2026-12-08).** Owner decisions 1–4 and the G3 identity approach (Option B) were all answered on 2026-12-08, and B3 closed the same day: the closure conditions below are met — FBB-10 and FBB-11 fixed and verified on both machines, and the full CST passed on all current builds with 0 unexpected (`pm7500` run `20261208_164256`, `pmg3dt` run `20261208_164450`, `pm7100` run `20261208_164642`). Final images promoted with canonical R1 `68kExceptionVectors.pef` `e9faf417…`: `pm7500` `aa291f15…`, Gossamer `055017bc…`, `pm7100` rebuilt `c617c994…` (pre-closure goldens kept as `*.pre_b3c.img`).
 
 ## Context
-Beta B3 opened on 2026-11-30 with three closure gates ([ADR-0008](ADR-0008-b2s-closure-and-b3-deferrals.md)), the owner's 68K "done" definition ([blockers.md](../../progress/blockers.md) item 6) and her rule of 2026-12-03: gates G1–G3 plus a full CST with zero failures on the final images.
+Beta B3 opened on 2026-11-30 with three closure gates ([ADR-0008](ADR-0008-b2s-closure-and-b3-deferrals.md)), the owner's 68K "done" definition ([blockers.md](../../archive/progress/blockers_to_2026-12-17.md) item 6, archived 2026-12-17) and her rule of 2026-12-03: gates G1–G3 plus a full CST with zero failures on the final images.
 
 On 2026-12-07/08 a closure pass re-ran the native comparison (A-01…A-10) on the promoted images (`pm7500` `83b9a155…`, Gossamer `38e47c13…`). The results are in the [failure ledger](../../testing/B2S_Standardized_Stress_Failure_Ledger.md), "B3 Native Comparison", closure-pass table.
 

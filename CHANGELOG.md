@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] - 2026-12-17 — Documentation consolidation, phase P2: one-page status, open blockers only ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md))
+
+### Documented
+- **`progress/current-status.md` rewritten as one current page** (rewritten, never appended): stage, golden images (`02ecfbb1…` / `fae4d579…` / `db42664a…`, re-hashed `VERIFIED`), what works, and open work. The previous 84-line log is archived verbatim in `documentation/archive/progress/`; only relative link targets were re-pointed.
+- **Corrections found while rewriting:** F-03 stays *isolated* (32 MB RAM floor), not cleared. F-07 was never assigned.
+- **`progress/blockers.md` reduced to open items:** only item 8, the B4 exit gate (ADR-0009 Phases 4–5), remains open. Item numbers are kept, and the full earlier list (items 1–7, the closed B3 gates) is archived verbatim. Links in ADR-0010 and the F-25 deep dive that cite a specific old item now point to the archive.
+- **Item 4 (CI parity) closed:** GitHub Actions runs on Copland-Revamped, and every workflow passed for `b7723da` (`VERIFIED`).
+- **`progress/completed.md` folded into the roadmap:** the file moved to `documentation/archive/progress/` (history kept with `git mv`), and the roadmap gained the completion dates and the 2026-11-22 restructuring note.
+- `AGENTS.md` repository map, the documentation index, ADR-0011 progress and the `f-series-deep-dive` skill's status-page step updated to match.
+- No-loss check: every line of the old pages is present in the archive (with link targets set aside).
+
 ## [Unreleased] - 2026-12-17 — Documentation consolidation, phase P1 ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md))
 
 ### Documented
