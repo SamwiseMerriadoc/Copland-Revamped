@@ -6,7 +6,7 @@
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B3 "Piedmont"), Blue Box (68K runtime). Evidence images: promoted goldens `83b9a155…` (`pm7500`) / `38e47c13…` (Gossamer); release candidates `st_pm7500_b3c.img` `aa291f15…` and `st_gossamer_b3c.img` `055017bc…`, with their program copies `build/compare/scratch/st_pm7500_b3c_programs.img` and `st_pmg3dt_b3c_programs.img`.  
 **Status:** **FAILURE FBB-11 CLEARED on both machines on the release-candidate images (`VERIFIED`)**; it goes into the goldens at the next promotion, after the full CST on all current builds. The owner gave the number and chose the fix (option B) on 2026-12-08.
 
-**Update (2026-12-17):** promoted. The FBB-11 release candidates, which carry the FBB-11 fix, became the final B3 golden images on 2026-12-08 ([Chronological History](../research/Copland_Project_Chronological_History.md), Stage 41; image check in §4 below). This status line is kept as written on its date.
+**Update (2026-12-17):** promoted. The FBB-11 release candidates, which carry the FBB-11 fix, became the final B3 golden images on 2026-12-08 ([Chronological History](../history/chronology.md), Stage 41; image check in §4 below). This status line is kept as written on its date.
 
 **Failure-series note:** FBB-11 belongs to the FBB sub-series (68K-runtime failures) of the Beta F-Series. It was found by the B3 closure pass on 2026-12-08.
 

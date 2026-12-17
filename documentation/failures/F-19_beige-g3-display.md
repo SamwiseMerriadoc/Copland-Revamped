@@ -214,7 +214,7 @@ Note that DingusPPC indexes `this->regs[]` by 32-bit DWORD (`reg_num = reg_offse
 
 The following documentation files in `copland-os` were updated in sync with the F-19 resolution and F-20 isolation:
 - [`documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`](LEDGER.md): Promoted Failure F-19 to **DISSECTED & CLEARED LIVE (2026-11-28)**, removed 4 stale raw TTY control bytes (`\x00`/`\x03`) from the Stage 23 F-19 entry, documented `/platinum` `reg` requirement & `dev0_guard` non-necessity, and opened **Failure F-20** (`:PreemptiveSPI.c:540`).
-- [`documentation/research/Copland_Project_Chronological_History.md`](../research/Copland_Project_Chronological_History.md): Appended **Stage 24** covering F-19 root causes, code changes, live verification, and F-20 isolation.
+- [`documentation/research/Copland_Project_Chronological_History.md`](../history/chronology.md): Appended **Stage 24** covering F-19 root causes, code changes, live verification, and F-20 isolation.
 - [`documentation/progress/current-status.md`](../progress/current-status.md), [`documentation/progress/development-log.md`](../progress/development-log.md), [`CHANGELOG.md`](../../CHANGELOG.md), and [`documentation/README.md`](../README.md): Updated project milestone logs and documentation index.
 
 ---

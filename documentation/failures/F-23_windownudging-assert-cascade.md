@@ -234,7 +234,7 @@ Note: STRESS-07's own `target_exercised` evidence (frame-saturation thresholds) 
 
 Updated in sync (AGENTS.md rule 6):
 - [`documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`](LEDGER.md): F-23 → **DISSECTED & CLEARED LIVE**; F-Series Beta-scope note in the header.
-- [`documentation/research/Copland_Project_Chronological_History.md`](../research/Copland_Project_Chronological_History.md): **Stage 31**.
+- [`documentation/research/Copland_Project_Chronological_History.md`](../history/chronology.md): **Stage 31**.
 - [`documentation/progress/current-status.md`](../progress/current-status.md), [`documentation/progress/development-log.md`](../progress/development-log.md), [`CHANGELOG.md`](../../CHANGELOG.md).
 - [`documentation/README.md`](../README.md): index link to this report.
 - [`documentation/testing/CST_Suite_Specification.md`](../testing/CST_Suite_Specification.md) (harness mechanism, results table, open question 2 closed) and [Power Mac Debugger findings](../research/findings/Power_Mac_Debugger_2.1d13_Host_Protocol.md) (follow-up done).

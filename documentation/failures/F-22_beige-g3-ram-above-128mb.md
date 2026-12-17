@@ -105,6 +105,6 @@ All runs executed on `dingusppc-copland-src/build/bin/dingusppc` (`-m pmg3dt`, R
 
 In accordance with **Rule 22 (`AGENTS-6`)**, the following files in `copland-os/` were updated in sync:
 - [`documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`](LEDGER.md): Added **Failure F-22** (`DISSECTED & CLEARED LIVE (2026-11-29)`).
-- [`documentation/research/Copland_Project_Chronological_History.md`](../research/Copland_Project_Chronological_History.md): Appended **Stage 25** covering F-22 root cause, disproven hypotheses, RAM-agnostic `DBAT3` fix, and `64–256 MB` verification.
+- [`documentation/research/Copland_Project_Chronological_History.md`](../history/chronology.md): Appended **Stage 25** covering F-22 root cause, disproven hypotheses, RAM-agnostic `DBAT3` fix, and `64–256 MB` verification.
 - [`documentation/progress/current-status.md`](../progress/current-status.md) and [`documentation/progress/development-log.md`](../progress/development-log.md).
 - [`documentation/README.md`](../README.md): Added index link to this Deep Dive.

@@ -16,9 +16,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
 DOC = REPO / "documentation"
+# Each entry: the files that count (any one). Changelog entries up to 2026-12-17 are archived (ADR-0011 P4).
 SYNCED = {
-    "ledger": DOC / "failures/LEDGER.md",
-    "changelog": REPO / "CHANGELOG.md",
+    "ledger": [DOC / "failures/LEDGER.md"],
+    "changelog": [REPO / "CHANGELOG.md", DOC / "archive/history/CHANGELOG_to_2026-12-17.md"],
 }
 HEADER = ["Document ID", "Date", "Target Platform", "Operating System", "Status"]
 # Each entry: accepted heading spellings (F-19 uses "Testing Matrix" and "… Handoff Summary").
@@ -35,7 +36,7 @@ def main() -> int:
     m = re.fullmatch(r"(FBB|F)-?0*(\d+)", a.fid.upper())
     if not m:
         ap.error("ID must look like F-30 or FBB-13")
-    fid = f"{m.group(1)}-{m.group(2)}"
+    fid = f"F-{int(m.group(2)):02d}" if m.group(1) == "F" else f"FBB-{int(m.group(2))}"
     dd = a.deep_dive or next(iter(sorted((DOC / "failures").glob(f"{fid}_*.md"))), None)
     problems = []
     if dd is None or not Path(dd).exists():
@@ -54,9 +55,9 @@ def main() -> int:
         readme = (DOC / "README.md").read_text()
         if Path(dd).name not in readme:
             problems.append(f"documentation/README.md does not link {Path(dd).name}")
-    for name, p in SYNCED.items():
-        if not re.search(rf"(?<![\w-]){re.escape(fid)}(?!\d)", p.read_text()):
-            problems.append(f"{name} ({p.relative_to(REPO)}) does not mention {fid}")
+    for name, paths in SYNCED.items():
+        if not any(re.search(rf"(?<![\w-]){re.escape(fid)}(?!\d)", p.read_text()) for p in paths):
+            problems.append(f"{name} ({paths[0].relative_to(REPO)}) does not mention {fid}")
     for line in problems:
         print("MISSING:", line)
     print(f"{fid}: {'OK — all AGENTS.md sync points present' if not problems else f'{len(problems)} problem(s)'}")

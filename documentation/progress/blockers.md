@@ -1,6 +1,6 @@
 # Outstanding Blockers
 
-> **Open items only** ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). A closed item leaves this page and its story stays in the [chronological history](../research/Copland_Project_Chronological_History.md). **Numbering:** item numbers are kept from the earlier list, which other documents cite (for example "`blockers.md` item 2"). Items 1–7 are closed, and their full text is archived verbatim in [archive/progress/blockers_to_2026-12-17.md](../archive/progress/blockers_to_2026-12-17.md).
+> **Open items only** ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). A closed item leaves this page and its story stays in the [chronological history](../history/chronology.md). **Numbering:** item numbers are kept from the earlier list, which other documents cite (for example "`blockers.md` item 2"). Items 1–7 are closed, and their full text is archived verbatim in [archive/progress/blockers_to_2026-12-17.md](../archive/progress/blockers_to_2026-12-17.md).
 
 **As of 2026-12-17.**
 

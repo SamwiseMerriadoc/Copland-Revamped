@@ -50,6 +50,6 @@ cross-machine, and any regression runs (CST, stress batteries, unit tests).*
 
 ## 5. Synchronized Documentation & Next Failure Isolation
 
-- Ledger, history (Stage <N>), current-status, development-log, README updated (list them).
+- Ledger row, CHANGELOG line and index link added (list them); chronology and current-status only if the stage or overall state changed.
 - Next failure: <F-ID or "none isolated">, with the evidence that isolates it.
 ```

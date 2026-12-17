@@ -26,9 +26,9 @@ Every document in the repository, one line each, with its status. The layout is 
 
 | Document | What it is | Status |
 | --- | --- | --- |
-| [CHANGELOG](../CHANGELOG.md) | One entry per change | Current |
-| [Development Log](progress/development-log.md) | Detailed day-by-day log | Current (split by month: P4) |
-| [Chronological History](research/Copland_Project_Chronological_History.md) | The project stage by stage, with the code-change ledger | Current (shorten to links: P4) |
+| [CHANGELOG](../CHANGELOG.md) | One line per change, linking the detail; full entries to 2026-12-17 [archived](archive/history/CHANGELOG_to_2026-12-17.md) | Current |
+| Development Log: [December 2026](history/development-log/2026-12.md) · [November 2026](history/development-log/2026-11.md) | Detailed day-by-day log, one file per month ([month list](progress/development-log.md)) | Current |
+| [Chronology](history/chronology.md) | The project stage by stage, one row each; full text to 2026-12-17 [archived](archive/history/Copland_Project_Chronological_History_to_2026-12-17.md) | Current |
 | [Completed Work (archived)](archive/progress/completed.md) | Milestones completed up to 2026-11-30; now in the roadmap | Historical |
 | [Delegated decisions 2026-12-05](progress/delegated-decisions-2026-12-05.md) | Decisions made while the owner was away | Record (moves to `archive/agent-records/`: D5) |
 | [Delegated decisions 2026-12-05/06](progress/delegated-decisions-2026-12-06.md) | Decisions made overnight | Record (moves to `archive/agent-records/`: D5) |

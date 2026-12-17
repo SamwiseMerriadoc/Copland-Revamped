@@ -188,7 +188,7 @@ Regression scope: only the 7100 variant carries the patch so far. No CST was run
 ## 5. Synchronized Documentation & Next Failure Isolation
 
 - [`documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`](LEDGER.md): added **Failure F-27** (DISSECTED & CLEARED LIVE, 2026-12-06).
-- [`documentation/research/Copland_Project_Chronological_History.md`](../research/Copland_Project_Chronological_History.md): **Stage 36** (with F-26).
+- [`documentation/research/Copland_Project_Chronological_History.md`](../history/chronology.md): **Stage 36** (with F-26).
 - [`documentation/progress/current-status.md`](../progress/current-status.md), [`documentation/progress/development-log.md`](../progress/development-log.md), [`documentation/README.md`](../README.md), `CHANGELOG.md`.
 - Related: [F-26 Deep Dive](F-26_pm7100-input-registry-race.md) (input-server race, same image line).
 - **Next failure:** none isolated. Open observations on the 7100, not numbered:

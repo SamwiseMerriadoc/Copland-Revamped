@@ -55,12 +55,12 @@ Match each document's existing style — read the latest entry first and mirror 
 | Document | What to add |
 |---|---|
 | `documentation/failures/LEDGER.md` | One row: `\| <ID> \| <failure> \| <machine> \| <stage> \| <status> \| [deep dive](<ID>_<slug>.md) \|`. Update the row when the status changes. |
-| `CHANGELOG.md` (repository root) | One line under the current Unreleased entry, linking the deep dive. |
+| `CHANGELOG.md` (repository root) | One line at the top of the current month, linking the deep dive. |
 | `documentation/README.md` | A row in the "Failures" table: `\| [<ID>](failures/<ID>_<slug>.md) \| <machine> \| <subject> \| <status> \|`. |
 
 Only when the stage or the overall state changes (a promotion, a stage closing), also update
 `progress/current-status.md` (one page, rewritten, never appended) and add a Stage to
-`research/Copland_Project_Chronological_History.md`.
+`history/chronology.md` (one row per stage, linking where the detail is).
 
 Then run the checker and fix every miss:
 ```bash

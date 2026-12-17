@@ -131,7 +131,7 @@ All runs: `third_party/dingusppc/build/bin/dingusppc -m pmg3dt`, ROM `1997-11 - 
 ## 5. Synchronized Documentation & Next Failure Isolation
 
 - [`documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`](LEDGER.md): added **Failure F-25** (DISSECTED & CLEARED LIVE, 2026-12-06).
-- [`documentation/research/Copland_Project_Chronological_History.md`](../research/Copland_Project_Chronological_History.md): appended **Stage 34**.
+- [`documentation/research/Copland_Project_Chronological_History.md`](../history/chronology.md): appended **Stage 34**.
 - [`documentation/progress/current-status.md`](../progress/current-status.md), [`documentation/progress/development-log.md`](../progress/development-log.md), [`documentation/progress/blockers.md`](../archive/progress/blockers_to_2026-12-17.md) (archived 2026-12-17; item 2's side finding resolved; G2 now also verified at 256 MB on the B3 Gossamer build).
 - [`documentation/README.md`](../README.md): index link to this Deep Dive; `CHANGELOG.md` (Unreleased).
 - **Next failure:** none isolated by F-25. The staged `g37f22` build carries F-22 into the B3 Gossamer line. It enters the owner's sequence with the other staged changes: CST on staged images, then promotion. A 192 MB check was not run for F-25. F-22 verified 192 MB on the 1 GB tester with the same bytes, so 192 MB is `STRONGLY SUPPORTED`, not `VERIFIED`, on the B3 build.

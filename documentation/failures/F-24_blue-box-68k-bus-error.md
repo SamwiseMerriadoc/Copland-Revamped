@@ -244,7 +244,7 @@ Protected words stayed `6800CAFE`. 200 + 200 + 200 Mixed Mode calls were exact.
 
 **Synchronized documents:**
 - [Failure ledger](LEDGER.md) (F-24 entry → CLEARED);
-- [Chronological History](../research/Copland_Project_Chronological_History.md) Stage 33;
+- [Chronological History](../history/chronology.md) Stage 33;
 - [current-status](../progress/current-status.md);
 - [development-log](../progress/development-log.md);
 - [documentation index](../README.md);

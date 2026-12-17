@@ -177,7 +177,7 @@ Regression scope: the patch touches only the 7100 variant so far. The `pm7500`/`
 ## 5. Synchronized Documentation & Next Failure Isolation
 
 - [`documentation/testing/B2S_Standardized_Stress_Failure_Ledger.md`](LEDGER.md): added **Failure F-26** (DISSECTED & CLEARED LIVE, 2026-12-06).
-- [`documentation/research/Copland_Project_Chronological_History.md`](../research/Copland_Project_Chronological_History.md): appended **Stage 36** (F-26 and F-27, Power Mac 7100).
+- [`documentation/research/Copland_Project_Chronological_History.md`](../history/chronology.md): appended **Stage 36** (F-26 and F-27, Power Mac 7100).
 - [`documentation/progress/current-status.md`](../progress/current-status.md), [`documentation/progress/development-log.md`](../progress/development-log.md), [`documentation/README.md`](../README.md) (index link), `CHANGELOG.md` (Unreleased).
 - Screenshots for the runs above are archived in `screenshots/2026-12-06/` with rows in `screenshots/index.csv`.
 - **Next failure: F-27.** On the same image, choosing Get Info for Copland HD crashes the Finder (`MACS`, `kUnmappedMemoryException` at `0xC02593E0`; run `20261206_230328_pm7100_v3build`). See the [F-27 Deep Dive](F-27_pm7100-get-info-refnum-0.md).

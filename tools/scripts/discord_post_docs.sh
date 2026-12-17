@@ -41,10 +41,10 @@ DRY=${DRY_RUN:-0}
 ALLOWLIST="README.md
 documentation/README.md
 documentation/progress/current-status.md
-documentation/progress/development-log.md
+documentation/history/development-log/2026-12.md
 CHANGELOG.md
 documentation/mvp/roadmap.md
-documentation/research/Copland_Project_Chronological_History.md
+documentation/history/chronology.md
 documentation/failures/LEDGER.md
 documentation/testing/CST_Suite_Specification.md
 documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md"

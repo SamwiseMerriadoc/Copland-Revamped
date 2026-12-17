@@ -1,6 +1,6 @@
 # Current Project Status
 
-> **One page, current truth only: rewritten when the state changes, never appended to** ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). What happened and when is in the [CHANGELOG](../../CHANGELOG.md), the [development log](development-log.md) and the [chronological history](../research/Copland_Project_Chronological_History.md). The log this page used to be (2026-11-22 to 2026-12-17) is archived verbatim at [archive/progress/current-status_log_2026-11-22_to_2026-12-17.md](../archive/progress/current-status_log_2026-11-22_to_2026-12-17.md).
+> **One page, current truth only: rewritten when the state changes, never appended to** ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). What happened and when is in the [CHANGELOG](../../CHANGELOG.md), the [development log](development-log.md) and the [chronological history](../history/chronology.md). The log this page used to be (2026-11-22 to 2026-12-17) is archived verbatim at [archive/progress/current-status_log_2026-11-22_to_2026-12-17.md](../archive/progress/current-status_log_2026-11-22_to_2026-12-17.md).
 
 **As of 2026-12-17.**
 
@@ -46,6 +46,6 @@ Promoted 2026-12-16 (FBB-12). Local only, never committed (`assets/disk-images/`
 | **FBB-12 follow-ups** | The two-crash test with a program that has windows ([deep dive](../failures/FBB-12_exception-exit-cleanup.md) §2.5). |
 | **B4 carry-forwards** (ADR-0010) | F-28 on a future 9500 image; the option-3 dead-stack gap. The Beige G3 motherboard expert (Option D) is a side project, pursued only if resources allow (owner, 2026-12-09). |
 | **Other emulators** | Planned study: does Copland run on unmodified DingusPPC, QEMU and SheepShaver? Starts on the owner's go-ahead. |
-| **Documentation** | [ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md) phases: P1–P3 done (2026-12-17): the [failure ledger](../failures/LEDGER.md) is now an index table, deep dives live in `failures/`, and rule 6 asks for three documents. P4 next: the development log split by month, the chronology and CHANGELOG shortened to links. |
+| **Documentation** | [ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md) phases: P1–P4 done (2026-12-17): status page, blockers, [failure ledger](../failures/LEDGER.md), [chronology](../history/chronology.md), [CHANGELOG](../../CHANGELOG.md) and the [development log](../history/development-log/2026-12.md) (by month) consolidated. P5 next: refresh the architecture overview and hardware model; merge the three platform notes. |
 
 Open blockers in detail: [blockers.md](blockers.md).
