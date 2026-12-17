@@ -4,7 +4,7 @@
 **Date:** 2026-12-07 (revised the same day after a feasibility review)  
 **Target Stage:** Beta B4 ("Appalachia") — High-Priority Pre-Golden-Master Exploration  
 **Status:** **ADOPTED WITH CORRECTIONS (owner, 2026-12-07):** "Adopt Phases 1–2 with the corrections above. Phase 3 should become '2B first; 2A only if 2B's ABI gaps prove costly', and the CFM-68K question should be answered before Target B is chosen. Phase 4 stands as written." The corrections are built into this revision and listed in §4.  
-**Owner Framing (2026-12-07):** Prioritize establishing a dedicated 68K assembler/C toolchain prior to Golden Master release. This directly supports pre-GM Blue Box compatibility (`FBB-*`, probes, test suites) and lays the foundation for post-GM **LT-2** ([roadmap](../mvp/roadmap.md#L13-L20): clean-room C99 non-Carbon Mac OS 8.5–9.1 expansion inside D11E4).
+**Owner Framing (2026-12-07):** Prioritize establishing a dedicated 68K assembler/C toolchain prior to Golden Master release. This directly supports pre-GM Blue Box compatibility (`FBB-*`, probes, test suites) and lays the foundation for post-GM **LT-2** ([roadmap](../mvp/roadmap.md#long-term-development-after-the-golden-master): clean-room C99 non-Carbon Mac OS 8.5–9.1 expansion inside D11E4).
 
 ---
 

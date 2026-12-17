@@ -65,7 +65,7 @@ help:
 	@echo "                         (cst-guest and toolchain-eq are reported as a loud SKIP, not run)"
 	@echo "  make pack-runs         Pack disk images + big logs of runs >= PACK_DAYS (3) days old, verified, lossless"
 	@echo "  make run               Show DingusPPC Copland boot invocation instructions"
-	@echo "  make docs              Verify documentation tree & internal Markdown links"
+	@echo "  make docs              Check every Markdown link and #anchor (C99 mdlinkcheck)"
 	@echo "  make clean             Remove generated build/ artifacts (preserves source & research)"
 	@echo "  make info              Display detected toolchain versions"
 
@@ -261,15 +261,19 @@ run:
 	@echo "  3. Execute: python3 tests/b3_stress_suite/run_cst.py --machine pm7500   (pm7500, pmg3dt or pm7100;"
 	@echo "     --model \"<name>\" for the B4 model rows; see documentation/testing/CST_Suite_Specification.md)"
 
-docs:
-	@cd $(CURDIR) && $(PYTHON) -c "import pathlib, re; \
-	root = pathlib.Path('.'); \
-	mds = list(root.glob('*.md')) + list(root.glob('documentation/**/*.md')); \
-	broken = []; \
-	[broken.append((str(m), l)) for m in mds for l in re.findall(r'\[[^\]]+\]\(([^)#]+)\)', m.read_text(encoding='utf-8', errors='ignore')) if not l.startswith(('http://','https://')) and not (m.parent / l).exists()]; \
-	print(f'Checked {len(mds)} Markdown files, {len(broken)} broken relative links.'); \
-	assert not broken, broken"
+# Markdown link and anchor check (C99, ADR-0011 P6 / ADR-0009): every relative link target and
+# every #anchor (GitHub heading slugs) in the repository's Markdown, after a self-test on
+# tests/fixtures/mdlinkcheck/. Built with the host C compiler alone, so it needs no CMake.
+MDLINKCHECK  := $(BUILD_DIR)/tools/mdlinkcheck
+
+$(MDLINKCHECK): tools/host/mdlinkcheck/mdlinkcheck.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -o $@ $<
+
+docs: $(MDLINKCHECK)
+	@cd $(CURDIR) && sh tools/host/mdlinkcheck/check_docs.sh $(MDLINKCHECK)
 
 clean:
 	rm -rf $(BUILD_DIR)/Release $(BUILD_DIR)/Debug $(BUILD_DIR)/pef $(BUILD_DIR)/debug $(BUILD_DIR)/release
+	rm -f $(MDLINKCHECK)
 	@echo "Cleaned build artifacts (source, tools, tests, assets, and documentation untouched)."

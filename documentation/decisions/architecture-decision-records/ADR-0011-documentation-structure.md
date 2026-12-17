@@ -61,7 +61,7 @@ Nothing is deleted. Text that has no other home moves to `archive/` **verbatim**
 | **P3** (done 2026-12-17) | Split the ledger into an index table plus the deep dives; move unmatched dossier text verbatim to `archive/`; rename the deep dives (D4); change rule 6 (D3) and the `f-series-deep-dive` skill and its sync checker together. |
 | **P4** (done 2026-12-17) | Split the development log by month (D2); shorten the chronology and CHANGELOG entries to links. |
 | **P5** (done 2026-12-17) | Refresh the architecture overview and hardware model; merge the three platform stubs; update ADR-0001 after the alternative-emulator study. |
-| P6 | Update `.github/workflows/discord-docs.yml` (it triggers on 10 document paths), script references and skills for every moved path. Extend `make docs` to the new layout. |
+| **P6** (done 2026-12-17) | Update `.github/workflows/discord-docs.yml` (it triggers on 10 document paths), script references and skills for every moved path. Extend `make docs` to the new layout. |
 | P7 | Local only: D6 and D7 outside the repository. |
 
 ## Consequences

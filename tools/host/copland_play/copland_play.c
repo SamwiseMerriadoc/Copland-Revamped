@@ -10,7 +10,7 @@
  * the TLLNub responder.
  *
  * Deliberate deviations from the harness (play-mode oriented; also in
- * documentation/progress/build-instructions.md):
+ * documentation/development/build-instructions.md):
  *   - the session is indefinite: no desktop_wait cap; the responder loop
  *     runs until Ctrl-C, window close or serial EOF;
  *   - responder policy is fixed to propagate mode (0x0451 -> ACK +

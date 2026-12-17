@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-17** — Docs phase P6: `make docs` now runs the C99 `mdlinkcheck` (every Markdown link and `#anchor`, GitHub heading slugs, self-tested) and guards the Discord watch list; the inline Python link check is gone; stale links in `index.html` fixed · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--docs-phase-p6-link-and-anchor-checker-discord-watch-list)
 - **2026-12-17** — Docs phase P5: architecture overview and hardware model rewritten for today's machines and tools; the three platform notes merged into one host-platforms page; ADR-0001 confirmed by the emulator study · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--docs-phase-p5-architecture-hardware-and-host-platforms)
 - **2026-12-17** — Roadmap: "GM first leg: networking" added (owner-approved wording from the other-emulator study); MAME not pursued · [roadmap](documentation/mvp/roadmap.md)
 - **2026-12-17** — Other-emulator study complete: networking scoping (Apple's TCP/IP modules link on D11E4; its controller lacks 25 calls) and recommendation (no second emulator for the GM) · [study](documentation/research/findings/Copland_Alternative_Emulators_Study.md)

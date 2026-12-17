@@ -344,6 +344,10 @@ Both files were committed on 2026-11-30 (commit `36959b5`, F-23 nub assert triag
   through Open Firmware; its natural replacement is a Forth loader (no host-side relocation).
 * `tests/b3_stress_suite/run_cst.py` is the newest and smallest harness; it is the proposed reference
   port for `cstd`.
+* The `Makefile` `docs` target ran an inline `python3 -c` link check (never a file, so not in the
+  register). It was replaced on 2026-12-17 by the C99 `tools/host/mdlinkcheck` plus the POSIX sh
+  gate `tools/host/mdlinkcheck/check_docs.sh` (ADR-0011 phase P6), which also checks `#anchors`.
+  `make lint` and the Python unit tests still call `python3`.
 * Out of scope by instruction or ownership: `NK64 Feasibility Assessment (Out of Plan)/` (excluded
   from all plans by the owner), `Alpha Files/` (historical archive), and
   `dingusppc-copland-src/cpu/ppc/test/genppctests.py` (upstream DingusPPC).

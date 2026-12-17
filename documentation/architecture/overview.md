@@ -58,7 +58,7 @@ flowchart LR
 ## Testing and debugging
 
 - **Copland Stress Suite (CST-01…15):** `tests/b3_stress_suite/`. A host runner (`run_cst.py`) boots a scratch copy, and an in-guest runner reports through the nub. A batch on "all current builds" runs every machine, one at a time.
-- **Unit tests and checks:** `make check` builds the host library and its CTests, the 12 PEFs, lint and the documentation link check. CI runs it on Linux (Ubuntu, Fedora) and Windows (MSVC).
+- **Unit tests and checks:** `make check` builds the host library and its CTests, the 12 PEFs, lint, and the documentation check (`make docs`: every Markdown link and `#anchor`, C99 `mdlinkcheck`, plus the Discord watch list). CI runs `make check` on Ubuntu; Fedora 40 runs the CTests, lint and `make docs`; Fedora 45 runs the PEF equivalence gate; Windows (MSVC) runs the CMake build and CTests.
 - **Reverse engineering:** Ghidra 12.1.4 with GhidraMCP and traceback-table names, run locally. Apple-derived output is never committed.
 
 ## Where things are
