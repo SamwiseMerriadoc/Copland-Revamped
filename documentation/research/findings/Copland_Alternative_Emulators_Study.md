@@ -1,8 +1,8 @@
-# Copland on Other Emulators — Study (draft, in progress)
+# Copland on Other Emulators — Study
 
 **Document ID:** `COPLAND-B4-ALTEMU-STUDY`  
 **Started:** 2026-12-17  
-**Status:** DRAFT — §2–§5 complete (2026-12-17); networking scoping and recommendation not started.  
+**Status:** COMPLETE (draft for the owner's review), 2026-12-17. The roadmap wording in §6.7 is a proposal only.  
 **Question:** can our Copland run on emulators other than our patched DingusPPC, and which second emulator should end users get? ([ADR-0001](../../decisions/architecture-decision-records/ADR-0001-emulator-selection.md) chose DingusPPC on paper; this study tests it.)
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. This is research, not a failure series: no F-numbers.
@@ -157,6 +157,117 @@ DingusPPC's [`CONTRIBUTING.md`](https://github.com/dingusdev/dingusppc/blob/mast
 
 Mac-on-Linux runs the Mac OS natively on a PowerPC Linux host: it needs a PowerPC computer. **Not possible on this x86-64 host.**
 
-## 6. Networking scoping (Golden Master first leg) — not started
+## 6. Networking scoping (Golden Master first leg)
 
-## 7. Recommendation — pending
+Owner decision of 2026-12-14: networking moves from "after the Golden Master" (inside [LT-2](../../mvp/roadmap.md)) to a scoped target for the first leg of the Golden Master stage. This section is scoping only: read-only checks of scratch copies and a static link test. No guest was networked, and no guest reached the internet.
+
+### 6.1 What our images have
+
+On the `pm7500` golden (`VERIFIED`, scratch copy):
+
+- **Open Transport and AppleTalk:** `System Libraries:OpenTransportLib` holds Open Transport's fragments (`OTKernelLib` 473 exports, `OTKernelUtilLib` 95, `OTClientLib` 84, `OTUtilityLib` 91, `OTConfigLib` 27, `OTGlobalLib` 4), plus `OpenTptAppleTalkLib`, `StartupOpenTptATBC`, AppleTalk Setup and the Chooser.
+- **Ethernet:** Apple's "Grand Central/Mace Ethernet DLPI driver" (`Hardware Support:EthernetPCIBuiltIn`).
+- **Printing:** LaserWriter GX and PrinterShare GX.
+- **Missing:** TCP/IP (no `OTInetClientLib` or `OTInetLib`, no MacTCP), an AppleShare client, File Sharing, and any BMac driver.
+
+### 6.2 Question 1: Apple's TCP/IP, supplied by the user
+
+**Source tested:** the Open Transport TCP/IP on the owner's 7.5.5 reference install, files dated 1996-10-01 (`OpenTptInternetLib`, 246,462 bytes, plus the TCP/IP control panel). Apple's files are never shipped: users would install their own copy, as with the ROMs.
+
+**Static link test:** every member of `OpenTptInternetLib`'s `cfrg` was checked against all 668 fragments on the golden (scratch helper; nothing installed).
+
+| Member | What it is | Imports resolved on D11E4 |
+| --- | --- | --- |
+| `OTModl$ip`, `$tcp`, `$udp`, `$arp`, `$rawip`, `$dnr` (+ the `…m` variants) | The protocol modules | All: 157/157 from `OTKernelLib`, 12/12 from `OTKernelUtilLib` |
+| `OTInetClientLib` | The API programs call (`OTInetStringToAddress`, …; 12 exports) | All |
+| `OTInetControllerLib` | Reads the TCP/IP settings and brings the interface up | **No:** 10 of 22 from `OTNtvUtilLib` missing (`OTCfig…` configuration calls) and 15 of 27 from `OTNativeClientLib` missing (`OTSM…` state-machine calls and others) |
+
+**Reading.** Apple's TCP/IP protocol modules would link into D11E4's own Open Transport (`VERIFIED` at link level; whether they then run is `HYPOTHESIS`). The configuration controller would not link, so TCP/IP could not be configured as shipped (`STRONGLY SUPPORTED`). There are two ways forward: a small clean-room shim exporting the 25 missing calls, or the controller of a later Open Transport release (1.1.2, 1.2, 1.3), checked the same way once a user copy is available. Not yet known: where D11E4's Code Fragment Manager looks for added libraries, and whether the classic TCP/IP control panel runs in the Blue Box (`UNKNOWN`).
+
+### 6.3 Question 2: the Ethernet driver path
+
+| Machine / emulator | Hardware | Driver in our image | Emulator side |
+| --- | --- | --- | --- |
+| DingusPPC `pm7500` | MACE behind Grand Central | **Yes:** Apple's Grand Central/MACE driver (`VERIFIED`, its strings) | Grand Central wires the Ethernet transmit and receive DMA channels to the MACE (`grandcentral.cpp`), but `mace.cpp` (149 lines; upstream 146) has no frame path and no host link (`VERIFIED`) |
+| DingusPPC `pmg3dt` | BMac behind Heathrow | **No** (no BMac name in the image) | `bigmac.cpp` (592 lines) is register-level only (`VERIFIED`) |
+| DingusPPC `pm7100` | MACE behind AMIC | `UNKNOWN` | `UNKNOWN` |
+| QEMU | `e1000`, `ne2k_pci`, `pcnet`, `rtl8139`, `sungem`, `tulip`, `virtio-net`, … | None (§3) | Working host links |
+
+Our `B2S_Drivers` MACE code (`source/copland/drivers/b2s_drivers.c`) is a host-tested skeleton (a frame ring and an address filter). The `pm7500` does not need it, because Apple's driver is in the image.
+
+### 6.4 Question 3: a DingusPPC network back end
+
+- **MACE frame path in `mace.cpp`:**
+  - transmit: take frames from the transmit DMA channel, set the transmit status, raise the interrupt;
+  - receive: filter host frames by address, deliver them with their status bytes through the receive DMA channel, raise the interrupt;
+  - the FIFO, status and interrupt registers Apple's driver polls.
+- **Host link, one of:**
+  - **libslirp:** user mode, no root; built-in DHCP and DNS, and a restricted mode with no outside access. Carries IP only, so TCP/IP but not AppleTalk. Packaged for Linux and Windows (MSYS2); not installed on this host.
+  - **tap:** raw Ethernet including AppleTalk, but needs root to set up, so it is unfriendly for end users.
+  - **A UDP socket link between emulator instances:** raw frames without root, so AppleTalk between two emulated Macs.
+- **Estimate (`HYPOTHESIS`):** about 400–800 lines for the MACE path and 200–400 for a libslirp link, so 2–4 weeks for the `pm7500`. BMac for the Beige G3 is the same again, plus a driver Copland lacks.
+- **Upstream:** DingusPPC does not accept AI-made code (§5.4), so this would stay in our patch unless a person rewrites it.
+
+### 6.5 Question 4: AppleTalk first?
+
+- **Guest side:** cheaper than TCP/IP, since AppleTalk, the Chooser and LaserWriter GX are already in the image.
+- **But no file sharing:** without an AppleShare client or File Sharing, two Coplands cannot share files as the golden stands (`VERIFIED` by name). Printing over AppleTalk to a LaserWriter is possible in principle.
+- **Host side:** not cheaper. libslirp carries no AppleTalk, so AppleTalk needs tap (root) or an emulator-to-emulator socket link. Two emulators at once also breaks the one-emulator-at-a-time memory rule, so testing it needs the owner's OK.
+- **Conclusion:** AppleTalk is a weaker first milestone than it looked. TCP/IP over libslirp is easier for users (`STRONGLY SUPPORTED`).
+
+### 6.6 Question 5: no Apple files at all
+
+- **What a minimal clean-room stack for one browser needs:**
+  - IP, ICMP and ARP;
+  - UDP and TCP;
+  - DNS (libslirp provides a DNS proxy, and its fixed `10.0.2.x` addresses can stand in for DHCP);
+  - the 12-call `OTInetClientLib` API that programs use.
+- **How:** written as Open Transport STREAMS modules in C99.
+- **Size:** TCP is most of the work, so months (`HYPOTHESIS`: 3–6). This stays in LT-2.
+- **What can come forward into the Golden Master's first leg:** the 25-call shim from §6.2 (days to two weeks) and a link checker as a project tool (C99, per ADR-0009).
+
+### 6.7 Question 6: proposed scope for the first leg of the Golden Master stage
+
+| # | Deliverable | Estimate (`HYPOTHESIS`) |
+| --- | --- | --- |
+| 1 | A link checker (C99): would a user-supplied library link on D11E4? | 2–3 days |
+| 2 | DingusPPC: MACE frame path and a libslirp host link in restricted mode (no outside access), `pm7500` | 2–4 weeks |
+| 3 | User-supplied Open Transport TCP/IP: install procedure on a scratch image, the 25-call shim, the TCP/IP control panel, `ping` and DNS against libslirp's own services | 2–4 weeks |
+| 4 | A browser fetching a page from a web server on the host, through libslirp, still with no internet | 1 week |
+| 5 | Later: AppleTalk printing over a socket link; BMac and a driver for the Beige G3; the 7100 | Open |
+
+**Total for items 1–4:** about 6–10 weeks.
+
+**Risks:**
+- Open Transport differences beyond the link level, since the 1996 modules were built for Open Transport 1.1.1.
+- The classic TCP/IP control panel in the Blue Box.
+- Getting libslirp into the Windows build.
+- Upstream will not take AI-made emulator code.
+- Real internet access for a guest needs the owner's OK each time.
+- Apple's files are never shipped.
+
+**Proposed roadmap wording (for the owner's review; [`roadmap.md`](../../mvp/roadmap.md) is unchanged):**
+
+> **GM first leg: networking (scoped 2026-12-17).** TCP/IP on the Power Mac 7500 model: a DingusPPC MACE packet path with a user-mode (libslirp) host link, and Open Transport TCP/IP from the user's own Mac OS 7.5.x or later install (never shipped), with a clean-room shim for the configuration calls D11E4 lacks. AppleTalk printing, the Beige G3 (BMac) and the 7100 are stretch goals. A clean-room TCP/IP stack stays in LT-2.
+
+## 7. Recommendation
+
+| Emulator | Furthest stage reached | Blocker | What it would take | Effort (`HYPOTHESIS`) |
+| --- | --- | --- | --- | --- |
+| **Our patched DingusPPC** | Finder, disk I/O, stress suite (all three machines) | No network | §6 | — |
+| mist64 DingusPPC `8dcac6f` (unpatched) | `pm7500`: Finder, folder copy, 11 min idle. G3 and 7100: firmware | SCSI (G3); sound drain and RAM layout (7100) | Our file subsets (§2.2) | Done in our patch |
+| Upstream DingusPPC 1.05 | `pm7500`: microkernel and System libraries | Sound drain; bandit, MACE, DBDMA fixes | Four mist64 commits (§2.1) | Done in mist64 |
+| QEMU 11.2.0 | Copland loader loaded, not run to the end | No old-world PCI Power Mac model | A new machine model | Weeks to months |
+| SheepShaver 2.5 | ROM start; nothing after | No hardware emulation | Not feasible | — |
+| PearPC | Copland loader started | No Forth interpreter; no old-world hardware | Forth interpreter and hardware models | Months |
+| MAME 0.289 | Did not start | Cuda firmware missing; machines not working in MAME | Cuda dumps (owner's decision), then unknown | Unknown |
+| Browser demo | Not run (third-party page) | — | Same engine as the unpatched row | — |
+| Mac-on-Linux | Not possible | Needs a PowerPC host | — | — |
+
+**Recommendation.**
+
+1. **Support no second emulator for the Golden Master.** Only DingusPPC runs Copland. Our patched build stays the one supported emulator, on all three machines (`VERIFIED`).
+2. **Record the unpatched result as a fallback:** our `pm7500` golden also runs on mist64's public build with none of our changes, and so very likely in the browser demo built from it. This is useful for users who want a known third-party binary. It is not a supported path, because the boot words and the debugger-nub responder are still needed until the debugger-free work (task 3.2) lands.
+3. **If a second emulator is ever required, it is QEMU:** the only candidate with momentum, speed and working network cards. It needs a new old-world PCI Power Mac model (Bandit, Grand Central, MESH or 53C94, Cuda with I2C, a display Copland drives) and the same boot help we give DingusPPC. That is weeks to months of emulator work. Under QEMU's own AI policy (`docs/devel/llm-usage.rst`) it could not be upstreamed as written either.
+4. **Upstreaming:** neither DingusPPC nor QEMU takes AI-written contributions as they stand. Our emulator changes stay in our patch unless a person rewrites them.
+5. **Networking:** adopt §6.7 items 1–4 for the first leg of the Golden Master stage, `pm7500` first, with no internet access for guests until the owner allows it.
