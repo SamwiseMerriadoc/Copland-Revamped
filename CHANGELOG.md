@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-17** — Decision D5 carried out: the four delegated-decision records moved to `documentation/archive/agent-records/` (old paths redirect); the owner confirmed the 12-16 log and the 12-06 afternoon report stay public · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--d5-delegated-decision-records-moved-to-the-archive)
 - **2026-12-17** — Docs phase P7: `AGENTS.md` is the only rules file; the numbered permanent rules (14–17, 21, SYS-01–03) that lived only in a retired workspace rules file are carried into its new §5 unchanged; documentation consolidation (ADR-0011) complete · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--docs-phase-p7-one-rules-file-consolidation-complete)
 - **2026-12-17** — Docs phase P6: `make docs` now runs the C99 `mdlinkcheck` (every Markdown link and `#anchor`, GitHub heading slugs, self-tested) and guards the Discord watch list; the inline Python link check is gone; stale links in `index.html` fixed · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--docs-phase-p6-link-and-anchor-checker-discord-watch-list)
 - **2026-12-17** — Docs phase P5: architecture overview and hardware model rewritten for today's machines and tools; the three platform notes merged into one host-platforms page; ADR-0001 confirmed by the emulator study · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--docs-phase-p5-architecture-hardware-and-host-platforms)

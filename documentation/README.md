@@ -30,8 +30,7 @@ Every document in the repository, one line each, with its status. The layout is 
 | Development Log: [December 2026](history/development-log/2026-12.md) · [November 2026](history/development-log/2026-11.md) | Detailed day-by-day log, one file per month ([month list](progress/development-log.md)) | Current |
 | [Chronology](history/chronology.md) | The project stage by stage, one row each; full text to 2026-12-17 [archived](archive/history/Copland_Project_Chronological_History_to_2026-12-17.md) | Current |
 | [Completed Work (archived)](archive/progress/completed.md) | Milestones completed up to 2026-11-30; now in the roadmap | Historical |
-| [Delegated decisions 2026-12-05](progress/delegated-decisions-2026-12-05.md) | Decisions made while the owner was away | Record (moves to `archive/agent-records/`: D5) |
-| [Delegated decisions 2026-12-05/06](progress/delegated-decisions-2026-12-06.md) | Decisions made overnight | Record (moves to `archive/agent-records/`: D5) |
+| Delegated decisions: [2026-12-05](archive/agent-records/delegated-decisions-2026-12-05.md) · [2026-12-05/06](archive/agent-records/delegated-decisions-2026-12-06.md) · [2026-12-16](archive/agent-records/delegated-decisions-2026-12-16.md) · [report, 2026-12-06 afternoon](archive/agent-records/report-2026-12-06-afternoon.md) | Decisions Claude made while the owner was away, and the report on them; future logs go in [`archive/agent-records/`](archive/agent-records/) (owner decision D5) | Record |
 
 ## Failures (F-series and FBB sub-series)
 

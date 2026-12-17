@@ -34,7 +34,7 @@ A survey of all 98 tracked documentation files (1.6 MB) on 2026-12-17 found thes
 | D2 | Keep the development log, split by month (`2026-11`, `2026-12`), with dated headings and reflowed paragraphs. |
 | D3 | Rule 6 changes from five documents to three. Each failure gets **its deep dive, one ledger row and one CHANGELOG line**, plus the index link. The chronology and the status page change only when the stage or the overall state changes. |
 | D4 | Deep dives are renamed `failures/F-XX_<slug>.md` and `failures/FBB-XX_<slug>.md`. Every old path keeps a one-line redirect stub, so outside links (Discord posts, bookmarks) keep working. Rule 6's naming pattern is updated to match. |
-| D5 | Delegated-decision logs stay public. They move to `archive/agent-records/`, and future logs are committed there. |
+| D5 | Delegated-decision logs stay public. They move to `archive/agent-records/`, and future logs are committed there. Done 2026-12-17 for all four records, including the 12-16 log and the 12-06 afternoon report (owner, 2026-12-17); the old paths redirect. |
 | D6 | Agent records outside the repository (coordination file, handoffs, worklogs) are archived by month. This is local only; nothing changes in this repository. |
 | D7 | [AGENTS.md](../../../AGENTS.md) is the only rules file. Copies elsewhere become pointers. |
 
