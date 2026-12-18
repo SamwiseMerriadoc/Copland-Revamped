@@ -3,6 +3,9 @@
  * the same 11 asset-free cases, run against the C99 elf2pef binary. Each case builds a tiny synthetic
  * big-endian PPC32 ELF relocatable (no cross-compiler, ROM or disk image), writes a manifest, runs
  * elf2pef and checks the PEF words, the [PEF PASS] report fields or the error text.
+ * Three more cases (2026-12-18) cover the C99-only "reexports" key: re-exported imports (section -3,
+ * value = imported-symbol index, no call glue), the two conflicts it refuses, and import runs split
+ * at the 512-symbol limit of RelocImportRun.
  *
  * usage: test_elf2pef_synthetic <path to elf2pef> <scratch directory>
  */
@@ -559,6 +562,104 @@ static void test_entry_point_gets_thunk(void)
     ch_buf_free(&r.pef);
 }
 
+/* Export lookup returning the symbol value and its section index (-3 = re-exported import). */
+static int export_sym(const ch_buf *pef, const char *name, uint32_t *value, int *sec)
+{
+    ch_pef p;
+    ch_pef_open(pef->p, pef->len, 0, &p);
+    size_t key_base = p.lo + p.hash_off + ((size_t)1 << p.hash_pow) * 4, sym_base = key_base + (size_t)p.n_exp * 4;
+    int found = 0;
+    for (uint32_t i = 0; i < p.n_exp && !found; i++) {
+        uint32_t key = ch_pef_u32(&p, key_base + 4 * (size_t)i), ca = ch_pef_u32(&p, sym_base + 10 * (size_t)i);
+        const uint8_t *nm = pef->p + p.lo + p.str_off + (ca & 0xFFFFFFu);
+        if ((key >> 16) == strlen(name) && memcmp(nm, name, strlen(name)) == 0) {
+            *value = ch_pef_u32(&p, sym_base + 10 * (size_t)i + 4);
+            *sec = (int16_t)ch_rd16(pef->p + sym_base + 10 * (size_t)i + 8);
+            found = (ca >> 24) == 2 ? 1 : 2;
+        }
+    }
+    ch_pef_close(&p);
+    return found;
+}
+
+static void test_reexports(void)
+{
+    g_case = "reexports";
+    ch_buf elf;
+    run_result base, r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", NULL, &base);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]",
+                "\"reexports\": {\"ReA\": \"LibA\", \"ImportedFn\": \"Kernel\", \"ReB\": \"LibA\"}", &r);
+    CHECK(base.ok && r.ok);
+    if (!base.ok || !r.ok) {
+        ch_buf_free(&elf), ch_buf_free(&base.pef), ch_buf_free(&r.pef);
+        return;
+    }
+    ch_pef p;
+    ch_pef_open(r.pef.p, r.pef.len, 0, &p);
+    CHECK(p.n_libs == 2 && p.n_imps == 3 && p.n_exp == 4);   /* Kernel: ImportedFn; LibA: ReA, ReB */
+    ch_pef_close(&p);
+    uint32_t v = 99;
+    int sec = 0;
+    CHECK(export_sym(&r.pef, "ImportedFn", &v, &sec) == 1 && sec == -3 && v == 0);
+    CHECK(export_sym(&r.pef, "ReA", &v, &sec) == 1 && sec == -3 && v == 1);
+    CHECK(export_sym(&r.pef, "ReB", &v, &sec) == 1 && sec == -3 && v == 2);
+    CHECK(export_sym(&r.pef, "Exported_Fn", &v, &sec) == 1 && sec == 1);
+    /* re-exported-only imports get a TOC slot but no call glue: the code section does not grow */
+    CHECK(ch_rd32(r.pef.p + 40 + 16) == ch_rd32(base.pef.p + 40 + 16));
+    CHECK(r.f[R_THUNKS] == 1);
+    ch_buf_free(&elf), ch_buf_free(&base.pef), ch_buf_free(&r.pef);
+}
+
+static void test_reexport_conflicts_rejected(void)
+{
+    g_case = "reexport_conflicts_rejected";
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]",
+                "\"reexports\": {\"Exported_Fn\": \"LibA\"}", &r);
+    CHECK(!r.ok && strstr(r.err, "both exported and re-exported"));
+    ch_buf_free(&r.pef);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]",
+                "\"reexports\": {\"ImportedFn\": \"LibA\"}", &r);
+    CHECK(!r.ok && strstr(r.err, "re-exported from LibA"));
+    ch_buf_free(&elf), ch_buf_free(&r.pef);
+}
+
+static void test_import_runs_split_at_512(void)
+{
+    g_case = "import_runs_split_at_512";
+    enum { N = 600 };
+    char *extra = (char *)malloc(32 + 24 * N);
+    size_t at = (size_t)sprintf(extra, "\"reexports\": {");
+    for (int i = 0; i < N; i++)
+        at += (size_t)sprintf(extra + at, "%s\"R%d\": \"LibA\"", i ? ", " : "", i);
+    sprintf(extra + at, "}");
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", extra, &r);
+    free(extra);
+    CHECK(r.ok);
+    if (r.ok) {
+        uint32_t lo = ch_rd32(r.pef.p + 40 + 28 * 2 + 20);
+        uint32_t inst = lo + ch_rd32(r.pef.p + lo + 36), end = lo + ch_rd32(r.pef.p + lo + 40);
+        unsigned runs = 0, covered = 0;
+        for (uint32_t o = inst; o + 2 <= end; o += 2) {
+            uint16_t w = ch_rd16(r.pef.p + o);
+            if ((w & 0xFE00u) == 0x4A00u) {
+                runs++;
+                covered += (w & 0x1FFu) + 1u;
+            }
+        }
+        CHECK(runs == 2 && covered == N + 1);
+        CHECK(r.f[R_IMP_SYMS] == N + 1);
+    }
+    ch_buf_free(&elf), ch_buf_free(&r.pef);
+}
+
 int main(int argc, char **argv)
 {
     ch_set_progname("test_elf2pef_synthetic");
@@ -576,7 +677,8 @@ int main(int argc, char **argv)
         test_function_pointer_in_data_gets_internal_tvect, test_static_function_pointer_via_section_symbol,
         test_unmapped_import_rejected,             test_function_address_in_code_rejected,
         test_unknown_alloc_section_rejected,       test_stack_passed_arguments_rejected_for_cfm_entry,
-        test_entry_point_gets_thunk};
+        test_entry_point_gets_thunk,               test_reexports,
+        test_reexport_conflicts_rejected,          test_import_runs_split_at_512};
     size_t n = sizeof cases / sizeof cases[0];
     for (size_t i = 0; i < n; i++)
         cases[i]();

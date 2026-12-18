@@ -3,7 +3,7 @@
  * C99 port of tools/packaging/make_cfm_app.py (ADR-0009 Phase 2). Same arguments, same bytes.
  *
  * usage: mkcfmapp PEF --name NAME --out FILE [--type APPL] [--creator CSTS] [--size-kb 2048]
- *        [--size-flags 0x58E0]
+ *        [--size-flags 0x58E0] [--library]
  *
  * The resource fork holds cfrg 0 (version-1 code fragment resource, one 'pwpc' member: application,
  * data-fork locator, whole fork; the member layout of every D11E4 PowerPC application) and SIZE -1
@@ -11,6 +11,10 @@
  * --size-flags (C99 only, 2026-12-18; not in make_cfm_app.py) sets the SIZE flags word, e.g. 0x1480
  * (canBackground + onlyBackground + is32BitCompatible, as D11E4's background 'appe' NotificationServer)
  * for a faceless program; without it the bytes are the same as before.
+ * --library (C99 only, 2026-12-18) packages a shared library instead: the cfrg member's usage is 0
+ * (import library) with a zero stack-size field, there is no SIZE resource, and the type defaults to
+ * 'shlb'. The fragment name is --name, which is how CFM finds the library (the Carbon proof of
+ * concept's "CarbonLib"). Without it the bytes are the same as before.
  * Differences from the Python tool, for invalid input only: names must be ASCII (Python encodes
  * MacRoman; every caller passes ASCII), and type/creator must be exactly 4 characters.
  */
@@ -34,18 +38,24 @@ static const uint8_t CFRG_MEMBER_PREFIX[40] = {
 static void usage(void)
 {
     fprintf(stderr, "usage: mkcfmapp PEF --name NAME --out FILE [--type APPL] [--creator CSTS] [--size-kb 2048]"
-                    " [--size-flags 0x58E0]\n");
+                    " [--size-flags 0x58E0] [--library]\n");
     exit(2);
 }
 
-static void cfrg_resource(const char *name, ch_buf *out)
+static void cfrg_resource(const char *name, int library, ch_buf *out)
 {
     size_t nlen = strlen(name);
     size_t size = sizeof CFRG_MEMBER_PREFIX + 2 + 1 + nlen;
     size += (4 - size % 4) % 4;
+    uint8_t member[sizeof CFRG_MEMBER_PREFIX];
+    memcpy(member, CFRG_MEMBER_PREFIX, sizeof member);
+    if (library) {
+        memset(member + 16, 0, 4);              /* uUsage1: no application stack size */
+        member[22] = 0;                         /* usage 0: kImportLibraryCFrag */
+    }
     ch_buf_init(out);
     ch_buf_put(out, CFRG_HEADER, sizeof CFRG_HEADER);
-    ch_buf_put(out, CFRG_MEMBER_PREFIX, sizeof CFRG_MEMBER_PREFIX);
+    ch_buf_put(out, member, sizeof member);
     ch_buf_u16(out, (uint16_t)size);
     ch_buf_u8(out, (uint8_t)nlen);
     ch_buf_put(out, name, nlen);
@@ -63,11 +73,16 @@ static int ascii(const char *s)
 int main(int argc, char **argv)
 {
     ch_set_progname("mkcfmapp");
-    const char *pef_path = NULL, *name = NULL, *out_path = NULL, *type = "APPL", *creator = "CSTS";
+    const char *pef_path = NULL, *name = NULL, *out_path = NULL, *type = NULL, *creator = "CSTS";
+    int library = 0;
     long size_kb = 2048;
     unsigned long size_flags = 0x58E0u;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = NULL;
+        if (strcmp(a, "--library") == 0) {
+            library = 1;
+            continue;
+        }
         static const char *const opts[] = {"--name", "--out", "--type", "--creator", "--size-kb", "--size-flags"};
         size_t o;
         for (o = 0; o < sizeof opts / sizeof opts[0]; o++) {
@@ -105,6 +120,8 @@ int main(int argc, char **argv)
     }
     if (!pef_path || !name || !out_path)
         usage();
+    if (!type)
+        type = library ? "shlb" : "APPL";
     if (!ascii(name))
         ch_die("--name must be ASCII");
     if (strlen(type) != 4 || strlen(creator) != 4 || !ascii(type) || !ascii(creator))
@@ -119,14 +136,14 @@ int main(int argc, char **argv)
         ch_die("input is not a PowerPC PEF container");
 
     ch_buf cfrg, size, rsrc, mb;
-    cfrg_resource(name, &cfrg);
+    cfrg_resource(name, library, &cfrg);
     ch_buf_init(&size);
     uint32_t bytes = (uint32_t)size_kb * 1024u;
     ch_buf_u16(&size, (uint16_t)size_flags);
     ch_buf_u32(&size, bytes);
     ch_buf_u32(&size, bytes);
     ch_resource res[2] = {{{'c', 'f', 'r', 'g'}, 0, cfrg.p, cfrg.len}, {{'S', 'I', 'Z', 'E'}, -1, size.p, size.len}};
-    ch_rsrc_build(res, 2, &rsrc);
+    ch_rsrc_build(res, library ? 1 : 2, &rsrc);       /* a library has no SIZE resource */
     if (ch_macbinary2(name, type, creator, pef.p, pef.len, rsrc.p, rsrc.len, &mb) != 0)
         ch_die("Mac file name must be 1..31 bytes");
 
@@ -137,7 +154,7 @@ int main(int argc, char **argv)
         ch_die("cannot write %s", out_path);
     char dsz[40];
     snprintf(dsz, sizeof dsz, "%s", ch_thousands(pef.len));
-    printf("[APP OK] %s: data %s B, rsrc %s B, type %s/%s\n", ch_basename(out_path), dsz, ch_thousands(rsrc.len),
+    printf("[%s OK] %s: data %s B, rsrc %s B, type %s/%s\n", library ? "LIB" : "APP", ch_basename(out_path), dsz, ch_thousands(rsrc.len),
            type, creator);
     return 0;
 }

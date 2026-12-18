@@ -1,0 +1,36 @@
+{
+  "elf": "build/pef/carbon_networking.ppc.o",
+  "out_pef": "build/pef/CarbonNetworking.pef",
+  "imports": {
+    "NewRoutineDescriptor": "InterfaceLib",
+    "DisposeRoutineDescriptor": "InterfaceLib"
+  },
+  "exports": ["NewOTNotifyUPP", "DisposeOTNotifyUPP", "InitOpenTransportInContext", "CloseOpenTransportInContext", "OTOpenEndpointInContext", "OTOpenInternetServicesInContext", "OTInetGetInterfaceInfo", "OTInetStringToAddress", "OTInetAddressToName"],
+  "reexports": {
+    "OTAccept": "OTClientLib",
+    "OTAckSends": "OTClientLib",
+    "OTBind": "OTClientLib",
+    "OTCloseProvider": "OTClientLib",
+    "OTConnect": "OTClientLib",
+    "OTCountDataBytes": "OTClientLib",
+    "OTCreateConfiguration": "OTClientUtilLib",
+    "OTDontAckSends": "OTClientLib",
+    "OTGetEndpointState": "OTClientLib",
+    "OTGetProtAddress": "OTClientLib",
+    "OTInstallNotifier": "OTClientLib",
+    "OTIsAckingSends": "OTClientLib",
+    "OTListen": "OTClientLib",
+    "OTLook": "OTClientLib",
+    "OTOptionManagement": "OTClientLib",
+    "OTRcv": "OTClientLib",
+    "OTRcvConnect": "OTClientLib",
+    "OTRcvDisconnect": "OTClientLib",
+    "OTRcvOrderlyDisconnect": "OTClientLib",
+    "OTRemoveNotifier": "OTClientLib",
+    "OTSetAsynchronous": "OTClientLib",
+    "OTSnd": "OTClientLib",
+    "OTSndDisconnect": "OTClientLib",
+    "OTSndOrderlyDisconnect": "OTClientLib",
+    "OTUnbind": "OTClientLib"
+  }
+}

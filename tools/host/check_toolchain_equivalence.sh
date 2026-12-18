@@ -39,6 +39,13 @@ retarget() {
 checked=0 failed=0 skipped=0
 for m in config/pef/*.json tests/b3_stress_suite/manifests/*.json tests/hw_probe/hw_probe.json tests/mt_probe/mt_probe.json; do
     [ -f "$m" ] || continue
+    if grep -q '"reexports"' "$m"; then
+        # C99-only key (2026-12-18, Carbon proof of concept): the frozen Python reference has no
+        # re-exports, so there is nothing to compare; tests/unit/test_elf2pef_synthetic.c covers it.
+        echo "SKIP  $m (uses the C99-only \"reexports\" key)"
+        skipped=$((skipped + 1))
+        continue
+    fi
     elf=$(sed -n 's/.*"elf"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$m")
     if [ ! -f "$elf" ]; then
         echo "SKIP  $m (ELF $elf not built)"

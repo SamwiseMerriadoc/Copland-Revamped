@@ -9,6 +9,9 @@
  *      MacBinary type/creator appe/CpDS, data fork = the input
  *   C. --size-flags=5248 (decimal, '=' form): flags 0x1480
  *   D. --size-flags 0x10000 and --size-flags zz: refused, no output written
+ *   E. --library (2026-12-18, Carbon proof of concept): type/creator shlb/CSTS by default, no SIZE
+ *      resource, cfrg member usage 0 (import library) with a zero stack-size field and the fragment
+ *      name from --name; case A's cfrg keeps usage 1 (application)
  *
  * usage: test_mkcfmapp_flags <mkcfmapp binary> <scratch dir>
  */
@@ -67,6 +70,33 @@ static int size_resource(const ch_buf *mb, uint8_t body[10])
     return -1;
 }
 
+/* Body of resource type/id from a MacBinary II file: returns its length (0 if absent) and sets *body. */
+static uint32_t resource_body(const ch_buf *mb, const char *type, int16_t id, const uint8_t **body)
+{
+    if (mb->len < 128)
+        return 0;
+    uint32_t dlen = ch_rd32(mb->p + 83), rlen = ch_rd32(mb->p + 87);
+    size_t roff = 128 + (((size_t)dlen + 127) & ~(size_t)127);
+    if (roff + rlen > mb->len || rlen < 16)
+        return 0;
+    const uint8_t *r = mb->p + roff, *m = r + ch_rd32(r + 4), *tl = m + ch_rd16(m + 24);
+    uint32_t doff = ch_rd32(r);
+    for (unsigned i = 0; i < ch_rd16(tl) + 1u; i++) {
+        const uint8_t *te = tl + 2 + 8 * i;
+        if (memcmp(te, type, 4) != 0)
+            continue;
+        for (unsigned k = 0; k < ch_rd16(te + 4) + 1u; k++) {
+            const uint8_t *ref = tl + ch_rd16(te + 6) + 12 * k;
+            if ((int16_t)ch_rd16(ref) != id)
+                continue;
+            uint32_t off = doff + (ch_rd32(ref + 4) & 0xFFFFFFu);
+            *body = r + off + 4;
+            return ch_rd32(r + off);
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) {
@@ -95,6 +125,8 @@ int main(int argc, char **argv)
     CHECK(run(args) == 0);
     CHECK(ch_read_file(out, &mb) == 0 && size_resource(&mb, s) == 0 && ch_rd16(s) == 0x58E0u);
     CHECK(mb.len >= 128 && memcmp(mb.p + 65, "APPLCSTS", 8) == 0);
+    const uint8_t *cf = NULL;
+    CHECK(resource_body(&mb, "cfrg", 0, &cf) >= 32 + 43 && cf[32 + 22] == 1 && ch_rd32(cf + 32 + 16) == 0x10000u);
     ch_buf_free(&mb);
 
     g_case = "B background appe";
@@ -126,8 +158,19 @@ int main(int argc, char **argv)
     CHECK(run(args) != 0);
     CHECK(!ch_path_exists(out));
 
+    g_case = "E shared library";
+    snprintf(out, sizeof out, "%s/e.bin", g_dir);
+    snprintf(args, sizeof args, "\"%s\" --name CarbonLib --library --out \"%s\"", pef, out);
+    CHECK(run(args) == 0);
+    CHECK(ch_read_file(out, &mb) == 0 && mb.len >= 128 && memcmp(mb.p + 65, "shlbCSTS", 8) == 0);
+    CHECK(size_resource(&mb, s) != 0);
+    cf = NULL;
+    CHECK(resource_body(&mb, "cfrg", 0, &cf) >= 32 + 43 && cf[32 + 22] == 0 && cf[32 + 23] == 1);
+    CHECK(cf && ch_rd32(cf + 32 + 16) == 0 && cf[32 + 42] == 9 && memcmp(cf + 32 + 43, "CarbonLib", 9) == 0);
+    ch_buf_free(&mb);
+
     char f[1024];
-    static const char *const files[] = {"synthetic.pef", "a.bin", "b.bin", "c.bin", "mkcfmapp_test.log"};
+    static const char *const files[] = {"synthetic.pef", "a.bin", "b.bin", "c.bin", "e.bin", "mkcfmapp_test.log"};
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         snprintf(f, sizeof f, "%s/%s", g_dir, files[i]);
         remove(f);

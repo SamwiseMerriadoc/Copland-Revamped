@@ -42,7 +42,9 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/BSUSBMassStorage.pef \
 	$(PEF_DIR)/68kExceptionVectors.pef \
 	$(PEF_DIR)/GestaltHardware.pef \
-	$(PEF_DIR)/DebuggerSwitch.pef
+	$(PEF_DIR)/DebuggerSwitch.pef \
+	$(PEF_DIR)/CarbonLib.pef \
+	$(PEF_DIR)/CarbonNetworking.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs
@@ -120,6 +122,18 @@ $(PEF_DIR)/debugger_switch.ppc.o: source/copland/system/debugger_switch.c | $(PE
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/DebuggerSwitch.pef: $(PEF_DIR)/debugger_switch.ppc.o config/pef/debugger_switch.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/debugger_switch.json
+
+# CarbonLib: Carbon proof of concept (owner decision 2026-12-18: long-term item, PoC now). Most Carbon
+# names are re-exports of D11E4 libraries ("reexports", a C99-only elf2pef key).
+$(PEF_DIR)/carbonlib.ppc.o: source/copland/system/carbonlib.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/CarbonLib.pef: $(PEF_DIR)/carbonlib.ppc.o config/pef/carbonlib.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/carbonlib.json
+# Apple;Carbon;Networking: the Open Transport fragment Carbon programs import (same proof of concept).
+$(PEF_DIR)/carbon_networking.ppc.o: source/copland/system/carbon_networking.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/CarbonNetworking.pef: $(PEF_DIR)/carbon_networking.ppc.o config/pef/carbon_networking.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/carbon_networking.json
 
 $(PEF_DIR)/pool_allocator.ppc.o: source/copland/kernel/pool_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@

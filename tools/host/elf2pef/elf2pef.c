@@ -12,6 +12,13 @@
  *   sec 2 (loader) imported libraries/symbols, relocations, strings, export hash table
  * Timestamp: the PEF container's dateTimeStamp is the current time, as in the Python tool, unless
  * SOURCE_DATE_EPOCH is set (reproducible builds; the Python tool does not read it).
+ *
+ * C99-only manifest key (2026-12-18; not in elf2pef.py, so the equivalence gate skips manifests that
+ * use it): "reexports": {"Symbol": "Library", ...} adds each symbol to the imports (a TOC slot, no call
+ * glue) and exports it as a re-exported import (PEF section index -3, value = imported-symbol index),
+ * the form D11E4's own TextCommon uses for TECCreateConverter. The Carbon proof of concept (CarbonLib)
+ * uses it to pass most Carbon names straight to the D11E4 library that already exports them. Manifests
+ * without the key produce the same bytes and report line as before.
  */
 #include "coplandhost/buf.h"
 #include "coplandhost/elf32.h"
@@ -370,6 +377,50 @@ static void verify_pef(const ch_buf *pef, const cj_value *exports, verify_result
     trk_release(mark);
 }
 
+/* Each "reexports" name must be in the export hash table as a TVect re-export (section -3) whose value
+ * is the index of an imported symbol of that name, from the named library. Returns the count checked. */
+static size_t verify_reexports(const ch_buf *pef, const cj_value *reexports)
+{
+    const uint8_t *d = pef->p;
+    uint32_t lo = ch_rd32(d + 40 + 28 * 2 + 20);
+    const uint8_t *L = d + lo;
+    uint32_t n_libs = ch_rd32(L + 24), n_imps = ch_rd32(L + 28);
+    uint32_t str_o = ch_rd32(L + 40), eh_o = ch_rd32(L + 44), eh_p = ch_rd32(L + 48), exp_c = ch_rd32(L + 52);
+    size_t str_base = lo + str_o, slot_base = lo + eh_o, lib_base = lo + CH_PEF_LOADER_HEADER_SIZE;
+    size_t imp_base = lib_base + (size_t)n_libs * 24;
+    size_t key_base = slot_base + ((size_t)1 << eh_p) * 4, sym_base = key_base + (size_t)exp_c * 4;
+    size_t checked = 0;
+    for (size_t e = 0; e < reexports->count; e++) {
+        const char *name = reexports->keys[e], *lib = reexports->items[e].string;
+        size_t nlen = strlen(name);
+        uint32_t hw = ch_pef_hash_word((const uint8_t *)name, nlen);
+        uint32_t sval = ch_rd32(d + slot_base + ch_pef_hash_index(hw, eh_p) * 4);
+        int found = 0;
+        for (uint32_t k = sval & 0x3FFFFu; k < (sval & 0x3FFFFu) + (sval >> 18) && !found; k++) {
+            const uint8_t *sp = d + sym_base + (size_t)k * 10;
+            uint32_t ca = ch_rd32(sp), idx = ch_rd32(sp + 4);
+            if (ch_rd32(d + key_base + k * 4) != hw || memcmp(d + str_base + (ca & 0xFFFFFFu), name, nlen + 1) != 0)
+                continue;
+            VERIFY((ca >> 24) == CH_PEF_TVECT_SYMBOL && ch_rd16(sp + 8) == 0xFFFDu && idx < n_imps,
+                   "re-export %s: not a TVect re-export of an imported symbol", name);
+            VERIFY(memcmp(d + str_base + (ch_rd32(d + imp_base + 4 * (size_t)idx) & 0xFFFFFFu), name, nlen + 1) == 0,
+                   "re-export %s: points at the wrong imported symbol", name);
+            int lib_ok = 0;
+            for (uint32_t l = 0; l < n_libs; l++) {
+                const uint8_t *lp = d + lib_base + 24 * (size_t)l;
+                uint32_t first = ch_rd32(lp + 16), cnt = ch_rd32(lp + 12);
+                if (idx >= first && idx < first + cnt)
+                    lib_ok = strcmp((const char *)(d + str_base + ch_rd32(lp)), lib) == 0;
+            }
+            VERIFY(lib_ok, "re-export %s: its import is not from %s", name, lib);
+            found = 1;
+        }
+        VERIFY(found, "Hash lookup failed for re-export %s!", name);
+        checked++;
+    }
+    return checked;
+}
+
 /* ------------------------------------------------------------------------------- string table */
 typedef struct {
     ch_buf tbl;
@@ -395,6 +446,13 @@ typedef struct {
     const char *name, *lib;
 } impsym;
 
+/* An import's library: from "imports", else from "reexports". */
+static const char *imp_lib(const cj_value *imports, const cj_value *reexports, const char *name)
+{
+    const char *l = map_lookup(imports, name);
+    return l ? l : map_lookup(reexports, name);
+}
+
 static int cmp_str(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 static int cmp_u32(const void *a, const void *b)
 {
@@ -409,6 +467,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     const cj_value *exports = cj_get(cfg, "exports");
     const cj_value *stack_words = cj_get(cfg, "import_stack_words");
     const cj_value *data_imports = cj_get(cfg, "data_imports");
+    const cj_value *reexports = cj_get(cfg, "reexports");
 
     ch_buf raw;
     ch_buf_init(&raw);
@@ -481,7 +540,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     strlist unmapped = {0};
     trk_add(&unmapped.v, TRK_PTRPTR);
     for (size_t k = 0; k < used_undef.n; k++)
-        if (!map_lookup(imports, used_undef.v[k]))
+        if (!imp_lib(imports, reexports, used_undef.v[k]))
             sl_add(&unmapped, used_undef.v[k]);
     if (unmapped.n) {
         fprintf(stderr, "elf2pef: Unmapped undefined symbol(s)");
@@ -490,17 +549,38 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         EF_DIE(": add each to the manifest \"imports\" with its D11E4 CFM library, or remove the reference "
                "from the source");
     }
+    /* re-exports (C99-only key): each joins the imports after the referenced ones, in manifest order */
+    strlist all_imp = {0};
+    trk_add(&all_imp.v, TRK_PTRPTR);
+    for (size_t k = 0; k < used_undef.n; k++)
+        sl_add(&all_imp, used_undef.v[k]);
+    if (reexports) {
+        if (reexports->type != CJ_OBJECT)
+            EF_DIE("manifest \"reexports\" must be an object of symbol -> library");
+        for (size_t k = 0; k < reexports->count; k++) {
+            const char *rn = reexports->keys[k], *rl = cj_str(&reexports->items[k]);
+            if (!rl || !rl[0])
+                EF_DIE("reexports['%s'] must name a library", rn);
+            if (list_contains(exports, rn))
+                EF_DIE("%s is both exported and re-exported", rn);
+            const char *il = map_lookup(imports, rn);
+            if (il && strcmp(il, rl) != 0)
+                EF_DIE("%s: imported from %s but re-exported from %s", rn, il, rl);
+            if (sl_find(&all_imp, rn) < 0)
+                sl_add(&all_imp, rn);
+        }
+    }
     /* libraries sorted by name; symbols of a library in first-use order */
     strlist libs = {0};
     trk_add(&libs.v, TRK_PTRPTR);
-    for (size_t k = 0; k < used_undef.n; k++) {
-        const char *lib = map_lookup(imports, used_undef.v[k]);
+    for (size_t k = 0; k < all_imp.n; k++) {
+        const char *lib = imp_lib(imports, reexports, all_imp.v[k]);
         if (sl_find(&libs, lib) < 0)
             sl_add(&libs, lib);
     }
     if (libs.n > 1)
         qsort(libs.v, libs.n, sizeof *libs.v, cmp_str);
-    impsym *imp = (impsym *)ch_xmalloc((used_undef.n + 1) * sizeof *imp);
+    impsym *imp = (impsym *)ch_xmalloc((all_imp.n + 1) * sizeof *imp);
     uint32_t *lib_first = (uint32_t *)ch_xmalloc((libs.n + 1) * sizeof *lib_first);
     uint32_t *lib_count = (uint32_t *)ch_xmalloc((libs.n + 1) * sizeof *lib_count);
     trk_add(imp, TRK_FREE);
@@ -509,9 +589,9 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     size_t nimp = 0;
     for (size_t l = 0; l < libs.n; l++) {
         lib_first[l] = (uint32_t)nimp;
-        for (size_t k = 0; k < used_undef.n; k++)
-            if (strcmp(map_lookup(imports, used_undef.v[k]), libs.v[l]) == 0) {
-                imp[nimp].name = used_undef.v[k];
+        for (size_t k = 0; k < all_imp.n; k++)
+            if (strcmp(imp_lib(imports, reexports, all_imp.v[k]), libs.v[l]) == 0) {
+                imp[nimp].name = all_imp.v[k];
                 imp[nimp].lib = libs.v[l];
                 nimp++;
             }
@@ -539,8 +619,8 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     trk_add(imp_glue, TRK_FREE);
     for (size_t k = 0; k < nimp; k++) {
         imp_glue[k] = -1;
-        if (list_contains(data_imports, imp[k].name))
-            continue;
+        if (list_contains(data_imports, imp[k].name) || sl_find(&used_undef, imp[k].name) < 0)
+            continue;                                   /* data import, or re-exported only: no glue */
         uint32_t disp = imp_slot[k] - B.toc_base;
         imp_glue[k] = (long)B.code.len;
         const cj_value *sw = cj_get(stack_words, imp[k].name);
@@ -662,7 +742,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     /* exports: global defined symbols, the last one of a name winning (Python dict) */
     size_t nexp = 0;
     struct exp_entry { const char *name; uint32_t sclass, sidx, soff; } *ex =
-        (struct exp_entry *)ch_xmalloc((exports ? exports->count : 0) * sizeof *ex + 1);
+        (struct exp_entry *)ch_xmalloc(((exports ? exports->count : 0) + (reexports ? reexports->count : 0)) * sizeof *ex + 1);
     trk_add(ex, TRK_FREE);
     uint32_t *tvects = NULL;
     size_t ntvects = 0;
@@ -690,6 +770,17 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             ex[nexp].name = en; ex[nexp].sclass = CH_PEF_DATA_SYMBOL; ex[nexp].sidx = 1;
             ex[nexp].soff = (uint32_t)base + s->value;
         }
+        nexp++;
+    }
+    for (size_t k = 0; reexports && k < reexports->count; k++) {        /* re-exported imports */
+        uint32_t idx = 0;
+        for (size_t i = 0; i < nimp; i++)
+            if (strcmp(imp[i].name, reexports->keys[k]) == 0) {
+                idx = (uint32_t)i;
+                break;
+            }
+        ex[nexp].name = reexports->keys[k]; ex[nexp].sclass = CH_PEF_TVECT_SYMBOL; ex[nexp].sidx = 0xFFFDu;
+        ex[nexp].soff = idx;
         nexp++;
     }
 
@@ -814,8 +905,10 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     if (nimp || ntvects) {
         ch_buf_u16(&relocs, (uint16_t)(0xA000u | ((B.toc_base >> 16) & 0x3FFu)));
         ch_buf_u16(&relocs, (uint16_t)(B.toc_base & 0xFFFFu));
-        if (nimp)
-            ch_buf_u16(&relocs, (uint16_t)(0x4A00u | ((uint32_t)(nimp - 1) & 0x1FFu)));
+        for (size_t done = 0; done < nimp; done += 512) {      /* RelocImportRun: 9-bit run length */
+            size_t run = nimp - done < 512 ? nimp - done : 512;
+            ch_buf_u16(&relocs, (uint16_t)(0x4A00u | ((uint32_t)(run - 1) & 0x1FFu)));
+        }
         for (size_t k = 0; k < ntvects; k++) {
             ch_buf_u16(&relocs, 0x4000u);
             ch_buf_u16(&relocs, 0x4200u);
@@ -936,12 +1029,16 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     if (!exports || exports->type != CJ_ARRAY)
         EF_DIE("manifest \"exports\" must be a list");
     verify_pef(&pef, exports, &vr);
+    char re_note[64] = "";
+    if (reexports)
+        snprintf(re_note, sizeof re_note, " | %lu/%lu re-exports verified",
+                 (unsigned long)verify_reexports(&pef, reexports), (unsigned long)reexports->count);
     printf("[PEF PASS] %s: %s B (code=%u B, data=%u B, loader=%u B) | %u imp libs (%u syms) | %lu data-ptr, "
-           "%uHA/%uLO TOC relocs | %lu/%lu hash-verified exports | %lu CFM entry thunks%s\n",
+           "%uHA/%uLO TOC relocs | %lu/%lu hash-verified exports | %lu CFM entry thunks%s%s\n",
            ch_basename(out_path), ch_thousands(pef.len), (unsigned)vr.sec_size[0], (unsigned)vr.sec_size[1],
            (unsigned)vr.sec_size[2], (unsigned)vr.imp_libs, (unsigned)vr.imp_syms, (unsigned long)ndptr, toc_ha, toc_lo,
            (unsigned long)vr.exports_verified, (unsigned long)exports->count, (unsigned long)vr.cfm_thunks,
-           vr.abi_checked ? " | 64B mema ABI PASS" : "");
+           vr.abi_checked ? " | 64B mema ABI PASS" : "", re_note);
     trk_release(mark); /* success path; main's own registrations outlive this frame */
 }
 

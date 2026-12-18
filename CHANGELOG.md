@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-18** — Carbon proof of concept (new roadmap item LT-3): a clean-room `CarbonLib` and `Apple;Carbon;Networking`, mostly re-exports of D11E4's own calls, let StuffIt Expander 6 decode a file on all three builds; `elf2pef` gains `"reexports"`, `mkcfmapp` gains `--library` · [findings](documentation/research/findings/Carbon_Proof_of_Concept_2026-12-18.md)
 - **2026-12-18** — End-user images get a hidden "Debugger Switch" (background `appe` in Extensions): a crashing program now quits instead of freezing the machine; `mkcfmapp --size-flags` added · [addendum §10](documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md#10-implementation-2026-12-18)
 - **2026-12-18** — Run-time nub switch approved by the owner; check runs on all three builds: it adds no failure, but with `--no-debugger-traps` the Chooser does not open on `pm7500` and `pmg3dt` · [addendum §9](documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md#9-check-runs-after-the-owners-approval-2026-12-18)
 - **2026-12-18** — Task 3.2: switching the debugger nub off at run time ends crashing programs cleanly on all three current builds; with the debugger traps live, SystemProcess and the Chooser still fail (Study C addendum, R1–R5 test programs) · [addendum](documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md)

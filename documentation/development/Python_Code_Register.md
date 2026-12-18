@@ -105,6 +105,11 @@ malformed header) and `tools/host/pefdump/pefdump.c` (port of `pef_dump.py`: sam
   test corrupts one output byte. A separate `mkcfmapp` sweep (5 PEFs × 6 argument sets: name lengths 1–31 for the
   cfrg padding, sizes 0/1/2048/6144 KiB, other type/creator, `--opt=value` forms) gave 30/30 identical. The gate
   also lists each C-built PEF with `pef_dump.py` and `pefdump` (text and `--json`): identical.
+* **C99-only additions (2026-12-18):** the Python references are frozen, so three later options have no Python
+  counterpart: `mkcfmapp --size-flags` (Debugger Switch), `mkcfmapp --library`, and the `elf2pef` manifest key
+  `"reexports"` (both for the Carbon proof of concept). The equivalence gate skips manifests that use `"reexports"`
+  and says so (2 skipped, 17 identical on 2026-12-18). They are covered instead by `unit_elf2pef_synthetic`,
+  `unit_mkcfmapp_flags` and `elf2pef`'s own check of every re-export after writing.
 * **`pefdump` on real D11E4 fragments, VERIFIED:** all 430 PEF data forks in the local D11E4 release tree
   (applications, System Libraries, Debugger extensions, QuickTimeLib, Finder, ...) — listings 860/860 identical
   (text + JSON, MacRoman names, weak libraries); `section_image` 1 235/1 235 sections identical (421 of them
