@@ -36,7 +36,13 @@ static const char *g_tool, *g_dir;
 static int run(const char *args)
 {
     char cmd[4096];
+#ifdef _WIN32
+    /* cmd.exe /c drops the first and last quote of a line that starts with one, so wrap it in one more
+     * pair (as test_elf2pef_synthetic.c). Without it every call failed on Windows (CI, 2026-12-18). */
+    snprintf(cmd, sizeof cmd, "\"\"%s\" %s > \"%s/mkcfmapp_test.log\" 2>&1\"", g_tool, args, g_dir);
+#else
     snprintf(cmd, sizeof cmd, "\"%s\" %s > \"%s/mkcfmapp_test.log\" 2>&1", g_tool, args, g_dir);
+#endif
     return system(cmd);
 }
 
