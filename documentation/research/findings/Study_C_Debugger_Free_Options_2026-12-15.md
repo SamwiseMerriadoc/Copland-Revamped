@@ -9,6 +9,7 @@
 | Operating system | Copland D11E4, Beta B3 "Piedmont" `pm7100` golden (SHA-256 prefix `c617c9945d1f58fe`, unchanged); every test ran on a patched **scratch copy** |
 | Binaries | KernelCore 431,232 B, SHA-256 `c254b84dc28ff712…`; Debugger library 4,432 B, SHA-256 `0309ad75601d87f1…` |
 | Status | **Owner decision 2026-12-15: option (b) adopted for end-user images only** (§7). Goldens are unchanged. |
+| Addendum | [2026-12-18: switching the nub off at run time](Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md) (task 3.2): it ends crashing programs cleanly on all three builds, but does not replace (b) |
 
 ## 1. Executive summary
 

@@ -1,0 +1,16 @@
+{
+  "elf": "build/lunub_off/lunub_off.ppc.o",
+  "out_pef": "build/lunub_off/LNUBOFF.pef",
+  "main": "LNUBOFFMain",
+  "imports": {
+    "KernelDebugUtil": "Kernel",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "SetEOF": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FlushVol": "InterfaceLib"
+  },
+  "exports": []
+}

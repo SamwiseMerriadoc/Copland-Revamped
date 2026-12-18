@@ -87,6 +87,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | --- | --- | --- |
 | [Copland on Other Emulators](research/findings/Copland_Alternative_Emulators_Study.md) | Our images on unpatched DingusPPC (done), QEMU, SheepShaver and others; which second emulator to support | Complete; roadmap wording approved (2026-12-17) |
 | [Study C: Debugger-Free Options](research/findings/Study_C_Debugger_Free_Options_2026-12-15.md) | Running Copland with no debugger host: three options compared | Record 2026-12-15 |
+| [Study C Addendum: Run-Time Nub Switch](research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md) | Task 3.2: switching the nub off at run time, R1–R5 on all three builds; proposal for the owner | Record 2026-12-18 |
 | [D11E4 Multitasking Workup](research/findings/Copland_D11E4_Multitasking_Workup.md) | The scheduler, the cooperative layer and preemption feasibility | Record 2026-12-07 |
 | [USB-MSC Block Storage Publication](research/findings/USB_MSC_Block_Storage_Publication.md) | USB storage published to Block Storage on `pmg3dt` | Record 2026-12-08 |
 | [BlockStorageServer D11E4 Rebuild](research/findings/BlockStorageServer_D11E4_Rebuild.md) | Full rebuild for B3 gate G3 | Record 2026-12-06 |

@@ -1,0 +1,17 @@
+{
+  "elf": "build/crash_test/crash_test.ppc.o",
+  "out_pef": "build/crash_test/CrashTest.pef",
+  "main": "CrashTestMain",
+  "imports": {
+    "TickCount": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "SetEOF": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib"
+  },
+  "exports": []
+}

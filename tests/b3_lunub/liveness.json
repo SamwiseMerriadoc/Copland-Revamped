@@ -1,0 +1,17 @@
+{
+  "elf": "build/liveness/liveness.ppc.o",
+  "out_pef": "build/liveness/LIVENESS.pef",
+  "main": "LivenessMain",
+  "imports": {
+    "TickCount": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "SetEOF": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FlushVol": "InterfaceLib"
+  },
+  "exports": []
+}
