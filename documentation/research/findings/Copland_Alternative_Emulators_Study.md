@@ -2,7 +2,7 @@
 
 **Document ID:** `COPLAND-B4-ALTEMU-STUDY`  
 **Started:** 2026-12-17  
-**Status:** COMPLETE, 2026-12-17. Owner decisions the same day: the §6.7 roadmap wording is approved and in the [roadmap](../../mvp/roadmap.md); MAME is not pursued.  
+**Status:** COMPLETE, 2026-12-17. Owner decisions the same day: the §6.7 roadmap wording is approved and in the [roadmap](../../mvp/roadmap.md); MAME is not pursued. Added 2026-12-18 (owner OK): our image in the browser demo engine (§5.3).  
 **Question:** can our Copland run on emulators other than our patched DingusPPC, and which second emulator should end users get? ([ADR-0001](../../decisions/architecture-decision-records/ADR-0001-emulator-selection.md) chose DingusPPC on paper; this study tests it.)
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. This is research, not a failure series: no F-numbers.
@@ -147,7 +147,24 @@ Not narrowed further (optional): which files inside the SCSI group, and whether 
 
 ### 5.3 The browser Copland demo
 
-Michael Steil (mist64) published a browser demo in September 2026: his DingusPPC fork, compiled to WebAssembly, runs his own D11E4 image on his website. Press reports say it took 11 patches ([MacRumors](https://macrumors.com/2026/09/23/apple-copland-os-demo), [The Register](https://www.theregister.com/a/5299201)). The `copland-boot` branch tested in §2 carries exactly 11 commits over its upstream merge-base, so the demo's engine is very likely that branch (`STRONGLY SUPPORTED`). Our `pm7500` golden boots on that engine natively (§2), so the browser build should run it too, more slowly. **Not run in the browser:** that would mean loading our Apple-derived image into a third-party web page, which needs the owner's OK. Which machine model the demo uses is `UNKNOWN`. Infinite Mac (`mihaip/infinite-mac`, `main` at `d7bb257`) has no Copland disk or machine definition (`VERIFIED`).
+Michael Steil (mist64) published a browser demo in September 2026: his DingusPPC fork, compiled to WebAssembly, runs his own D11E4 image on his website ([pagetable.com/300](https://www.pagetable.com/300)). Press reports say it took 11 patches ([MacRumors](https://macrumors.com/2026/09/23/apple-copland-os-demo), [The Register](https://www.theregister.com/a/5299201)). His page links the 11 patches to the `copland-boot` branch tested in §2, and the browser changes to a separate `wasm-port` branch (`VERIFIED`, read on the page). Infinite Mac (`mihaip/infinite-mac`, `main` at `d7bb257`) has no Copland disk or machine definition (`VERIFIED`).
+
+**What the demo is (`VERIFIED`, read in its `copland.js` and `worker.js`):**
+- **Machine:** a Power Mac 7500 (`pm7500`, 32 MB by default) with a 7500 ROM, the same model as our `pm7500` golden.
+- **No typed boot words:** it loads its own Open Firmware NVRAM file (`nvram_ofpt4177.bin`, 8,209 bytes).
+- **No external nub responder:** its worker answers the debugger nub itself. An assert waits for the "Continue" button.
+- **Reads only:** it fetches the ROM, NVRAM and disk it is given with GET or HEAD requests and sends nothing back. Disk writes stay in browser memory.
+
+**Our image in the demo engine (2026-12-18, owner OK).** The page accepts `disk=`, `rom=` and `ram=` settings, but the browser used refused to let the public page read a file served from this machine (`ERR_BLOCKED_BY_CLIENT`); that block was left in place. Instead, with the owner's OK, the demo's five engine files (`copland.js`, `worker.js`, `dingusppc.js`, `dingusppc.wasm`, the NVRAM file; about 1.5 MB) were downloaded and served from 127.0.0.1, together with our 7500 ROM (`9630C68B`) and a gzip copy of the `pm7500` golden (`02ecfbb1`). Nothing went to the demo's site. The engine files and the captures stay in `build/` and are not committed.
+
+| RAM | Result | Class |
+| --- | --- | --- |
+| 128 MB (our play-mode default) | Stops before the first screen: `Aborted(OOM)`, the WebAssembly memory cannot grow (the 256 MB disk is held in memory too). | `VERIFIED` |
+| 32 MB (the demo's default) | "Loading from part# 3 Mac OS Loader", then the Finder within about 50 s of the page loading: PDDMaker GX, Copland HD and the Trash on our desktop. Copland HD opens (4 items, 114.9 MB used). Mac OS Folder shows System Libraries, Server Libraries and Hardware Support. 215 s after the page loaded: no assert, no debugger halt, no abort; 96 MB of WebAssembly memory. | `VERIFIED` |
+
+- **Keyboard in this test:** keys reached the guest, but the host's Meta key did not arrive as the Mac's Command key in the browser used, so Command-O was sent through the page's own key-input functions (the ones its self-test uses). A person clicks the screen to give the machine the keyboard and mouse.
+- **Not tested:** 64 MB; programs; the "Continue" path after an assert. The demo has no other machine.
+- **Conclusion:** our `pm7500` golden runs unchanged in the public browser engine at 32 MB, with no boot words and no nub responder of ours: the demo's NVRAM file and worker supply both. It is not a way to ship Copland: the page needs an Apple ROM and our image, which we never publish (`AGENTS.md` rule 3).
 
 ### 5.4 Upstreaming our DingusPPC changes
 
@@ -261,13 +278,13 @@ Our `B2S_Drivers` MACE code (`source/copland/drivers/b2s_drivers.c`) is a host-t
 | SheepShaver 2.5 | ROM start; nothing after | No hardware emulation | Not feasible | — |
 | PearPC | Copland loader started | No Forth interpreter; no old-world hardware | Forth interpreter and hardware models | Months |
 | MAME 0.289 | Did not start | Cuda firmware missing; machines not working in MAME | Not pursued (owner, 2026-12-17) | — |
-| Browser demo | Not run (third-party page) | — | Same engine as the unpatched row | — |
+| Browser demo engine (mist64 `wasm-port`) | `pm7500` at 32 MB: Finder, Copland folders, 215 s without a fault (local copy, 2026-12-18) | 128 MB runs out of WebAssembly memory | — | — |
 | Mac-on-Linux | Not possible | Needs a PowerPC host | — | — |
 
 **Recommendation.**
 
 1. **Support no second emulator for the Golden Master.** Only DingusPPC runs Copland. Our patched build stays the one supported emulator, on all three machines (`VERIFIED`).
-2. **Record the unpatched result as a fallback:** our `pm7500` golden also runs on mist64's public build with none of our changes, and so very likely in the browser demo built from it. This is useful for users who want a known third-party binary. It is not a supported path, because the boot words and the debugger-nub responder are still needed until the debugger-free work (task 3.2) lands.
+2. **Record the unpatched result as a fallback:** our `pm7500` golden also runs on mist64's public build with none of our changes, and in his browser engine at 32 MB (§5.3, `VERIFIED` 2026-12-18). This is useful for users who want a known third-party binary. It is not a supported path: native builds still need the boot words and the debugger-nub responder until the debugger-free work (task 3.2) lands, and the browser engine is a third-party build that needs an Apple ROM and our image, which we never publish.
 3. **If a second emulator is ever required, it is QEMU:** the only candidate with momentum, speed and working network cards. It needs a new old-world PCI Power Mac model (Bandit, Grand Central, MESH or 53C94, Cuda with I2C, a display Copland drives) and the same boot help we give DingusPPC. That is weeks to months of emulator work. Under QEMU's own AI policy (`docs/devel/llm-usage.rst`) it could not be upstreamed as written either.
 4. **Upstreaming:** neither DingusPPC nor QEMU takes AI-written contributions as they stand. Our emulator changes stay in our patch unless a person rewrites them.
 5. **Networking:** adopt §6.7 items 1–4 for the first leg of the Golden Master stage, `pm7500` first, with no internet access for guests until the owner allows it.
