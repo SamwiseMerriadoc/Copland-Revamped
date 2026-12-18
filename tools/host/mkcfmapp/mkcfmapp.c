@@ -3,10 +3,14 @@
  * C99 port of tools/packaging/make_cfm_app.py (ADR-0009 Phase 2). Same arguments, same bytes.
  *
  * usage: mkcfmapp PEF --name NAME --out FILE [--type APPL] [--creator CSTS] [--size-kb 2048]
+ *        [--size-flags 0x58E0]
  *
  * The resource fork holds cfrg 0 (version-1 code fragment resource, one 'pwpc' member: application,
  * data-fork locator, whole fork; the member layout of every D11E4 PowerPC application) and SIZE -1
  * (flags 0x58E0, preferred = minimum = size-kb KiB). Nothing here touches a disk image.
+ * --size-flags (C99 only, 2026-12-18; not in make_cfm_app.py) sets the SIZE flags word, e.g. 0x1480
+ * (canBackground + onlyBackground + is32BitCompatible, as D11E4's background 'appe' NotificationServer)
+ * for a faceless program; without it the bytes are the same as before.
  * Differences from the Python tool, for invalid input only: names must be ASCII (Python encodes
  * MacRoman; every caller passes ASCII), and type/creator must be exactly 4 characters.
  */
@@ -29,7 +33,8 @@ static const uint8_t CFRG_MEMBER_PREFIX[40] = {
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: mkcfmapp PEF --name NAME --out FILE [--type APPL] [--creator CSTS] [--size-kb 2048]\n");
+    fprintf(stderr, "usage: mkcfmapp PEF --name NAME --out FILE [--type APPL] [--creator CSTS] [--size-kb 2048]"
+                    " [--size-flags 0x58E0]\n");
     exit(2);
 }
 
@@ -60,9 +65,10 @@ int main(int argc, char **argv)
     ch_set_progname("mkcfmapp");
     const char *pef_path = NULL, *name = NULL, *out_path = NULL, *type = "APPL", *creator = "CSTS";
     long size_kb = 2048;
+    unsigned long size_flags = 0x58E0u;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = NULL;
-        static const char *const opts[] = {"--name", "--out", "--type", "--creator", "--size-kb"};
+        static const char *const opts[] = {"--name", "--out", "--type", "--creator", "--size-kb", "--size-flags"};
         size_t o;
         for (o = 0; o < sizeof opts / sizeof opts[0]; o++) {
             size_t k = strlen(opts[o]);
@@ -85,6 +91,11 @@ int main(int argc, char **argv)
             size_kb = strtol(v, &end, 10);
             if (!*v || *end || size_kb < 0 || size_kb > 4194303)
                 ch_die("--size-kb: invalid value %s", v);
+        } else if (o == 5) {
+            char *end;
+            size_flags = strtoul(v, &end, 0);
+            if (!*v || *end || size_flags > 0xFFFFu)
+                ch_die("--size-flags: invalid value %s", v);
         } else if (a[0] == '-' && a[1])
             usage();
         else if (!pef_path)
@@ -111,7 +122,7 @@ int main(int argc, char **argv)
     cfrg_resource(name, &cfrg);
     ch_buf_init(&size);
     uint32_t bytes = (uint32_t)size_kb * 1024u;
-    ch_buf_u16(&size, 0x58E0u);
+    ch_buf_u16(&size, (uint16_t)size_flags);
     ch_buf_u32(&size, bytes);
     ch_buf_u32(&size, bytes);
     ch_resource res[2] = {{{'c', 'f', 'r', 'g'}, 0, cfrg.p, cfrg.len}, {{'S', 'I', 'Z', 'E'}, -1, size.p, size.len}};

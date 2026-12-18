@@ -10,7 +10,7 @@
 | Machines | All three current builds: Power Mac 7500 (`pm7500`, 601), Beige G3 (`pmg3dt`, 750), Power Mac 7100/80 (`pm7100`, 601); 128 MB |
 | Images | Scratch copies only; the goldens are unchanged (`pm7500` `02ecfbb1…`, gossamer `fae4d579…`, `pm7100` `db42664a…`) |
 | Programs | [`tests/b3_lunub/`](../../../tests/b3_lunub/README.md) (C99, built with the C99 `elf2pef` and `mkcfmapp`) |
-| Status | **Record, and a proposal for the owner (§8). No shipped file changes.** |
+| Status | **Adopted.** The owner approved the §8 proposal and chose "Hidden in Extensions" (2026-12-18). Check runs in §9; the shipped program and the patcher change in §10. |
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. Research, not a failure series: no F-numbers.
 
@@ -32,7 +32,7 @@ Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DI
 
 Configuration B is the end-user image (`enduserpatch --no-debugger-traps`, Study C option (b)). Configuration A is the image without it, so the Debugger library's 13 `tw` traps are live.
 
-**Proposal (§8):** keep option (b) as the end-user base and add the run-time switch beside it, so that a crashing program no longer freezes a user's machine. The decision is the owner's.
+**Proposal (§8), adopted 2026-12-18:** keep option (b) as the end-user base and add the run-time switch beside it, so that a crashing program no longer freezes a user's machine. The owner approved it and chose to install it hidden in Extensions. The check runs (§9) found that under option (b) the Chooser does not open on `pm7500` and `pmg3dt`, with or without the switch. The shipped "Debugger Switch" and its boot tests are in §10.
 
 ## 2. Step 0: the call (`VERIFIED`, from our own binaries)
 
@@ -132,7 +132,7 @@ How the harness was made to work, for whoever repeats it:
 
 ## 7. Limits and open questions
 
-- **Configuration B plus the switch with the menu triggers was not run.** Option (b) turns the assert traps into `nop`, so the R5 paths should not arise, but that is `HYPOTHESIS` until one run per machine shows it. It is the first check before adopting §8.
+- **Configuration B plus the switch with the menu triggers:** run on 2026-12-18 after the owner's approval (§9). SystemProcess passes on all three machines; the Chooser does not open on `pm7500` and `pmg3dt`, with or without the switch.
 - **The null-serial R2 was skipped** (Claude, 2026-12-16 20:35): `pm7500` Open Firmware 1.0.5 boots over the serial socket, so a run with nothing on the line needs a different boot path. The host cannot have changed R2's outcome: R2 had zero TaskHalted events and zero serial events, so the nub was never entered. `STRONGLY SUPPORTED`, not run.
 - **One run per machine** for R2–R4. The R5 crash part adds 7 more passing runs on `pm7500`.
 - **R5 ran on `pm7500` with an acknowledging host; Study C's triggers ran on `pm7100` with no host.** The comparison in §6 crosses both differences.
@@ -143,25 +143,79 @@ How the harness was made to work, for whoever repeats it:
 
 | | Option (b) alone (the end-user image today) | (b) + run-time switch | Switch alone |
 | --- | --- | --- | --- |
-| Library asserts (SystemProcess, Chooser) | Pass (Study C) | Pass expected, not run (§7) | **Fail** (R5) |
+| SystemProcess | Pass (Study C; §9 on all three) | **Pass** on all three (§9) | **Fail** (R5) |
+| Chooser | Pass on `pm7100` (Study C, §9); **does not open** on `pm7500` and `pmg3dt` (§9) | The same as (b) alone (§9) | **Fail** (R5) |
 | A program crash (unhandled exception in a task) | **Freeze** (R1) | **Pass** (R2–R4) | **Pass** (R5) |
 | Kernel forced breaks | Freeze | Freeze | Freeze |
 
 **`STRONGLY SUPPORTED` by the matrix:** option (b) plus the run-time switch is the best end-user configuration found so far. (b) handles library asserts; the switch handles crashing programs, which Study C §5 listed as still freezing under (b).
 
 **Proposal (decision is the owner's):** add the switch to the end-user patcher as a companion to `--no-debugger-traps`. That would be a tiny startup program that makes the one call, without the marker files. Before adopting it:
-1. Run configuration B plus the switch with SystemProcess and the Chooser on all three current builds (§7).
+1. Run configuration B plus the switch with SystemProcess and the Chooser on all three current builds. **Done 2026-12-18 (§9): the switch adds no failure.**
 2. Choose where the program lives: in Startup Items a user can see and remove it; a faceless `appe` in Extensions would need the B4 helper template.
 3. Keep it out of goldens, CST images and play mode, as with (b), so developers keep the nub.
 
 No shipped file changed in this work. The goldens are unchanged.
 
-## 9. Evidence index
+## 9. Check runs after the owner's approval (2026-12-18)
+
+The owner approved §8 ("You may proceed"). Condition 1 is one run per machine of configuration B plus the switch: the crash, then Study C's two menu triggers. Runner `build/scratch_32/run_bsw.py` (made from `run_r5.py`, same phase 2), on the R2, R3 and R4 images, unchanged. The Chooser did not open on two machines, so I added one control on each of them: configuration B alone (`enduserpatch --no-debugger-traps` on a scratch copy of the golden; no programs, no crash).
+
+| Run | Machine | Image | Crash part | SystemProcess | Chooser |
+| --- | --- | --- | --- | --- | --- |
+| `20261218_092641_bsw_check_pm7500` | `pm7500` | B + switch (R2 image `70935545…`) | Pass | Pass | **Does not open** (40 s); machine responsive |
+| `20261218_093303_bsw_check_pmg3dt` | `pmg3dt` | B + switch (R3 image `184de762…`) | Pass | Pass | **Does not open**; responsive |
+| `20261218_093907_bsw_check_pm7100` | `pm7100` | B + switch (R4 image `db466934…`) | Pass | Pass | **Pass**: window within 5 s, GX drivers listed, closed with the close box, Finder responsive |
+| `20261218_094515_bsw_control_pm7500` | `pm7500` | B alone (`b6bad42d…`) | (no programs) | Pass | **Does not open**; responsive |
+| `20261218_095118_bsw_control_pmg3dt` | `pmg3dt` | B alone (`1842c8b5…`) | (no programs) | Pass | **Does not open**; responsive |
+
+- **Each pick is proven** by a screenshot while the item is held (highlighted at release).
+- **SystemProcess passes** in all five: after the pick the Finder's menu bar is back (identical to before the pick), and its File menu draws.
+- **"Does not open"** means: in the 8 frames taken every 5 s for 40 s after the pick, only the cursor changes (menu bar 0 %, window area at most 0.1 % of pixels). No Chooser window or menu bar appears; afterwards the Finder's File menu draws. Zero serial events, so the nub is not involved.
+- **Machines run are checked** from each run's emulator log: `-m pm7500` with the 7500 ROM, `-m pmg3dt` with the G3 ROM, `-m pm7100` with the 7100 ROM.
+
+**Results:**
+- **The switch adds no failure on any machine (`VERIFIED`; one run per machine plus the two controls).** With the switch, each machine behaves like configuration B alone on the menu triggers, and the crash still ends cleanly.
+- **New: under option (b) the Chooser does not open on `pm7500` and `pmg3dt` (`VERIFIED`, 2 runs per machine).** The machine stays responsive. It opens on `pm7100` (here and in Study C, which tested (b) only on `pm7100`). This affects end-user images as the patcher builds them today; it is not caused by the switch. On `pm7500` the Chooser opened in the 2026-12-15 menu-bar sweep (no patch, a debugger host that continues), and in R5 (traps live) it got as far as its menu bar.
+- **Mechanism: `UNKNOWN`.** `HYPOTHESIS`: on these two machines the Chooser's start passes through one of the 13 patched traps, and the code after it fails quietly. Not run: a wait longer than 40 s; the Chooser on an unpatched image with the acknowledging host.
+
+**Conditions:** 1 is done. 2 (where the program lives) waits on the owner. 3 stands.
+
+## 10. Implementation (2026-12-18)
+
+The owner chose **"Hidden in Extensions"** (condition 2).
+
+**How D11E4 starts it (`VERIFIED`, decompile of `SystemProcess` `LaunchBackgroundApps`, Ghidra `0x1000065c`):** `FindFolder(kOnSystemDisk, 'extn')`, then for every catalog entry in that folder that is a file (`ioFlAttrib` bit 4 clear) of type `'appe'`, `LaunchApplication` with launch flags `0x4800` (continue, don't switch to it). No creator or `SIZE` check; a launch error goes to the system log. D11E4's own `NotificationServer` (`appe`, `SIZE` flags `0x1480`) is started this way.
+
+**The program:**
+- **Source:** `source/copland/system/debugger_switch.c`, manifest `config/pef/debugger_switch.json`, built by `make pef`. It makes the one `KernelDebugUtil(0, {'LNUB', 0, …})` call and returns; no markers, no imports but `Kernel`.
+- **Binary:** `config/pef/canonical/DebuggerSwitch.pef`, 464 B, SHA-256 `5c9fc649…7e1b`, tracked like the other canonical PEFs because users have no PowerPC cross-compiler and `elf2pef` stamps the build time.
+- **Package:** file "Debugger Switch", type `appe`, creator `CpDS`, `SIZE` flags `0x1480` (can background, background only, 32-bit clean, as `NotificationServer`), 256 KB. It never appears in the application menu. Made by `mkcfmapp`, which gained `--size-flags` for this (default unchanged; unit test `unit_mkcfmapp_flags`).
+
+**Boot tests (`VERIFIED`):** golden copy → `enduserpatch --no-debugger-traps` → "Debugger Switch" in `Mac OS Folder:Extensions` → the test programs `CRASH TEST` and `LIVENESS` in Startup Items (no `LNUB OFF`, so `CRASH TEST` waits about 60 s for its marker, writes `LNUB MISSING`, then crashes anyway).
+
+| Run | Machine | Image | Crash | SystemProcess | Chooser |
+| --- | --- | --- | --- | --- | --- |
+| `20261218_100503_bsw_dsw_pm7500` | `pm7500` | hand-built (`97b0c1a1…`) | **Alert, machine runs** | Pass | Does not open (§9) |
+| `20261218_101113_bsw_dsw_pmg3dt` | `pmg3dt` | hand-built (`701bfc15…`) | **Alert, machine runs** | Pass | Does not open (§9) |
+| `20261218_101713_bsw_dsw_pm7100` | `pm7100` | hand-built (`911dbabc…`) | **Alert, machine runs** | Pass | Pass |
+| `20261218_103053_bsw_gpt_pm7500` | `pm7500` | the end-user patcher's own output (`e803c0dc…`) + test programs | **Alert, machine runs** | Pass | Does not open (§9) |
+| `20261218_103654_bsw_gpt_pmg3dt` | `pmg3dt` | the end-user patcher's own output (`bea41552…`) + test programs | **Alert, machine runs** | Pass | Does not open (§9) |
+
+- The alert in every run reads *The application "CRASH TEST" has unexpectedly quit, because an error of type -2,418 occurred.* Without the switch this crash froze the machine (R1). So the switch was started at boot and worked, with no visible program: the application menu lists only SystemProcess and the Finder.
+- **One run disclosed as invalid:** `20261218_102448_bsw_gpt_pm7500`. The patcher's fresh images have no Startup Items folder until their first boot, so my test copy wrote the two test programs over each other as a file named "Startup Items"; the crash program never ran. Repeated with the folder created first (`103053`). The patcher's own output was not affected.
+- Goldens unchanged.
+
+**The patcher change:** the end-user patcher (the local Golden Patcher prototype, not yet committed) has a new step 7c. After `--no-debugger-traps` it checks the canonical PEF's SHA-256, packages it with `mkcfmapp`, and adds it to `Mac OS Folder:Extensions` of each finished image through libhfs, with the attributes `hcopy -m` gives. Its build of both images from the original `Copland D11E4.sit` passed (log `build/scratch_32/gp_run_20261218.log`, `EXIT=0`). The `pm7100` image is not built by that patcher yet; its end-user port comes with the 7100 builder at the next promotion.
+
+**Not done:** a run with nothing on the serial line (as §7); a longer soak.
+
+## 11. Evidence index
 
 | Item | Where |
 | --- | --- |
 | Programs, manifests, run matrix | [`tests/b3_lunub/`](../../../tests/b3_lunub/README.md) |
 | Run directories (verdict JSON, screenshots, logs) | `build/b2s_stress_env/runs/<run>/` (local) |
 | Screenshots | `screenshots/2026-12-16/`, `2026-12-17/`, `2026-12-18/` |
-| Runners and run logs | `build/scratch_32/run_r1_clean.py`, `run_r2.py` … `run_r5.py` (each R5 version kept as `run_r5_v2…` to `_v6…`), `r*_run*.log`, `test_far_right_pick.py` (local, not committed) |
-| Day-by-day record | `AGENT_COORDINATION.md` (workspace), 2026-12-16 13:35 to 2026-12-18 02:10 |
+| Runners and run logs | `build/scratch_32/run_r1_clean.py`, `run_r2.py` … `run_r5.py` (each R5 version kept as `run_r5_v2…` to `_v6…`), `run_bsw.py` (§9), `r*_run*.log`, `bsw_*_run.log`, `bctl_*_run.log`, `test_far_right_pick.py` (local, not committed) |
+| Day-by-day record | `AGENT_COORDINATION.md` (workspace), 2026-12-16 13:35 to 2026-12-18 10:05 |

@@ -1,0 +1,9 @@
+{
+  "elf": "build/pef/debugger_switch.ppc.o",
+  "out_pef": "build/pef/DebuggerSwitch.pef",
+  "main": "DebuggerSwitchMain",
+  "imports": {
+    "KernelDebugUtil": "Kernel"
+  },
+  "exports": []
+}

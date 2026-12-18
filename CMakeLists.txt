@@ -109,6 +109,13 @@ if(COPLAND_BUILD_TESTS)
     add_test(NAME unit_hfsinject_fixture
              COMMAND test_hfsinject_fixture $<TARGET_FILE:hfsinject> ${CMAKE_CURRENT_BINARY_DIR}/hfsinject_fixture)
 
+    # mkcfmapp --size-flags (2026-12-18, the background-only Debugger Switch 'appe'): asset-free,
+    # synthetic PEF; default flags unchanged, 0x1480 applied, bad values refused.
+    add_executable(test_mkcfmapp_flags tests/unit/test_mkcfmapp_flags.c)
+    target_link_libraries(test_mkcfmapp_flags PRIVATE coplandhost)
+    add_test(NAME unit_mkcfmapp_flags
+             COMMAND test_mkcfmapp_flags $<TARGET_FILE:mkcfmapp> ${CMAKE_CURRENT_BINARY_DIR}/mkcfmapp_flags_test)
+
     # enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C option (b)): runs on the
     # local pm7500 B3 golden (read only) and checks the refusals, the 13-word patch, that nothing
     # outside the trap words changes, idempotency and the unknown-library refusal. assets/ is

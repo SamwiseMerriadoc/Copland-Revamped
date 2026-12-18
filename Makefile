@@ -41,7 +41,8 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/B2S_Drivers.pef \
 	$(PEF_DIR)/BSUSBMassStorage.pef \
 	$(PEF_DIR)/68kExceptionVectors.pef \
-	$(PEF_DIR)/GestaltHardware.pef
+	$(PEF_DIR)/GestaltHardware.pef \
+	$(PEF_DIR)/DebuggerSwitch.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs
@@ -113,6 +114,12 @@ $(PEF_DIR)/gestalt_hardware.ppc.o: source/copland/system/gestalt_hardware.c | $(
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/GestaltHardware.pef: $(PEF_DIR)/gestalt_hardware.ppc.o config/pef/gestalt_hardware.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/gestalt_hardware.json
+
+# DebuggerSwitch: faceless end-user 'appe' (owner decision 2026-12-18; Study C addendum).
+$(PEF_DIR)/debugger_switch.ppc.o: source/copland/system/debugger_switch.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/DebuggerSwitch.pef: $(PEF_DIR)/debugger_switch.ppc.o config/pef/debugger_switch.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/debugger_switch.json
 
 $(PEF_DIR)/pool_allocator.ppc.o: source/copland/kernel/pool_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@

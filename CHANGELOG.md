@@ -4,6 +4,8 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-18** — End-user images get a hidden "Debugger Switch" (background `appe` in Extensions): a crashing program now quits instead of freezing the machine; `mkcfmapp --size-flags` added · [addendum §10](documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md#10-implementation-2026-12-18)
+- **2026-12-18** — Run-time nub switch approved by the owner; check runs on all three builds: it adds no failure, but with `--no-debugger-traps` the Chooser does not open on `pm7500` and `pmg3dt` · [addendum §9](documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md#9-check-runs-after-the-owners-approval-2026-12-18)
 - **2026-12-18** — Task 3.2: switching the debugger nub off at run time ends crashing programs cleanly on all three current builds; with the debugger traps live, SystemProcess and the Chooser still fail (Study C addendum, R1–R5 test programs) · [addendum](documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md)
 - **2026-12-18** — Other-emulator study: our `pm7500` golden boots to the Finder in the browser demo's engine (local copy, 32 MB; 128 MB runs out of WebAssembly memory) · [dev log](documentation/history/development-log/2026-12.md#2026-12-18--our-image-in-the-browser-demo-engine)
 - **2026-12-17** — Decision D5 carried out: the four delegated-decision records moved to `documentation/archive/agent-records/` (old paths redirect); the owner confirmed the 12-16 log and the 12-06 afternoon report stay public · [dev log](documentation/history/development-log/2026-12.md#2026-12-17--d5-delegated-decision-records-moved-to-the-archive)
