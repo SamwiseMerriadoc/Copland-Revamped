@@ -12,6 +12,7 @@
 #include <share.h>
 #include <stdint.h>
 #include <windows.h>
+#undef ERROR /* a Windows constant; libhfs has its own ERROR() */
 
 #include "libhfs.h"
 #include "os.h"

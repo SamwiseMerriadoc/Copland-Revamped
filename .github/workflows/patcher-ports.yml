@@ -96,12 +96,17 @@ jobs:
           if brew install displayplacer > "$OUT/displayplacer.txt" 2>&1; then
             displayplacer list >> "$OUT/displayplacer.txt" 2>&1 || true
             sid=$(displayplacer list 2>/dev/null | awk '/^Persistent screen id:/{print $4; exit}')
-            if [ -n "$sid" ]; then
-              displayplacer "id:$sid res:1920x1080 hz:60 color_depth:8 scaling:off origin:(0,0) degree:0" \
-                  >> "$OUT/displayplacer.txt" 2>&1 || true
+            mode=$(displayplacer list 2>/dev/null | awk '/res:1920x1080/{gsub(":", "", $2); print $2; exit}')
+            if [ -n "$sid" ] && [ -n "$mode" ]; then
+              displayplacer "id:$sid mode:$mode" >> "$OUT/displayplacer.txt" 2>&1 || true
+              sleep 3
             fi
           fi
           brew install cliclick > "$OUT/cliclick.txt" 2>&1 || true
+          # a click on the desktop picture must not hide the windows
+          defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false || true
+          killall WindowManager 2>/dev/null || true
+          export GP_TEST_TRACE=1
 
           shot() {   # shot <name> [program arguments]; CLICK="dx dy" presses there (window-relative) first
             name=$1; shift
@@ -120,14 +125,19 @@ jobs:
               screencapture -x -o -l "$id" "$OUT/$name.png" || true
             fi
             screencapture -x "$OUT/${name}_screen.png" || true
+            if [ -n "${LATER:-}" ] && [ -n "${id:-}" ]; then   # the same window again, some seconds on
+              sleep "$LATER"
+              screencapture -x -o -l "$id" "$OUT/${name}_later.png" || true
+            fi
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
-            grep -v -E '^$|Trying to measure' "$OUT/$name.log" || true
+            grep -v -E '^$' "$OUT/$name.log" | head -40 || true
           }
 
           # light: the system's own setting, nothing forced in the program
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
-          shot mac_light_ready
+          LATER=10 shot mac_light_ready
+          GSK_RENDERER=cairo LATER=10 shot mac_light_ready_cairo
           shot mac_light_7100_bluescsi --machine pm7100 --bluescsi
           CLICK="210 317" shot mac_light_machine_menu
           GP_TEST_FONT=Silom shot mac_light_font_silom
@@ -179,8 +189,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Packages (MSYS2), step 1 - bring MSYS2 up to date
-        # an update of MSYS2's own core ends its shells; step 2 completes the update
-        run: pacman -Syuu --noconfirm || true
+        # an update of MSYS2's own core closes its shells, this step's too; step 2 completes the update
+        continue-on-error: true
+        run: pacman -Syuu --noconfirm
 
       - name: Packages (MSYS2), step 2 - compiler, GTK 4
         run: |

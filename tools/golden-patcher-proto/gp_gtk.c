@@ -14,7 +14,9 @@
  * Where the scheme and the accent come from: the desktop portal on Linux, the user defaults on
  * Mac OS X, the registry on Windows (native_scheme below).
  */
+#include <glib/gprintf.h>
 #include <gtk/gtk.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef __APPLE__
@@ -61,6 +63,19 @@ typedef struct {
 #ifdef GP_NATIVE_SCHEME
 static void native_titlebar(App *a); /* below, with the other system-specific parts */
 #endif
+
+/* testers: GP_TEST_TRACE=1 writes what the window code does to the error output */
+static void trace(const char *fmt, ...)
+{
+    va_list ap;
+    if (!g_getenv("GP_TEST_TRACE"))
+        return;
+    va_start(ap, fmt);
+    g_printerr("[gp %.3f] ", g_get_monotonic_time() / 1e6);
+    g_vfprintf(stderr, fmt, ap);
+    g_printerr("\n");
+    va_end(ap);
+}
 
 /* ------------------------------------------------------------------------------------ the look */
 static const char *first_family(const char *const *want)
@@ -223,6 +238,7 @@ static void apply_look(App *a)
     GString *css = g_string_new(NULL);
     char *rules, *url, **parts;
 
+    trace("apply_look: dark=%d accent=%d font=%s", a->dark, a->have_accent, sys ? sys : "(system, bold)");
 #if defined(__APPLE__) /* Mac OS X dark appearance: window, label and text-field colours */
     bg = "#323232"; fg = "#DFDFDF"; base = "#1E1E1E"; text = "#DFDFDF"; selfg = "#FFFFFF";
 #elif defined(_WIN32) /* Windows dark mode: window, text and text-field colours */
@@ -383,8 +399,11 @@ static void native_titlebar(App *a)
 static gboolean draw_again(gpointer ud)
 {
     App *a = ud;
-    if (a->win)
+    trace("draw_again");
+    if (a->win) {
+        gtk_widget_queue_resize(a->root);
         gtk_widget_queue_draw(a->win);
+    }
     return G_SOURCE_REMOVE;
 }
 #endif
@@ -501,6 +520,7 @@ static gboolean poll_system_scheme(gpointer ud)
     gboolean was_dark = a->dark, had = a->have_accent;
     double was[3] = {a->accent[0], a->accent[1], a->accent[2]};
     read_system_scheme(a);
+    trace("poll: dark %d -> %d", was_dark, a->dark);
     if (was_dark != a->dark || had != a->have_accent || was[0] != a->accent[0] || was[1] != a->accent[1] ||
         was[2] != a->accent[2])
         apply_look(a);
@@ -1426,6 +1446,8 @@ static void on_activate(GtkApplication *gapp, gpointer ud)
     gtk_window_set_default_widget(GTK_WINDOW(a->win), a->build_btn);
     gtk_window_present(GTK_WINDOW(a->win));
     gtk_window_set_focus(GTK_WINDOW(a->win), NULL);
+    trace("window presented (GTK %d.%d.%d)", gtk_get_major_version(), gtk_get_minor_version(),
+          gtk_get_micro_version());
 #ifdef GP_NATIVE_SCHEME
     native_titlebar(a); /* the window exists now */
 #endif

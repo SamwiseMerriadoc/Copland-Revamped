@@ -88,6 +88,8 @@ build_plain() {
         '#define HAVE_UNISTD_H 1' >config.h
     if [ "$SYS" = win ]; then
         cp "$HERE/hfs_os_win.c" os.c # Windows: the patcher's own file-access layer for libhfs
+        # libhfs.h declares errno itself, which Windows' C library does not allow: use its header
+        sed 's/^extern int errno;$/#include <errno.h>/' libhfs.h >libhfs.h.new && mv libhfs.h.new libhfs.h
     else
         cp os/unix.c os.c
     fi
