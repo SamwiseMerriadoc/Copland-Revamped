@@ -1537,6 +1537,46 @@ static int self_exe(char *out, size_t outn)
 #endif
 }
 
+static char bundle_ca[PATH_MAX];
+
+const char *gp_bundle_ca_file(void) { return bundle_ca[0] ? bundle_ca : NULL; }
+
+void gp_bundle_env(void)
+{
+#ifndef _WIN32
+    /* the folders GLib was built with (Homebrew's, on Mac OS X) are not on the user's machine; a
+     * download carries GLib's TLS module and settings schemas itself, beside the program. Windows
+     * needs none of this: GLib finds lib/ and share/ beside its own DLLs. */
+    static const char *const roots[] = {"../Resources", ".."}; /* Mac OS X app; other layouts */
+    char exe[PATH_MAX], p[PATH_MAX], *s;
+    size_t i;
+    if (self_exe(exe, sizeof exe) != 0 || !(s = strrchr(exe, '/')))
+        return;
+    *s = 0;
+    for (i = 0; i < sizeof roots / sizeof *roots; i++) {
+        snprintf(p, sizeof p, "%s/%s/lib/gio/modules", exe, roots[i]);
+        if (!is_dir(p))
+            continue;
+        if (!getenv("GIO_MODULE_DIR"))
+            setenv("GIO_MODULE_DIR", p, 1);
+        snprintf(p, sizeof p, "%s/%s/share/glib-2.0/schemas", exe, roots[i]);
+        if (is_dir(p) && !getenv("GSETTINGS_SCHEMA_DIR"))
+            setenv("GSETTINGS_SCHEMA_DIR", p, 1);
+        snprintf(p, sizeof p, "%s/%s/share", exe, roots[i]);
+        if (is_dir(p)) {
+            const char *old = getenv("XDG_DATA_DIRS");
+            char v[2 * PATH_MAX];
+            snprintf(v, sizeof v, "%s:%s", p, old && old[0] ? old : "/usr/local/share:/usr/share");
+            setenv("XDG_DATA_DIRS", v, 1);
+        }
+        snprintf(p, sizeof p, "%s/%s/share/ca-certificates/cacert.pem", exe, roots[i]);
+        if (file_exists(p))
+            snprintf(bundle_ca, sizeof bundle_ca, "%s", p);
+        return;
+    }
+#endif
+}
+
 char *gp_default_repo_root(const char *argv0)
 {
     char exe[PATH_MAX], *d1, *r;

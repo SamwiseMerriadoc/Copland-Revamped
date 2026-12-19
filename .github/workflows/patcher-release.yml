@@ -1,0 +1,68 @@
+# Golden Patcher: publish a release with the three downloads. Started by hand only (Actions > Run
+# workflow), with the owner's approval: a release is public.
+#
+# It builds and tests the downloads with patcher-packages.yml (the same jobs as on the work
+# branch), adds the source of libhfs (the GPL asks for it beside the programs) and a list of
+# SHA-256 sums, and creates the release at the commit it runs on. The landing page links to
+# releases/latest/download/<file>, so the file names never change and the release must not be a
+# pre-release (GitHub's "latest" leaves those out).
+name: Patcher release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release (patcher-v<version>, for example patcher-v0.2)
+        required: true
+      title:
+        description: Title of the release
+        required: true
+        default: Golden Patcher 0.2 (preview)
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    uses: ./.github/workflows/patcher-packages.yml
+
+  release:
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+
+      - name: The source of libhfs
+        run: |
+          f=dist/hfsutils-3.2.6.tar.gz
+          curl -fsSL --retry 3 -o "$f" https://deb.debian.org/debian/pool/main/h/hfsutils/hfsutils_3.2.6.orig.tar.gz ||
+              curl -fsSL --retry 3 -o "$f" https://ftp.osuosl.org/pub/clfs/conglomeration/hfsutils/hfsutils-3.2.6.tar.gz
+          echo "bc9d22d6d252b920ec9cdf18e00b7655a6189b3f34f42e58d5bb152957289840  $f" | sha256sum -c -
+
+      - name: The release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          set -eu
+          case "$TAG" in patcher-v[0-9]*) ;; *) echo "the tag must look like patcher-v0.2"; exit 1 ;; esac
+          files="dist/package-windows/Golden-Patcher-Windows-x64.zip
+                 dist/package-macos/Golden-Patcher-Mac-OS-X-arm64.zip
+                 dist/package-linux/Golden-Patcher-Linux-x86_64.tar.gz
+                 dist/hfsutils-3.2.6.tar.gz"
+          for f in $files; do test -s "$f" || { echo "missing: $f"; exit 1; }; done
+          sha256sum $files | sed 's#  .*/#  #' > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+          sed "s/@COMMIT@/$GITHUB_SHA/" tools/golden-patcher-proto/package/release_notes.md > notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md --latest \
+              $files dist/SHA256SUMS.txt
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'

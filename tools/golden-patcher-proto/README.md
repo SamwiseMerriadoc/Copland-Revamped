@@ -186,6 +186,39 @@ make helpers
 - `.github/workflows/patcher-ports.yml` is how both were built and looked at: it runs on the
   branch `work/patcher-ports` and when started by hand, and keeps the screenshots as an artifact.
 
+## Downloads (packages)
+
+`package/package_windows.sh`, `package/package_macos.sh` and `package/package_linux.sh` pack the two
+programs and the three helper programs into one download per system (owner decision 2026-12-19:
+downloads for the repository's landing page). None holds an Apple or Copland file. Each carries a
+README for the user, the GPL (`COPYING`) and `SOURCES.txt`, which names the source of every part.
+
+| Download | What it holds | Needs on the user's computer |
+|---|---|---|
+| `Golden-Patcher-Windows-x64.zip` | the programs and, from MSYS2's UCRT64 packages, the 81 DLLs they load (GTK 4, GLib, GnuTLS and their libraries; each package's licence files in `licenses\`), GLib's TLS module and settings schemas; 27 MB, 66 MB unpacked | nothing (Windows 10 or later, 64-bit); not signed, so Windows asks once ("More info", "Run anyway") |
+| `Golden-Patcher-Mac-OS-X-arm64.zip` | `Golden Patcher.app`: the programs, Homebrew's GTK 4 and 51 libraries (`Contents/Frameworks`, made to load from there by `dylibbundler`), GLib's TLS module, settings schemas and Mozilla's list of trusted certificates (`Contents/Resources`); signed ad hoc only; 13 MB, 37 MB unpacked | Mac OS X 15 or later on Apple silicon; not signed by Apple, so it opens only after "Open Anyway" in System Settings > Privacy & Security |
+| `Golden-Patcher-Linux-x86_64.tar.gz` | the programs only; 0.3 MB | GTK 4.10 or later and glib-networking (desktop Fedora and Ubuntu have them); glibc 2.34 or later |
+
+- **The Mac OS X app and GLib:** GLib looks for its TLS module and schemas where Homebrew built it, so
+  the program, before GLib starts, points it at the copies inside the app (`gp_bundle_env()`,
+  `GIO_MODULE_DIR`, `GSETTINGS_SCHEMA_DIR`, `XDG_DATA_DIRS`; only when those folders are beside the
+  program and the user has not set the variables). Homebrew's GnuTLS reads its trusted certificates
+  from Homebrew's own folder, so the app carries Mozilla's list (Homebrew `ca-certificates`,
+  MPL-2.0) and the download loads it (`gp_bundle_ca_file()`). On Windows GLib finds `lib\` and
+  `share\` beside its own DLLs, and GnuTLS uses the Windows certificate store.
+- `.github/workflows/patcher-packages.yml` builds the three on GitHub's machines (work branch, or
+  started by hand) and then tries each download as a user gets it: unpacked into an empty folder,
+  on Windows with `C:\msys64` renamed and on Mac OS X with `/opt/homebrew` moved aside. The test
+  fails if the machine list, the download from GitHub, the release check (an empty stand-in
+  `Copland D11E4.sit`) or the window in light and dark is missing. The downloads are kept as
+  artifacts.
+- `.github/workflows/patcher-release.yml` publishes them: started by hand only (a release is public,
+  so the owner approves it), it runs the jobs above, adds `hfsutils-3.2.6.tar.gz` (libhfs's source,
+  which the GPL asks for beside the programs) and `SHA256SUMS.txt`, and creates the release at its
+  commit with `package/release_notes.md`. The landing page links to
+  `releases/latest/download/<file>`, so the file names stay the same from release to release, and
+  a release must not be marked as a pre-release (GitHub's "latest" leaves those out).
+
 ## Use
 
 ```sh
@@ -238,6 +271,10 @@ Linux too. The window also takes `--rom --source --system7 --machine --ram --blu
 | The whole build as a Windows program under Wine on Fedora (not on Windows): `pm7500` (128 MB) from the unpacked release, the three helper programs cross-compiled with MinGW | VERIFIED: 49 patch steps, image written; it starts up to the Finder in DingusPPC, Debugger Switch in Extensions, 0 debugger events (session `20261219_104109_v2_wine_pm7500`); no user or computer name in the report |
 | The StuffIt reader on the release (2026-12-19), against `unar -k visible` | VERIFIED: every header and fork passes its CRC-16 (587 headers, 931 forks, 62,935,665 bytes unpacked, 0.66 s); 47 folders and 493 files, each data fork, resource fork and the 16 Finder-info bytes equal to unar's output; nothing in unar's output left over. Three copies with one byte changed (in a resource fork, a data fork, the first header) are refused with the place named |
 | GitHub's machines with the reader (run 50512698678, work branch): `make test`, then a stand-in `Copland D11E4.sit` | VERIFIED: the reader test passes on Mac OS X and on Windows (536 of 536 damaged copies refused on each); on both the program finds its helpers and stops at the release check ("not the original"), with no request for `unar` |
+| The three downloads on GitHub's machines (run 50515600118, work branch `bfd153d`), each unpacked into an empty folder; Windows with MSYS2 renamed away, Mac OS X with Homebrew moved aside | VERIFIED: on all three the machine list prints, the download from GitHub completes (152 files) and the stand-in release is refused at its check; on Windows and Mac OS X the window opens in light and dark. The first Mac OS X run (50514843552) found the HTTPS download failing ("System trust contains zero trusted certificates") until the app carried its own certificate list |
+| The Linux download (built on Ubuntu 24.04 by GitHub) on Fedora 45, unpacked into an empty folder with a fresh cache: download, then a `pm7500` 128 MB disk from the `.sit`; the window in light and dark building the same disk | VERIFIED: 49 patch steps, the disk starts up to the Finder in DingusPPC, 0 debugger events (session `20261219_121926_v2_pkg_linux_pm7500`) |
+| The Windows download under Wine on Fedora (not on Windows), unpacked into an empty folder with a fresh cache: download, then a `pm7500` 128 MB disk from the `.sit` | VERIFIED: 49 patch steps, the disk starts up to the Finder, 0 debugger events (session `20261219_122129_v2_pkg_wine_pm7500`) |
+| The downloads on Windows itself, on a Mac with a real release, on other Linux systems; Intel Macs; a download opened after the browser marked it (Gatekeeper, SmartScreen) | UNKNOWN: not tested |
 | Images from the `.sit` (new reader) and from unar's folder, built with a pinned clock (the clock is the only thing that changes between builds): `pm7500` 128 MB, beige G3 256 MB | VERIFIED: byte-identical (`9479fd44…`, `6ef660ee…`) |
 | `make test` (an archive written in memory: a folder, a stored fork, a Mac OS Roman name, method 13 with a built-in set and with codes in the stream, short and long matches) | VERIFIED on Fedora: the forks read back exactly, and 536 of 536 copies with one checked byte changed are refused |
 | Fedora: `pm7500` (128 MB), beige G3 (128 MB), `pm7100` (72 MB) built from the `.sit` with the new reader; and a `pm7500` (128 MB) built from the `.sit` as a Windows program under Wine on Fedora (not on Windows) | VERIFIED: each starts up to the Finder in DingusPPC, Debugger Switch in Extensions, 0 debugger events (sessions `20261219_113444_v2_sit_pm7500`, `20261219_113647_v2_sit_pmg3dt`, `20261219_113844_v2_sit_pm7100`, `20261219_113241_v2_sit_wine_pm7500`) |

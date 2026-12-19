@@ -1471,6 +1471,7 @@ int main(int argc, char **argv)
     static App app;
     GtkApplication *gapp;
     int i, rc;
+    gp_bundle_env();
     for (i = 1; i < argc; i++) {
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(argv[i], "--bluescsi")) arg_bluescsi = 1;
