@@ -1000,8 +1000,8 @@ static int add_to_system_folder(const logger *L, const char *img, const char *fo
         free(mb.p);
         return -1;
     }
-    if ((dlen && hfs_write(hf, mb.p + 128, dlen) != (long)dlen) || hfs_setfork(hf, 1) != 0 ||
-        (rlen && hfs_write(hf, mb.p + roff, rlen) != (long)rlen) || hfs_fstat(hf, &ent) != 0) {
+    if ((dlen && hfs_write(hf, mb.p + 128, dlen) != (unsigned long)dlen) || hfs_setfork(hf, 1) != 0 ||
+        (rlen && hfs_write(hf, mb.p + roff, rlen) != (unsigned long)rlen) || hfs_fstat(hf, &ent) != 0) {
         say(L, "ERROR: write %s: %s", hp, hfs_error ? hfs_error : "?");
         hfs_close(hf);
         hfs_umount(vol);

@@ -10,14 +10,19 @@ DEPS    := $(OUT)/deps
 LIBHFS  := $(DEPS)/hfsutils-3.2.6/libhfs
 CC      ?= cc
 CFLAGS  ?= -O2 -g
-CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter -I$(LIBHFS)
+# libhfs's headers are for "hfs.h" only (-iquote): on a file system that ignores case (Mac OS X,
+# Windows) its block.h would otherwise answer the system's own <Block.h>
+CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter -iquote $(LIBHFS)
 CORE    := gp_core.c gp_fetch.c sha256.c
 HDRS    := gp_core.h gp_fetch.h sha256.h
 # the system-dependent parts: the program's file suffix, and what the window links besides GTK
 EXE      :=
 GUI_LIBS :=
+GUI_WARN :=
 ifeq ($(shell uname -s),Darwin)
 GUI_LIBS := -framework CoreFoundation
+# GTK's headers name some types twice, which clang reports in C99 mode
+GUI_WARN := -Wno-typedef-redefinition
 else
 CFLAGS   += -Wno-format-truncation
 endif
@@ -45,7 +50,7 @@ golden-patcher-cli$(EXE): gp_cli.c $(CORE) $(HDRS) $(LIBHFS)/libhfs.a
 
 gui: golden-patcher$(EXE)
 golden-patcher$(EXE): gp_gtk.c $(CORE) $(HDRS) $(LIBHFS)/libhfs.a
-	$(CC) $(CFLAGS) -Wno-deprecated-declarations $(shell pkg-config --cflags gtk4) -o $@ gp_gtk.c $(CORE) \
+	$(CC) $(CFLAGS) -Wno-deprecated-declarations $(GUI_WARN) $(shell pkg-config --cflags gtk4) -o $@ gp_gtk.c $(CORE) \
 	    $(LIBHFS)/libhfs.a $(shell pkg-config --libs gtk4) $(GUI_LIBS)
 
 # copy the two helper programs from the checkout's build (make build) next to the program
