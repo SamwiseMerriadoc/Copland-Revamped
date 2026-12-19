@@ -62,7 +62,7 @@ jobs:
         run: |
           OUT="$RUNNER_TEMP/out"
           ./golden-patcher-cli --fetch 2>&1 | tee "$OUT/fetch.log"
-          ls -la "$HOME/Library/Caches/copland-patcher" | tee "$OUT/cache_listing.txt"
+          ls -la "$HOME/.cache/copland-patcher" "$HOME/Library/Caches/copland-patcher" 2>&1 | tee "$OUT/cache_listing.txt" || true
 
       - name: The window in light and dark
         run: |
@@ -70,15 +70,18 @@ jobs:
           cat > "$RUNNER_TEMP/winid.swift" <<'EOF'
           import CoreGraphics
           import Foundation
-          // print the number of the first ordinary window that belongs to the given process
+          // print "number x y width height" of the first ordinary window that belongs to the given process
           let pid = Int(CommandLine.arguments[1]) ?? -1
           let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
           if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] {
               for w in list {
                   if let p = w[kCGWindowOwnerPID as String] as? Int, p == pid,
                      let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
-                     let n = w[kCGWindowNumber as String] as? Int {
-                      print(n)
+                     let n = w[kCGWindowNumber as String] as? Int,
+                     let b = w[kCGWindowBounds as String] as? [String: Any],
+                     let x = b["X"] as? Double, let y = b["Y"] as? Double,
+                     let wd = b["Width"] as? Double, let ht = b["Height"] as? Double {
+                      print("\(n) \(Int(x)) \(Int(y)) \(Int(wd)) \(Int(ht))")
                       break
                   }
               }
@@ -88,42 +91,68 @@ jobs:
           ls /System/Library/Fonts /System/Library/Fonts/Supplemental /Library/Fonts 2>/dev/null |
               grep -i -E 'krungthep|silom|geneva|monaco|charcoal|chicago' | tee "$OUT/fonts_found.txt" || true
 
-          shot() {   # shot <name> [program arguments]
+          # a larger screen if this machine offers one (the window with the 7100's extra rows is tall)
+          system_profiler SPDisplaysDataType > "$OUT/displays.txt" 2>&1 || true
+          if brew install displayplacer > "$OUT/displayplacer.txt" 2>&1; then
+            displayplacer list >> "$OUT/displayplacer.txt" 2>&1 || true
+            sid=$(displayplacer list 2>/dev/null | awk '/^Persistent screen id:/{print $4; exit}')
+            if [ -n "$sid" ]; then
+              displayplacer "id:$sid res:1920x1080 hz:60 color_depth:8 scaling:off origin:(0,0) degree:0" \
+                  >> "$OUT/displayplacer.txt" 2>&1 || true
+            fi
+          fi
+          brew install cliclick > "$OUT/cliclick.txt" 2>&1 || true
+
+          shot() {   # shot <name> [program arguments]; CLICK="dx dy" presses there (window-relative) first
             name=$1; shift
             ./golden-patcher "$@" > "$OUT/$name.log" 2>&1 &
             pid=$!
             sleep 8
-            id=$("$RUNNER_TEMP/winid" "$pid" || true)
-            echo "$name: process $pid, window ${id:-none}"
-            if [ -n "$id" ]; then screencapture -x -o -l "$id" "$OUT/$name.png" || true; fi
+            read -r id x y w h <<< "$("$RUNNER_TEMP/winid" "$pid" || true)"
+            echo "$name: process $pid, window ${id:-none} at ${x:-?},${y:-?} size ${w:-?}x${h:-?}"
+            if [ -n "${CLICK:-}" ] && [ -n "${id:-}" ] && command -v cliclick > /dev/null; then
+              set -- $CLICK
+              cliclick "c:$((x + $1)),$((y + $2))" >> "$OUT/cliclick.txt" 2>&1 || true
+              sleep 2
+              # an open menu is a window of its own: take the area around the main window
+              screencapture -x -R "$((x > 20 ? x - 20 : 0)),$((y > 20 ? y - 20 : 0)),$((w + 40)),$((h + 40))" "$OUT/$name.png" || true
+            elif [ -n "${id:-}" ]; then
+              screencapture -x -o -l "$id" "$OUT/$name.png" || true
+            fi
             screencapture -x "$OUT/${name}_screen.png" || true
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
-            cat "$OUT/$name.log" || true
+            grep -v -E '^$|Trying to measure' "$OUT/$name.log" || true
           }
 
           # light: the system's own setting, nothing forced in the program
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
           shot mac_light_ready
           shot mac_light_7100_bluescsi --machine pm7100 --bluescsi
+          CLICK="210 317" shot mac_light_machine_menu
           GP_TEST_FONT=Silom shot mac_light_font_silom
-          GP_TEST_FONT=Helvetica shot mac_light_font_plain
+          GP_TEST_FONT="Helvetica Neue" shot mac_light_font_helvetica
 
           # dark: again the system's own setting
           defaults write -g AppleInterfaceStyle -string Dark
           shot mac_dark_ready
           shot mac_dark_7100_bluescsi --machine pm7100 --bluescsi
+          CLICK="210 317" shot mac_dark_machine_menu
           GP_TEST_FONT=Silom shot mac_dark_font_silom
+          defaults write -g AppleAccentColor -int 5
+          CLICK="210 317" shot mac_dark_machine_menu_purple_accent
+          defaults delete -g AppleAccentColor 2>/dev/null || true
 
           # a change while the program runs (the program looks every two seconds)
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
           ./golden-patcher > "$OUT/mac_live.log" 2>&1 &
           pid=$!
           sleep 8
+          read -r id x y w h <<< "$("$RUNNER_TEMP/winid" "$pid" || true)"
+          if [ -n "${id:-}" ]; then screencapture -x -o -l "$id" "$OUT/mac_live_1_light.png" || true; fi
           defaults write -g AppleInterfaceStyle -string Dark
           sleep 6
-          id=$("$RUNNER_TEMP/winid" "$pid" || true)
-          if [ -n "$id" ]; then screencapture -x -o -l "$id" "$OUT/mac_live_switched_to_dark.png" || true; fi
+          if [ -n "${id:-}" ]; then screencapture -x -o -l "$id" "$OUT/mac_live_2_switched_to_dark.png" || true; fi
           kill "$pid" 2>/dev/null || true
           ls -la "$OUT"
 
@@ -131,5 +160,163 @@ jobs:
         if: always()
         with:
           name: patcher-macos
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+
+  windows:
+    name: Windows (Server 2025, MSYS2 UCRT64)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      MSYSTEM: UCRT64
+      CHERE_INVOKING: 1     # MSYS2's shell stays in the step's folder
+    defaults:
+      run:
+        # the MSYS2 that GitHub's Windows machines bring; no third-party action
+        shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
+        working-directory: tools/golden-patcher-proto
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages (MSYS2), step 1 - bring MSYS2 up to date
+        # an update of MSYS2's own core ends its shells; step 2 completes the update
+        run: pacman -Syuu --noconfirm || true
+
+      - name: Packages (MSYS2), step 2 - compiler, GTK 4
+        run: |
+          pacman -Syuu --noconfirm
+          pacman -S --noconfirm --needed make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf \
+              mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-glib-networking
+          gcc --version | head -1
+          pkg-config --modversion gtk4 glib-2.0
+          uname -s
+
+      - name: Build both programs
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          make CC=gcc 2>&1 | tee "$RUNNER_TEMP/out/make_cli.log"
+          make CC=gcc gui 2>&1 | tee "$RUNNER_TEMP/out/make_gui.log"
+          ls -la golden-patcher-cli.exe golden-patcher.exe
+
+      - name: Command line (machine list, a build with no release)
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          ./golden-patcher-cli.exe --list-machines | tee "$OUT/list_machines.txt"
+          ./golden-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/no-such-folder" --out "$RUNNER_TEMP/img" \
+              --machine pm7500 > "$OUT/build_without_release.log" 2>&1 || echo "exit $?" >> "$OUT/build_without_release.log"
+          cat "$OUT/build_without_release.log"
+          # an empty folder in place of the release: what the program says about the missing programs
+          mkdir -p "$RUNNER_TEMP/empty"
+          ./golden-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/empty" --out "$RUNNER_TEMP/img" \
+              --machine pm7500 > "$OUT/build_empty_folder.log" 2>&1 || echo "exit $?" >> "$OUT/build_empty_folder.log"
+          cat "$OUT/build_empty_folder.log"
+
+      - name: Download from GitHub
+        continue-on-error: true   # GitHub limits anonymous API calls from its own machines' shared addresses
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          ./golden-patcher-cli.exe --fetch 2>&1 | tee "$OUT/fetch.log"
+
+      - name: The window in light and dark
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "resolution: $_" }
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class W {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+            [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int n);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          }
+          "@
+          [W]::SetProcessDPIAware() | Out-Null
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Write-Host "screen $($screen.Width)x$($screen.Height)"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+          function Set-Scheme($light) {
+            Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $light -Type DWord
+            Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value $light -Type DWord
+          }
+          function Save-Area($x, $y, $w, $h, $file) {
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+            $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+          }
+          function Shot($name, $argList, $click) {
+            $exe = Join-Path (Get-Location) 'golden-patcher.exe'
+            $so = Join-Path $out "$name.out.txt"; $se = Join-Path $out "$name.err.txt"
+            if ($argList) { $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -RedirectStandardOutput $so -RedirectStandardError $se }
+            else { $p = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $so -RedirectStandardError $se }
+            Start-Sleep -Seconds 12
+            $p.Refresh()
+            $h = $p.MainWindowHandle
+            Write-Host "${name}: process $($p.Id), exited $($p.HasExited), window $h"
+            if ($h -ne [IntPtr]::Zero) {
+              [W]::SetForegroundWindow($h) | Out-Null
+              Start-Sleep -Seconds 1
+              $r = New-Object W+RECT
+              if ([W]::DwmGetWindowAttribute($h, 9, [ref]$r, 16) -ne 0) { [W]::GetWindowRect($h, [ref]$r) | Out-Null }
+              Write-Host "  frame $($r.L),$($r.T) - $($r.R),$($r.B)"
+              if ($click) {
+                [W]::SetCursorPos($r.L + $click[0], $r.T + $click[1]) | Out-Null
+                [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+                Start-Sleep -Seconds 2
+                Save-Area ([Math]::Max($r.L - 20, 0)) ([Math]::Max($r.T - 20, 0)) ($r.R - $r.L + 40) ($r.B - $r.T + 40) (Join-Path $out "$name.png")
+              } else {
+                Save-Area $r.L $r.T ($r.R - $r.L) ($r.B - $r.T) (Join-Path $out "$name.png")
+              }
+            }
+            Save-Area 0 0 $screen.Width $screen.Height (Join-Path $out "${name}_screen.png")
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Get-Content $se -ErrorAction SilentlyContinue | Select-Object -First 12
+          }
+
+          # light: the system's own setting, nothing forced in the program
+          Set-Scheme 1
+          Shot 'win_light_ready' $null $null
+          Shot 'win_light_7100_bluescsi' @('--machine', 'pm7100', '--bluescsi') $null
+          Shot 'win_light_machine_menu' $null @(215, 322)
+
+          # dark: again the system's own setting
+          Set-Scheme 0
+          Shot 'win_dark_ready' $null $null
+          Shot 'win_dark_7100_bluescsi' @('--machine', 'pm7100', '--bluescsi') $null
+          Shot 'win_dark_machine_menu' $null @(215, 322)
+
+          # a change while the program runs (the program looks every two seconds)
+          Set-Scheme 1
+          $exe = Join-Path (Get-Location) 'golden-patcher.exe'
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 12
+          Set-Scheme 0
+          Start-Sleep -Seconds 6
+          $p.Refresh()
+          $h = $p.MainWindowHandle
+          if ($h -ne [IntPtr]::Zero) {
+            $r = New-Object W+RECT
+            if ([W]::DwmGetWindowAttribute($h, 9, [ref]$r, 16) -ne 0) { [W]::GetWindowRect($h, [ref]$r) | Out-Null }
+            Save-Area $r.L $r.T ($r.R - $r.L) ($r.B - $r.T) (Join-Path $out 'win_live_switched_to_dark.png')
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: patcher-windows
           path: ${{ runner.temp }}/out
           if-no-files-found: warn

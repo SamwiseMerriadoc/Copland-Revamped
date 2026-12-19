@@ -19,6 +19,8 @@
 #include <string.h>
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #endif
 #ifdef _WIN32
 #include <windows.h>
@@ -56,7 +58,7 @@ typedef struct {
     size_t ram_count;
 } App;
 
-#ifdef _WIN32
+#ifdef GP_NATIVE_SCHEME
 static void native_titlebar(App *a); /* below, with the other system-specific parts */
 #endif
 
@@ -325,7 +327,7 @@ static void apply_look(App *a)
         gtk_widget_queue_draw(a->rom_icon);
         gtk_widget_queue_draw(a->src_icon);
     }
-#ifdef _WIN32
+#ifdef GP_NATIVE_SCHEME
     native_titlebar(a);
 #endif
 }
@@ -358,6 +360,32 @@ static void native_scheme(gboolean *dark, double *accent, gboolean *have_accent)
     accent[1] = rgb[idx][1] / 255.0;
     accent[2] = rgb[idx][2] / 255.0;
     *have_accent = TRUE;
+}
+
+/* The system draws the title bar, the menus and the file dialogs; tell it which scheme the program
+ * is in: [NSApp setAppearance:[NSAppearance appearanceNamed:...]], through the Objective-C runtime's
+ * C interface. */
+static void native_titlebar(App *a)
+{
+    Class app_class = objc_getClass("NSApplication"), ap_class = objc_getClass("NSAppearance");
+    CFStringRef name = a->dark ? CFSTR("NSAppearanceNameDarkAqua") : CFSTR("NSAppearanceNameAqua");
+    id app, ap;
+    if (!app_class || !ap_class)
+        return;
+    app = ((id (*)(Class, SEL))objc_msgSend)(app_class, sel_registerName("sharedApplication"));
+    ap = ((id (*)(Class, SEL, CFStringRef))objc_msgSend)(ap_class, sel_registerName("appearanceNamed:"), name);
+    if (app && ap)
+        ((void (*)(id, SEL, id))objc_msgSend)(app, sel_registerName("setAppearance:"), ap);
+}
+
+/* Seen on GitHub's Mac OS X machines (2026-12-19): the window's inside stayed black until something
+ * asked for a new drawing. Ask once, shortly after the window is shown. */
+static gboolean draw_again(gpointer ud)
+{
+    App *a = ud;
+    if (a->win)
+        gtk_widget_queue_draw(a->win);
+    return G_SOURCE_REMOVE;
 }
 #endif
 
@@ -1398,8 +1426,12 @@ static void on_activate(GtkApplication *gapp, gpointer ud)
     gtk_window_set_default_widget(GTK_WINDOW(a->win), a->build_btn);
     gtk_window_present(GTK_WINDOW(a->win));
     gtk_window_set_focus(GTK_WINDOW(a->win), NULL);
-#ifdef _WIN32
+#ifdef GP_NATIVE_SCHEME
     native_titlebar(a); /* the window exists now */
+#endif
+#ifdef __APPLE__
+    g_timeout_add(400, draw_again, a);
+    g_timeout_add(1500, draw_again, a);
 #endif
 }
 
