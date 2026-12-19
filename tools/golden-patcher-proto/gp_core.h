@@ -38,9 +38,9 @@ typedef struct {
     const char *out_dir;       /* where the finished image is written */
     const char *files_root;    /* the project's patch files, repo-relative: gp_fetch()'s snapshot or a checkout */
     const char *files_commit;  /* commit they come from, for the report (NULL: ask git in files_root) */
-    const char *tools_dir;     /* enduserpatch + mkcfmapp (NULL: beside the program, then the checkout's build) */
+    const char *tools_dir;     /* goldenpatch, enduserpatch, mkcfmapp (NULL: beside the program, then the
+                                * checkout's build) */
     const char *docs_zip;      /* optional: documentation ZIP to copy next to the image */
-    const char *python;        /* interpreter for the patch step (default "python3") */
     const gp_machine *machine; /* the user's machine */
     int ram_mb;                /* its memory, one of gp_machine_ram_choices() */
     gp_target target;
@@ -91,7 +91,7 @@ int gp_check_system7_image(const char *path, char *why, size_t whyn);
 
 /* Host programs a build needs and does not find, as a space-separated list ("" when all are
  * there). need_unar: the source is the archive. */
-void gp_missing_host_tools(const char *python, int need_unar, char *out, size_t outn);
+void gp_missing_host_tools(int need_unar, char *out, size_t outn);
 
 /* Best guess at the copland-os checkout from the executable's location (exe/../..). */
 char *gp_default_repo_root(const char *argv0);

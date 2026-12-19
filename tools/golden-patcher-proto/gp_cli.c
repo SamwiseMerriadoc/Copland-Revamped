@@ -56,7 +56,6 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--cache")) { cache = v; i++; }
         else if (!strcmp(a, "--files")) { files = v; i++; }
         else if (!strcmp(a, "--tools")) { o.tools_dir = v; i++; }
-        else if (!strcmp(a, "--python")) { o.python = v; i++; }
         else { usage(); return 2; }
     }
     if (list) {
