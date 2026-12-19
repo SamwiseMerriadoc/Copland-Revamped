@@ -7,17 +7,18 @@
  *
  * One build makes one disk image, for the machine, the memory and the target (an emulator, or
  * real hardware with a BlueSCSI adapter) the user chose (owner, 2026-12-18):
- *   1. the release: the owner's "Copland D11E4.sit" (SHA-256 checked, unpacked with
- *      unar -k visible) or a folder already unpacked that way; "Mac OS 8 D11E4 (Debug)" minus
- *      Installer / Install Mac OS / Optional Pieces / PowerSurge NVRAM Fixer
+ *   1. the release: the owner's "Copland D11E4.sit" (SHA-256 checked, then read in memory by the
+ *      patcher's own StuffIt reader, gp_sit.c, since 2026-12-19) or a folder unpacked with
+ *      unar -k visible; "Mac OS 8 D11E4 (Debug)" minus Installer / Install Mac OS /
+ *      Optional Pieces / PowerSurge NVRAM Fixer
  *   2. Alpha P1 (HFSFileSystem) + P3 (Finder); B2 "Outer Banks" Finder rename; beige G3 only:
  *      F-11..F-22 pre-patches applied to the file contents (file-relative, before-checked)
  *   3. fresh 120 MiB HFS volume through libhfs; APM disk (DDM, partition map, MacOSPrep '2ldr' 1,
  *      HFS with Mac OS Loader 'boot' 1 boot blocks), P4 blessing of "Mac OS Folder"
- *   4. B3: the project's patch script (tools/image-analysis/b2s_golden_patcher.py, taken from
- *      the download snapshot or a checkout) with the full B3 set: --finder-menu-title Piedmont
+ *   4. B3: the C99 goldenpatch in its end-user mode (--end-user, since 2026-12-19; before, the
+ *      Python b2s_golden_patcher.py) with the full B3 set: --finder-menu-title Piedmont
  *      --classic-compat --blue-box-68k-vectors --gestalt-hardware --block-storage-server, and
- *      --ram-ceiling-mb for the user's memory (F-28); beige G3: PSMotherboard identity step
+ *      --ram-ceiling-mb for the user's memory (F-28); beige G3: --gossamer-identity
  *   5. end-user stage: enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C
  *      option (b)); "Debugger Switch" in Extensions and the "Power Debugger" control panel
  *      (config/pef/canonical, packaged by the C99 mkcfmapp; owner decisions 2026-12-18)
@@ -35,6 +36,7 @@
 #endif
 
 #include "gp_core.h"
+#include "gp_sit.h"
 #include "sha256.h"
 
 #include <dirent.h>
@@ -142,21 +144,6 @@ static const patch_spec GOSSAMER[] = {
     {"F-22", "Mac OS Folder/Hardware Support/PSMotherboard", 0x669c,
      "480006143861006c8081007c80a100804bffef1d90610084808100842c0400004182000c80610084",
      "3c60f3006063002a7c7f83a68062ffd880630008606300077c7e83a64c00012c386000004bffe6c8"},
-};
-
-/* Unicode code points of Mac OS Roman 0x80..0xFF (same table as Python's mac_roman codec). */
-static const uint16_t MACROMAN_HI[128] = {
-    0x00C4, 0x00C5, 0x00C7, 0x00C9, 0x00D1, 0x00D6, 0x00DC, 0x00E1, 0x00E0, 0x00E2, 0x00E4, 0x00E3,
-    0x00E5, 0x00E7, 0x00E9, 0x00E8, 0x00EA, 0x00EB, 0x00ED, 0x00EC, 0x00EE, 0x00EF, 0x00F1, 0x00F3,
-    0x00F2, 0x00F4, 0x00F6, 0x00F5, 0x00FA, 0x00F9, 0x00FB, 0x00FC, 0x2020, 0x00B0, 0x00A2, 0x00A3,
-    0x00A7, 0x2022, 0x00B6, 0x00DF, 0x00AE, 0x00A9, 0x2122, 0x00B4, 0x00A8, 0x2260, 0x00C6, 0x00D8,
-    0x221E, 0x00B1, 0x2264, 0x2265, 0x00A5, 0x00B5, 0x2202, 0x2211, 0x220F, 0x03C0, 0x222B, 0x00AA,
-    0x00BA, 0x03A9, 0x00E6, 0x00F8, 0x00BF, 0x00A1, 0x00AC, 0x221A, 0x0192, 0x2248, 0x2206, 0x00AB,
-    0x00BB, 0x2026, 0x00A0, 0x00C0, 0x00C3, 0x00D5, 0x0152, 0x0153, 0x2013, 0x2014, 0x201C, 0x201D,
-    0x2018, 0x2019, 0x00F7, 0x25CA, 0x00FF, 0x0178, 0x2044, 0x20AC, 0x2039, 0x203A, 0xFB01, 0xFB02,
-    0x2021, 0x00B7, 0x201A, 0x201E, 0x2030, 0x00C2, 0x00CA, 0x00C1, 0x00CB, 0x00C8, 0x00CD, 0x00CE,
-    0x00CF, 0x00CC, 0x00D3, 0x00D4, 0xF8FF, 0x00D2, 0x00DA, 0x00DB, 0x00D9, 0x0131, 0x02C6, 0x02DC,
-    0x00AF, 0x02D8, 0x02D9, 0x02DA, 0x00B8, 0x02DD, 0x02DB, 0x02C7,
 };
 
 /* ------------------------------------------------------------------------------------------- */
@@ -746,6 +733,95 @@ static int walk(const logger *L, tree_t *t, const char *root, const char *rel)
     return rc;
 }
 
+/* The release straight from the archive (gp_sit.c): what lies below "Mac OS 8 D11E4 (Debug)",
+ * minus the top-level items walk() leaves out. The archive's paths start one level below the
+ * "Copland D11E4" folder unar makes, so DEBUG_REL is matched without its first folder. */
+typedef struct {
+    const logger *L;
+    tree_t *t;
+    const char *prefix;
+    size_t plen;
+    int found;
+} sit_state;
+
+static int sit_entry(void *ud, gp_sit_entry *e)
+{
+    sit_state *u = ud;
+    char path[PATH_MAX], part[64 * 3 + 1], first[NAME_MAX + 1];
+    const char *rel;
+    size_t o = 0, k;
+    int i;
+    for (i = 0; i < e->depth; i++) {
+        if (strchr(e->name[i], '/')) {
+            say(u->L, "ERROR: the archive holds a name with a '/' in it; it is not the original release");
+            return -1;
+        }
+        k = gp_macroman_to_utf8(e->name[i], part, sizeof part);
+        if (o + k + 2 > sizeof path) {
+            say(u->L, "ERROR: a path in the archive is too long");
+            return -1;
+        }
+        if (i)
+            path[o++] = '/';
+        memcpy(path + o, part, k + 1);
+        o += k;
+    }
+    if (strcmp(path, u->prefix) == 0) {
+        u->found = 1;
+        return 0;
+    }
+    if (strncmp(path, u->prefix, u->plen) != 0 || path[u->plen] != '/')
+        return 0;
+    rel = path + u->plen + 1;
+    k = strcspn(rel, "/");
+    memcpy(first, rel, k);
+    first[k] = 0;
+    if (excluded_top(first))
+        return 0;
+    if (e->is_dir)
+        return tree_dir(u->t, rel);
+    {
+        gp_file *f = tree_file(u->t, rel);
+        if (!f)
+            return -1;
+        free(f->data.p);
+        free(f->rsrc.p);
+        f->data.p = e->data;
+        f->data.n = e->data_len;
+        e->data = NULL;
+        f->rsrc.p = e->rsrc;
+        f->rsrc.n = e->rsrc_len;
+        e->rsrc = NULL;
+        memcpy(f->finfo, e->finfo, 16);
+    }
+    return 0;
+}
+
+static int cmp_dir(const void *a, const void *b) { return cmp_parts(*(char *const *)a, *(char *const *)b); }
+
+static int tree_from_sit(const logger *L, tree_t *t, const buf_t *sit)
+{
+    sit_state u;
+    char why[256] = "";
+    memset(&u, 0, sizeof u);
+    u.L = L;
+    u.t = t;
+    u.prefix = strchr(DEBUG_REL, '/') + 1;
+    u.plen = strlen(u.prefix);
+    if (gp_sit_read(sit->p, sit->n, sit_entry, &u, why, sizeof why) != 0) {
+        if (why[0])
+            say(L, "ERROR: the archive cannot be read: %s", why);
+        return -1;
+    }
+    if (!u.found) {
+        say(L, "ERROR: the archive holds no \"Mac OS 8 D11E4 (Debug)\" folder");
+        return -1;
+    }
+    /* folders in the order walk() gives them: each before what it holds, names sorted */
+    qsort(t->d, t->nd, sizeof *t->d, cmp_dir);
+    return 0;
+}
+
 static gp_file *find_file(tree_t *t, const char *rel)
 {
     size_t i;
@@ -966,7 +1042,7 @@ static int utf8_to_macroman(const char *s, char *out, size_t outn)
         if (cp < 0x80) {
             out[n++] = (char)cp;
         } else {
-            for (i = 0; i < 128 && MACROMAN_HI[i] != cp; i++)
+            for (i = 0; i < 128 && gp_macroman_hi[i] != cp; i++)
                 ;
             if (i == 128)
                 return -1;
@@ -1459,45 +1535,6 @@ static int self_exe(char *out, size_t outn)
     out[n] = 0;
     return 0;
 #endif
-}
-
-static int in_path(const char *name)
-{
-#ifdef _WIN32
-    return gp_win_in_path(name);
-#else
-    const char *path = getenv("PATH"), *p;
-    char full[PATH_MAX];
-    if (strchr(name, '/'))
-        return access(name, X_OK) == 0;
-    for (p = path ? path : "/usr/bin:/bin"; *p;) {
-        size_t k = strcspn(p, ":");
-        if (k && k + strlen(name) + 2 < sizeof full) {
-            memcpy(full, p, k);
-            snprintf(full + k, sizeof full - k, "/%s", name);
-            if (access(full, X_OK) == 0)
-                return 1;
-        }
-        p += k;
-        if (*p == ':')
-            p++;
-    }
-    return 0;
-#endif
-}
-
-void gp_missing_host_tools(int need_unar, char *out, size_t outn)
-{
-    const char *want[2];
-    size_t n = 0, i, k = 0;
-    out[0] = 0;
-    /* the patch step is the C99 goldenpatch (since 2026-12-19); only a .sit needs a program of the
-     * system's: unar, which unpacks it with its resource forks */
-    if (need_unar)
-        want[n++] = "unar";
-    for (i = 0; i < n; i++)
-        if (!in_path(want[i]) && k + strlen(want[i]) + 2 < outn)
-            k += (size_t)snprintf(out + k, outn - k, "%s%s", k ? " " : "", want[i]);
 }
 
 char *gp_default_repo_root(const char *argv0)
@@ -2160,7 +2197,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
 {
     logger L = {fn, ud};
     const gp_machine *M = opt->machine;
-    char work[PATH_MAX] = "", extract[PATH_MAX], hex[65], srchex[65] = "", why[256], missing[128];
+    char work[PATH_MAX] = "", hex[65], srchex[65] = "", why[256];
     char root[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX], goldenpatch[PATH_MAX];
     char enduser[PATH_MAX], mkcfmapp[PATH_MAX], dswpef[PATH_MAX], dswbin[PATH_MAX], pdpef[PATH_MAX], pdbin[PATH_MAX];
     char outname[64], outimg[PATH_MAX], b2[PATH_MAX], hfs[PATH_MAX], b3[PATH_MAX], report[PATH_MAX];
@@ -2227,11 +2264,6 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
                 "beside this program)");
         return -1;
     }
-    gp_missing_host_tools(src.kind == 1, missing, sizeof missing);
-    if (missing[0]) {
-        say(&L, "ERROR: this computer lacks: %s, which unpacks \"Copland D11E4.sit\" (see the README)", missing);
-        return -1;
-    }
     if (mkdir(opt->out_dir, 0755) != 0 && errno != EEXIST) {
         say(&L, "ERROR: cannot create output folder %s", opt->out_dir);
         return -1;
@@ -2271,28 +2303,23 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
             goto done;
         }
         sha256_hex(sit.p, sit.n, srchex);
-        free(sit.p);
         if (strcmp(srchex, SIT_SHA256) != 0) {
+            free(sit.p);
             say(&L, "ERROR: this is not the original Copland D11E4.sit (SHA-256 %s)", srchex);
             goto done;
         }
         say(&L, "  SHA-256 %s (original D11E4 release)", srchex);
-        snprintf(extract, sizeof extract, "%s/extract", work);
-        mkdir(extract, 0755);
-        say(&L, "  unpacking with unar");
-        {
-            char *argv[] = {"unar", "-q", "-k", "visible", "-o", extract, src.path, NULL};
-            if (run(&L, argv, NULL, 0) != 0) {
-                say(&L, "ERROR: unar failed (is the 'unar' package installed?)");
-                goto done;
-            }
+        say(&L, "  reading it (each part checked against the archive's own CRC-16)");
+        if (tree_from_sit(&L, &t, &sit) != 0) {
+            free(sit.p);
+            goto done;
         }
-        snprintf(src.path, sizeof src.path, "%s/%s", extract, DEBUG_REL);
+        free(sit.p);
     } else {
         say(&L, "[1/8] Reading the unpacked release in %s", src.path);
+        if (walk(&L, &t, src.path, "") != 0)
+            goto done;
     }
-    if (walk(&L, &t, src.path, "") != 0)
-        goto done;
     qsort(t.f, t.nf, sizeof *t.f, cmp_file);
     say(&L, "  %zu folders, %zu files from \"Mac OS 8 D11E4 (Debug)\"", t.nd, t.nf);
     {   /* two folders a booted system has and the release lacks; goldenpatch's last install needs

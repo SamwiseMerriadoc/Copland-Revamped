@@ -1,7 +1,9 @@
 golden-patcher-cli
 golden-patcher
+goldenpatch
 enduserpatch
 mkcfmapp
+gp_sit_test
 compile_flags.txt
 *.exe
 gp_win_res.o

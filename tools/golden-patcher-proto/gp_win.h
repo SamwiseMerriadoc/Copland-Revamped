@@ -21,8 +21,6 @@ int gp_win_remove_tree(const char *path);
 int gp_win_self_exe(char *out, size_t outn);
 /* the user's name, the computer's name and the user's home folder (each "" when unknown) */
 void gp_win_names(char *user, size_t usern, char *host, size_t hostn, char *home, size_t homen);
-/* 1 when a program of this name can be started (a path, or a name looked up as Windows does) */
-int gp_win_in_path(const char *name);
 
 /* Start a program and wait for it. Its standard output (and its error output when with_stderr is
  * not 0) arrives piece by piece in sink(). Returns the program's exit code, or -2 when it could
