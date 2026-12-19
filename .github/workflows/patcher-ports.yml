@@ -1,8 +1,11 @@
-# Golden Patcher prototype on Mac OS X and Windows — work branch only.
+# Golden Patcher prototype on Mac OS X and Windows.
 #
 # GitHub's machines build the two programs, run the download from GitHub and open the window in the
-# system's light and dark appearance. The screenshots and logs are kept as an artifact, so the owner
-# can judge the look before anything reaches develop.
+# system's light and dark appearance. The screenshots and logs are kept as an artifact: this is how
+# the look on these two systems is judged, since neither runs on the project's own machine.
+#
+# It runs on pushes to the work branch and when started by hand (Actions > Run workflow), not on
+# develop: the patcher prototype is not part of the main build.
 #
 # These machines hold no Copland release and no ROM, and none may ever be put there. The image build
 # itself therefore cannot run here.
@@ -10,7 +13,8 @@ name: Patcher ports (Mac OS X, Windows)
 
 on:
   push:
-    branches: [ 'work/patcher-ports' ]
+    branches: ['work/patcher-ports']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -108,9 +112,9 @@ jobs:
           killall WindowManager 2>/dev/null || true
           export GP_TEST_TRACE=1
 
-          drawn() {  # wait until the program's trace shows both follow-up drawings (60 s at most), then 3 s
+          drawn() {  # wait until the program's trace shows its main loop at work again (60 s at most), then 3 s
             for _ in $(seq 1 60); do
-              [ "$(grep -c draw_again "$1" || true)" -ge 2 ] && break
+              grep -q 'poll:' "$1" && break
               sleep 1
             done
             sleep 3

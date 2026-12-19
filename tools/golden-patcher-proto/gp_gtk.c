@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_gtk.c — Golden Patcher PROTOTYPE, GTK 4 window for RHEL, Fedora and Ubuntu (owner, 2026-12-18);
- * Mac OS X and Windows in work (2026-12-19).
+ * gp_gtk.c — Golden Patcher PROTOTYPE, GTK 4 window for RHEL, Fedora and Ubuntu (owner, 2026-12-18),
+ * Mac OS X and Windows (2026-12-19).
  *
  * Layout: a drop area for the Macintosh ROM and the Copland D11E4 folder (each with a file-browser
  * button), the user's machine (model, memory, emulator or real hardware), the patch files (fetched
@@ -418,19 +418,6 @@ static void native_titlebar(App *a)
     ap = ((id (*)(Class, SEL, CFStringRef))objc_msgSend)(ap_class, sel_registerName("appearanceNamed:"), name);
     if (app && ap)
         ((void (*)(id, SEL, id))objc_msgSend)(app, sel_registerName("setAppearance:"), ap);
-}
-
-/* Seen on GitHub's Mac OS X machines (2026-12-19): the window's inside stayed black until something
- * asked for a new drawing. Ask once, shortly after the window is shown. */
-static gboolean draw_again(gpointer ud)
-{
-    App *a = ud;
-    trace("draw_again");
-    if (a->win) {
-        gtk_widget_queue_resize(a->root);
-        gtk_widget_queue_draw(a->win);
-    }
-    return G_SOURCE_REMOVE;
 }
 #endif
 
@@ -1476,10 +1463,6 @@ static void on_activate(GtkApplication *gapp, gpointer ud)
           gtk_get_micro_version());
 #ifdef GP_NATIVE_SCHEME
     native_titlebar(a); /* the window exists now */
-#endif
-#ifdef __APPLE__
-    g_timeout_add(400, draw_again, a);
-    g_timeout_add(1500, draw_again, a);
 #endif
 }
 
