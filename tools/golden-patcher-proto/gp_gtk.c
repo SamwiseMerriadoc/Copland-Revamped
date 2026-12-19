@@ -183,8 +183,9 @@ static cairo_status_t png_collect(void *closure, const unsigned char *data, unsi
     return CAIRO_STATUS_SUCCESS;
 }
 
-/* One PNG of the pop-up menu's double arrow, 12 points square, at the given pixel scale. */
-static char *arrows_png_url(gboolean dark, int scale)
+/* One PNG, 12 points square, at the given pixel scale: the pop-up menu's double arrow (shape 0) or the
+ * disclosure triangle, closed (1) or open (2). */
+static char *shape_png_url(int shape, gboolean dark, int scale)
 {
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 12 * scale, 12 * scale);
     cairo_t *cr = cairo_create(surf);
@@ -193,13 +194,23 @@ static char *arrows_png_url(gboolean dark, int scale)
     char *b64, *url;
     cairo_scale(cr, scale, scale);
     cairo_set_source_rgb(cr, c, c, c);
-    cairo_move_to(cr, 6, 0.5);
-    cairo_line_to(cr, 10, 4.8);
-    cairo_line_to(cr, 2, 4.8);
-    cairo_close_path(cr);
-    cairo_move_to(cr, 6, 11.5);
-    cairo_line_to(cr, 10, 7.2);
-    cairo_line_to(cr, 2, 7.2);
+    if (shape == 0) {
+        cairo_move_to(cr, 6, 0.5);
+        cairo_line_to(cr, 10, 4.8);
+        cairo_line_to(cr, 2, 4.8);
+        cairo_close_path(cr);
+        cairo_move_to(cr, 6, 11.5);
+        cairo_line_to(cr, 10, 7.2);
+        cairo_line_to(cr, 2, 7.2);
+    } else if (shape == 1) {
+        cairo_move_to(cr, 4.5, 2);
+        cairo_line_to(cr, 9, 6);
+        cairo_line_to(cr, 4.5, 10);
+    } else {
+        cairo_move_to(cr, 2, 4.5);
+        cairo_line_to(cr, 10, 4.5);
+        cairo_line_to(cr, 6, 9);
+    }
     cairo_close_path(cr);
     cairo_fill(cr);
     cairo_destroy(cr);
@@ -212,12 +223,12 @@ static char *arrows_png_url(gboolean dark, int scale)
     return url;
 }
 
-/* The double arrow as a CSS image. The program draws it itself, as PNG, in two sizes (ordinary and
+/* A shape (see shape_png_url) as a CSS image. The program draws it itself, as PNG, in two sizes (ordinary and
  * high-resolution displays): an SVG picture needs the system's SVG loader, which a small Ubuntu
  * installation does not have, and the arrows were then missing. */
-static char *arrows_css_image(gboolean dark)
+static char *shape_css_image(int shape, gboolean dark)
 {
-    char *one = arrows_png_url(dark, 1), *two = arrows_png_url(dark, 2);
+    char *one = shape_png_url(shape, dark, 1), *two = shape_png_url(shape, dark, 2);
     char *img = g_strconcat("-gtk-scaled(", one, ", ", two, ")", NULL);
     g_free(one);
     g_free(two);
@@ -310,7 +321,7 @@ static void apply_look(App *a)
     g_string_append_printf(css, ".platinum label.heading { font-size: 18px; }\n"
                                 ".platinum textview { font-family: %s%s%smonospace; font-size: 10.5px;"
                                 " font-weight: normal; }\n", mono ? "\"" : "", mono ? mono : "", mono ? "\", " : "");
-    url = arrows_css_image(a->dark);
+    url = shape_css_image(0, a->dark);
     parts = g_strsplit(CSS_RULES, "%ARROWS%", -1);
     rules = g_strjoinv(url, parts);
     g_string_append(css, rules);
@@ -319,6 +330,21 @@ static void apply_look(App *a)
     g_strfreev(parts);
     g_free(rules);
     g_free(url);
+#ifdef GP_NATIVE_SCHEME
+    if (1) {
+#else
+    if (g_getenv("GP_TEST_OWN_TRIANGLE")) { /* testers: the same on Linux */
+#endif
+        /* the disclosure triangle of "Details": on Mac OS X and Windows GTK's own picture is an angle
+         * bracket (seen 2026-12-19); on Linux the system's icon theme supplies a filled triangle */
+        char *shut = shape_css_image(1, a->dark), *open = shape_css_image(2, a->dark);
+        g_string_append_printf(css, ".platinum expander-widget > box > title > expander { -gtk-icon-source: %s;"
+                                    " -gtk-icon-size: 12px; -gtk-icon-transform: none; }\n"
+                                    ".platinum expander-widget > box > title > expander:checked {"
+                                    " -gtk-icon-source: %s; }\n", shut, open);
+        g_free(shut);
+        g_free(open);
+    }
 
     {   /* the system's own widgets (title bar, file dialogs) follow the same scheme. GTK 4.20 and later
          * have gtk-interface-color-scheme (2 = dark, 3 = light); before that, the older setting. */

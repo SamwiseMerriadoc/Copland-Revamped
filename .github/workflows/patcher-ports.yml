@@ -140,6 +140,11 @@ jobs:
               set -- $CLICK
               cliclick "c:$((x + $1)),$((y + $2))" >> "$OUT/cliclick.txt" 2>&1 || true
               sleep 2
+              if [ -n "${HOVER:-}" ]; then   # the pointer over a menu item: the system's highlight colour
+                set -- $HOVER
+                cliclick "m:$((x + $1 - 3)),$((y + $2 - 2))" w:300 "m:$((x + $1)),$((y + $2))" >> "$OUT/cliclick.txt" 2>&1 || true
+                sleep 2
+              fi
               # an open menu is a window of its own: take the area around the main window
               screencapture -x -R "$((x > 20 ? x - 20 : 0)),$((y > 20 ? y - 20 : 0)),$((w + 40)),$((h + 40))" "$OUT/$name.png" || true
             elif [ -n "${id:-}" ]; then
@@ -159,7 +164,7 @@ jobs:
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
           LATER=10 shot mac_light_ready
           shot mac_light_7100_bluescsi --machine pm7100 --bluescsi
-          CLICK="210 317" shot mac_light_machine_menu
+          CLICK="210 317" HOVER="230 400" shot mac_light_machine_menu
           CLICK="173 234" shot mac_light_file_dialog
           GP_TEST_FONT=Silom shot mac_light_font_silom
           GP_TEST_FONT="Helvetica Neue" shot mac_light_font_helvetica
@@ -168,10 +173,10 @@ jobs:
           defaults write -g AppleInterfaceStyle -string Dark
           shot mac_dark_ready
           shot mac_dark_7100_bluescsi --machine pm7100 --bluescsi
-          CLICK="210 317" shot mac_dark_machine_menu
+          CLICK="210 317" HOVER="230 400" shot mac_dark_machine_menu
           GP_TEST_FONT=Silom shot mac_dark_font_silom
           defaults write -g AppleAccentColor -int 5
-          CLICK="210 317" shot mac_dark_machine_menu_purple_accent
+          CLICK="210 317" HOVER="230 400" shot mac_dark_machine_menu_purple_accent
           defaults delete -g AppleAccentColor 2>/dev/null || true
 
           # a change while the program runs (the program looks every two seconds)
@@ -294,7 +299,7 @@ jobs:
             $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
             $g.Dispose(); $bmp.Dispose()
           }
-          function Shot($name, $argList, $click) {
+          function Shot($name, $argList, $click, $hover) {
             $exe = Join-Path (Get-Location) 'golden-patcher.exe'
             $so = Join-Path $out "$name.out.txt"; $se = Join-Path $out "$name.err.txt"
             if ($argList) { $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -RedirectStandardOutput $so -RedirectStandardError $se }
@@ -313,6 +318,14 @@ jobs:
                 [W]::SetCursorPos($r.L + $click[0], $r.T + $click[1]) | Out-Null
                 [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
                 Start-Sleep -Seconds 2
+                if ($hover) {   # the pointer over a menu item: the system's highlight colour
+                  [W]::SetCursorPos($r.L + $hover[0] - 3, $r.T + $hover[1] - 2) | Out-Null
+                  [W]::mouse_event(1, 2, 1, 0, [UIntPtr]::Zero)
+                  Start-Sleep -Milliseconds 300
+                  [W]::SetCursorPos($r.L + $hover[0], $r.T + $hover[1]) | Out-Null
+                  [W]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero)
+                  Start-Sleep -Seconds 2
+                }
                 Save-Area ([Math]::Max($r.L - 20, 0)) ([Math]::Max($r.T - 20, 0)) ($r.R - $r.L + 40) ($r.B - $r.T + 40) (Join-Path $out "$name.png")
               } else {
                 Save-Area $r.L $r.T ($r.R - $r.L) ($r.B - $r.T) (Join-Path $out "$name.png")
@@ -327,14 +340,21 @@ jobs:
           Set-Scheme 1
           Shot 'win_light_ready' $null $null
           Shot 'win_light_7100_bluescsi' @('--machine', 'pm7100', '--bluescsi') $null
-          Shot 'win_light_machine_menu' $null @(215, 322)
+          Shot 'win_light_machine_menu' $null @(215, 322) @(225, 407)
           Shot 'win_light_file_dialog' $null @(169, 237)
 
           # dark: again the system's own setting
           Set-Scheme 0
           Shot 'win_dark_ready' $null $null
           Shot 'win_dark_7100_bluescsi' @('--machine', 'pm7100', '--bluescsi') $null
-          Shot 'win_dark_machine_menu' $null @(215, 322)
+          Shot 'win_dark_machine_menu' $null @(215, 322) @(225, 407)
+          # the system's accent colour (here purple) is the menu's highlight colour
+          $dwm = 'HKCU:\Software\Microsoft\Windows\DWM'
+          $old = (Get-ItemProperty -Path $dwm -Name AccentColor -ErrorAction SilentlyContinue).AccentColor
+          Write-Host "accent colour before: $old"
+          Set-ItemProperty -Path $dwm -Name AccentColor -Value 0xFFB1348B -Type DWord   # ABGR: purple 8B34B1
+          Shot 'win_dark_machine_menu_purple_accent' $null @(215, 322) @(225, 407)
+          if ($null -ne $old) { Set-ItemProperty -Path $dwm -Name AccentColor -Value $old -Type DWord }
 
           # a change while the program runs (the program looks every two seconds)
           Set-Scheme 1
