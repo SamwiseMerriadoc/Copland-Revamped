@@ -35,5 +35,6 @@ python3 tools/image-analysis/b2s_golden_patcher.py --src copland_b2_outer_banks.
 constant in `tools/image-analysis/b2s_golden_patcher.py`, and the image fingerprints in the
 documentation. For `DebuggerSwitch.pef` and `PowerDebugger.pef` (end-user images only, no golden
 fingerprint depends on them), update the table and the `DEBUGGER_SWITCH_SHA256` /
-`POWER_DEBUGGER_SHA256` constants in the end-user patcher prototype (`gp_core.c`, kept local), and
+`POWER_DEBUGGER_SHA256` constants in the end-user patcher prototype
+([`gp_core.c`](../../../tools/golden-patcher-proto/gp_core.c)), and
 re-run its boot tests.
