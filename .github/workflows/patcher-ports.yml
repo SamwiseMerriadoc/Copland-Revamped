@@ -1,0 +1,135 @@
+# Golden Patcher prototype on Mac OS X and Windows — work branch only.
+#
+# GitHub's machines build the two programs, run the download from GitHub and open the window in the
+# system's light and dark appearance. The screenshots and logs are kept as an artifact, so the owner
+# can judge the look before anything reaches develop.
+#
+# These machines hold no Copland release and no ROM, and none may ever be put there. The image build
+# itself therefore cannot run here.
+name: Patcher ports (Mac OS X, Windows)
+
+on:
+  push:
+    branches: [ 'work/patcher-ports' ]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Mac OS X (macOS 15, Apple silicon)
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tools/golden-patcher-proto
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages (Homebrew)
+        run: |
+          brew install gtk4 glib-networking hfsutils unar
+          sw_vers
+          pkg-config --modversion gtk4 glib-2.0
+          cc --version
+
+      - name: Build both programs
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          make 2>&1 | tee "$RUNNER_TEMP/out/make_cli.log"
+          make gui 2>&1 | tee "$RUNNER_TEMP/out/make_gui.log"
+          ls -la golden-patcher-cli golden-patcher
+
+      - name: Helper programs (CMake)
+        continue-on-error: true
+        run: |
+          cmake -S ../.. -B "$RUNNER_TEMP/cmake" -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/out/cmake.log" 2>&1
+          cmake --build "$RUNNER_TEMP/cmake" --target enduserpatch mkcfmapp -j4 >> "$RUNNER_TEMP/out/cmake.log" 2>&1
+          find "$RUNNER_TEMP/cmake" -type f \( -name enduserpatch -o -name mkcfmapp \) -exec cp -p {} . \;
+          ls -la enduserpatch mkcfmapp
+
+      - name: Command line (machine list, a build with no release)
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          ./golden-patcher-cli --list-machines | tee "$OUT/list_machines.txt"
+          # no release on this machine: the program must stop with a plain message, not crash
+          ./golden-patcher-cli --files ../.. --source "$RUNNER_TEMP/no-such-folder" --out "$RUNNER_TEMP/img" \
+              --machine pm7500 > "$OUT/build_without_release.log" 2>&1 || echo "exit $?" >> "$OUT/build_without_release.log"
+          cat "$OUT/build_without_release.log"
+
+      - name: Download from GitHub
+        continue-on-error: true   # GitHub limits anonymous API calls from its own machines' shared addresses
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          ./golden-patcher-cli --fetch 2>&1 | tee "$OUT/fetch.log"
+          ls -la "$HOME/Library/Caches/copland-patcher" | tee "$OUT/cache_listing.txt"
+
+      - name: The window in light and dark
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          cat > "$RUNNER_TEMP/winid.swift" <<'EOF'
+          import CoreGraphics
+          import Foundation
+          // print the number of the first ordinary window that belongs to the given process
+          let pid = Int(CommandLine.arguments[1]) ?? -1
+          let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+          if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] {
+              for w in list {
+                  if let p = w[kCGWindowOwnerPID as String] as? Int, p == pid,
+                     let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+                     let n = w[kCGWindowNumber as String] as? Int {
+                      print(n)
+                      break
+                  }
+              }
+          }
+          EOF
+          swiftc -O -o "$RUNNER_TEMP/winid" "$RUNNER_TEMP/winid.swift"
+          ls /System/Library/Fonts /System/Library/Fonts/Supplemental /Library/Fonts 2>/dev/null |
+              grep -i -E 'krungthep|silom|geneva|monaco|charcoal|chicago' | tee "$OUT/fonts_found.txt" || true
+
+          shot() {   # shot <name> [program arguments]
+            name=$1; shift
+            ./golden-patcher "$@" > "$OUT/$name.log" 2>&1 &
+            pid=$!
+            sleep 8
+            id=$("$RUNNER_TEMP/winid" "$pid" || true)
+            echo "$name: process $pid, window ${id:-none}"
+            if [ -n "$id" ]; then screencapture -x -o -l "$id" "$OUT/$name.png" || true; fi
+            screencapture -x "$OUT/${name}_screen.png" || true
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            cat "$OUT/$name.log" || true
+          }
+
+          # light: the system's own setting, nothing forced in the program
+          defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+          shot mac_light_ready
+          shot mac_light_7100_bluescsi --machine pm7100 --bluescsi
+          GP_TEST_FONT=Silom shot mac_light_font_silom
+          GP_TEST_FONT=Helvetica shot mac_light_font_plain
+
+          # dark: again the system's own setting
+          defaults write -g AppleInterfaceStyle -string Dark
+          shot mac_dark_ready
+          shot mac_dark_7100_bluescsi --machine pm7100 --bluescsi
+          GP_TEST_FONT=Silom shot mac_dark_font_silom
+
+          # a change while the program runs (the program looks every two seconds)
+          defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+          ./golden-patcher > "$OUT/mac_live.log" 2>&1 &
+          pid=$!
+          sleep 8
+          defaults write -g AppleInterfaceStyle -string Dark
+          sleep 6
+          id=$("$RUNNER_TEMP/winid" "$pid" || true)
+          if [ -n "$id" ]; then screencapture -x -o -l "$id" "$OUT/mac_live_switched_to_dark.png" || true; fi
+          kill "$pid" 2>/dev/null || true
+          ls -la "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: patcher-macos
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn

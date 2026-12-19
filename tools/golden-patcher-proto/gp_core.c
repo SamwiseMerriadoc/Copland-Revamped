@@ -30,6 +30,9 @@
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE /* Mac OS X: keep the BSD names beside the POSIX ones */
+#endif
 
 #include "gp_core.h"
 #include "sha256.h"
@@ -52,6 +55,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h> /* _NSGetExecutablePath */
+#endif
 
 #include "hfs.h" /* libhfs public API */
 
@@ -1321,6 +1327,25 @@ int gp_resolve_source(const char *path, gp_source *out, char *why, size_t whyn)
 }
 
 /* ------------------------------------------------------------------------------- host programs */
+/* The full path of this program's own file; 0 on success. */
+static int self_exe(char *out, size_t outn)
+{
+#ifdef __APPLE__
+    char raw[PATH_MAX], real[PATH_MAX];
+    uint32_t n = sizeof raw;
+    if (_NSGetExecutablePath(raw, &n) != 0 || !realpath(raw, real) || strlen(real) >= outn)
+        return -1;
+    strcpy(out, real);
+    return 0;
+#else
+    ssize_t n = readlink("/proc/self/exe", out, outn - 1);
+    if (n <= 0)
+        return -1;
+    out[n] = 0;
+    return 0;
+#endif
+}
+
 static int in_path(const char *name)
 {
     const char *path = getenv("PATH"), *p;
@@ -1360,11 +1385,9 @@ void gp_missing_host_tools(const char *python, int need_unar, char *out, size_t 
 char *gp_default_repo_root(const char *argv0)
 {
     char exe[PATH_MAX], *d1, *r;
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     (void)argv0;
-    if (n <= 0)
+    if (self_exe(exe, sizeof exe) != 0)
         return NULL;
-    exe[n] = 0;
     d1 = dirname(exe); /* .../copland-os/tools/golden-patcher-proto */
     r = malloc(strlen(d1) + 8);
     if (r)
@@ -1376,16 +1399,13 @@ char *gp_default_repo_root(const char *argv0)
 static int find_tool(const gp_options *opt, const char *root, const char *name, char *out, size_t outn)
 {
     char exe[PATH_MAX];
-    ssize_t n;
     if (opt->tools_dir && opt->tools_dir[0]) {
         snprintf(out, outn, "%s/%s", opt->tools_dir, name);
         if (access(out, X_OK) == 0)
             return 0;
     }
-    n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n > 0) {
+    if (self_exe(exe, sizeof exe) == 0) {
         char *d;
-        exe[n] = 0;
         d = dirname(exe);
         snprintf(out, outn, "%s/%s", d, name);
         if (access(out, X_OK) == 0)
