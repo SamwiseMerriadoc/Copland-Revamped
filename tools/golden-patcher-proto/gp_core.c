@@ -30,6 +30,9 @@
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE /* Mac OS X: keep the BSD names beside the POSIX ones */
+#endif
 
 #include "gp_core.h"
 #include "sha256.h"
@@ -37,11 +40,15 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifndef _WIN32
 #include <ftw.h>
+#endif
 #include <libgen.h>
 #include <limits.h>
+#ifndef _WIN32
 #include <pwd.h>
 #include <spawn.h>
+#endif
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -49,13 +56,43 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h> /* _NSGetExecutablePath */
+#endif
 
 #include "hfs.h" /* libhfs public API */
 
+#ifdef _WIN32
+#include <direct.h> /* _mkdir */
+
+#include "gp_win.h"
+/* the POSIX names the code below uses, in their Windows form (gp_win.c) */
+#define realpath(p, r) gp_win_realpath((p), (r), PATH_MAX)
+#define mkdtemp(t) gp_win_mkdtemp(t)
+#define mkdir(p, mode) _mkdir(p)
+#define rename(a, b) gp_win_rename((a), (b))
+#undef X_OK
+#define X_OK 0 /* Windows has no execute permission: ask only whether the file is there */
+#define GP_EXE ".exe"
+#define GP_PYTHON "python"
+#define GP_HOME_SHOWN "%USERPROFILE%"
+#else
 extern char **environ;
+#define GP_EXE ""
+#define GP_PYTHON "python3"
+#define GP_HOME_SHOWN "~"
+#endif
+#ifndef O_BINARY
+#define O_BINARY 0 /* only Windows tells text files from binary ones */
+#endif
+#ifndef NAME_MAX
+#define NAME_MAX 767 /* Windows: 255 UTF-16 units, each at most three bytes of UTF-8 */
+#endif
 time_t d_ltime(unsigned long); /* libhfs data.c (Mac time -> local time), used as hcopy does */
 
 #define GP_VERSION "0.2-proto"
@@ -150,7 +187,7 @@ static void redact_add_home(const char *h)
         if (!c[k])
             continue;
         n = strlen(c[k]);
-        while (n > 1 && c[k][n - 1] == '/')
+        while (n > 1 && (c[k][n - 1] == '/' || c[k][n - 1] == '\\'))
             n--;
         for (i = 0; i < R_nhome; i++)
             if (strlen(R_home[i]) == n && strncmp(R_home[i], c[k], n) == 0)
@@ -164,20 +201,36 @@ static void redact_add_home(const char *h)
 
 static void redact_init(void)
 {
-    struct passwd *pw;
     int i, j;
     if (R_ready)
         return;
     R_ready = 1;
-    pw = getpwuid(getuid());
-    redact_add_home(getenv("HOME"));
-    if (pw) {
-        redact_add_home(pw->pw_dir);
-        snprintf(R_user, sizeof R_user, "%s", pw->pw_name);
-    } else if (getenv("USER")) {
-        snprintf(R_user, sizeof R_user, "%s", getenv("USER"));
+#ifdef _WIN32
+    {
+        char home[PATH_MAX], alt[PATH_MAX], *c;
+        gp_win_names(R_user, sizeof R_user, R_host[0], sizeof R_host[0], home, sizeof home);
+        redact_add_home(home);
+        snprintf(alt, sizeof alt, "%s", home); /* the same folder written with forward slashes */
+        for (c = alt; *c; c++)
+            if (*c == '\\')
+                *c = '/';
+        redact_add_home(alt);
     }
-    if (gethostname(R_host[0], sizeof R_host[0] - 1) == 0) {
+#else
+    {
+        struct passwd *pw = getpwuid(getuid());
+        redact_add_home(getenv("HOME"));
+        if (pw) {
+            redact_add_home(pw->pw_dir);
+            snprintf(R_user, sizeof R_user, "%s", pw->pw_name);
+        } else if (getenv("USER")) {
+            snprintf(R_user, sizeof R_user, "%s", getenv("USER"));
+        }
+        if (gethostname(R_host[0], sizeof R_host[0] - 1) != 0)
+            R_host[0][0] = 0;
+    }
+#endif
+    {
         char *dot = strchr(R_host[0], '.');
         if (dot) { /* also the short name of a fully qualified host name */
             snprintf(R_host[1], sizeof R_host[1], "%.*s", (int)(dot - R_host[0]), R_host[0]);
@@ -197,6 +250,20 @@ static void redact_init(void)
  * is preferred to leaking). */
 static int name_char(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; }
 
+/* strstr(); on Windows without regard to the case of letters, as its file and user names are */
+static char *find_text(char *s, const char *needle)
+{
+#ifdef _WIN32
+    size_t n = strlen(needle);
+    for (; *s; s++)
+        if (strncasecmp(s, needle, n) == 0)
+            return s;
+    return NULL;
+#else
+    return strstr(s, needle);
+#endif
+}
+
 /* Replace whole-word occurrences of `needle` in `s` (in place, bounded by n). A home path must
  * start a path (not sit inside another one, e.g. /var/home/...); a name must be a whole word. */
 static void replace_word(char *s, size_t n, const char *needle, const char *repl, int is_path)
@@ -205,9 +272,10 @@ static void replace_word(char *s, size_t n, const char *needle, const char *repl
     char *p = s;
     if (!ln)
         return;
-    while ((p = strstr(p, needle)) != NULL) {
+    while ((p = find_text(p, needle)) != NULL) {
         int prev = p == s ? 0 : (unsigned char)p[-1];
-        int lb = p == s || (is_path ? !(name_char(prev) || prev == '/' || prev == '.') : !name_char(prev));
+        int lb = p == s ||
+                 (is_path ? !(name_char(prev) || prev == '/' || prev == '\\' || prev == '.') : !name_char(prev));
         int rb = !name_char((unsigned char)p[ln]); /* "name." still redacts (e.g. end of a sentence) */
         if (!lb || !rb) {
             p += 1;
@@ -229,7 +297,7 @@ void gp_redact(const char *in, char *out, size_t outn)
     redact_init();
     snprintf(out, outn, "%s", in);
     for (i = 0; i < R_nhome; i++)
-        replace_word(out, outn, R_home[i], "~", 1);
+        replace_word(out, outn, R_home[i], GP_HOME_SHOWN, 1);
     replace_word(out, outn, R_host[0], "<host>", 0);
     replace_word(out, outn, R_host[1], "<host>", 0);
     replace_word(out, outn, R_user, "<user>", 0);
@@ -350,6 +418,58 @@ static size_t unhex(const char *h, unsigned char *out)
 }
 
 /* Run a program, streaming its output into the log; with cap != NULL capture stdout instead. */
+#ifdef _WIN32
+typedef struct {
+    const logger *L;
+    char *cap, line[2048];
+    size_t capn, cn, ln;
+} run_state;
+
+static void run_sink(void *ud, const char *buf, size_t k)
+{
+    run_state *r = ud;
+    size_t i;
+    for (i = 0; i < k; i++) {
+        if (r->cap) {
+            if (r->cn + 1 < r->capn)
+                r->cap[r->cn++] = buf[i];
+            continue;
+        }
+        if (buf[i] == '\r')
+            continue;
+        if (buf[i] == '\n' || r->ln + 1 >= sizeof r->line) {
+            r->line[r->ln] = 0;
+            say(r->L, "    %s", r->line);
+            r->ln = 0;
+        } else {
+            r->line[r->ln++] = buf[i];
+        }
+    }
+}
+
+static int run(const logger *L, char *const argv[], char *cap, size_t capn)
+{
+    run_state r;
+    char why[256];
+    int rc;
+    memset(&r, 0, sizeof r);
+    r.L = L;
+    r.cap = cap;
+    r.capn = capn;
+    rc = gp_win_run(argv, cap == NULL, run_sink, &r, why, sizeof why);
+    if (rc == -2) {
+        say(L, "ERROR: cannot start %s: %s", argv[0], why);
+        return -1;
+    }
+    if (r.ln) {
+        r.line[r.ln] = 0;
+        say(L, "    %s", r.line);
+    }
+    if (cap)
+        cap[r.cn] = 0;
+    return rc;
+}
+#else
 static int run(const logger *L, char *const argv[], char *cap, size_t capn)
 {
     int pfd[2], status = 0;
@@ -409,6 +529,7 @@ static int rm_cb(const char *p, const struct stat *s, int flag, struct FTW *f)
     (void)s; (void)flag; (void)f;
     return remove(p);
 }
+#endif
 
 /* ------------------------------------------------------------------------------------------- */
 /* release tree                                                                                 */
@@ -879,7 +1000,7 @@ static int build_hfs(const logger *L, const tree_t *t, const char *path, unsigne
     hfsdirent ent;
     char hp[1024];
     size_t i;
-    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, 0644);
     if (fd < 0 || ftruncate(fd, (off_t)HFS_SECS * 512) != 0) {
         say(L, "ERROR: cannot create %s", path);
         if (fd >= 0)
@@ -994,8 +1115,8 @@ static int add_to_system_folder(const logger *L, const char *img, const char *fo
         free(mb.p);
         return -1;
     }
-    if ((dlen && hfs_write(hf, mb.p + 128, dlen) != (long)dlen) || hfs_setfork(hf, 1) != 0 ||
-        (rlen && hfs_write(hf, mb.p + roff, rlen) != (long)rlen) || hfs_fstat(hf, &ent) != 0) {
+    if ((dlen && hfs_write(hf, mb.p + 128, dlen) != (unsigned long)dlen) || hfs_setfork(hf, 1) != 0 ||
+        (rlen && hfs_write(hf, mb.p + roff, rlen) != (unsigned long)rlen) || hfs_fstat(hf, &ent) != 0) {
         say(L, "ERROR: write %s: %s", hp, hfs_error ? hfs_error : "?");
         hfs_close(hf);
         hfs_umount(vol);
@@ -1321,8 +1442,32 @@ int gp_resolve_source(const char *path, gp_source *out, char *why, size_t whyn)
 }
 
 /* ------------------------------------------------------------------------------- host programs */
+/* The full path of this program's own file; 0 on success. */
+static int self_exe(char *out, size_t outn)
+{
+#if defined(_WIN32)
+    return gp_win_self_exe(out, outn);
+#elif defined(__APPLE__)
+    char raw[PATH_MAX], real[PATH_MAX];
+    uint32_t n = sizeof raw;
+    if (_NSGetExecutablePath(raw, &n) != 0 || !realpath(raw, real) || strlen(real) >= outn)
+        return -1;
+    strcpy(out, real);
+    return 0;
+#else
+    ssize_t n = readlink("/proc/self/exe", out, outn - 1);
+    if (n <= 0)
+        return -1;
+    out[n] = 0;
+    return 0;
+#endif
+}
+
 static int in_path(const char *name)
 {
+#ifdef _WIN32
+    return gp_win_in_path(name);
+#else
     const char *path = getenv("PATH"), *p;
     char full[PATH_MAX];
     if (strchr(name, '/'))
@@ -1340,6 +1485,7 @@ static int in_path(const char *name)
             p++;
     }
     return 0;
+#endif
 }
 
 void gp_missing_host_tools(const char *python, int need_unar, char *out, size_t outn)
@@ -1347,7 +1493,7 @@ void gp_missing_host_tools(const char *python, int need_unar, char *out, size_t 
     const char *want[6];
     size_t n = 0, i, k = 0;
     out[0] = 0;
-    want[n++] = python && python[0] ? python : "python3";
+    want[n++] = python && python[0] ? python : GP_PYTHON;
     if (need_unar)
         want[n++] = "unar";
     want[n++] = "hmount"; /* hfsutils: the patch step adds files with hmount / hcopy / hmkdir */
@@ -1360,11 +1506,9 @@ void gp_missing_host_tools(const char *python, int need_unar, char *out, size_t 
 char *gp_default_repo_root(const char *argv0)
 {
     char exe[PATH_MAX], *d1, *r;
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     (void)argv0;
-    if (n <= 0)
+    if (self_exe(exe, sizeof exe) != 0)
         return NULL;
-    exe[n] = 0;
     d1 = dirname(exe); /* .../copland-os/tools/golden-patcher-proto */
     r = malloc(strlen(d1) + 8);
     if (r)
@@ -1376,25 +1520,22 @@ char *gp_default_repo_root(const char *argv0)
 static int find_tool(const gp_options *opt, const char *root, const char *name, char *out, size_t outn)
 {
     char exe[PATH_MAX];
-    ssize_t n;
     if (opt->tools_dir && opt->tools_dir[0]) {
-        snprintf(out, outn, "%s/%s", opt->tools_dir, name);
+        snprintf(out, outn, "%s/%s" GP_EXE, opt->tools_dir, name);
         if (access(out, X_OK) == 0)
             return 0;
     }
-    n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n > 0) {
+    if (self_exe(exe, sizeof exe) == 0) {
         char *d;
-        exe[n] = 0;
         d = dirname(exe);
-        snprintf(out, outn, "%s/%s", d, name);
+        snprintf(out, outn, "%s/%s" GP_EXE, d, name);
         if (access(out, X_OK) == 0)
             return 0;
-        snprintf(out, outn, "%s/../../build/Release/tools/host/%s", d, name);
+        snprintf(out, outn, "%s/../../build/Release/tools/host/%s" GP_EXE, d, name);
         if (access(out, X_OK) == 0)
             return 0;
     }
-    snprintf(out, outn, "%s/build/Release/tools/host/%s", root, name);
+    snprintf(out, outn, "%s/build/Release/tools/host/%s" GP_EXE, root, name);
     return access(out, X_OK) == 0 ? 0 : -1;
 }
 
@@ -2030,7 +2171,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
 {
     logger L = {fn, ud};
     const gp_machine *M = opt->machine;
-    const char *py = opt->python && opt->python[0] ? opt->python : "python3";
+    const char *py = opt->python && opt->python[0] ? opt->python : GP_PYTHON;
     char work[PATH_MAX] = "", extract[PATH_MAX], hex[65], srchex[65] = "", why[256], missing[128];
     char root[PATH_MAX], pydir[PATH_MAX], patcher[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX];
     char enduser[PATH_MAX], mkcfmapp[PATH_MAX], dswpef[PATH_MAX], dswbin[PATH_MAX], pdpef[PATH_MAX], pdbin[PATH_MAX];
@@ -2100,8 +2241,13 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     }
     gp_missing_host_tools(py, src.kind == 1, missing, sizeof missing);
     if (missing[0]) {
+#ifdef _WIN32
+        say(&L, "ERROR: this computer lacks: %s. On Windows the image build is not ready yet: it needs Python, "
+                "hfsutils and unar, which Windows does not bring (see the README).", missing);
+#else
         say(&L, "ERROR: this computer lacks: %s (install the packages python3, hfsutils%s)", missing,
             src.kind == 1 ? ", unar" : "");
+#endif
         return -1;
     }
     if (mkdir(opt->out_dir, 0755) != 0 && errno != EEXIST) {
@@ -2380,6 +2526,10 @@ done:
     if (opt->keep_work)
         say(&L, "  work folder kept: %s", work);
     else
+#ifdef _WIN32
+        gp_win_remove_tree(work);
+#else
         nftw(work, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
+#endif
     return rc;
 }

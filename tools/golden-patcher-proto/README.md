@@ -4,12 +4,14 @@
 directory is GPL, unlike the rest of the repository (MIT). The licence text is in
 [COPYING](COPYING). The shipped patcher will use the project's own MIT disk writer instead (owner
 decision, 2026-12-02). Nothing outside this directory links or includes it, and libhfs itself is
-not in the repository: `fetch_libhfs.sh` fetches Fedora's source package when the program is built.
+not in the repository: `fetch_libhfs.sh` fetches its source when the program is built.
 
 This folder is **not** part of the main build (`make check`, CMake, CI); it has its own Makefile.
 It is made for Fedora and RHEL (the first target; checked on Fedora, where the owner approved the
-design on 2026-12-18) and for Ubuntu (24.04 checked, 2026-12-19). The Windows and Mac OS X ports
-follow.
+design on 2026-12-18) and for Ubuntu (24.04 checked, 2026-12-19). On Mac OS X and Windows the
+window and the download run as well (2026-12-19; the owner approved the look). Those two were
+checked only on GitHub's machines, no image was built on either, and on Windows an image build is
+not possible yet: see "Build (Mac OS X, Windows)".
 
 From the user's own `Copland D11E4.sit` (or the unpacked release folder) the program builds one
 Beta B3 "Piedmont" **end-user** start-up disk for one machine. It is not a golden image and not the
@@ -49,8 +51,9 @@ afterwards. One connection:
 3. builds `Copland_Documentation_<commit>.zip` from those files (links that leave the ZIP point to
    GitHub at that commit), replacing the ZIP of the previous connection.
 
-Everything is kept in `$XDG_CACHE_HOME/copland-patcher` (usually `~/.cache/copland-patcher`). A
-second connection downloads only files that changed. A build uses the files of the last connection
+Everything is kept in `$XDG_CACHE_HOME/copland-patcher` (usually `~/.cache/copland-patcher`, also
+on Mac OS X; on Windows `%LOCALAPPDATA%\Microsoft\Windows\INetCache\copland-patcher`: these are
+GLib's cache folders). A second connection downloads only files that changed. A build uses the files of the last connection
 and copies the documentation ZIP next to the disk image.
 
 ## Build steps (`gp_build`)
@@ -84,6 +87,23 @@ installed; else the system's own font, bold for the controls and regular for the
 Ubuntu: Ubuntu Sans). The program draws the pop-up menu's double arrow itself, so it needs no SVG
 loader.
 
+On Mac OS X and Windows the inside of the window is the same and the frame is the system's:
+
+| | Mac OS X | Windows |
+|---|---|---|
+| Title bar | the system's; the program sets its own appearance (light or dark Aqua), so the frame follows the scheme | the system's (`GTK_CSD=0`); in dark mode the program asks the system for the dark frame |
+| Light or dark, accent colour | the user defaults `AppleInterfaceStyle` and `AppleAccentColor` | the registry values `AppsUseLightTheme` and `DWM\AccentColor` |
+| Dark palette | fixed values of Mac OS X's dark appearance (window, text, field) | fixed values of Windows' dark mode (window, text, field) |
+| Font of the controls | Krungthep, which ships with Mac OS X and has Chicago's Latin letters (after Charcoal, Virtue, ChicagoFLF, Chicago, if one is installed) | none of these ships with Windows: the system's font, bold |
+| Small text, Details | Geneva, Monaco | the system's fonts |
+| File dialogs | the system's open panel | the system's file dialog |
+
+Both systems have no settings portal, so the program reads the two settings again every two seconds
+and follows a change. It draws the "Details" triangle itself there, because GTK's own picture on
+these systems is an angle bracket. On Mac OS X it draws with cairo unless `GSK_RENDERER` names
+another renderer: with GTK's OpenGL renderer the window stayed empty for 10 to 15 seconds on
+GitHub's virtual Mac (see the checks), and Apple has deprecated OpenGL.
+
 ## Build (Fedora, RHEL, Ubuntu)
 
 ```sh
@@ -107,6 +127,41 @@ When the program runs, `hfsutils` gives it `hmount` and `hcopy`, `unar` unpacks 
 `glib-networking` carries the HTTPS download (a desktop installation has it). The two helper
 programs (`enduserpatch`, `mkcfmapp`) must be beside the program or in the checkout's build.
 
+## Build (Mac OS X, Windows)
+
+```sh
+# Mac OS X, with Homebrew and Xcode's command-line tools
+brew install gtk4 glib-networking hfsutils unar
+make && make gui
+
+# Windows, in an MSYS2 "UCRT64" shell
+pacman -S --needed make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf \
+    mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-glib-networking
+make CC=gcc && make CC=gcc gui
+```
+
+- **libhfs:** neither system has a source package of it, so `fetch_libhfs.sh` downloads the
+  upstream archive `hfsutils-3.2.6.tar.gz` (Debian's copy, then a second address) and checks its
+  SHA-256 (`bc9d22d6…`, the same archive Fedora and Ubuntu build from). It compiles libhfs's 12
+  files directly, without the archive's 1998 configure script. On Windows libhfs's file access is
+  the patcher's `hfs_os_win.c`.
+- **Windows files:** `gp_win.c` holds what the core needs and Windows lacks (starting a program and
+  reading its output, real paths, a work folder, replacing a file, removing a folder tree, the
+  user's and the computer's name for the privacy rule). `gp_win.manifest` makes the C library take
+  file names as UTF-8. The programs need MSYS2's `ucrt64\bin` in `PATH` to run; there is no
+  packaged build yet.
+- **Windows cannot build an image yet.** The build steps start Python, the `hfsutils` programs and
+  `unar`, and a Windows installation has none of them; the program checks for them and says so.
+  The window, the machine choices and the download work. How Windows gets these is an open owner
+  decision. Paths are a second matter there: the unpacked release has paths of up to 86 characters
+  below its own folder, under several folder levels of the work folder, and Windows limits a path
+  to 260 characters unless long paths are switched on.
+- **Mac OS X** has all three through Homebrew (`python3` comes with Xcode's tools), so an image
+  build should work there. It has not been run: the machines used for the checks may not hold a
+  Copland release.
+- `.github/workflows/patcher-ports.yml` is how both were built and looked at: it runs on the
+  branch `work/patcher-ports` and when started by hand, and keeps the screenshots as an artifact.
+
 ## Use
 
 ```sh
@@ -120,8 +175,12 @@ programs (`enduserpatch`, `mkcfmapp`) must be beside the program or in the check
 
 For testers: `GP_COLOR_SCHEME=light|dark` overrides the system scheme; `GP_FILES_ROOT=<checkout>`
 (window) and `--files <checkout>` (command line) take the patch files from a copland-os checkout;
-`GP_TEST_TITLEBAR=1` draws GTK's standard title bar on a display with no window manager; the window
-also takes `--rom --source --system7 --machine --ram --bluescsi --out --details`.
+`GP_TEST_TITLEBAR=1` draws GTK's standard title bar on a display with no window manager;
+`GP_TEST_TRACE=1` writes what the window code does, with times, to the error output;
+`GP_TEST_FONT=<family>` sets the controls' font; `GP_TEST_GTK_RENDERER=1` leaves the choice of
+renderer to GTK on Mac OS X; `GP_TEST_OWN_TRIANGLE=1` draws the program's own "Details" triangle on
+Linux too. The window also takes `--rom --source --system7 --machine --ram --bluescsi --out
+--details`.
 
 ## What has been checked (2026-12-18 and 2026-12-19)
 
@@ -139,6 +198,17 @@ also takes `--rom --source --system7 --machine --ram --bluescsi --out --details`
 | Ubuntu: a full desktop session (GNOME on Wayland), drag and drop, other Ubuntu releases, Debian | UNKNOWN: not tested |
 | RHEL | UNKNOWN: not tested; every Fedora check above ran on Fedora 45 |
 | Fedora after the changes of 2026-12-19 (double arrow drawn as PNG, font of the small text, `fetch_libhfs.sh`) | VERIFIED: the script builds the same libhfs code in a fresh folder as before; the window in light and dark shows the arrows and the same layout; its GitHub check and Build Disk wrote image, ZIP and report |
+| Mac OS X 15.8.3 on GitHub's machine (Apple silicon, Apple clang 17.0.0, Homebrew GTK 4.24.2): build | VERIFIED: both programs compile, the patcher's files without warnings (libhfs's own 1998 code gives 20); the two helper programs build with CMake |
+| Mac OS X: download and command line | VERIFIED: 160 files downloaded, the documentation ZIP holds 146 files with 88 rewritten links; the machine list prints; a build with no release ends with the expected error |
+| Mac OS X: the window | VERIFIED on that machine: the system's title bar in light and dark (the frame is dark in dark mode), the machine menu with the system's accent colour as highlight, the 7100's extra rows with BlueSCSI, the system's open panel, a change from light to dark while the program runs. With cairo the first capture, about 5 seconds after start, is complete. With GTK's OpenGL renderer the window stayed empty for 10 to 15 seconds: a sample of the process shows the main thread in the first frame's shader work inside Apple's software OpenGL. Whether a real Mac has that delay is UNKNOWN |
+| Windows Server 2025 on GitHub's machine (MSYS2 UCRT64, GCC 16.2.0, GTK 4.24.2): build | VERIFIED: both programs compile without warnings, libhfs included |
+| Windows: download and command line | VERIFIED: 160 files downloaded, the same documentation ZIP counts; the machine list prints; a build with no release, and one with an empty folder, end with the expected errors |
+| Windows: the window | VERIFIED on that machine: the system's title bar in light and dark (dark frame in dark mode), the machine menu with the accent colour as highlight (tested with purple), the 7100's rows, the system's file dialog, a change from light to dark while the program runs. The home folder is shown as `%USERPROFILE%` |
+| Windows: an image build | Not possible yet (see "Build (Mac OS X, Windows)") |
+| The Windows build of the core under Wine on Fedora (not on Windows) | VERIFIED: 21 of 21 checks of the Windows layer pass (names redacted, real paths, non-ASCII file names, replacing a file, removing a folder tree, argument quoting, exit codes). The HFS volume it builds from the unpacked release lists the same 484 files and 39 folders as the Fedora build's, each with the same type, creator, fork sizes, fork checksums and Finder flags; 130 of 125,829,120 bytes differ. A first attempt failed on a 295-character path and passed through a shorter one |
+| Mac OS X and Windows: an image build, real hardware, Windows 10 and 11, older Mac OS X, Intel Macs, drag and drop | UNKNOWN: not tested. GitHub's machines hold no Copland release and no ROM, and none may be put there |
+| Fedora after the port changes (2026-12-19) | VERIFIED: both programs compile without warnings; a `pm7500` build (128 MB) has the same step log as before, line for line; its image `74e10e7f50148795…` starts up to the Finder in DingusPPC, the Extensions window shows the Debugger Switch, 0 debugger events (session `20261219_015048_v2_ports_pm7500`); the window was viewed |
+| All systems: a message on the error output at start, "Trying to measure GtkApplicationWindow … for height of 613, but it needs at least 628" | Known, present since version 0.2; the window is laid out correctly |
 | `pm7200`, `pm8500`, `pm9500`, `pm6100`, `pm8100` | UNKNOWN: built by the same paths, not boot-tested |
 | Other memory sizes | UNKNOWN: not boot-tested |
 | Real hardware with a BlueSCSI adapter | UNKNOWN: no real-hardware test yet. The PCI machines and the beige G3 also need Open Firmware start-up settings that the program does not set |

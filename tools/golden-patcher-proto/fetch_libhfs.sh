@@ -1,13 +1,21 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # fetch_libhfs.sh — fetch and build GNU libhfs (hfsutils 3.2.6) for the Golden Patcher PROTOTYPE.
-# The code comes from the distribution's own source package, with the distribution's fixes:
+# On Linux the code comes from the distribution's own source package, with the distribution's fixes:
 #   Fedora, RHEL:    dnf download --source
 #   Ubuntu, Debian:  apt-get source
+# Mac OS X and Windows (MSYS2) have no such package: there the script downloads the upstream archive
+# (the same file, checked against the same SHA-256) and compiles libhfs directly.
 # No root needed. Result: $DEPS/hfsutils-3.2.6/libhfs/libhfs.a
 set -eu
 DEPS=${1:?usage: fetch_libhfs.sh <deps-dir>}
 TARBALL_SHA256=bc9d22d6d252b920ec9cdf18e00b7655a6189b3f34f42e58d5bb152957289840
+HERE=$(cd "$(dirname "$0")" && pwd)
+case $(uname -s) in
+Darwin) SYS=mac ;;
+MINGW* | MSYS* | CYGWIN*) SYS=win ;;
+*) SYS=linux ;;
+esac
 mkdir -p "$DEPS"
 DEPS=$(cd "$DEPS" && pwd)
 cd "$DEPS"
@@ -52,18 +60,63 @@ fetch_deb() {
     echo "$TARBALL_SHA256  $(ls hfsutils_3.2.6.orig.tar.*)" | sha256sum -c -
 }
 
+sha256_check() { # <sha256> <file>
+    if command -v sha256sum >/dev/null 2>&1; then
+        echo "$1  $2" | sha256sum -c -
+    else
+        echo "$1  $2" | shasum -a 256 -c -
+    fi
+}
+
+fetch_plain() {
+    # the upstream archive as two public mirrors keep it; the SHA-256 check decides if it is the right file
+    f=hfsutils-3.2.6.tar.gz
+    if [ ! -f "$f" ] || ! sha256_check "$TARBALL_SHA256" "$f" >/dev/null 2>&1; then
+        curl -fsSL --retry 3 -o "$f" https://deb.debian.org/debian/pool/main/h/hfsutils/hfsutils_3.2.6.orig.tar.gz ||
+            curl -fsSL --retry 3 -o "$f" https://ftp.osuosl.org/pub/clfs/conglomeration/hfsutils/hfsutils-3.2.6.tar.gz
+    fi
+    sha256_check "$TARBALL_SHA256" "$f"
+    tar xzf "$f"
+}
+
+build_plain() {
+    # libhfs's configure script of 1998 fails with today's compilers unless a distribution has fixed
+    # it. The library itself needs no fix: compile its twelve files directly, with the four settings
+    # that script finds on a POSIX system and the script's own "-g -O2".
+    cd hfsutils-3.2.6/libhfs
+    printf '%s\n' '#define STDC_HEADERS 1' '#define HAVE_MKTIME 1' '#define HAVE_FCNTL_H 1' \
+        '#define HAVE_UNISTD_H 1' >config.h
+    if [ "$SYS" = win ]; then
+        cp "$HERE/hfs_os_win.c" os.c # Windows: the patcher's own file-access layer for libhfs
+        # libhfs.h declares errno itself, which Windows' C library does not allow: use its header
+        sed 's/^extern int errno;$/#include <errno.h>/' libhfs.h >libhfs.h.new && mv libhfs.h.new libhfs.h
+    else
+        cp os/unix.c os.c
+    fi
+    for c in os data block low medium file btree node record volume hfs version; do
+        ${CC:-cc} -g -O2 -DHAVE_CONFIG_H -I. -c "$c.c"
+    done
+    ${AR:-ar} rcs libhfs.a os.o data.o block.o low.o medium.o file.o btree.o node.o record.o volume.o hfs.o version.o
+    cd ../..
+}
+
 if [ ! -f libhfs.stamp ]; then
     rm -rf hfsutils-3.2.6
-    if command -v dnf >/dev/null 2>&1; then
-        fetch_rpm
-    elif command -v apt-get >/dev/null 2>&1; then
-        fetch_deb
+    if [ "$SYS" != linux ]; then
+        fetch_plain
+        build_plain
     else
-        echo "ERROR: this script knows Fedora, RHEL, Ubuntu and Debian (dnf or apt-get); neither was found" >&2
-        exit 1
+        if command -v dnf >/dev/null 2>&1; then
+            fetch_rpm
+        elif command -v apt-get >/dev/null 2>&1; then
+            fetch_deb
+        else
+            echo "ERROR: on Linux this script knows Fedora, RHEL, Ubuntu and Debian (dnf or apt-get); neither was found" >&2
+            exit 1
+        fi
+        # libhfs's old configure script takes no CFLAGS argument; it builds with its own "-g -O2"
+        (cd hfsutils-3.2.6/libhfs && ./configure -q && make -s)
     fi
-    # libhfs's old configure script takes no CFLAGS argument; it builds with its own "-g -O2"
-    (cd hfsutils-3.2.6/libhfs && ./configure -q && make -s)
     touch libhfs.stamp
 fi
 ls -l "$DEPS/hfsutils-3.2.6/libhfs/libhfs.a"

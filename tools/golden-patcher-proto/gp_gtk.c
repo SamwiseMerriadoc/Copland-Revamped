@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_gtk.c — Golden Patcher PROTOTYPE, GTK 4 window for RHEL, Fedora and Ubuntu (owner, 2026-12-18).
+ * gp_gtk.c — Golden Patcher PROTOTYPE, GTK 4 window for RHEL, Fedora and Ubuntu (owner, 2026-12-18),
+ * Mac OS X and Windows (2026-12-19).
  *
  * Layout: a drop area for the Macintosh ROM and the Copland D11E4 folder (each with a file-browser
  * button), the user's machine (model, memory, emulator or real hardware), the patch files (fetched
@@ -9,13 +10,33 @@
  * drawn in Copland's Platinum style by the CSS below, which is scoped to the ".platinum" class on
  * the window's content. In the light scheme the palette is Platinum's. In the dark scheme the same
  * shapes are drawn with the system theme's colours (window, text, view and accent colour).
+ *
+ * Where the scheme and the accent come from: the desktop portal on Linux, the user defaults on
+ * Mac OS X, the registry on Windows (native_scheme below).
  */
+#include <glib/gprintf.h>
 #include <gtk/gtk.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#ifdef _WIN32
+#include <windows.h>
+#include <dwmapi.h>
+#include <gdk/win32/gdkwin32.h>
+#endif
 
 #include "gp_core.h"
 #include "gp_fetch.h"
+
+/* GP_NATIVE_SCHEME: the system itself tells the scheme (no desktop portal on these systems) */
+#if defined(__APPLE__) || defined(_WIN32)
+#define GP_NATIVE_SCHEME 1
+#endif
 
 typedef struct {
     GtkApplication *gapp;
@@ -38,6 +59,23 @@ typedef struct {
     int ram_values[16];
     size_t ram_count;
 } App;
+
+#ifdef GP_NATIVE_SCHEME
+static void native_titlebar(App *a); /* below, with the other system-specific parts */
+#endif
+
+/* testers: GP_TEST_TRACE=1 writes what the window code does to the error output */
+static void trace(const char *fmt, ...)
+{
+    va_list ap;
+    if (!g_getenv("GP_TEST_TRACE"))
+        return;
+    va_start(ap, fmt);
+    g_printerr("[gp %.3f] ", g_get_monotonic_time() / 1e6);
+    g_vfprintf(stderr, fmt, ap);
+    g_printerr("\n");
+    va_end(ap);
+}
 
 /* ------------------------------------------------------------------------------------ the look */
 static const char *first_family(const char *const *want)
@@ -145,8 +183,9 @@ static cairo_status_t png_collect(void *closure, const unsigned char *data, unsi
     return CAIRO_STATUS_SUCCESS;
 }
 
-/* One PNG of the pop-up menu's double arrow, 12 points square, at the given pixel scale. */
-static char *arrows_png_url(gboolean dark, int scale)
+/* One PNG, 12 points square, at the given pixel scale: the pop-up menu's double arrow (shape 0) or the
+ * disclosure triangle, closed (1) or open (2). */
+static char *shape_png_url(int shape, gboolean dark, int scale)
 {
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 12 * scale, 12 * scale);
     cairo_t *cr = cairo_create(surf);
@@ -155,13 +194,23 @@ static char *arrows_png_url(gboolean dark, int scale)
     char *b64, *url;
     cairo_scale(cr, scale, scale);
     cairo_set_source_rgb(cr, c, c, c);
-    cairo_move_to(cr, 6, 0.5);
-    cairo_line_to(cr, 10, 4.8);
-    cairo_line_to(cr, 2, 4.8);
-    cairo_close_path(cr);
-    cairo_move_to(cr, 6, 11.5);
-    cairo_line_to(cr, 10, 7.2);
-    cairo_line_to(cr, 2, 7.2);
+    if (shape == 0) {
+        cairo_move_to(cr, 6, 0.5);
+        cairo_line_to(cr, 10, 4.8);
+        cairo_line_to(cr, 2, 4.8);
+        cairo_close_path(cr);
+        cairo_move_to(cr, 6, 11.5);
+        cairo_line_to(cr, 10, 7.2);
+        cairo_line_to(cr, 2, 7.2);
+    } else if (shape == 1) {
+        cairo_move_to(cr, 4.5, 2);
+        cairo_line_to(cr, 9, 6);
+        cairo_line_to(cr, 4.5, 10);
+    } else {
+        cairo_move_to(cr, 2, 4.5);
+        cairo_line_to(cr, 10, 4.5);
+        cairo_line_to(cr, 6, 9);
+    }
     cairo_close_path(cr);
     cairo_fill(cr);
     cairo_destroy(cr);
@@ -174,12 +223,12 @@ static char *arrows_png_url(gboolean dark, int scale)
     return url;
 }
 
-/* The double arrow as a CSS image. The program draws it itself, as PNG, in two sizes (ordinary and
+/* A shape (see shape_png_url) as a CSS image. The program draws it itself, as PNG, in two sizes (ordinary and
  * high-resolution displays): an SVG picture needs the system's SVG loader, which a small Ubuntu
  * installation does not have, and the arrows were then missing. */
-static char *arrows_css_image(gboolean dark)
+static char *shape_css_image(int shape, gboolean dark)
 {
-    char *one = arrows_png_url(dark, 1), *two = arrows_png_url(dark, 2);
+    char *one = shape_png_url(shape, dark, 1), *two = shape_png_url(shape, dark, 2);
     char *img = g_strconcat("-gtk-scaled(", one, ", ", two, ")", NULL);
     g_free(one);
     g_free(two);
@@ -188,12 +237,26 @@ static char *arrows_css_image(gboolean dark)
 
 static void apply_look(App *a)
 {
-    static const char *const sys_fonts[] = {"Charcoal", "Virtue", "ChicagoFLF", "Chicago", NULL};
+    /* Krungthep: a font Mac OS X ships; its Latin letters are Chicago's */
+    static const char *const sys_fonts[] = {"Charcoal", "Virtue", "ChicagoFLF", "Chicago", "Krungthep", NULL};
     static const char *const small_fonts[] = {"Geneva", NULL};
     static const char *const mono_fonts[] = {"Monaco", NULL};
     const char *sys = first_family(sys_fonts), *small = first_family(small_fonts), *mono = first_family(mono_fonts);
+    /* the dark scheme's four base colours: the GTK theme's on Linux (there it is the system's theme) */
+    const char *bg = "@theme_bg_color", *fg = "@theme_fg_color", *base = "@theme_base_color",
+               *text = "@theme_text_color", *selfg = "@theme_selected_fg_color";
+    const char *test_font = g_getenv("GP_TEST_FONT"); /* testers: force the controls' font family */
     GString *css = g_string_new(NULL);
     char *rules, *url, **parts;
+
+    trace("apply_look: dark=%d accent=%d font=%s", a->dark, a->have_accent, sys ? sys : "(system, bold)");
+#if defined(__APPLE__) /* Mac OS X dark appearance: window, label and text-field colours */
+    bg = "#323232"; fg = "#DFDFDF"; base = "#1E1E1E"; text = "#DFDFDF"; selfg = "#FFFFFF";
+#elif defined(_WIN32) /* Windows dark mode: window, text and text-field colours */
+    bg = "#202020"; fg = "#FFFFFF"; base = "#2D2D2D"; text = "#FFFFFF"; selfg = "#FFFFFF";
+#endif
+    if (test_font && test_font[0] && !strpbrk(test_font, "\"\\\n"))
+        sys = test_font;
 
     if (!a->dark) { /* Platinum's own palette */
         g_string_append(css, "@define-color pl_face #DDDDDD;\n@define-color pl_btn #DDDDDD;\n"
@@ -206,23 +269,26 @@ static void apply_look(App *a)
                              "@define-color pl_pressed #666666;\n@define-color pl_pressed_fg #FFFFFF;\n"
                              "@define-color pl_ring #BBBBBB;\n@define-color pl_trough #BBBBBB;\n");
     } else { /* the same shapes in the system's dark colours */
-        g_string_append(css, "@define-color pl_face @theme_bg_color;\n"
-                             "@define-color pl_btn mix(@theme_bg_color, @theme_fg_color, 0.11);\n"
-                             "@define-color pl_hi mix(@theme_bg_color, @theme_fg_color, 0.30);\n"
-                             "@define-color pl_lo mix(@theme_bg_color, black, 0.45);\n"
-                             "@define-color pl_shadow mix(@theme_bg_color, black, 0.70);\n"
+        g_string_append_printf(css,
+                               "@define-color pl_bg %s;\n@define-color pl_fg %s;\n@define-color pl_base %s;\n"
+                               "@define-color pl_basefg %s;\n@define-color pl_accent_fg %s;\n",
+                               bg, fg, base, text, selfg);
+        g_string_append(css, "@define-color pl_face @pl_bg;\n"
+                             "@define-color pl_btn mix(@pl_bg, @pl_fg, 0.11);\n"
+                             "@define-color pl_hi mix(@pl_bg, @pl_fg, 0.30);\n"
+                             "@define-color pl_lo mix(@pl_bg, black, 0.45);\n"
+                             "@define-color pl_shadow mix(@pl_bg, black, 0.70);\n"
                              "@define-color pl_frame black;\n"
-                             "@define-color pl_text @theme_fg_color;\n"
-                             "@define-color pl_dim mix(@theme_fg_color, @theme_bg_color, 0.55);\n"
-                             "@define-color pl_field @theme_base_color;\n"
-                             "@define-color pl_field_fg @theme_text_color;\n"
-                             "@define-color pl_field_dim mix(@theme_text_color, @theme_base_color, 0.45);\n"
+                             "@define-color pl_text @pl_fg;\n"
+                             "@define-color pl_dim mix(@pl_fg, @pl_bg, 0.55);\n"
+                             "@define-color pl_field @pl_base;\n"
+                             "@define-color pl_field_fg @pl_basefg;\n"
+                             "@define-color pl_field_dim mix(@pl_basefg, @pl_base, 0.45);\n"
                              "@define-color pl_note #FF9A8A;\n"
-                             "@define-color pl_accent_fg @theme_selected_fg_color;\n"
-                             "@define-color pl_pressed mix(@theme_bg_color, black, 0.55);\n"
-                             "@define-color pl_pressed_fg @theme_fg_color;\n"
-                             "@define-color pl_ring mix(@theme_bg_color, @theme_fg_color, 0.20);\n"
-                             "@define-color pl_trough mix(@theme_bg_color, black, 0.35);\n");
+                             "@define-color pl_pressed mix(@pl_bg, black, 0.55);\n"
+                             "@define-color pl_pressed_fg @pl_fg;\n"
+                             "@define-color pl_ring mix(@pl_bg, @pl_fg, 0.20);\n"
+                             "@define-color pl_trough mix(@pl_bg, black, 0.35);\n");
         if (a->have_accent)
             g_string_append_printf(css, "@define-color pl_accent rgb(%d,%d,%d);\n", (int)(a->accent[0] * 255 + 0.5),
                                    (int)(a->accent[1] * 255 + 0.5), (int)(a->accent[2] * 255 + 0.5));
@@ -255,7 +321,7 @@ static void apply_look(App *a)
     g_string_append_printf(css, ".platinum label.heading { font-size: 18px; }\n"
                                 ".platinum textview { font-family: %s%s%smonospace; font-size: 10.5px;"
                                 " font-weight: normal; }\n", mono ? "\"" : "", mono ? mono : "", mono ? "\", " : "");
-    url = arrows_css_image(a->dark);
+    url = shape_css_image(0, a->dark);
     parts = g_strsplit(CSS_RULES, "%ARROWS%", -1);
     rules = g_strjoinv(url, parts);
     g_string_append(css, rules);
@@ -264,6 +330,21 @@ static void apply_look(App *a)
     g_strfreev(parts);
     g_free(rules);
     g_free(url);
+#ifdef GP_NATIVE_SCHEME
+    if (1) {
+#else
+    if (g_getenv("GP_TEST_OWN_TRIANGLE")) { /* testers: the same on Linux */
+#endif
+        /* the disclosure triangle of "Details": on Mac OS X and Windows GTK's own picture is an angle
+         * bracket (seen 2026-12-19); on Linux the system's icon theme supplies a filled triangle */
+        char *shut = shape_css_image(1, a->dark), *open = shape_css_image(2, a->dark);
+        g_string_append_printf(css, ".platinum expander-widget > box > title > expander { -gtk-icon-source: %s;"
+                                    " -gtk-icon-size: 12px; -gtk-icon-transform: none; }\n"
+                                    ".platinum expander-widget > box > title > expander:checked {"
+                                    " -gtk-icon-source: %s; }\n", shut, open);
+        g_free(shut);
+        g_free(open);
+    }
 
     {   /* the system's own widgets (title bar, file dialogs) follow the same scheme. GTK 4.20 and later
          * have gtk-interface-color-scheme (2 = dark, 3 = light); before that, the older setting. */
@@ -288,8 +369,91 @@ static void apply_look(App *a)
         gtk_widget_queue_draw(a->rom_icon);
         gtk_widget_queue_draw(a->src_icon);
     }
+#ifdef GP_NATIVE_SCHEME
+    native_titlebar(a);
+#endif
 }
 
+#ifdef __APPLE__
+/* Mac OS X keeps its appearance in the user defaults: AppleInterfaceStyle is "Dark" in dark mode;
+ * AppleAccentColor is the accent's number (-1 graphite, 0 red ... 6 pink; absent = blue). The colours
+ * are the dark-appearance values of Apple's system colours. */
+static void native_scheme(gboolean *dark, double *accent, gboolean *have_accent)
+{
+    static const unsigned char rgb[8][3] = {{0x98, 0x98, 0x9D}, {0xFF, 0x45, 0x3A}, {0xFF, 0x9F, 0x0A},
+                                            {0xFF, 0xD6, 0x0A}, {0x30, 0xD1, 0x58}, {0x0A, 0x84, 0xFF},
+                                            {0xBF, 0x5A, 0xF2}, {0xFF, 0x37, 0x5F}};
+    CFPropertyListRef v;
+    int idx = 5, n = 0;
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+    v = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesCurrentApplication);
+    *dark = v && CFGetTypeID(v) == CFStringGetTypeID() &&
+            CFStringCompare((CFStringRef)v, CFSTR("Dark"), kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+    if (v)
+        CFRelease(v);
+    v = CFPreferencesCopyAppValue(CFSTR("AppleAccentColor"), kCFPreferencesCurrentApplication);
+    if (v && CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &n) &&
+        n >= -1 && n <= 6)
+        idx = n + 1;
+    if (v)
+        CFRelease(v);
+    accent[0] = rgb[idx][0] / 255.0;
+    accent[1] = rgb[idx][1] / 255.0;
+    accent[2] = rgb[idx][2] / 255.0;
+    *have_accent = TRUE;
+}
+
+/* The system draws the title bar, the menus and the file dialogs; tell it which scheme the program
+ * is in: [NSApp setAppearance:[NSAppearance appearanceNamed:...]], through the Objective-C runtime's
+ * C interface. */
+static void native_titlebar(App *a)
+{
+    Class app_class = objc_getClass("NSApplication"), ap_class = objc_getClass("NSAppearance");
+    CFStringRef name = a->dark ? CFSTR("NSAppearanceNameDarkAqua") : CFSTR("NSAppearanceNameAqua");
+    id app, ap;
+    if (!app_class || !ap_class)
+        return;
+    app = ((id (*)(Class, SEL))objc_msgSend)(app_class, sel_registerName("sharedApplication"));
+    ap = ((id (*)(Class, SEL, CFStringRef))objc_msgSend)(ap_class, sel_registerName("appearanceNamed:"), name);
+    if (app && ap)
+        ((void (*)(id, SEL, id))objc_msgSend)(app, sel_registerName("setAppearance:"), ap);
+}
+#endif
+
+#ifdef _WIN32
+/* Windows keeps both in the registry: AppsUseLightTheme = 0 in dark mode; AccentColor = 0xAABBGGRR. */
+static void native_scheme(gboolean *dark, double *accent, gboolean *have_accent)
+{
+    DWORD v = 1, n = sizeof v;
+    *dark = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &v, &n) == ERROR_SUCCESS && v == 0;
+    n = sizeof v;
+    *have_accent = FALSE;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", RRF_RT_REG_DWORD, NULL,
+                     &v, &n) == ERROR_SUCCESS) {
+        accent[0] = (v & 0xFF) / 255.0;
+        accent[1] = ((v >> 8) & 0xFF) / 255.0;
+        accent[2] = ((v >> 16) & 0xFF) / 255.0;
+        *have_accent = TRUE;
+    }
+}
+
+/* The system draws the title bar; tell it which scheme the window is in (attribute 20 =
+ * DWMWA_USE_IMMERSIVE_DARK_MODE), and have the frame drawn again. */
+static void native_titlebar(App *a)
+{
+    GdkSurface *sf = a->win ? gtk_native_get_surface(GTK_NATIVE(a->win)) : NULL;
+    if (sf) {
+        HWND h = gdk_win32_surface_get_handle(sf);
+        BOOL on = a->dark ? TRUE : FALSE;
+        DwmSetWindowAttribute(h, 20, &on, sizeof on);
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+#endif
+
+#ifndef GP_NATIVE_SCHEME
 /* The system's light/dark preference and accent colour, from the desktop portal. */
 static gboolean portal_read(App *a, const char *key, GVariant **out)
 {
@@ -352,6 +516,30 @@ static void on_portal_setting(GDBusConnection *c, const char *sender, const char
     read_system_scheme(a);
     apply_look(a);
 }
+#else /* GP_NATIVE_SCHEME */
+static void read_system_scheme(App *a)
+{
+    gboolean dark = FALSE;
+    a->have_accent = FALSE;
+    native_scheme(&dark, a->accent, &a->have_accent);
+    if (!a->scheme_forced)
+        a->dark = dark;
+}
+
+/* These systems send no portal signal: look every two seconds, and follow a change. */
+static gboolean poll_system_scheme(gpointer ud)
+{
+    App *a = ud;
+    gboolean was_dark = a->dark, had = a->have_accent;
+    double was[3] = {a->accent[0], a->accent[1], a->accent[2]};
+    read_system_scheme(a);
+    trace("poll: dark %d -> %d", was_dark, a->dark);
+    if (was_dark != a->dark || had != a->have_accent || was[0] != a->accent[0] || was[1] != a->accent[1] ||
+        was[2] != a->accent[2])
+        apply_look(a);
+    return G_SOURCE_CONTINUE;
+}
+#endif
 
 /* ---------------------------------------------------------------------------- small UI helpers */
 static char *shown_path(const char *p)
@@ -1233,16 +1421,22 @@ static void on_activate(GtkApplication *gapp, gpointer ud)
     }
     a->dev_files = dev && dev[0] ? g_strdup(dev) : NULL;
     a->have_snap = gp_snapshot_load(a->cache_dir, &a->snap) == 0; /* reads the disk only; no connection */
+#ifndef GP_NATIVE_SCHEME
     a->bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+#endif
     if (scheme && (!strcmp(scheme, "dark") || !strcmp(scheme, "light"))) {
         a->scheme_forced = TRUE;
         a->dark = !strcmp(scheme, "dark");
     }
     read_system_scheme(a);
+#ifndef GP_NATIVE_SCHEME
     if (a->bus)
         g_dbus_connection_signal_subscribe(a->bus, "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Settings",
                                            "SettingChanged", "/org/freedesktop/portal/desktop", NULL,
                                            G_DBUS_SIGNAL_FLAGS_NONE, on_portal_setting, a, NULL);
+#else
+    g_timeout_add_seconds(2, poll_system_scheme, a);
+#endif
     build_window(a);
     apply_look(a);
     fill_ram(a, 0);
@@ -1265,6 +1459,11 @@ static void on_activate(GtkApplication *gapp, gpointer ud)
     gtk_window_set_default_widget(GTK_WINDOW(a->win), a->build_btn);
     gtk_window_present(GTK_WINDOW(a->win));
     gtk_window_set_focus(GTK_WINDOW(a->win), NULL);
+    trace("window presented (GTK %d.%d.%d)", gtk_get_major_version(), gtk_get_minor_version(),
+          gtk_get_micro_version());
+#ifdef GP_NATIVE_SCHEME
+    native_titlebar(a); /* the window exists now */
+#endif
 }
 
 int main(int argc, char **argv)
@@ -1284,6 +1483,20 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--machine")) arg_machine = argv[++i];
         else if (!strcmp(argv[i], "--ram")) arg_ram = atoi(argv[++i]);
     }
+#ifdef _WIN32
+    /* on Windows GTK draws its own title bar unless GTK_CSD is 0; the frame must be the system's */
+    if (!g_getenv("GP_TEST_TITLEBAR"))
+        g_setenv("GTK_CSD", "0", TRUE);
+#endif
+#ifdef __APPLE__
+    /* Mac OS X: draw with cairo unless the user names a renderer (GSK_RENDERER). GTK's own choice
+     * there is OpenGL, which Apple has deprecated. On GitHub's virtual Mac (macOS 15, GTK 4.24.2,
+     * 2026-12-19) the window stayed empty for 13 to 15 seconds with GTK's choice and was drawn at
+     * once with cairo. Nothing in this window needs a graphics card. Testers: GP_TEST_GTK_RENDERER=1
+     * leaves the choice to GTK. */
+    if (!g_getenv("GSK_RENDERER") && !g_getenv("GP_TEST_GTK_RENDERER"))
+        g_setenv("GSK_RENDERER", "cairo", TRUE);
+#endif
     gapp = gtk_application_new("org.coplandrevamped.GoldenPatcher", G_APPLICATION_NON_UNIQUE);
     g_signal_connect(gapp, "activate", G_CALLBACK(on_activate), &app);
     rc = g_application_run(G_APPLICATION(gapp), 1, argv);

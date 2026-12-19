@@ -3,3 +3,5 @@ golden-patcher
 enduserpatch
 mkcfmapp
 compile_flags.txt
+*.exe
+gp_win_res.o
