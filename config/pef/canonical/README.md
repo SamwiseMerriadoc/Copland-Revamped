@@ -9,7 +9,8 @@ source to different bytes. Owner decision, 2026-12-01.
 | `68kExceptionVectors.pef` (23,072 B) | `source/copland/system/blue_box_68k_exception_vectors.c` + `config/pef/blue_box_68k_exception_vectors.json` (F-24 R1 + FBB-1…FBB-4, FBB-6 A, GX cleanup, ResEdit resource-fork refNum shim, FBB-11 `MarkReleasedStackForWindows`, FBB-12 per-process exception-exit cleanup (commits `c821ee0` + `3a64c89`); updated 2026-12-16, was `e9faf417…` at the 2026-12-08 promotion) | `fef2a8cd0c0059cea32e9f0404d0e29fddc4ba9132fe3347ef7248f854cc81ac` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` (what `make pef` has used since 2026-12-11; equivalence to `elf2pef.py` v3.5 is gated by `make toolchain-eq`) |
 | `GestaltHardware.pef` (3,808 B) | `source/copland/system/gestalt_hardware.c` + its manifest in `config/pef/` (D12, added 2026-12-06; per-model Gestalt values for the machine-model work, updated 2026-12-07, was `769f19a0…`) | `5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, `elf2pef.py` v3.5 |
 | `BlockStorageServer.pef` (37,152 B) | `source/copland/drivers/block_storage_server_d11e4.c` + `config/pef/block_storage_server_d11e4.json` (D11E4-matching rebuild, owner decisions 2026-12-06) | `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32 -fno-jump-tables`, `elf2pef.py` v3.5 |
-| `DebuggerSwitch.pef` (464 B) | `source/copland/system/debugger_switch.c` + `config/pef/debugger_switch.json` (end-user images only: the faceless "Debugger Switch" `appe` in `Mac OS Folder:Extensions`, owner decisions 2026-12-18; [Study C addendum](../../../documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md) §10). Not used by the golden patcher; the end-user patcher checks this SHA-256 and packages it with `mkcfmapp --type appe --creator CpDS --size-kb 256 --size-flags 0x1480`. This exact file passed the boot tests on all three builds. | `5c9fc6499bd0d5acf3ea443122fd61f7e645c4765c303a814ace2cea5e8b7e1b` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` |
+| `DebuggerSwitch.pef` (9,280 B) | `source/copland/system/debugger_switch.c` + `config/pef/debugger_switch.json` (end-user images only: the faceless "Debugger Switch" `appe` in `Mac OS Folder:Extensions`, owner decisions 2026-12-18; [Study C addendum](../../../documentation/research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md) §10). Since 2026-12-18 evening it also keeps the crash log and reads the Power Debugger settings ([Crash Log and Power Debugger](../../../documentation/research/findings/Crash_Log_and_Power_Debugger_2026-12-18.md)); was the 464-byte `5c9fc649…` build. Not used by the golden patcher; the end-user patcher checks this SHA-256 and packages it with `mkcfmapp --type appe --creator CpDS --size-kb 256 --size-flags 0x1480`. This exact file passed the crash-log tests on all three builds. | `65860c3d10c295d7ccc9b8a287d7db069447feb272520f7134eea007244316e5` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` |
+| `PowerDebugger.pef` (6,960 B) | `source/copland/system/power_debugger.c` + `config/pef/power_debugger.json` (end-user images only: the "Power Debugger" control panel, an ordinary program in `Mac OS Folder:Control Panels`, owner decisions 2026-12-18; [Crash Log and Power Debugger](../../../documentation/research/findings/Crash_Log_and_Power_Debugger_2026-12-18.md) §4). Not used by the golden patcher; the end-user patcher checks this SHA-256, packages it with `mkcfmapp --creator CpDP` and creates the folder if the image has none. This exact file passed the panel tests on all three builds. | `f9fbac1aa9a275ff9a1821a3abcbeb5ad72476668113b0a84dd839ae563603a8` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` |
 
 Measured difference (2026-12-01, for the earlier 1,840-byte build `00148f22…`): Ubuntu 24.04
 `powerpc-linux-gnu-gcc` 13.3.0 built the same source to `8ca9eff7b7125e89…`. That build works the same
@@ -17,7 +18,7 @@ way, but disk images built with it do not match the project fingerprints. Even w
 `elf2pef.py` writes the build time into the PEF header (`dateTimeStamp`, offset `0x10`), so every rebuild
 differs from these files in that field. That is why the exact files are tracked.
 
-**Use:** build the B3 golden images with all three files (the patcher warns if you pass any other file):
+**Use:** build the B3 golden images with the first three files (the patcher warns if you pass any other file):
 
 ```bash
 python3 tools/image-analysis/b2s_golden_patcher.py --src copland_b2_outer_banks.img [--gossamer] \
@@ -32,4 +33,7 @@ python3 tools/image-analysis/b2s_golden_patcher.py --src copland_b2_outer_banks.
 (`68kExceptionVectors.pef`, `GestaltHardware.pef`, or `BlockStorageServer_D11E4.pef` saved as
 `BlockStorageServer.pef`). Then update the SHA-256 in this table, the matching `CANONICAL_*_SHA256`
 constant in `tools/image-analysis/b2s_golden_patcher.py`, and the image fingerprints in the
-documentation.
+documentation. For `DebuggerSwitch.pef` and `PowerDebugger.pef` (end-user images only, no golden
+fingerprint depends on them), update the table and the `DEBUGGER_SWITCH_SHA256` /
+`POWER_DEBUGGER_SHA256` constants in the end-user patcher prototype (`gp_core.c`, kept local), and
+re-run its boot tests.

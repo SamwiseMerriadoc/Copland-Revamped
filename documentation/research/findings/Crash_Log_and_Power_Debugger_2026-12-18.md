@@ -6,9 +6,9 @@
 | Date | 2026-12-18 |
 | Requested by | Owner: "have Copland write the program name, exception type and address to a file when a program crashes … Yes, do that. Also produce the control panel for test users who may not be using our exact harness set-up." Later the same day: the panel is titled "Power Debugger"; both options take effect only after a restart; Save asks for confirmation with "Yes, Save" and "Cancel". |
 | Builds on | [Study C addendum: run-time nub switch](Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md) (the hidden Debugger Switch, `KernelDebugUtil` `'LNUB'`) |
-| Machines | All three current builds: `pm7500`, `pmg3dt`, `pm7100` (the panel itself so far on `pm7500` only, §6) |
-| Images | Scratch copies of the goldens only. The goldens are unchanged; neither patcher installs the new builds yet. |
-| Status | **Works on all three builds** (crash log); panel tested on `pm7500`. Uncommitted, waiting for the owner. |
+| Machines | All three current builds: `pm7500`, `pmg3dt`, `pm7100` |
+| Images | Scratch copies of the goldens, and the end-user patcher's own images (§5.5). The goldens are unchanged. The end-user patcher prototype installs both programs since 2026-12-18 (owner: "Go ahead and add them now"); the golden patcher does not, by design. |
+| Status | **Works on all three builds** (crash log and panel). Committed (`5f45ea3`). Shipped by the end-user patcher prototype; tested on its `pm7500` and Beige G3 images (§5.5). |
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. Research, not a failure series: no F-numbers.
 
@@ -223,10 +223,28 @@ Build `65860c3d…` on end-user images (`enduserpatch --no-debugger-traps`, the 
 
 One line per crash, LR − PC = `0x188` on every machine, and no "kept running" note (both programs were ended). The same images with build `9e25bafc…` (runs `20261218_184437_pm7500_fin2`, `184835_pmg3dt_fin2`, `185231_pm7100_fin2`) gave the same lines.
 
+### 5.5 The end-user patcher's own images
+
+The owner approved shipping ("Go ahead and add them now", 2026-12-18). The tested builds are now the tracked canonical files: `config/pef/canonical/DebuggerSwitch.pef` (`65860c3d…`, replacing the 464-byte `5c9fc649…`) and the new `config/pef/canonical/PowerDebugger.pef` (`f9fbac1a…`). The end-user patcher prototype (`gp_core.c`, kept local) checks both SHA-256 values, packages them with `mkcfmapp`, and adds the Debugger Switch to "Extensions" and the Power Debugger to "Control Panels".
+
+- **An image built from the archive has no "Control Panels" folder** (VERIFIED: the first patcher run failed at that step; `hls` of its image). The goldens have an empty one. The patcher now creates the folder when it is missing.
+- **Patcher run** (VERIFIED, `build/enduser_pd_20261218/`, built from commit `b9314be`): `Copland_B3_EndUser_pm7500.img` SHA-256 `13c76be3553b7364…`, `Copland_B3_EndUser_BeigeG3.img` `9e710ead07c7a9f1…`. Both contain `Extensions:Debugger Switch` (`appe`/`CpDS`, 9,280 B) and `Control Panels:Power Debugger` (`APPL`/`CpDP`, 6,960 B).
+- **Boot tests** (VERIFIED, screenshots and the files read back from the run disk). Each ran on a copy of the patcher's image with CRASH TEST added at the disk root. The session opened CRASH TEST, then opened the Power Debugger from the Control Panels folder and chose Save, then "Yes, Save":
+
+| Session | Machine | Crash Log | Panel |
+| --- | --- | --- | --- |
+| `20261218_210555_ptpatch_pm7500` | `pm7500` | `CRASH TEST (task 'CSTS') kIllegalInstructionException at 0x6FE34080 LR 0x6FE34208` | opens from Control Panels; confirmation shown; "Power Debugger Preferences" written (`nub=0`, `log=1`) |
+| `20261218_210931_ptpatch_pmg3dt` | `pmg3dt` | the same, at `0x7BDDE080`, LR `0x7BDDE208` | the same |
+
+  On both, the "unexpectedly quit … −2,418" alert appeared and the Finder kept running. No debugger message arrived in either session (0 events).
+- **`pm7100`:** at the time of these runs the patcher prototype built only the `pm7500` and Beige G3 images; the same two files passed on a hand-built `pm7100` end-user image (§5.4, `20261218_191534_pm7100_fin3`). Later the same evening the prototype was reworked (version 0.2, [development log](../../history/development-log/2026-12.md)) and builds NuBus images too. Its `pm7100` image (`2e0a326ac0c73e1e…`) passed the same test in session `20261218_215029_v2_pm7100` (VERIFIED): Crash Log line `CRASH TEST (task 'CSTS') kIllegalInstructionException at 0x55CAD080 LR 0x55CAD208`, settings file `nub=0`, `log=1`, 0 debugger events. Its new `pm7500` and Beige G3 images passed again (`20261218_215401_v2_pm7500`, `20261218_215738_v2_pmg3dt`).
+- **The log's clock:** the time in each line is the guest's clock, which read one hour ahead of the host in these runs (line `22:07:38`, host 21:07). The cause was found on 2026-12-15 ([development log](../../history/development-log/2026-12.md), "Item 3, guest date"; VERIFIED then on `pm7500` and `pm7100`): upstream DingusPPC `devices/common/viacuda.cpp` builds the Mac epoch with `tm_isdst = 1`, so the guest's clock runs one hour fast while the host is on standard time. For these runs that is STRONGLY SUPPORTED (same offset, same emulator code); the logger only reads the guest's clock.
+
 ## 6. Open items
 
 - A crash at non-task level (the Apple Printer Utility system crash) is not a task exception. It cannot reach the logger: the machine stops.
-- Ship: once the owner agrees, update `config/pef/canonical/DebuggerSwitch.pef` (the Golden Patcher prototype pins its SHA-256 `5c9fc6499bd0d5ac…`) and have the patcher add the Power Debugger to "Control Panels".
+- Shipping: done for the end-user patcher prototype (§5.5); since its version 0.2 it also builds the `pm7100` image.
+- The crash log's time stamps are one hour ahead of the host clock in the emulator (§5.5): the emulator's clock runs fast on a host on standard time; nothing to change in the logger.
 - **Apple menu (owner, 2026-12-18): work list.** D11E4's Apple Menu Items folder has no "Control Panels" entry. A "Control Panels" folder alias, made by D11E4's own Finder (Make Alias) and placed there, does appear in the Apple menu (VERIFIED, session `20261218_171809_alias2_pm7500`). Two problems:
   1. **No submenu.** Owner: "If it does not produce a sub menu then we will need to add that to the work list for later." Work list item: hierarchical Apple-menu submenus, as Apple Menu Options gave System 7.5.
   2. **Choosing it opens nothing.** On the stock golden (session `20261218_182948_eualias_golden_pm7500`) no window opens and the Finder keeps running (VERIFIED); the nub reported AppleEvent coercion asserts (`StandardCoercion`: `fromType == typeAppleEvent || typeAEList`, `dataSize == sizeof(AEDesc)`) and a read-only resource-map assert. On an end-user image the Finder crashes instead (kUnmappedMemoryException at `0xC0073F8C`) and the system restarts it, so the user sees nothing happen (§5.3). HYPOTHESIS: with the debugger traps removed, the code goes on past the failed assert and faults. Work list item: open a folder chosen in the Apple menu. Not dissected, not numbered.

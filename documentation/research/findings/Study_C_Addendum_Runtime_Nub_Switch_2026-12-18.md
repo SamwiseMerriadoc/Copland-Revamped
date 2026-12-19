@@ -183,7 +183,7 @@ The owner approved §8 ("You may proceed"). Condition 1 is one run per machine o
 
 ## 10. Implementation (2026-12-18)
 
-> **Later the same day:** the Debugger Switch was extended. It now reads the new "Power Debugger" control panel's settings at start-up (the nub stays on only with `nub=1`) and, by default, keeps a crash log. The "one call and returns" build described below is the canonical copy that is still shipped. See [Crash Log and Power Debugger](Crash_Log_and_Power_Debugger_2026-12-18.md).
+> **Later the same day:** the Debugger Switch was extended. It now reads the new "Power Debugger" control panel's settings at start-up (the nub stays on only with `nub=1`) and, by default, keeps a crash log. The "one call and returns" build described below (464 bytes, `5c9fc649…`) was the canonical copy until that evening; the end-user patcher now ships the crash-log build (`65860c3d…`) and the panel. See [Crash Log and Power Debugger](Crash_Log_and_Power_Debugger_2026-12-18.md) §5.5.
 
 The owner chose **"Hidden in Extensions"** (condition 2).
 
