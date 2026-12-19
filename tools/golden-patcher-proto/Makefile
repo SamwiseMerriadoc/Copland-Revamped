@@ -42,7 +42,7 @@ endif
 GIO_CFLAGS := $(shell pkg-config --cflags gio-2.0)
 GIO_LIBS   := $(shell pkg-config --libs gio-2.0)
 # helper programs a build runs; the release puts them beside the program (found there first)
-HELPERS := enduserpatch mkcfmapp
+HELPERS := goldenpatch enduserpatch mkcfmapp
 
 .PHONY: all gui libhfs helpers docs-zip clean
 all: golden-patcher-cli$(EXE)

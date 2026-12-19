@@ -26,6 +26,26 @@
  * machine-default RAM ceiling, 256 MiB expansion, perm-pool off) before any work, so the
  * tool can never silently produce a partial or divergent golden.
  *
+ * End-user mode (--end-user; owner decision 2026-12-19, "Native route": the end-user patcher's B3
+ * step without Python). The end-user patcher (tools/golden-patcher-proto, the patcher on Linux, Mac
+ * OS X and Windows) builds a fresh B2 volume from the user's release and ran the frozen Python with
+ * the golden-path flags but its own RAM ceiling. This mode runs the same port on such a volume:
+ *  - --ram-ceiling-mb is required and may be any value from 1 MB up; 256 and below leave the F-28
+ *    early-pool install out, as the frozen `if ceiling > 256` does (no checkpoint line).
+ *  - --gossamer is refused: its twelve prepatches are image offsets of the golden B2 source, which
+ *    a fresh volume does not share (the patcher applies the same changes file by file).
+ *    --gossamer-identity runs the beige G3 identity install alone (the frozen
+ *    install_psmotherboard_gossamer_compatible, which the patcher ran after the frozen tool).
+ *  - --files-root DIR: tracked build inputs are read below DIR (the patcher's downloaded patch
+ *    files) instead of the source tree this program was built from.
+ *  - the last install takes the frozen end-user branch when the volume lacks its golden sibling
+ *    file; the folders it needs must already exist (the frozen code would create them with
+ *    hfsutils; the patcher builds them into the volume).
+ *  - the output may not lie under assets/disk-images (Rule 15: goldens stay untouched).
+ * Everything else (256 MiB expansion, perm-pool off, "Piedmont", classic compat, canonical PEFs,
+ * the per-op list) is the golden path's. Without --end-user, --files-root and --gossamer-identity
+ * are refused and the golden path is unchanged.
+ *
  * Per-operation checkpoints (owner review 2026-12-13 14:06, rulings (ii)/(iv)): after EVERY
  * operation the tool prints its SHA-256 as an "OP nnn name sha" line, in the exact format of
  * the scratch per-operation driver (build/goldenpatch_src/perop_driver.py, untracked), so the
@@ -83,6 +103,9 @@ typedef struct {
     long long ram_ceiling_mb; /* --ram-ceiling-mb; absent = machine default (frozen `or`) */
     int ram_ceiling_given;    /* distinguishes absent from an explicit value */
     const char *json_report;  /* --json-report; still refused (report not ported) */
+    int end_user;             /* --end-user (see the header note) */
+    int gossamer_identity;    /* --gossamer-identity (end-user mode only) */
+    const char *files_root;   /* --files-root (end-user mode only) */
 } opts;
 
 /* Rule-15 geometry staging file (<dst>.partial next to the output image) for stage 4a;
@@ -123,6 +146,10 @@ static void usage(FILE *f)
           "  --block-storage-server PEF  Replace D11E4's BlockStorageServer with the rebuild\n"
           "  --ram-ceiling-mb MB         Size the early kernel pool for this much RAM at most\n"
           "  --json-report PATH          Optional path to write JSON build report\n"
+          "  --end-user                  End-user build of a fresh volume (the end-user patcher's\n"
+          "                             B3 step): any RAM ceiling; see the header comment\n"
+          "  --gossamer-identity         (end-user) the beige G3 identity install alone\n"
+          "  --files-root DIR            (end-user) read tracked build inputs below DIR\n"
           "  -h, --help                  Show this listing and exit\n",
           f);
 }
@@ -199,6 +226,20 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \
     "7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88"
+
+/* Rule 15 for end-user builds: their output must never land among the goldens (as enduserpatch). */
+static void refuse_golden_dir(const char *dst)
+{
+    char *dir = ch_dirname(dst);
+    char *abs = ch_abspath(dir);
+    for (char *p = abs; *p; p++)
+        if (*p == '\\')
+            *p = '/';
+    if (strstr(abs, "/assets/disk-images") != NULL)
+        ch_die("refusing to write an end-user image into %s (goldens stay untouched, Rule 15)", abs);
+    free(abs);
+    free(dir);
+}
 
 /* The frozen tool only warns on a non-canonical PEF and proceeds with the given bytes;
  * here the divergence would silently produce a non-golden image, so a mismatch dies
@@ -279,6 +320,14 @@ int main(int argc, char **argv)
             o.ram_ceiling_given = 1;
         } else if (flag_is(a, "--json-report", &val)) {
             o.json_report = want_value(argc, argv, &i, "--json-report", val);
+        } else if (flag_is(a, "--end-user", &val)) {
+            want_no_inline("--end-user", val);
+            o.end_user = 1;
+        } else if (flag_is(a, "--gossamer-identity", &val)) {
+            want_no_inline("--gossamer-identity", val);
+            o.gossamer_identity = 1;
+        } else if (flag_is(a, "--files-root", &val)) {
+            o.files_root = want_value(argc, argv, &i, "--files-root", val);
         } else {
             if (!unrecognized)
                 unrecognized = a;
@@ -320,10 +369,19 @@ int main(int argc, char **argv)
         ch_die("--gestalt-hardware PEF is required (the golden path installs it)");
     if (!o.bss_pef)
         ch_die("--block-storage-server PEF is required (the golden path installs it)");
+    if (!o.end_user && (o.gossamer_identity || o.files_root))
+        ch_die("--gossamer-identity and --files-root belong to --end-user builds");
+    if (o.end_user) {
+        if (o.gossamer)
+            ch_die("--gossamer with --end-user: the prepatches are image offsets of the golden B2 "
+                   "source; an end-user volume takes them file by file (use --gossamer-identity)");
+        if (!o.ram_ceiling_given || o.ram_ceiling_mb < 1)
+            ch_die("--end-user needs --ram-ceiling-mb (the machine's memory, 1 MB or more)");
+    }
     {
         long long ceiling_default = o.gossamer ? 768 : 1024; /* frozen F28_DEFAULT_CEILING */
         long long ceiling = o.ram_ceiling_given ? o.ram_ceiling_mb : ceiling_default;
-        if (ceiling != ceiling_default)
+        if (!o.end_user && ceiling != ceiling_default)
             ch_die("--ram-ceiling-mb %lld differs from the %s default %lld; the stage-4b+ "
                    "tables bake in the F-28 early pool for the default ceiling",
                    ceiling, o.gossamer ? "gossamer" : "pm7500", ceiling_default);
@@ -344,6 +402,8 @@ int main(int argc, char **argv)
     if (o.out != NULL && strcmp(dst_res, src_res) == 0 && !o.in_place) {
         ch_die("Refusing src == dst write without explicit --in-place (Rule 15)");
     }
+    if (o.end_user)
+        refuse_golden_dir(dst_path);
 
     ch_buf img;
     ch_buf_init(&img);
@@ -353,7 +413,11 @@ int main(int argc, char **argv)
     char src_sha[65];
     ch_sha256_hex(img.p, img.len, src_sha);
 
-    printf("# machine=%s\n", o.gossamer ? "gossamer" : "pm7500");
+    if (o.end_user)
+        printf("# machine=end-user%s ceiling=%lld\n", o.gossamer_identity ? " gossamer-identity" : "",
+               o.ram_ceiling_mb);
+    else
+        printf("# machine=%s\n", o.gossamer ? "gossamer" : "pm7500");
     printf("# src_sha256=%s\n", src_sha);
 
     /* ------------------------------------------------------------- stage 2: staging copy */
@@ -452,7 +516,9 @@ int main(int argc, char **argv)
         in4b.bss_pef = o.bss_pef;
         in4b.ram_ceiling_mb = o.ram_ceiling_given ? o.ram_ceiling_mb
                                                   : (o.gossamer ? 768 : 1024);
-        in4b.gossamer = o.gossamer;
+        in4b.gossamer = o.gossamer || o.gossamer_identity;
+        in4b.end_user = o.end_user;
+        in4b.files_root = o.files_root;
         ch_stage4b_apply(&work, &v2, &in4b, &op);
 
         ch_hfs_close(&v2);

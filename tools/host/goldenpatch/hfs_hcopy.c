@@ -25,6 +25,7 @@
  */
 #include "hfs_hcopy.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "coplandhost/hfs_write.h"
@@ -735,6 +736,69 @@ static size_t folder_mddat_offsets(const ch_buf *ct, uint32_t folder_id, size_t 
     if (n && last)
         *last = offs[n - 1];
     return n;
+}
+
+size_t ch_hcopy_folder_record(const ch_buf *ct, uint32_t folder_id)
+{
+    size_t offs[16], last = 0;
+    if (folder_mddat_offsets(ct, folder_id, offs, sizeof offs / sizeof offs[0], &last) == 0)
+        ch_die("catalog: no folder record for folder %u", folder_id);
+    return last;
+}
+
+uint32_t ch_hcopy_child_folder(const ch_buf *ct, uint32_t parent, const char *name)
+{
+    /* _parse_catalog_raw's dirs: CNID -> (parent, name) over the folder records of every
+     * leaf-typed node, a later record of the same CNID replacing an earlier one. */
+    struct { uint32_t id, par; uint8_t len; uint8_t name[31]; } *dirs = NULL;
+    size_t ndirs = 0, cap = 0, node_idx, k, nlen = strlen(name);
+    uint32_t hit = 0;
+    unsigned hits = 0;
+    if (ct->len < NODE_SZ || ct->p[8] != 0x01)
+        ch_die("Invalid Catalog B-tree node 0 header");
+    for (node_idx = 0; node_idx < ct->len / NODE_SZ; node_idx++) {
+        const uint8_t *node = ct->p + node_idx * NODE_SZ;
+        unsigned ri, nrecs;
+        if (node[8] != ND_LEAF)
+            continue;
+        nrecs = ch_rd16(node + 10);
+        if (nrecs > 256)
+            ch_die("catalog: leaf node %lu record table overruns the node", (unsigned long)node_idx);
+        for (ri = 0; ri < nrecs; ri++) {
+            unsigned ro = ch_rd16(node + NODE_SZ - 2 * (ri + 1)), klen, doff, kl;
+            uint32_t id;
+            if (ro >= NODE_SZ)
+                ch_die("catalog: record offset past node %lu", (unsigned long)node_idx);
+            klen = node[ro];
+            if (klen == 0)
+                continue;
+            doff = ro + 1 + klen + ((1 + klen) % 2);
+            if (ro + 7 + node[ro + 6] > NODE_SZ || doff + 10 > NODE_SZ || node[doff] != CDR_DIR)
+                continue;
+            id = ch_rd32(node + doff + 6);
+            for (k = 0; k < ndirs && dirs[k].id != id; k++)
+                ;
+            if (k == ndirs) {
+                if (ndirs == cap) {
+                    cap = cap ? 2 * cap : 64;
+                    dirs = ch_xrealloc(dirs, cap * sizeof *dirs);
+                }
+                ndirs++;
+            }
+            kl = node[ro + 6] < 31 ? node[ro + 6] : 31;
+            dirs[k].id = id;
+            dirs[k].par = ch_rd32(node + ro + 2);
+            dirs[k].len = (uint8_t)kl;
+            memcpy(dirs[k].name, node + ro + 7, kl);
+        }
+    }
+    for (k = 0; k < ndirs; k++)
+        if (dirs[k].par == parent && dirs[k].len == nlen && memcmp(dirs[k].name, name, nlen) == 0) {
+            hit = dirs[k].id;
+            hits++;
+        }
+    free(dirs);
+    return hits == 1 ? hit : 0;
 }
 
 /* ---- entry point ------------------------------------------------------------------------------- */

@@ -39,4 +39,14 @@ typedef struct {
  * the MDB drLsMod as the frozen tool does. Dies on any path the golden build never takes. */
 void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f);
 
+/* Catalog-fork offset of the data of the last folder record whose dirDirID is folder_id, scanning
+ * as the frozen _folder_records(ct, folder_id)[-1] does (dirCrDat at +10, dirMdDat at +14). Dies
+ * when there is none. */
+size_t ch_hcopy_folder_record(const ch_buf *ct, uint32_t folder_id);
+
+/* The CNID of the folder named name (Mac Roman bytes) in folder parent, as the frozen
+ * _ensure_keepsake_folder's child() finds it over _parse_catalog_raw's folder table (the last record
+ * of a CNID wins); 0 when there is none or more than one. */
+uint32_t ch_hcopy_child_folder(const ch_buf *ct, uint32_t parent, const char *name);
+
 #endif /* COPLANDHOST_GOLDEN_HFS_HCOPY_H */

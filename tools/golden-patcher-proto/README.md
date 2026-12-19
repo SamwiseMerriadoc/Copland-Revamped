@@ -10,8 +10,10 @@ This folder is **not** part of the main build (`make check`, CMake, CI); it has 
 It is made for Fedora and RHEL (the first target; checked on Fedora, where the owner approved the
 design on 2026-12-18) and for Ubuntu (24.04 checked, 2026-12-19). On Mac OS X and Windows the
 window and the download run as well (2026-12-19; the owner approved the look). Those two were
-checked only on GitHub's machines, no image was built on either, and on Windows an image build is
-not possible yet: see "Build (Mac OS X, Windows)".
+checked only on GitHub's machines, and no image was built on either. Since 2026-12-19 the patch
+step is the project's C99 `goldenpatch` (owner decision "Native route"), so no system needs Python
+or hfsutils any more; on Windows only `unar`, for the `.sit`, is still missing: see
+"Build (Mac OS X, Windows)".
 
 From the user's own `Copland D11E4.sit` (or the unpacked release folder) the program builds one
 Beta B3 "Piedmont" **end-user** start-up disk for one machine. It is not a golden image and not the
@@ -46,7 +48,8 @@ GitHub" (window) or passes `--fetch` (command line); never at start-up, never du
 afterwards. One connection:
 
 1. reads the newest commit of the repository's default branch (3 API calls, no account, no token);
-2. downloads the files a build needs (`config/pef/canonical/`, `config/pict/` and the patch scripts)
+2. downloads the files a build needs (`config/pef/canonical/` and `config/pict/`; until 2026-12-19
+   also the Python patch scripts)
    and every documentation file, each checked against its git blob id;
 3. builds `Copland_Documentation_<commit>.zip` from those files (links that leave the ZIP point to
    GitHub at that commit), replacing the ZIP of the previous connection.
@@ -61,8 +64,11 @@ and copies the documentation ZIP next to the disk image.
 1. check or unpack the release (`unar -k visible`);
 2. Alpha and B2 patches (and the beige G3 file patches, by file and offset);
 3. a fresh B2 disk (C99, libhfs);
-4. the project's Python patch script from the downloaded files, with the full B3 option set, and the
-   beige G3 identity step;
+4. the B3 patch set: the C99 `goldenpatch` in its end-user mode (`--end-user`), with the golden
+   images' options, this machine's memory ceiling, the downloaded files and, on the beige G3, its
+   identity step. Before 2026-12-19 this was the Python script `b2s_golden_patcher.py`; on the same
+   fresh volume both give byte-identical images at every memory size the program offers (see the
+   checks);
 5. end-user stages: debugger assert traps off, the hidden "Debugger Switch" in
    `Mac OS Folder:Extensions`, the "Power Debugger" control panel in `Mac OS Folder:Control Panels`
    (left out with a note when the downloaded files do not hold it);
@@ -109,13 +115,13 @@ GitHub's virtual Mac (see the checks), and Apple has deprecated OpenGL.
 ```sh
 make            # command line; fetches + builds libhfs into build/patcher-proto/deps (no root)
 make gui        # the window
-make helpers    # copies enduserpatch and mkcfmapp from the checkout's build next to the program
+make helpers    # copies goldenpatch, enduserpatch and mkcfmapp from the checkout's build next to it
 ```
 
 | | Fedora, RHEL | Ubuntu |
 |---|---|---|
-| To build | `gcc`, `make`, `gtk4-devel` (the command line alone: `glib2-devel`) | `build-essential`, `pkg-config`, `libgtk-4-dev`; `cmake` for the two helper programs |
-| To run | `python3`, `hfsutils`, `unar`, `glib-networking` | `python3`, `hfsutils`, `unar`, `glib-networking`, `ca-certificates` |
+| To build | `gcc`, `make`, `gtk4-devel` (the command line alone: `glib2-devel`); `cmake` for the three helper programs | `build-essential`, `pkg-config`, `libgtk-4-dev`; `cmake` for the three helper programs |
+| To run | `unar`, `glib-networking` | `unar`, `glib-networking`, `ca-certificates` |
 
 `fetch_libhfs.sh` takes libhfs from the distribution's own source package: `dnf download --source`
 on Fedora and RHEL, `apt-get source` on Ubuntu. Ubuntu keeps source packages switched off, and
@@ -123,21 +129,26 @@ switching them on needs root; the script gives apt a private copy of the system'
 with source packages on, in the build folder. Nothing in the system changes, and apt checks the
 archive's signatures as usual.
 
-When the program runs, `hfsutils` gives it `hmount` and `hcopy`, `unar` unpacks a `.sit`, and
-`glib-networking` carries the HTTPS download (a desktop installation has it). The two helper
-programs (`enduserpatch`, `mkcfmapp`) must be beside the program or in the checkout's build.
+When the program runs, `unar` unpacks a `.sit` with its resource forks, and `glib-networking`
+carries the HTTPS download (a desktop installation has it). The three helper programs
+(`goldenpatch`, `enduserpatch`, `mkcfmapp`, the project's own C99 tools) must be beside the program
+or in the checkout's build. Python and hfsutils are no longer needed (2026-12-19).
 
 ## Build (Mac OS X, Windows)
 
 ```sh
 # Mac OS X, with Homebrew and Xcode's command-line tools
-brew install gtk4 glib-networking hfsutils unar
+brew install gtk4 glib-networking unar
 make && make gui
 
 # Windows, in an MSYS2 "UCRT64" shell
 pacman -S --needed make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf \
-    mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-glib-networking
+    mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-glib-networking mingw-w64-ucrt-x86_64-cmake
 make CC=gcc && make CC=gcc gui
+# the three helper programs, built from the checkout with MSYS2's CMake, then put beside the program
+cmake -S ../.. -B ../../build/Release -G "MSYS Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build ../../build/Release --target goldenpatch enduserpatch mkcfmapp
+make helpers
 ```
 
 - **libhfs:** neither system has a source package of it, so `fetch_libhfs.sh` downloads the
@@ -150,15 +161,22 @@ make CC=gcc && make CC=gcc gui
   user's and the computer's name for the privacy rule). `gp_win.manifest` makes the C library take
   file names as UTF-8. The programs need MSYS2's `ucrt64\bin` in `PATH` to run; there is no
   packaged build yet.
-- **Windows cannot build an image yet.** The build steps start Python, the `hfsutils` programs and
-  `unar`, and a Windows installation has none of them; the program checks for them and says so.
-  The window, the machine choices and the download work. How Windows gets these is an open owner
-  decision. Paths are a second matter there: the unpacked release has paths of up to 86 characters
-  below its own folder, under several folder levels of the work folder, and Windows limits a path
-  to 260 characters unless long paths are switched on.
-- **Mac OS X** has all three through Homebrew (`python3` comes with Xcode's tools), so an image
-  build should work there. It has not been run: the machines used for the checks may not hold a
-  Copland release.
+- **Windows: the image build works, except unpacking the `.sit`.** With Python and hfsutils gone,
+  the build needs only the three helper programs, which build on Windows. Run under Wine on Fedora
+  (not on Windows), the whole build of a `pm7500` image from the unpacked release folder ran as a
+  Windows program, and the image starts up to the Finder (see the checks). What is missing is
+  `unar`: a folder unpacked by other Windows tools lacks the resource forks, so a Windows user
+  needs `unar` for `Copland D11E4.sit`, and the program says so when it is missing. The only
+  Windows build found (2026-12-19) is the vendor's own `unarWindows.zip`, which its page calls
+  "slightly outdated" (cross-compiled with Cocotron; version not stated); MSYS2 has no `unar`
+  package. Whether that build handles the release is untested: an open owner decision.
+- **Windows paths:** when the program unpacks a `.sit`, the release lies about 190 characters below
+  the output folder (`.gp-work-…/extract/` and the release's own folders). Windows limits a path to
+  260 characters unless long paths are switched on, so the output folder's path must stay under
+  about 70 characters. The default (`%USERPROFILE%\Documents\Copland`) does; a longer one is
+  untested. A build from an unpacked folder reads that folder in place.
+- **Mac OS X** has `unar` through Homebrew, so an image build should work there. It has not been
+  run: the machines used for the checks may not hold a Copland release.
 - `.github/workflows/patcher-ports.yml` is how both were built and looked at: it runs on the
   branch `work/patcher-ports` and when started by hand, and keeps the screenshots as an artifact.
 
@@ -206,7 +224,11 @@ Linux too. The window also takes `--rom --source --system7 --machine --ram --blu
 | Windows: the window | VERIFIED on that machine: the system's title bar in light and dark (dark frame in dark mode), the machine menu with the accent colour as highlight (tested with purple), the 7100's rows, the system's file dialog, a change from light to dark while the program runs. The home folder is shown as `%USERPROFILE%` |
 | Windows: an image build | Not possible yet (see "Build (Mac OS X, Windows)") |
 | The Windows build of the core under Wine on Fedora (not on Windows) | VERIFIED: 21 of 21 checks of the Windows layer pass (names redacted, real paths, non-ASCII file names, replacing a file, removing a folder tree, argument quoting, exit codes). The HFS volume it builds from the unpacked release lists the same 484 files and 39 folders as the Fedora build's, each with the same type, creator, fork sizes, fork checksums and Finder flags; 130 of 125,829,120 bytes differ. A first attempt failed on a 295-character path and passed through a shorter one |
-| Mac OS X and Windows: an image build, real hardware, Windows 10 and 11, older Mac OS X, Intel Macs, drag and drop | UNKNOWN: not tested. GitHub's machines hold no Copland release and no ROM, and none may be put there |
+| Mac OS X and Windows: an image build, real hardware, Windows 10 and 11, older Mac OS X, Intel Macs, drag and drop | UNKNOWN: not tested on those systems. GitHub's machines hold no Copland release and no ROM, and none may be put there |
+| `goldenpatch --end-user` against the Python script it replaces (2026-12-19): the same fresh volume from this program, every memory size it offers (`pm7500`-family volume at 32, 64, 128, 256, 512, 768, 1024, 1280 MB; beige G3 volume at 32 to 768 MB, with its identity step; 7100-family volume at 256 MB) | VERIFIED: 15 of 15 images byte-identical (`cmp`) |
+| `goldenpatch` on the golden path after the change | VERIFIED: both machines' per-step lists equal the 2026-12-16 promotion gate's line for line, and both outputs are byte-identical to the current goldens (`02ecfbb1…`, `fae4d579…`) |
+| Fedora: `pm7500` (128 MB), beige G3 (128 MB), `pm7100` (72 MB) built with `goldenpatch` | VERIFIED: each starts up to the Finder in DingusPPC, the Extensions window shows the Debugger Switch, 0 debugger events (sessions `20261219_104334_v2_gp_pm7500`, `20261219_104537_v2_gp_pmg3dt`, `20261219_104740_v2_gp_pm7100`) |
+| The whole build as a Windows program under Wine on Fedora (not on Windows): `pm7500` (128 MB) from the unpacked release, the three helper programs cross-compiled with MinGW | VERIFIED: 49 patch steps, image written; it starts up to the Finder in DingusPPC, Debugger Switch in Extensions, 0 debugger events (session `20261219_104109_v2_wine_pm7500`); no user or computer name in the report |
 | Fedora after the port changes (2026-12-19) | VERIFIED: both programs compile without warnings; a `pm7500` build (128 MB) has the same step log as before, line for line; its image `74e10e7f50148795…` starts up to the Finder in DingusPPC, the Extensions window shows the Debugger Switch, 0 debugger events (session `20261219_015048_v2_ports_pm7500`); the window was viewed |
 | All systems: a message on the error output at start, "Trying to measure GtkApplicationWindow … for height of 613, but it needs at least 628" | Known, present since version 0.2; the window is laid out correctly |
 | `pm7200`, `pm8500`, `pm9500`, `pm6100`, `pm8100` | UNKNOWN: built by the same paths, not boot-tested |

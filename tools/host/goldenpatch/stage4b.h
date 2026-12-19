@@ -27,6 +27,11 @@ typedef struct {
     const char *bss_pef;        /* --block-storage-server (canonical) */
     long long ram_ceiling_mb;   /* effective ceiling (explicit value or machine default) */
     int gossamer;
+    /* End-user mode (goldenpatch --end-user; zero on the golden path): a volume the end-user
+     * patcher built fresh from the release, any RAM ceiling (256 MB and below leave F-28 out, as
+     * the frozen `if ceiling > 256`), tracked inputs read below files_root. */
+    int end_user;
+    const char *files_root;     /* NULL: GOLDENPATCH_SOURCE_ROOT */
 } ch_stage4b_inputs;
 
 /* Apply the stage-4b+ installs to *work in reference order, printing one "OP nnn name sha"

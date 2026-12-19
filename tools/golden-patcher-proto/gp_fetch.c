@@ -423,15 +423,11 @@ static void entry_clear(gpointer p) { g_free(((entry_t *)p)->path); }
 
 static int kind_of(const char *p)
 {
-    static const char *const pydirs[] = {"tools/image-analysis/", "tools/reverse-engineering/", "tools/boot/",
-                                         "tools/binary-analysis/"};
     int k = 0;
-    gsize i;
+    /* the tracked build inputs of the patch step (goldenpatch, enduserpatch, mkcfmapp: C99 programs
+     * beside this one, so no scripts are downloaded since 2026-12-19) */
     if (g_str_has_prefix(p, "config/pef/canonical/") || g_str_has_prefix(p, "config/pict/"))
-        k |= 1; /* tracked build inputs of the patch script */
-    for (i = 0; i < G_N_ELEMENTS(pydirs); i++)
-        if (g_str_has_prefix(p, pydirs[i]) && g_str_has_suffix(p, ".py") && !strchr(p + strlen(pydirs[i]), '/'))
-            k |= 1;
+        k |= 1;
     if (g_str_has_prefix(p, "documentation/") || g_str_has_suffix(p, ".md"))
         k |= 2;
     return k;

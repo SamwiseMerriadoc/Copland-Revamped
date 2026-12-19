@@ -3587,42 +3587,84 @@ static void apply_add_gestalt_library(ch_buf *work, ch_hfs *v, const ch_stage4b_
     add_library_file(work, v, files, n_files, ct, GESTALT_PATH, GESTALT_HARDWARE_LIB, in->gestalt_pef);
 }
 
-/* frozen KEEPSAKE_* (tracked build input, read from the source tree as the frozen REPO_ROOT does) */
-#define KEEPSAKE_PICT GOLDENPATCH_SOURCE_ROOT "/config/pict/keepsake.pict"
+/* frozen KEEPSAKE_* (tracked build input, read from the source tree as the frozen REPO_ROOT does;
+ * in end-user mode from the given files root, where the end-user patcher keeps its patch files) */
+#define KEEPSAKE_REL "/config/pict/keepsake.pict"
 #define KEEPSAKE_SHA256 "5f4038661b9dd1746c5a169624eb43070511cbe078a01df0fc999fafa3036b2b"
 #define KEEPSAKE_NAME "Bikes In Beaufort"
 #define KEEPSAKE_SIBLING ":Mac OS Folder:Preferences:ColorSync\xE2\x84\xA2 Profiles:Default System Profile"
+/* the sibling's folders in Mac Roman, for the frozen end-user branch (_ensure_keepsake_folder) */
+static const char *const keepsake_folders[3] = { "Mac OS Folder", "Preferences", "ColorSync\xAA Profiles" };
+
+/* Whether a file path ends with suffix (ch_hfs_find without its die on zero matches). */
+static int has_file(const ch_hfs_file *files, size_t n, const char *suffix)
+{
+    size_t i, sl = strlen(suffix);
+    for (i = 0; i < n; i++) {
+        size_t pl = strlen(files[i].path);
+        if (pl >= sl && strcmp(files[i].path + pl - sl, suffix) == 0)
+            return 1;
+    }
+    return 0;
+}
 
 static void apply_add_keepsake(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                                const ch_hfs_file *files, size_t n_files, ch_buf *ct)
 {
-    const ch_hfs_file *sib = ch_hfs_find(files, n_files, KEEPSAKE_SIBLING);
-    size_t rec = (size_t)sib->leaf_node * 512 + sib->data_off;
+    const char *root = in->files_root ? in->files_root : GOLDENPATCH_SOURCE_ROOT;
+    size_t plen = strlen(root) + sizeof KEEPSAKE_REL;
+    char *pict_path = ch_xmalloc(plen);
     ch_buf pict;
     char sha[65];
     ch_hcopy_file f;
-    (void)in;
 
-    if (ch_read_file(KEEPSAKE_PICT, &pict) != 0)
-        ch_die("cannot read %s", KEEPSAKE_PICT);
+    snprintf(pict_path, plen, "%s%s", root, KEEPSAKE_REL);
+    if (ch_read_file(pict_path, &pict) != 0)
+        ch_die("cannot read %s", pict_path);
     ch_sha256_hex(pict.p, pict.len, sha);
     if (strcmp(sha, KEEPSAKE_SHA256) != 0)
-        ch_die("%s does not match its pinned hash (%.16s...)", KEEPSAKE_PICT, KEEPSAKE_SHA256);
-    if (rec + 52 > ct->len)
-        ch_die("%s: catalog record runs past the catalog", KEEPSAKE_SIBLING);
+        ch_die("%s does not match its pinned hash (%.16s...)", pict_path, KEEPSAKE_SHA256);
 
     memset(&f, 0, sizeof f);
-    f.folder_id = sib->par_id;
+    if (!in->end_user || has_file(files, n_files, KEEPSAKE_SIBLING)) {
+        const ch_hfs_file *sib = ch_hfs_find(files, n_files, KEEPSAKE_SIBLING);
+        size_t rec = (size_t)sib->leaf_node * 512 + sib->data_off;
+        if (rec + 52 > ct->len)
+            ch_die("%s: catalog record runs past the catalog", KEEPSAKE_SIBLING);
+        f.folder_id = sib->par_id;
+        f.cr_dat = ch_rd32(ct->p + rec + 44);
+        f.md_dat = ch_rd32(ct->p + rec + 48);
+    } else {
+        /* frozen end-user branch (add_keepsake_file -> _ensure_keepsake_folder): a fresh volume has
+         * no sibling; the file goes into the sibling's folder, dated like "Mac OS Folder". The frozen
+         * code creates missing folders with hfsutils; here they must already exist (the end-user
+         * patcher builds them into the volume), and the frozen code then writes nothing. */
+        uint32_t id = 2;
+        size_t base_rec;
+        unsigned k;
+        for (k = 0; k < 3; k++) {
+            uint32_t next = ch_hcopy_child_folder(ct, id, keepsake_folders[k]);
+            if (next == 0)
+                ch_die("end-user volume: folder %u of %s is missing (the patcher creates it)", k + 1,
+                       KEEPSAKE_SIBLING);
+            if (k == 0) {
+                base_rec = ch_hcopy_folder_record(ct, next);
+                f.cr_dat = ch_rd32(ct->p + base_rec + 10);
+                f.md_dat = ch_rd32(ct->p + base_rec + 14);
+            }
+            id = next;
+        }
+        f.folder_id = id;
+    }
     f.name = KEEPSAKE_NAME;
     f.type = (const uint8_t *)"PICT";
     f.creator = (const uint8_t *)"ttxt";
     f.data = pict.p;
     f.data_len = pict.len;
-    f.cr_dat = ch_rd32(ct->p + rec + 44);
-    f.md_dat = ch_rd32(ct->p + rec + 48);
     f.label = KEEPSAKE_SIBLING;
     ch_hcopy_add_file(work, v, &f);
     ch_buf_free(&pict);
+    free(pict_path);
 }
 
 typedef void (*ch_stage4b_fn)(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
@@ -3693,6 +3735,8 @@ static int stage4b_run(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, int
         size_t n_files;
         if (o->gossamer_only && !in->gossamer)
             continue; /* gated op: no checkpoint line when it does not apply */
+        if (in->end_user && o->fn == apply_early_pool_for_ceiling && in->ram_ceiling_mb <= 256)
+            continue; /* frozen `if ceiling > 256`: only end-user builds go below the default */
         if (!o->fn)
             return 1; /* not yet ported: stop here; the caller decides whether to die */
         /* Fresh catalog parse from the current image bytes, mirroring the frozen per-install

@@ -79,12 +79,10 @@
 #undef X_OK
 #define X_OK 0 /* Windows has no execute permission: ask only whether the file is there */
 #define GP_EXE ".exe"
-#define GP_PYTHON "python"
 #define GP_HOME_SHOWN "%USERPROFILE%"
 #else
 extern char **environ;
 #define GP_EXE ""
-#define GP_PYTHON "python3"
 #define GP_HOME_SHOWN "~"
 #endif
 #ifndef O_BINARY
@@ -1488,16 +1486,15 @@ static int in_path(const char *name)
 #endif
 }
 
-void gp_missing_host_tools(const char *python, int need_unar, char *out, size_t outn)
+void gp_missing_host_tools(int need_unar, char *out, size_t outn)
 {
-    const char *want[6];
+    const char *want[2];
     size_t n = 0, i, k = 0;
     out[0] = 0;
-    want[n++] = python && python[0] ? python : GP_PYTHON;
+    /* the patch step is the C99 goldenpatch (since 2026-12-19); only a .sit needs a program of the
+     * system's: unar, which unpacks it with its resource forks */
     if (need_unar)
         want[n++] = "unar";
-    want[n++] = "hmount"; /* hfsutils: the patch step adds files with hmount / hcopy / hmkdir */
-    want[n++] = "hcopy";
     for (i = 0; i < n; i++)
         if (!in_path(want[i]) && k + strlen(want[i]) + 2 < outn)
             k += (size_t)snprintf(out + k, outn - k, "%s%s", k ? " " : "", want[i]);
@@ -2103,7 +2100,7 @@ out:
 }
 
 /* ---------------------------------------------------------------------------------------- build */
-/* The patch script prints a long JSON report. Collect it, count its steps, and show its last
+/* goldenpatch prints one checkpoint line per step. Collect them, count the steps, and show the last
  * lines only when the step fails. */
 typedef struct {
     char *p;
@@ -2123,7 +2120,9 @@ static void collect_line(void *ud, const char *line)
     c->n += k;
     c->p[c->n++] = '\n';
     c->p[c->n] = 0;
-    if (strstr(line, "\"id\":"))
+    while (*line == ' ') /* run() indents a program's lines */
+        line++;
+    if (strncmp(line, "OP ", 3) == 0) /* goldenpatch's per-step checkpoint lines */
         c->steps++;
 }
 
@@ -2152,16 +2151,6 @@ static int run_collected(const logger *L, char *const argv[], unsigned *steps)
     return rc;
 }
 
-static const char GOSSAMER_IDENTITY_PY[] =
-    "import sys\n"
-    "sys.dont_write_bytecode = True\n"
-    "sys.path.insert(0, sys.argv[1])\n"
-    "import b2s_golden_patcher as p\n"
-    "img = bytearray(open(sys.argv[2], 'rb').read())\n"
-    "n = p.install_psmotherboard_gossamer_compatible(img)\n"
-    "open(sys.argv[2], 'wb').write(img)\n"
-    "print('  applied', n['id'], n.get('stub', ''))\n";
-
 static const char *family_name(gp_family f)
 {
     return f == GP_FAMILY_PCI ? "Power Macintosh 7500" : f == GP_FAMILY_GOSSAMER ? "beige G3" : "Power Macintosh 7100";
@@ -2171,9 +2160,8 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
 {
     logger L = {fn, ud};
     const gp_machine *M = opt->machine;
-    const char *py = opt->python && opt->python[0] ? opt->python : GP_PYTHON;
     char work[PATH_MAX] = "", extract[PATH_MAX], hex[65], srchex[65] = "", why[256], missing[128];
-    char root[PATH_MAX], pydir[PATH_MAX], patcher[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX];
+    char root[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX], goldenpatch[PATH_MAX];
     char enduser[PATH_MAX], mkcfmapp[PATH_MAX], dswpef[PATH_MAX], dswbin[PATH_MAX], pdpef[PATH_MAX], pdbin[PATH_MAX];
     char outname[64], outimg[PATH_MAX], b2[PATH_MAX], hfs[PATH_MAX], b3[PATH_MAX], report[PATH_MAX];
     char commit[128] = "unknown", ramarg[16], ramargs[160], dswhex[65], pdhex[65] = "";
@@ -2219,14 +2207,12 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         say(&L, "ERROR: the patch files are not here yet (get them from GitHub first)");
         return -1;
     }
-    snprintf(pydir, sizeof pydir, "%s/tools/image-analysis", root);
-    snprintf(patcher, sizeof patcher, "%s/b2s_golden_patcher.py", pydir);
     snprintf(pef, sizeof pef, "%s/config/pef/canonical/68kExceptionVectors.pef", root);
     snprintf(gpef, sizeof gpef, "%s/config/pef/canonical/GestaltHardware.pef", root);
     snprintf(bpef, sizeof bpef, "%s/config/pef/canonical/BlockStorageServer.pef", root);
     snprintf(dswpef, sizeof dswpef, "%s/config/pef/canonical/DebuggerSwitch.pef", root);
     snprintf(pdpef, sizeof pdpef, "%s/config/pef/canonical/PowerDebugger.pef", root);
-    if (!file_exists(patcher) || !file_exists(pef) || !file_exists(gpef) || !file_exists(bpef) ||
+    if (!file_exists(pef) || !file_exists(gpef) || !file_exists(bpef) ||
         sha256_file(dswpef, dswhex) != 0) {
         say(&L, "ERROR: the patch files in %s are incomplete (get them from GitHub again)", root);
         return -1;
@@ -2234,20 +2220,16 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     have_pd = sha256_file(pdpef, pdhex) == 0;
     /* End-user stage tools (owner decision 2026-12-15, Study C option (b)): the committed C99
      * enduserpatch and mkcfmapp. */
-    if (find_tool(opt, root, "enduserpatch", enduser, sizeof enduser) != 0 ||
+    if (find_tool(opt, root, "goldenpatch", goldenpatch, sizeof goldenpatch) != 0 ||
+        find_tool(opt, root, "enduserpatch", enduser, sizeof enduser) != 0 ||
         find_tool(opt, root, "mkcfmapp", mkcfmapp, sizeof mkcfmapp) != 0) {
-        say(&L, "ERROR: the helper programs enduserpatch and mkcfmapp are missing (they belong beside this program)");
+        say(&L, "ERROR: the helper programs goldenpatch, enduserpatch and mkcfmapp are missing (they belong "
+                "beside this program)");
         return -1;
     }
-    gp_missing_host_tools(py, src.kind == 1, missing, sizeof missing);
+    gp_missing_host_tools(src.kind == 1, missing, sizeof missing);
     if (missing[0]) {
-#ifdef _WIN32
-        say(&L, "ERROR: this computer lacks: %s. On Windows the image build is not ready yet: it needs Python, "
-                "hfsutils and unar, which Windows does not bring (see the README).", missing);
-#else
-        say(&L, "ERROR: this computer lacks: %s (install the packages python3, hfsutils%s)", missing,
-            src.kind == 1 ? ", unar" : "");
-#endif
+        say(&L, "ERROR: this computer lacks: %s, which unpacks \"Copland D11E4.sit\" (see the README)", missing);
         return -1;
     }
     if (mkdir(opt->out_dir, 0755) != 0 && errno != EEXIST) {
@@ -2313,6 +2295,18 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         goto done;
     qsort(t.f, t.nf, sizeof *t.f, cmp_file);
     say(&L, "  %zu folders, %zu files from \"Mac OS 8 D11E4 (Debug)\"", t.nd, t.nf);
+    {   /* two folders a booted system has and the release lacks; goldenpatch's last install needs
+         * them (the frozen Python made them itself, with hfsutils) */
+        static const char *const extra[2] = {"Mac OS Folder/Preferences",
+                                             "Mac OS Folder/Preferences/ColorSync\xE2\x84\xA2 Profiles"};
+        size_t i, j;
+        for (i = 0; i < 2; i++) {
+            for (j = 0; j < t.nd && strcmp(t.d[j], extra[i]) != 0; j++)
+                ;
+            if (j == t.nd && tree_dir(&t, extra[i]) != 0)
+                goto done;
+        }
+    }
 
     /* 2. Alpha + B2 (+ the beige G3's own patches) */
     say(&L, "[2/8] Alpha and B2 patches");
@@ -2366,27 +2360,23 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     snprintf(ramarg, sizeof ramarg, "%d", ceiling);
     say(&L, "[4/8] B3 patch set (memory ceiling %d MB)", ceiling);
     {
-        char *argv[] = {(char *)py, "-B", "-u", patcher, "--src", b2, "--out", b3, "--finder-menu-title", "Piedmont",
-                        "--classic-compat", "--blue-box-68k-vectors", pef, "--gestalt-hardware", gpef,
-                        "--block-storage-server", bpef, "--ram-ceiling-mb", ramarg, NULL};
+        /* goldenpatch's end-user mode: the golden path's installs on this fresh volume, with this
+         * machine's ceiling. The beige G3 pre-patches went in file by file above (table GOSSAMER);
+         * its identity install runs in goldenpatch (--gossamer-identity). */
+        char *argv[] = {goldenpatch, "--end-user", "--files-root", root, "--src", b2, "--out", b3,
+                        "--finder-menu-title", "Piedmont", "--classic-compat", "--blue-box-68k-vectors", pef,
+                        "--gestalt-hardware", gpef, "--block-storage-server", bpef, "--ram-ceiling-mb", ramarg,
+                        M->family == GP_FAMILY_GOSSAMER ? "--gossamer-identity" : NULL, NULL};
         unsigned steps = 0;
         if (run_collected(&L, argv, &steps) != 0) {
             say(&L, "ERROR: the B3 patch step failed");
             goto done;
         }
-        say(&L, "  %u patch steps applied", steps);
+        say(&L, "  %u patch steps applied%s", steps,
+            M->family == GP_FAMILY_GOSSAMER ? " (beige G3: PSMotherboard accepts the machine's own name)" : "");
     }
-    remove(b2);
-    if (M->family == GP_FAMILY_GOSSAMER) {
-        /* the patch script ties this step to its own beige G3 pre-patches, which this program has
-         * already applied file by file (table GOSSAMER above) */
-        char *argv[] = {(char *)py, "-I", "-c", (char *)GOSSAMER_IDENTITY_PY, pydir, b3, NULL};
-        say(&L, "  beige G3: PSMotherboard accepts the machine's own name");
-        if (run(&L, argv, NULL, 0) != 0) {
-            say(&L, "ERROR: the beige G3 identity step failed");
-            goto done;
-        }
-    }
+    if (!opt->keep_work)
+        remove(b2);
 
     /* 5. end-user stage */
     say(&L, "[5/8] End-user stage");
