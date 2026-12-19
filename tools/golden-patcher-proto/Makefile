@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Golden Patcher PROTOTYPE — standalone build (deliberately not part of the main CMake / make check).
 #   make          CLI (golden-patcher-cli)
-#   make gui      GTK4 window (golden-patcher), needs gtk4-devel
+#   make gui      GTK4 window (golden-patcher), needs gtk4-devel (Fedora, RHEL) or libgtk-4-dev (Ubuntu)
 #   make docs-zip release documentation ZIP from the current commit
 REPO    := $(abspath ../..)
 OUT     := $(REPO)/build/patcher-proto

@@ -7,8 +7,9 @@ decision, 2026-12-02). Nothing outside this directory links or includes it, and 
 not in the repository: `fetch_libhfs.sh` fetches Fedora's source package when the program is built.
 
 This folder is **not** part of the main build (`make check`, CMake, CI); it has its own Makefile.
-First target: Fedora and RHEL (owner, 2026-12-18). The owner approved the design on 2026-12-18; the
-Windows, Mac OS X and Ubuntu ports follow.
+It is made for Fedora and RHEL (the first target; checked on Fedora, where the owner approved the
+design on 2026-12-18) and for Ubuntu (24.04 checked, 2026-12-19). The Windows and Mac OS X ports
+follow.
 
 From the user's own `Copland D11E4.sit` (or the unpacked release folder) the program builds one
 Beta B3 "Piedmont" **end-user** start-up disk for one machine. It is not a golden image and not the
@@ -76,19 +77,35 @@ GTK4. The title bar and the file dialogs are the system's. Inside the window the
 Copland's Platinum look: gray face, black frames, beveled buttons, a ring around the default button,
 pop-up menus with the double arrow, an X in a checked box. In dark mode the shapes stay and the
 colours come from the system (window, text and field colours of the theme, and the system's accent
-colour through the desktop portal; a change of scheme is followed while the program runs). Font: the
-first of Charcoal, Virtue, ChicagoFLF, Chicago that is installed; else the system font in bold.
+colour through the desktop portal; a change of scheme is followed while the program runs). Where the
+portal reports no accent colour (Ubuntu 24.04), the accent is the theme's selection colour, so it
+follows Ubuntu's accent setting. Font: the first of Charcoal, Virtue, ChicagoFLF, Chicago that is
+installed; else the system's own font, bold for the controls and regular for the small text (on
+Ubuntu: Ubuntu Sans). The program draws the pop-up menu's double arrow itself, so it needs no SVG
+loader.
 
-## Build (Fedora, RHEL)
+## Build (Fedora, RHEL, Ubuntu)
 
 ```sh
 make            # command line; fetches + builds libhfs into build/patcher-proto/deps (no root)
-make gui        # the window; needs gtk4-devel
+make gui        # the window
 make helpers    # copies enduserpatch and mkcfmapp from the checkout's build next to the program
 ```
 
-Needed when the program runs: `python3`, `hfsutils` (`hmount`, `hcopy`), `unar` (for a `.sit`), and
-the two helper programs (`enduserpatch`, `mkcfmapp`) beside the program or in the checkout's build.
+| | Fedora, RHEL | Ubuntu |
+|---|---|---|
+| To build | `gcc`, `make`, `gtk4-devel` (the command line alone: `glib2-devel`) | `build-essential`, `pkg-config`, `libgtk-4-dev`; `cmake` for the two helper programs |
+| To run | `python3`, `hfsutils`, `unar`, `glib-networking` | `python3`, `hfsutils`, `unar`, `glib-networking`, `ca-certificates` |
+
+`fetch_libhfs.sh` takes libhfs from the distribution's own source package: `dnf download --source`
+on Fedora and RHEL, `apt-get source` on Ubuntu. Ubuntu keeps source packages switched off, and
+switching them on needs root; the script gives apt a private copy of the system's package sources
+with source packages on, in the build folder. Nothing in the system changes, and apt checks the
+archive's signatures as usual.
+
+When the program runs, `hfsutils` gives it `hmount` and `hcopy`, `unar` unpacks a `.sit`, and
+`glib-networking` carries the HTTPS download (a desktop installation has it). The two helper
+programs (`enduserpatch`, `mkcfmapp`) must be beside the program or in the checkout's build.
 
 ## Use
 
@@ -116,6 +133,12 @@ also takes `--rom --source --system7 --machine --ram --bluescsi --out --details`
 | Window: download, then build `pm7500` from the downloaded files | VERIFIED: image, documentation ZIP and report written |
 | Download after the push of `14b7ceb` | VERIFIED: 15 patch files, 9 files downloaded, the documentation ZIP replaced; a `pm7500` build from the download holds the crash-log Debugger Switch (`65860c3d…`) and the Power Debugger (`f9fbac1a…`). Not boot-tested: the same two files passed in the checkout builds above |
 | The program as first committed (2026-12-19): a `pm7500` build (128 MB) from the download at `14b7ceb` | VERIFIED: image `c1d4a8b47e06a8e3…` starts up to the Finder in DingusPPC, the Extensions window shows the Debugger Switch, 0 debugger events (session `20261219_000201_v2_publish_check_pm7500`) |
+| Ubuntu 24.04.5 in a container (GCC 13.3, GTK 4.14.5), as an ordinary user: build | VERIFIED: libhfs from `apt-get source` (the same upstream archive as Fedora's, SHA-256 `bc9d22d6…`, with Debian's five fixes); both programs compile without warnings. The same in a second container that holds only the packages named under "Build" |
+| Ubuntu 24.04: download, then `pm7500` (128 MB) from the command line and from the window | VERIFIED: 160 files downloaded; the documentation ZIP holds the same 146 files with the same checksums as on Fedora. The image (`ccbe560e…`) has the same step log as the Fedora build and differs from it in 296 bytes. It starts up to the Finder in DingusPPC on the Fedora host, Extensions shows the Debugger Switch, 0 debugger events (session `20261219_003120_v2_ubuntu_pm7500`). The window's own GitHub check and Build Disk wrote image, ZIP and report |
+| Ubuntu 24.04: the window with Ubuntu's theme (Yaru), font and window buttons, on a virtual display | VERIFIED: light and dark. Dark mode was read from the settings portal with no tester setting, and followed when the setting changed while the program ran. The accent follows the Yaru accent (orange, blue). The system's file chooser opens |
+| Ubuntu: a full desktop session (GNOME on Wayland), drag and drop, other Ubuntu releases, Debian | UNKNOWN: not tested |
+| RHEL | UNKNOWN: not tested; every Fedora check above ran on Fedora 45 |
+| Fedora after the changes of 2026-12-19 (double arrow drawn as PNG, font of the small text, `fetch_libhfs.sh`) | VERIFIED: the script builds the same libhfs code in a fresh folder as before; the window in light and dark shows the arrows and the same layout; its GitHub check and Build Disk wrote image, ZIP and report |
 | `pm7200`, `pm8500`, `pm9500`, `pm6100`, `pm8100` | UNKNOWN: built by the same paths, not boot-tested |
 | Other memory sizes | UNKNOWN: not boot-tested |
 | Real hardware with a BlueSCSI adapter | UNKNOWN: no real-hardware test yet. The PCI machines and the beige G3 also need Open Firmware start-up settings that the program does not set |

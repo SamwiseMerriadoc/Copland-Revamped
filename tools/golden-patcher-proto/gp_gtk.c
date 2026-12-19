@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_gtk.c — Golden Patcher PROTOTYPE, GTK 4 window for RHEL and Fedora (owner, 2026-12-18).
+ * gp_gtk.c — Golden Patcher PROTOTYPE, GTK 4 window for RHEL, Fedora and Ubuntu (owner, 2026-12-18).
  *
  * Layout: a drop area for the Macintosh ROM and the Copland D11E4 folder (each with a file-browser
  * button), the user's machine (model, memory, emulator or real hardware), the patch files (fetched
@@ -89,7 +89,7 @@ static const char CSS_RULES[] =
     ".platinum button.pl.default:disabled { box-shadow: 0 0 0 2px @pl_face, 0 0 0 3px @pl_dim; }\n"
     /* pop-up menus */
     ".platinum dropdown > button { padding: 1px 6px 1px 10px; }\n"
-    ".platinum dropdown > button > box > arrow { -gtk-icon-source: url(\"%ARROWS%\"); -gtk-icon-size: 12px;"
+    ".platinum dropdown > button > box > arrow { -gtk-icon-source: %ARROWS%; -gtk-icon-size: 12px;"
     "  min-width: 12px; min-height: 12px; margin-left: 8px; }\n"
     ".platinum popover, .platinum popover.menu { background: none; padding: 0; margin: 0; }\n"
     ".platinum popover > arrow { background: none; border: none; box-shadow: none; }\n"
@@ -139,16 +139,51 @@ static const char CSS_RULES[] =
     ".platinum textview, .platinum textview > text { background-color: @pl_field; color: @pl_field_fg; }\n"
     ".platinum textview { padding: 4px 6px; }\n";
 
-static char *arrows_data_url(gboolean dark)
+static cairo_status_t png_collect(void *closure, const unsigned char *data, unsigned int length)
 {
-    char *svg = g_strdup_printf("<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'>"
-                                "<path fill='%s' d='M6 0.5 L10 4.8 H2 Z M6 11.5 L10 7.2 H2 Z'/></svg>",
-                                dark ? "#eeeeee" : "#000000");
-    char *b64 = g_base64_encode((const guchar *)svg, strlen(svg)), *url;
-    url = g_strconcat("data:image/svg+xml;base64,", b64, NULL);
-    g_free(svg);
+    g_byte_array_append(closure, data, length);
+    return CAIRO_STATUS_SUCCESS;
+}
+
+/* One PNG of the pop-up menu's double arrow, 12 points square, at the given pixel scale. */
+static char *arrows_png_url(gboolean dark, int scale)
+{
+    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 12 * scale, 12 * scale);
+    cairo_t *cr = cairo_create(surf);
+    GByteArray *png = g_byte_array_new();
+    double c = dark ? 0xEE / 255.0 : 0.0;
+    char *b64, *url;
+    cairo_scale(cr, scale, scale);
+    cairo_set_source_rgb(cr, c, c, c);
+    cairo_move_to(cr, 6, 0.5);
+    cairo_line_to(cr, 10, 4.8);
+    cairo_line_to(cr, 2, 4.8);
+    cairo_close_path(cr);
+    cairo_move_to(cr, 6, 11.5);
+    cairo_line_to(cr, 10, 7.2);
+    cairo_line_to(cr, 2, 7.2);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    cairo_surface_write_to_png_stream(surf, png_collect, png);
+    cairo_surface_destroy(surf);
+    b64 = g_base64_encode(png->data, png->len);
+    url = g_strconcat("url(\"data:image/png;base64,", b64, "\")", NULL);
     g_free(b64);
+    g_byte_array_unref(png);
     return url;
+}
+
+/* The double arrow as a CSS image. The program draws it itself, as PNG, in two sizes (ordinary and
+ * high-resolution displays): an SVG picture needs the system's SVG loader, which a small Ubuntu
+ * installation does not have, and the arrows were then missing. */
+static char *arrows_css_image(gboolean dark)
+{
+    char *one = arrows_png_url(dark, 1), *two = arrows_png_url(dark, 2);
+    char *img = g_strconcat("-gtk-scaled(", one, ", ", two, ")", NULL);
+    g_free(one);
+    g_free(two);
+    return img;
 }
 
 static void apply_look(App *a)
@@ -202,13 +237,25 @@ static void apply_look(App *a)
         g_string_append(css, ".platinum, .platinum popover { font-size: 12px; font-weight: bold; }\n");
     if (small)
         g_string_append_printf(css, ".platinum label.caption { font-family: \"%s\"; font-size: 11px; }\n", small);
-    else
-        g_string_append(css, ".platinum label.caption { font-family: sans-serif; font-size: 11px;"
-                             " font-weight: normal; }\n");
+    else { /* the system's own font, as the desktop sets it (Ubuntu: Ubuntu Sans); else plain sans-serif */
+        char *name = NULL, *fam = NULL;
+        g_object_get(gtk_settings_get_default(), "gtk-font-name", &name, NULL);
+        if (name) {
+            PangoFontDescription *d = pango_font_description_from_string(name);
+            const char *f = pango_font_description_get_family(d);
+            if (f && f[0] && !strpbrk(f, "\"\\\n"))
+                fam = g_strdup(f);
+            pango_font_description_free(d);
+        }
+        g_string_append_printf(css, ".platinum label.caption { font-family: %s%s%ssans-serif; font-size: 11px;"
+                                    " font-weight: normal; }\n", fam ? "\"" : "", fam ? fam : "", fam ? "\", " : "");
+        g_free(fam);
+        g_free(name);
+    }
     g_string_append_printf(css, ".platinum label.heading { font-size: 18px; }\n"
                                 ".platinum textview { font-family: %s%s%smonospace; font-size: 10.5px;"
                                 " font-weight: normal; }\n", mono ? "\"" : "", mono ? mono : "", mono ? "\", " : "");
-    url = arrows_data_url(a->dark);
+    url = arrows_css_image(a->dark);
     parts = g_strsplit(CSS_RULES, "%ARROWS%", -1);
     rules = g_strjoinv(url, parts);
     g_string_append(css, rules);
@@ -986,8 +1033,11 @@ static void build_window(App *a)
     gtk_window_set_resizable(GTK_WINDOW(a->win), FALSE);
     /* The frame is the system's: no title bar of our own. Testers on a display with no window
      * manager (screenshots on Xvfb) can ask for GTK's standard one, the one GNOME shows. */
-    if (g_getenv("GP_TEST_TITLEBAR"))
-        gtk_window_set_titlebar(GTK_WINDOW(a->win), gtk_header_bar_new());
+    if (g_getenv("GP_TEST_TITLEBAR")) {
+        GtkWidget *bar = gtk_header_bar_new();
+        gtk_widget_add_css_class(bar, "default-decoration"); /* the class GTK gives its own title bar */
+        gtk_window_set_titlebar(GTK_WINDOW(a->win), bar);
+    }
 
     root = a->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_add_css_class(root, "platinum");
