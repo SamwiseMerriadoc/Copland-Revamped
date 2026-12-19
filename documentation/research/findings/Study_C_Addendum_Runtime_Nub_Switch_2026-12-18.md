@@ -183,6 +183,8 @@ The owner approved §8 ("You may proceed"). Condition 1 is one run per machine o
 
 ## 10. Implementation (2026-12-18)
 
+> **Later the same day:** the Debugger Switch was extended. It now reads the new "Power Debugger" control panel's settings at start-up (the nub stays on only with `nub=1`) and, by default, keeps a crash log. The "one call and returns" build described below is the canonical copy that is still shipped. See [Crash Log and Power Debugger](Crash_Log_and_Power_Debugger_2026-12-18.md).
+
 The owner chose **"Hidden in Extensions"** (condition 2).
 
 **How D11E4 starts it (`VERIFIED`, decompile of `SystemProcess` `LaunchBackgroundApps`, Ghidra `0x1000065c`):** `FindFolder(kOnSystemDisk, 'extn')`, then for every catalog entry in that folder that is a file (`ioFlAttrib` bit 4 clear) of type `'appe'`, `LaunchApplication` with launch flags `0x4800` (continue, don't switch to it). No creator or `SIZE` check; a launch error goes to the system log. D11E4's own `NotificationServer` (`appe`, `SIZE` flags `0x1480`) is started this way.

@@ -87,6 +87,8 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | --- | --- | --- |
 | [Copland on Other Emulators](research/findings/Copland_Alternative_Emulators_Study.md) | Our images on unpatched DingusPPC (done), QEMU, SheepShaver and others; which second emulator to support | Complete; roadmap wording approved (2026-12-17) |
 | [Study C: Debugger-Free Options](research/findings/Study_C_Debugger_Free_Options_2026-12-15.md) | Running Copland with no debugger host: three options compared | Record 2026-12-15 |
+| [PPC Testers](research/findings/PPC_Testers_2026-12-18.md) | Native PowerPC programs from the owner's archive, the Internet Archive, the Apple SDK and the Mac OS 9.2.1 CD on all three builds: what runs, what fails to load and why, the installer pass, open items (2026-12-18) |
+| [Crash Log and Power Debugger](research/findings/Crash_Log_and_Power_Debugger_2026-12-18.md) | The crash log (D11E4's debugger hook, a kernel-task logger in the Debugger Switch) and the "Power Debugger" control panel: design, tests on all three builds | Record 2026-12-18 |
 | [Carbon Proof of Concept](research/findings/Carbon_Proof_of_Concept_2026-12-18.md) | A clean-room `CarbonLib` for D11E4 (roadmap LT-3): survey, design, tests on all three builds | Record 2026-12-18 |
 | [Study C Addendum: Run-Time Nub Switch](research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md) | Task 3.2: switching the nub off at run time, R1–R5 on all three builds; proposal for the owner | Record 2026-12-18 |
 | [D11E4 Multitasking Workup](research/findings/Copland_D11E4_Multitasking_Workup.md) | The scheduler, the cooperative layer and preemption feasibility | Record 2026-12-07 |

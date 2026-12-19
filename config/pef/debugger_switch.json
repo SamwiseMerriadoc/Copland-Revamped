@@ -2,8 +2,35 @@
   "elf": "build/pef/debugger_switch.ppc.o",
   "out_pef": "build/pef/DebuggerSwitch.pef",
   "main": "DebuggerSwitchMain",
-  "imports": {
-    "KernelDebugUtil": "Kernel"
+  "import_stack_words": {
+    "CreateTask": 1
   },
-  "exports": []
+  "imports": {
+    "KernelDebugUtil": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "GetTaskInformation": "Kernel",
+    "DelayFor": "Kernel",
+    "DSRegisterDebugger": "DebuggerSupport",
+    "DSWaitForException": "DebuggerSupport",
+    "DSResumeFromException": "DebuggerSupport",
+    "FindFolder": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "SetFPos": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib",
+    "GetDateTime": "InterfaceLib",
+    "SecondsToDate": "InterfaceLib",
+    "GetNextProcess": "InterfaceLib",
+    "GetProcessInformation": "InterfaceLib",
+    "GetEOF": "InterfaceLib"
+  },
+  "exports": [
+    "CrashWatchTask"
+  ]
 }

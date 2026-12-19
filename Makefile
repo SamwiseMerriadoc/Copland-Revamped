@@ -43,6 +43,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/68kExceptionVectors.pef \
 	$(PEF_DIR)/GestaltHardware.pef \
 	$(PEF_DIR)/DebuggerSwitch.pef \
+	$(PEF_DIR)/PowerDebugger.pef \
 	$(PEF_DIR)/CarbonLib.pef \
 	$(PEF_DIR)/CarbonNetworking.pef
 
@@ -122,6 +123,13 @@ $(PEF_DIR)/debugger_switch.ppc.o: source/copland/system/debugger_switch.c | $(PE
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/DebuggerSwitch.pef: $(PEF_DIR)/debugger_switch.ppc.o config/pef/debugger_switch.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/debugger_switch.json
+
+# PowerDebugger: the "Power Debugger" control panel (owner decisions 2026-12-18): low-level debugger and
+# crash log settings, read by the DebuggerSwitch at start-up.
+$(PEF_DIR)/power_debugger.ppc.o: source/copland/system/power_debugger.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/PowerDebugger.pef: $(PEF_DIR)/power_debugger.ppc.o config/pef/power_debugger.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/power_debugger.json
 
 # CarbonLib: Carbon proof of concept (owner decision 2026-12-18: long-term item, PoC now). Most Carbon
 # names are re-exports of D11E4 libraries ("reexports", a C99-only elf2pef key).
