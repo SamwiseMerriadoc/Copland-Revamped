@@ -173,29 +173,6 @@ void gp_win_names(char *user, size_t usern, char *host, size_t hostn, char *home
         from_w(w, home, homen);
 }
 
-int gp_win_in_path(const char *name)
-{
-    wchar_t *w = to_w(name), found[1024];
-    int ok = 0;
-    if (!w)
-        return 0;
-    if (strpbrk(name, "/\\:")) { /* a path: the file itself, or with .exe */
-        size_t n = wcslen(w);
-        wchar_t *e = malloc((n + 5) * sizeof *e);
-        ok = GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
-        if (!ok && e) {
-            memcpy(e, w, n * sizeof *e);
-            memcpy(e + n, L".exe", 5 * sizeof *e);
-            ok = GetFileAttributesW(e) != INVALID_FILE_ATTRIBUTES;
-        }
-        free(e);
-    } else {
-        ok = SearchPathW(NULL, w, L".exe", 1024, found, NULL) > 0;
-    }
-    free(w);
-    return ok;
-}
-
 /* ---- starting a program ---- */
 typedef struct {
     wchar_t *p;

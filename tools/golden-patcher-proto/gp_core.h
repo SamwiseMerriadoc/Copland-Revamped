@@ -89,10 +89,6 @@ int gp_resolve_source(const char *path, gp_source *out, char *why, size_t whyn);
  * partitions, -1 with a reason. gp_build() does the full check. */
 int gp_check_system7_image(const char *path, char *why, size_t whyn);
 
-/* Host programs a build needs and does not find, as a space-separated list ("" when all are
- * there). need_unar: the source is the archive. */
-void gp_missing_host_tools(int need_unar, char *out, size_t outn);
-
 /* Best guess at the copland-os checkout from the executable's location (exe/../..). */
 char *gp_default_repo_root(const char *argv0);
 

@@ -14,8 +14,8 @@ CFLAGS  ?= -O2 -g
 # libhfs's headers are for "hfs.h" only (-iquote): on a file system that ignores case (Mac OS X,
 # Windows) its block.h would otherwise answer the system's own <Block.h>
 CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter -iquote $(LIBHFS)
-CORE    := gp_core.c gp_fetch.c sha256.c
-HDRS    := gp_core.h gp_fetch.h sha256.h
+CORE    := gp_core.c gp_fetch.c gp_sit.c sha256.c
+HDRS    := gp_core.h gp_fetch.h gp_sit.h sha256.h
 # the system-dependent parts: the program's file suffix, and what the window links besides GTK
 EXE      :=
 SYS_OBJ  :=
@@ -44,7 +44,7 @@ GIO_LIBS   := $(shell pkg-config --libs gio-2.0)
 # helper programs a build runs; the release puts them beside the program (found there first)
 HELPERS := goldenpatch enduserpatch mkcfmapp
 
-.PHONY: all gui libhfs helpers docs-zip clean
+.PHONY: all gui libhfs helpers docs-zip clean test
 all: golden-patcher-cli$(EXE)
 
 libhfs: $(LIBHFS)/libhfs.a
@@ -53,6 +53,12 @@ $(LIBHFS)/libhfs.a:
 
 golden-patcher-cli$(EXE): gp_cli.c $(CORE) $(HDRS) $(SYS_OBJ) $(LIBHFS)/libhfs.a
 	$(CC) $(CFLAGS) $(GIO_CFLAGS) -o $@ gp_cli.c $(CORE) $(SYS_OBJ) $(LIBHFS)/libhfs.a $(GIO_LIBS)
+
+# the StuffIt reader's own test: a small archive written in memory, no Copland files needed
+test: gp_sit_test$(EXE)
+	./gp_sit_test$(EXE)
+gp_sit_test$(EXE): gp_sit_test.c gp_sit.c gp_sit.h
+	$(CC) $(CFLAGS) -o $@ gp_sit_test.c
 
 gui: golden-patcher$(EXE)
 golden-patcher$(EXE): gp_gtk.c $(CORE) $(HDRS) $(SYS_OBJ) $(LIBHFS)/libhfs.a
@@ -70,4 +76,4 @@ docs-zip:
 	sh ./make_docs_zip.sh $(REPO) $(OUT)
 
 clean:
-	rm -f golden-patcher-cli$(EXE) golden-patcher$(EXE) $(addsuffix $(EXE),$(HELPERS)) gp_win_res.o
+	rm -f golden-patcher-cli$(EXE) golden-patcher$(EXE) $(addsuffix $(EXE),$(HELPERS)) gp_win_res.o gp_sit_test$(EXE)
