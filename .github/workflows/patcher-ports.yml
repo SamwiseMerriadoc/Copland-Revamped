@@ -108,11 +108,32 @@ jobs:
           killall WindowManager 2>/dev/null || true
           export GP_TEST_TRACE=1
 
+          drawn() {  # wait until the program's trace shows both follow-up drawings (60 s at most), then 3 s
+            for _ in $(seq 1 60); do
+              [ "$(grep -c draw_again "$1" || true)" -ge 2 ] && break
+              sleep 1
+            done
+            sleep 3
+          }
+
+          # GTK's own choice of renderer, for the record: how long the window stays empty, and what
+          # the program's main thread is doing meanwhile
+          GP_TEST_GTK_RENDERER=1 GSK_DEBUG=renderer ./golden-patcher > "$OUT/mac_gtk_renderer.log" 2>&1 &
+          pid=$!
+          sleep 5
+          sample "$pid" 4 -file "$OUT/mac_gtk_renderer_sample.txt" > /dev/null 2>&1 || echo "sample: not possible here"
+          drawn "$OUT/mac_gtk_renderer.log"
+          read -r id x y w h <<< "$("$RUNNER_TEMP/winid" "$pid" || true)"
+          if [ -n "${id:-}" ]; then screencapture -x -o -l "$id" "$OUT/mac_light_ready_gtk_renderer.png" || true; fi
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          grep -E '^\[gp|enderer' "$OUT/mac_gtk_renderer.log" | head -12 || true
+
           shot() {   # shot <name> [program arguments]; CLICK="dx dy" presses there (window-relative) first
             name=$1; shift
             ./golden-patcher "$@" > "$OUT/$name.log" 2>&1 &
             pid=$!
-            sleep 8
+            drawn "$OUT/$name.log"
             read -r id x y w h <<< "$("$RUNNER_TEMP/winid" "$pid" || true)"
             echo "$name: process $pid, window ${id:-none} at ${x:-?},${y:-?} size ${w:-?}x${h:-?}"
             if [ -n "${CLICK:-}" ] && [ -n "${id:-}" ] && command -v cliclick > /dev/null; then
@@ -137,9 +158,9 @@ jobs:
           # light: the system's own setting, nothing forced in the program
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
           LATER=10 shot mac_light_ready
-          GSK_RENDERER=cairo LATER=10 shot mac_light_ready_cairo
           shot mac_light_7100_bluescsi --machine pm7100 --bluescsi
           CLICK="210 317" shot mac_light_machine_menu
+          CLICK="173 234" shot mac_light_file_dialog
           GP_TEST_FONT=Silom shot mac_light_font_silom
           GP_TEST_FONT="Helvetica Neue" shot mac_light_font_helvetica
 
@@ -157,13 +178,14 @@ jobs:
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
           ./golden-patcher > "$OUT/mac_live.log" 2>&1 &
           pid=$!
-          sleep 8
+          drawn "$OUT/mac_live.log"
           read -r id x y w h <<< "$("$RUNNER_TEMP/winid" "$pid" || true)"
           if [ -n "${id:-}" ]; then screencapture -x -o -l "$id" "$OUT/mac_live_1_light.png" || true; fi
           defaults write -g AppleInterfaceStyle -string Dark
-          sleep 6
+          sleep 10
           if [ -n "${id:-}" ]; then screencapture -x -o -l "$id" "$OUT/mac_live_2_switched_to_dark.png" || true; fi
           kill "$pid" 2>/dev/null || true
+          grep -E '^\[gp' "$OUT/mac_live.log" | head -12 || true
           ls -la "$OUT"
 
       - uses: actions/upload-artifact@v4
@@ -227,6 +249,9 @@ jobs:
         run: |
           OUT="$RUNNER_TEMP/out"
           ./golden-patcher-cli.exe --fetch 2>&1 | tee "$OUT/fetch.log"
+          # where GLib put the cache on Windows (folder names only below the user's folder)
+          find "$LOCALAPPDATA" -maxdepth 6 -type d -name 'copland-patcher' 2>/dev/null |
+              sed "s#^$LOCALAPPDATA#%LOCALAPPDATA%#" | tee "$OUT/cache_place.txt" || true
 
       - name: The window in light and dark
         shell: pwsh
@@ -252,6 +277,8 @@ jobs:
           }
           "@
           [W]::SetProcessDPIAware() | Out-Null
+          (New-Object -ComObject Shell.Application).MinimizeAll()   # nothing of the machine's own behind the window
+          $env:GP_TEST_TRACE = '1'
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           Write-Host "screen $($screen.Width)x$($screen.Height)"
           $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -301,6 +328,7 @@ jobs:
           Shot 'win_light_ready' $null $null
           Shot 'win_light_7100_bluescsi' @('--machine', 'pm7100', '--bluescsi') $null
           Shot 'win_light_machine_menu' $null @(215, 322)
+          Shot 'win_light_file_dialog' $null @(169, 237)
 
           # dark: again the system's own setting
           Set-Scheme 0

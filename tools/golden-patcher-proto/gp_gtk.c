@@ -1479,6 +1479,15 @@ int main(int argc, char **argv)
     if (!g_getenv("GP_TEST_TITLEBAR"))
         g_setenv("GTK_CSD", "0", TRUE);
 #endif
+#ifdef __APPLE__
+    /* Mac OS X: draw with cairo unless the user names a renderer (GSK_RENDERER). GTK's own choice
+     * there is OpenGL, which Apple has deprecated. On GitHub's virtual Mac (macOS 15, GTK 4.24.2,
+     * 2026-12-19) the window stayed empty for 13 to 15 seconds with GTK's choice and was drawn at
+     * once with cairo. Nothing in this window needs a graphics card. Testers: GP_TEST_GTK_RENDERER=1
+     * leaves the choice to GTK. */
+    if (!g_getenv("GSK_RENDERER") && !g_getenv("GP_TEST_GTK_RENDERER"))
+        g_setenv("GSK_RENDERER", "cairo", TRUE);
+#endif
     gapp = gtk_application_new("org.coplandrevamped.GoldenPatcher", G_APPLICATION_NON_UNIQUE);
     g_signal_connect(gapp, "activate", G_CALLBACK(on_activate), &app);
     rc = g_application_run(G_APPLICATION(gapp), 1, argv);
