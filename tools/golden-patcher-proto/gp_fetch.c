@@ -13,12 +13,13 @@
  *      file; links that leave the ZIP are pointed at GitHub at the same commit, as
  *      make_docs_zip.sh does).
  * The only hosts ever contacted are the GitHub ones in ALLOWED_HOSTS, over TLS with the system's
- * certificate checks. The requests carry no cookies, no token and a fixed User-Agent.
+ * certificate checks (the Mac OS X app: with the list of trusted certificates it carries, see
+ * gp_bundle_ca_file()). The requests carry no cookies, no token and a fixed User-Agent.
  *
  * HTTP is spoken directly over GIO (GSocketClient + TLS from glib-networking, both already
  * present wherever GTK 4 is): no libcurl build dependency.
  */
-#include "gp_fetch.h"
+#include "gp_fetch.h" /* and gp_core.h */
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
@@ -953,6 +954,17 @@ int gp_fetch(const char *cache_dir, gp_log_fn fn, gp_progress_fn prog, void *ud,
     if (!g_tls_backend_supports_tls(g_tls_backend_get_default())) {
         say(&c, "ERROR: this system has no TLS support for GLib (install the glib-networking package)");
         return -1;
+    }
+    if (gp_bundle_ca_file()) {
+        GError *e = NULL;
+        GTlsDatabase *db = g_tls_file_database_new(gp_bundle_ca_file(), &e);
+        if (!db) {
+            say(&c, "ERROR: the program's list of trusted certificates cannot be read: %s", e->message);
+            g_error_free(e);
+            return -1;
+        }
+        g_tls_backend_set_default_database(g_tls_backend_get_default(), db);
+        g_object_unref(db);
     }
     blobdir = g_build_filename(cache_dir, "blobs", NULL);
     if (g_mkdir_with_parents(blobdir, 0700) != 0) {

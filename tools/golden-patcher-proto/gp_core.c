@@ -1537,6 +1537,10 @@ static int self_exe(char *out, size_t outn)
 #endif
 }
 
+static char bundle_ca[PATH_MAX];
+
+const char *gp_bundle_ca_file(void) { return bundle_ca[0] ? bundle_ca : NULL; }
+
 void gp_bundle_env(void)
 {
 #ifndef _WIN32
@@ -1565,6 +1569,9 @@ void gp_bundle_env(void)
             snprintf(v, sizeof v, "%s:%s", p, old && old[0] ? old : "/usr/local/share:/usr/share");
             setenv("XDG_DATA_DIRS", v, 1);
         }
+        snprintf(p, sizeof p, "%s/%s/share/ca-certificates/cacert.pem", exe, roots[i]);
+        if (file_exists(p))
+            snprintf(bundle_ca, sizeof bundle_ca, "%s", p);
         return;
     }
 #endif

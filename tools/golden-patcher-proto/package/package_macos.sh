@@ -24,6 +24,10 @@ for f in golden-patcher golden-patcher-cli goldenpatch enduserpatch mkcfmapp; do
 done
 cp -p "$brew"/lib/gio/modules/*.so "$c/Resources/lib/gio/modules/"
 cp -p "$brew"/share/glib-2.0/schemas/gschemas.compiled "$c/Resources/share/glib-2.0/schemas/"
+# the trusted certificates for the HTTPS download: Homebrew's GnuTLS reads Homebrew's own list,
+# which users do not have; the program loads this copy instead (Mozilla's list, MPL-2.0)
+mkdir -p "$c/Resources/share/ca-certificates"
+cp -p "$brew/etc/ca-certificates/cert.pem" "$c/Resources/share/ca-certificates/cacert.pem"
 
 # copy every Homebrew library the programs and the modules load into Frameworks, and make them
 # load from there
@@ -71,13 +75,14 @@ write_sources_head "$top/SOURCES.txt"
 {
     echo "The libraries in Golden Patcher.app/Contents/Frameworks and Contents/Resources/lib (GTK 4,"
     echo "GLib and what they use) are Homebrew's builds, unchanged except where they look for each"
-    echo "other. Their source, as Homebrew builds it:"
+    echo "other. Their source, as Homebrew builds it (ca-certificates: the list of trusted"
+    echo "certificates in Contents/Resources/share/ca-certificates, Mozilla's, used for the download):"
     echo
     for f in "$c"/Frameworks/* "$c"/Resources/lib/gio/modules/*.so; do
         base=$(basename "$f")
         orig=$(find "$brew/Cellar" -name "$base" 2>/dev/null | head -1)
         [ -n "$orig" ] && echo "$orig" | sed "s#^$brew/Cellar/\([^/]*\)/.*#\1#"
-    done | sort -u | while read -r formula; do
+    done | { sort -u; echo ca-certificates; } | while read -r formula; do
         brew info --json=v2 "$formula" | jq -r '.formulae[0] |
             "  \(.name) \(.versions.stable)  \(.license // "licence not stated")\n      \(.urls.stable.url)"'
     done

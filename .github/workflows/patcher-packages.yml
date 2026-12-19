@@ -65,6 +65,11 @@ jobs:
           ./golden-patcher-cli --source fake --out out --machine pm7500 > "$P/try_fake_release.log" 2>&1 ||
               echo "exit $?" >> "$P/try_fake_release.log"
           cat "$P/try_fake_release.log"
+          fail=0
+          grep -q '^pm7500' "$P/try_list_machines.txt" || { echo "FAIL: the machine list"; fail=1; }
+          grep -q 'Patch files are up to date' "$P/try_fetch.log" || { echo "FAIL: the download from GitHub"; fail=1; }
+          grep -q 'not the original Copland D11E4.sit' "$P/try_fake_release.log" || { echo "FAIL: the release check"; fail=1; }
+          exit $fail
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -120,9 +125,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           $ErrorActionPreference = 'Continue'
-          $P = Join-Path $env:RUNNER_TEMP 'pkg'
+          $pkg = Join-Path $env:RUNNER_TEMP 'pkg'   # not "P": PowerShell names ignore case, and $p is the process below
           $try = Join-Path $env:RUNNER_TEMP 'try'
-          Expand-Archive -Path (Join-Path $P 'Golden-Patcher-Windows-x64.zip') -DestinationPath $try
+          Expand-Archive -Path (Join-Path $pkg 'Golden-Patcher-Windows-x64.zip') -DestinationPath $try
           $d = Join-Path $try 'Golden-Patcher-Windows-x64'
           # MSYS2 away: stop what still runs from it, then rename its folder; only Windows' own PATH
           Get-Process | Where-Object { $_.Path -like 'C:\msys64\*' } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -131,14 +136,14 @@ jobs:
           Write-Host "MSYS2 renamed: $(-not (Test-Path 'C:\msys64'))"
           $env:PATH = 'C:\Windows\system32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
           Set-Location $d
-          & .\golden-patcher-cli.exe --list-machines *> (Join-Path $P 'try_list_machines.txt'); "exit $LASTEXITCODE" | Add-Content (Join-Path $P 'try_list_machines.txt')
-          Get-Content (Join-Path $P 'try_list_machines.txt') -TotalCount 4
-          & .\golden-patcher-cli.exe --fetch *> (Join-Path $P 'try_fetch.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $P 'try_fetch.log')
-          Get-Content (Join-Path $P 'try_fetch.log')
+          & .\golden-patcher-cli.exe --list-machines *> (Join-Path $pkg 'try_list_machines.txt'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_list_machines.txt')
+          Get-Content (Join-Path $pkg 'try_list_machines.txt') -TotalCount 4
+          & .\golden-patcher-cli.exe --fetch *> (Join-Path $pkg 'try_fetch.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_fetch.log')
+          Get-Content (Join-Path $pkg 'try_fetch.log')
           New-Item -ItemType Directory -Force 'fake' | Out-Null
           New-Item -ItemType File -Force 'fake\Copland D11E4.sit' | Out-Null
-          & .\golden-patcher-cli.exe --source fake --out out --machine pm7500 *> (Join-Path $P 'try_fake_release.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $P 'try_fake_release.log')
-          Get-Content (Join-Path $P 'try_fake_release.log')
+          & .\golden-patcher-cli.exe --source fake --out out --machine pm7500 *> (Join-Path $pkg 'try_fake_release.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_fake_release.log')
+          Get-Content (Join-Path $pkg 'try_fake_release.log')
 
           # the window, light and dark (the system's own setting)
           Add-Type -AssemblyName System.Drawing
@@ -161,9 +166,9 @@ jobs:
           function Shot($name, $light) {
             Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $light -Type DWord
             Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value $light -Type DWord
-            $se = Join-Path $P "$name.err.txt"
+            $se = Join-Path $pkg "$name.err.txt"
             $p = Start-Process -FilePath (Join-Path $d 'golden-patcher.exe') -ArgumentList @('--machine', 'pm7500') -PassThru `
-                -RedirectStandardOutput (Join-Path $P "$name.out.txt") -RedirectStandardError $se
+                -RedirectStandardOutput (Join-Path $pkg "$name.out.txt") -RedirectStandardError $se
             Start-Sleep -Seconds 12
             $p.Refresh()
             $h = $p.MainWindowHandle
@@ -176,7 +181,7 @@ jobs:
               $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
               $g = [System.Drawing.Graphics]::FromImage($bmp)
               $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
-              $bmp.Save((Join-Path $P "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+              $bmp.Save((Join-Path $pkg "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
               $g.Dispose(); $bmp.Dispose()
             }
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
@@ -185,7 +190,13 @@ jobs:
           Shot 'try_win_light' 1
           Shot 'try_win_dark' 0
           Rename-Item 'C:\msys64.off' 'C:\msys64'
-          Get-ChildItem $P | Format-Table Name, Length
+          Get-ChildItem $pkg | Format-Table Name, Length
+          $fail = 0
+          if (-not (Select-String -Quiet -Path (Join-Path $pkg 'try_list_machines.txt') -Pattern '^pm7500')) { Write-Host 'FAIL: the machine list'; $fail = 1 }
+          if (-not (Select-String -Quiet -Path (Join-Path $pkg 'try_fetch.log') -Pattern 'Patch files are up to date')) { Write-Host 'FAIL: the download from GitHub'; $fail = 1 }
+          if (-not (Select-String -Quiet -Path (Join-Path $pkg 'try_fake_release.log') -Pattern 'not the original Copland D11E4.sit')) { Write-Host 'FAIL: the release check'; $fail = 1 }
+          foreach ($n in 'try_win_light.png', 'try_win_dark.png') { if (-not (Test-Path (Join-Path $pkg $n))) { Write-Host "FAIL: no $n"; $fail = 1 } }
+          exit $fail
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -226,6 +237,7 @@ jobs:
 
       - name: Try the download, with Homebrew moved aside
         working-directory: ${{ runner.temp }}
+        shell: bash {0}
         run: |
           P="$RUNNER_TEMP/pkg"
           cat > winid.swift <<'EOF'
@@ -277,6 +289,12 @@ jobs:
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
           sudo mv /opt/homebrew.off /opt/homebrew
           ls -la "$P"
+          fail=0
+          grep -q '^pm7500' "$P/try_list_machines.txt" || { echo "FAIL: the machine list"; fail=1; }
+          grep -q 'Patch files are up to date' "$P/try_fetch.log" || { echo "FAIL: the download from GitHub"; fail=1; }
+          grep -q 'not the original Copland D11E4.sit' "$P/try_fake_release.log" || { echo "FAIL: the release check"; fail=1; }
+          for n in try_mac_light.png try_mac_dark.png; do [ -s "$P/$n" ] || { echo "FAIL: no $n"; fail=1; }; done
+          exit $fail
 
       - uses: actions/upload-artifact@v4
         if: always()

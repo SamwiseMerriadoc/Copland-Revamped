@@ -97,6 +97,10 @@ char *gp_default_repo_root(const char *argv0);
  * user set the variables. Call first in main(). */
 void gp_bundle_env(void);
 
+/* The list of trusted certificates a download carries (the Mac OS X app: Homebrew's TLS library
+ * reads Homebrew's own list, which users do not have), found by gp_bundle_env(); NULL if none. */
+const char *gp_bundle_ca_file(void);
+
 /* Privacy (owner, 2026-12-02): nothing the patcher shows or writes may reveal the host's user or
  * machine name. Rewrites the home folder to "~" and any remaining user name / host name to
  * "<user>" / "<host>". Every log line goes through this; front ends use it for displayed paths. */
