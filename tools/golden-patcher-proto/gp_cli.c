@@ -36,6 +36,7 @@ int main(int argc, char **argv)
     const char *machine = NULL, *target = "emulator", *cache = NULL, *files = NULL;
     char *cache_own = NULL;
     int i, fetch = 0, docs = 1, list = 0, have_snap = 0, ram = 0, rc;
+    gp_bundle_env();
     memset(&o, 0, sizeof o);
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;

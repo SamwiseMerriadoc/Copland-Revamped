@@ -1,0 +1,286 @@
+# Golden Patcher prototype: the downloads for Windows, Mac OS X and Linux.
+#
+# Each job builds the programs, packs them with package/package_<system>.sh and then tries the
+# download the way a user would get it: unpacked into an empty folder, and on Windows and Mac OS X
+# with the build tools moved out of reach first (MSYS2 renamed, Homebrew moved aside), so a
+# library the download lacks shows up as a failure here. The downloads, logs and screenshots are
+# kept as artifacts. Publishing a release is a separate, manual step (owner's approval).
+#
+# These machines hold no Copland release and no ROM, and none may ever be put there; the test
+# build therefore uses an empty stand-in for "Copland D11E4.sit" and stops at its check.
+name: Patcher packages (Windows, Mac OS X, Linux)
+
+on:
+  push:
+    branches: ['work/patcher-ports']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (built on Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tools/golden-patcher-proto
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages (apt)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential pkg-config libgtk-4-dev glib-networking cmake dpkg-dev
+          pkg-config --modversion gtk4 glib-2.0
+          ldd --version | head -1
+
+      - name: Build, test, helper programs
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkg"
+          make 2>&1 | tee "$RUNNER_TEMP/pkg/make_cli.log"
+          make gui 2>&1 | tee "$RUNNER_TEMP/pkg/make_gui.log"
+          make test 2>&1 | tee "$RUNNER_TEMP/pkg/sit_test.log"
+          cmake -S ../.. -B "$RUNNER_TEMP/cmake" -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/pkg/cmake.log" 2>&1
+          cmake --build "$RUNNER_TEMP/cmake" --target goldenpatch enduserpatch mkcfmapp -j4 >> "$RUNNER_TEMP/pkg/cmake.log" 2>&1
+          find "$RUNNER_TEMP/cmake" -type f \( -name goldenpatch -o -name enduserpatch -o -name mkcfmapp \) -exec cp -p {} . \;
+          ls -la golden-patcher golden-patcher-cli goldenpatch enduserpatch mkcfmapp
+
+      - name: Package
+        run: sh package/package_linux.sh "$RUNNER_TEMP/pkg" | tee "$RUNNER_TEMP/pkg/package.log"
+
+      - name: Try the download (an empty folder, nothing from the checkout)
+        working-directory: ${{ runner.temp }}
+        run: |
+          P="$RUNNER_TEMP/pkg"
+          mkdir try && cd try
+          tar -xzf "$P/Golden-Patcher-Linux-x86_64.tar.gz"
+          cd Golden-Patcher-Linux-x86_64
+          ./golden-patcher-cli --list-machines > "$P/try_list_machines.txt" 2>&1
+          head -4 "$P/try_list_machines.txt"
+          ./golden-patcher-cli --fetch > "$P/try_fetch.log" 2>&1 || echo "fetch exit $?" >> "$P/try_fetch.log"
+          cat "$P/try_fetch.log"
+          mkdir -p fake && : > "fake/Copland D11E4.sit"
+          ./golden-patcher-cli --source fake --out out --machine pm7500 > "$P/try_fake_release.log" 2>&1 ||
+              echo "exit $?" >> "$P/try_fake_release.log"
+          cat "$P/try_fake_release.log"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-linux
+          path: ${{ runner.temp }}/pkg
+          if-no-files-found: warn
+
+  windows:
+    name: Windows (Server 2025, MSYS2 UCRT64)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      MSYSTEM: UCRT64
+      CHERE_INVOKING: 1
+    defaults:
+      run:
+        shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
+        working-directory: tools/golden-patcher-proto
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages (MSYS2), step 1 - bring MSYS2 up to date
+        continue-on-error: true
+        run: pacman -Syuu --noconfirm
+
+      - name: Packages (MSYS2), step 2 - compiler, GTK 4, packing tools
+        run: |
+          pacman -Syuu --noconfirm
+          pacman -S --noconfirm --needed make zip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf \
+              mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-glib-networking mingw-w64-ucrt-x86_64-cmake \
+              mingw-w64-ucrt-x86_64-ntldd
+          pkg-config --modversion gtk4 glib-2.0
+
+      - name: Build, test, helper programs
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkg"
+          make CC=gcc 2>&1 | tee "$RUNNER_TEMP/pkg/make_cli.log"
+          make CC=gcc gui 2>&1 | tee "$RUNNER_TEMP/pkg/make_gui.log"
+          make CC=gcc test 2>&1 | tee "$RUNNER_TEMP/pkg/sit_test.log"
+          cmake -S ../.. -B "$RUNNER_TEMP/cmake" -G "MSYS Makefiles" -DCMAKE_BUILD_TYPE=Release \
+              -DCOPLAND_ENABLE_WERROR=OFF > "$RUNNER_TEMP/pkg/cmake.log" 2>&1
+          cmake --build "$RUNNER_TEMP/cmake" --target goldenpatch enduserpatch mkcfmapp -j4 >> "$RUNNER_TEMP/pkg/cmake.log" 2>&1
+          find "$RUNNER_TEMP/cmake" -type f \( -name goldenpatch.exe -o -name enduserpatch.exe -o -name mkcfmapp.exe \) \
+              -exec cp -p {} . \;
+          ls -la golden-patcher.exe golden-patcher-cli.exe goldenpatch.exe enduserpatch.exe mkcfmapp.exe
+
+      - name: Package
+        run: sh package/package_windows.sh "$RUNNER_TEMP/pkg" 2>&1 | tee "$RUNNER_TEMP/pkg/package.log"
+
+      - name: Try the download, with MSYS2 out of reach
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $P = Join-Path $env:RUNNER_TEMP 'pkg'
+          $try = Join-Path $env:RUNNER_TEMP 'try'
+          Expand-Archive -Path (Join-Path $P 'Golden-Patcher-Windows-x64.zip') -DestinationPath $try
+          $d = Join-Path $try 'Golden-Patcher-Windows-x64'
+          # MSYS2 away: stop what still runs from it, then rename its folder; only Windows' own PATH
+          Get-Process | Where-Object { $_.Path -like 'C:\msys64\*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Rename-Item 'C:\msys64' 'C:\msys64.off'
+          Write-Host "MSYS2 renamed: $(-not (Test-Path 'C:\msys64'))"
+          $env:PATH = 'C:\Windows\system32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
+          Set-Location $d
+          & .\golden-patcher-cli.exe --list-machines *> (Join-Path $P 'try_list_machines.txt'); "exit $LASTEXITCODE" | Add-Content (Join-Path $P 'try_list_machines.txt')
+          Get-Content (Join-Path $P 'try_list_machines.txt') -TotalCount 4
+          & .\golden-patcher-cli.exe --fetch *> (Join-Path $P 'try_fetch.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $P 'try_fetch.log')
+          Get-Content (Join-Path $P 'try_fetch.log')
+          New-Item -ItemType Directory -Force 'fake' | Out-Null
+          New-Item -ItemType File -Force 'fake\Copland D11E4.sit' | Out-Null
+          & .\golden-patcher-cli.exe --source fake --out out --machine pm7500 *> (Join-Path $P 'try_fake_release.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $P 'try_fake_release.log')
+          Get-Content (Join-Path $P 'try_fake_release.log')
+
+          # the window, light and dark (the system's own setting)
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class W {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+            [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int n);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          }
+          "@
+          [W]::SetProcessDPIAware() | Out-Null
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+          function Shot($name, $light) {
+            Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $light -Type DWord
+            Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value $light -Type DWord
+            $se = Join-Path $P "$name.err.txt"
+            $p = Start-Process -FilePath (Join-Path $d 'golden-patcher.exe') -ArgumentList @('--machine', 'pm7500') -PassThru `
+                -RedirectStandardOutput (Join-Path $P "$name.out.txt") -RedirectStandardError $se
+            Start-Sleep -Seconds 12
+            $p.Refresh()
+            $h = $p.MainWindowHandle
+            Write-Host "${name}: process $($p.Id), exited $($p.HasExited), window $h"
+            if ($h -ne [IntPtr]::Zero) {
+              [W]::SetForegroundWindow($h) | Out-Null
+              Start-Sleep -Seconds 1
+              $r = New-Object W+RECT
+              if ([W]::DwmGetWindowAttribute($h, 9, [ref]$r, 16) -ne 0) { [W]::GetWindowRect($h, [ref]$r) | Out-Null }
+              $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
+              $bmp.Save((Join-Path $P "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+            }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Get-Content $se -ErrorAction SilentlyContinue | Select-Object -First 12
+          }
+          Shot 'try_win_light' 1
+          Shot 'try_win_dark' 0
+          Rename-Item 'C:\msys64.off' 'C:\msys64'
+          Get-ChildItem $P | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-windows
+          path: ${{ runner.temp }}/pkg
+          if-no-files-found: warn
+
+  macos:
+    name: Mac OS X (macOS 15, Apple silicon)
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: tools/golden-patcher-proto
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages (Homebrew)
+        run: |
+          brew install gtk4 glib-networking dylibbundler
+          sw_vers
+          pkg-config --modversion gtk4 glib-2.0
+
+      - name: Build, test, helper programs
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkg"
+          make 2>&1 | tee "$RUNNER_TEMP/pkg/make_cli.log"
+          make gui 2>&1 | tee "$RUNNER_TEMP/pkg/make_gui.log"
+          make test 2>&1 | tee "$RUNNER_TEMP/pkg/sit_test.log"
+          cmake -S ../.. -B "$RUNNER_TEMP/cmake" -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/pkg/cmake.log" 2>&1
+          cmake --build "$RUNNER_TEMP/cmake" --target goldenpatch enduserpatch mkcfmapp -j4 >> "$RUNNER_TEMP/pkg/cmake.log" 2>&1
+          find "$RUNNER_TEMP/cmake" -type f \( -name goldenpatch -o -name enduserpatch -o -name mkcfmapp \) -exec cp -p {} . \;
+          ls -la golden-patcher golden-patcher-cli goldenpatch enduserpatch mkcfmapp
+
+      - name: Package
+        run: sh package/package_macos.sh "$RUNNER_TEMP/pkg" 2>&1 | tee "$RUNNER_TEMP/pkg/package.log"
+
+      - name: Try the download, with Homebrew moved aside
+        working-directory: ${{ runner.temp }}
+        run: |
+          P="$RUNNER_TEMP/pkg"
+          cat > winid.swift <<'EOF'
+          import CoreGraphics
+          import Foundation
+          let pid = Int(CommandLine.arguments[1]) ?? -1
+          let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+          if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] {
+              for w in list {
+                  if let p = w[kCGWindowOwnerPID as String] as? Int, p == pid,
+                     let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+                     let n = w[kCGWindowNumber as String] as? Int {
+                      print(n)
+                      break
+                  }
+              }
+          }
+          EOF
+          swiftc -O -o winid winid.swift
+          mkdir try && ditto -x -k "$P/Golden-Patcher-Mac-OS-X-arm64.zip" try
+          app="$PWD/try/Golden Patcher/Golden Patcher.app"
+          sudo mv /opt/homebrew /opt/homebrew.off
+          echo "Homebrew moved: $(test -e /opt/homebrew && echo no || echo yes)"
+          "$app/Contents/MacOS/golden-patcher-cli" --list-machines > "$P/try_list_machines.txt" 2>&1 || echo "exit $?" >> "$P/try_list_machines.txt"
+          head -4 "$P/try_list_machines.txt"
+          "$app/Contents/MacOS/golden-patcher-cli" --fetch > "$P/try_fetch.log" 2>&1 || echo "exit $?" >> "$P/try_fetch.log"
+          cat "$P/try_fetch.log"
+          mkdir -p fake && : > "fake/Copland D11E4.sit"
+          "$app/Contents/MacOS/golden-patcher-cli" --source fake --out out --machine pm7500 > "$P/try_fake_release.log" 2>&1 ||
+              echo "exit $?" >> "$P/try_fake_release.log"
+          cat "$P/try_fake_release.log"
+
+          defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false || true
+          shot() {  # shot <name>: the window 15 s after it opens
+            "$app/Contents/MacOS/golden-patcher" --machine pm7500 > "$P/$1.log" 2>&1 &
+            pid=$!
+            sleep 15
+            id=$(./winid "$pid" || true)
+            echo "$1: process $pid, window ${id:-none}"
+            if [ -n "$id" ]; then screencapture -x -o -l "$id" "$P/$1.png" || true; fi
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            grep -v -E '^$' "$P/$1.log" | head -20 || true
+          }
+          defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+          shot try_mac_light
+          defaults write -g AppleInterfaceStyle -string Dark
+          shot try_mac_dark
+          defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+          sudo mv /opt/homebrew.off /opt/homebrew
+          ls -la "$P"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-macos
+          path: ${{ runner.temp }}/pkg
+          if-no-files-found: warn
