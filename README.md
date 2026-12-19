@@ -4,6 +4,14 @@ Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and repro
 
 > Apple ROMs, Copland disk images and other Apple binaries are **not** part of this repository. You need your own copies to run anything in the emulator.
 
+## Download the Golden Patcher (preview)
+
+The Golden Patcher makes a Copland start-up disk for your Power Macintosh (through a BlueSCSI adapter) or for an emulator, from your own copy of the D11E4 release. It includes no Apple or Copland files: you need your own `Copland D11E4.sit` and your Macintosh's ROM.
+
+**[Windows](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Golden-Patcher-Windows-x64.zip)** (10 or later, 64-bit) · **[Mac OS X](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Golden-Patcher-Mac-OS-X-arm64.zip)** (15 or later, Apple silicon) · **[Linux](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Golden-Patcher-Linux-x86_64.tar.gz)** (x86_64, GTK 4.10 or later)
+
+The downloads are not signed, so Windows and Mac OS X ask once before the first start; the README in each download says how. This is a preview: the Windows and Mac OS X downloads have not yet built a disk on a real Windows PC or Mac. [All releases](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases) · [How the patcher works](tools/golden-patcher-proto/README.md)
+
 ## Current Status
 
 - **Stage:** **Beta B4 ("Appalachia") — OPEN** since 2026-12-08: hardware parity across more Power Mac models, isolation and soak verification; its exit gate is the Python removal of [ADR-0009](documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md) ([roadmap](documentation/mvp/roadmap.md)). Beta B3 ("Piedmont", 68K compatibility and System 7.5.5 applications) closed 2026-12-08 ([ADR-0010](documentation/decisions/architecture-decision-records/ADR-0010-b3-closure-and-b4-carry-forward.md)); Beta B2 ("Outer Banks") and Beta B2-S are closed ([ADR-0008](documentation/decisions/architecture-decision-records/ADR-0008-b2s-closure-and-b3-deferrals.md)).
