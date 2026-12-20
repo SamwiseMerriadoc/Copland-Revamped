@@ -2,9 +2,9 @@ name: Build & Test (Linux - Ubuntu & Fedora)
 
 on:
   push:
-    branches: [ main, develop, 'feat/**' ]
+    branches: [ develop, 'feat/**' ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ develop ]
 
 jobs:
   # RV-04 relabel (2026-12-16): the README's "Debian 12 VERIFIED (2026-11-22)" is a local

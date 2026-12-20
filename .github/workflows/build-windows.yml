@@ -2,9 +2,9 @@ name: Build & Test (Windows Server 2022 MSVC)
 
 on:
   push:
-    branches: [ main, develop, 'feat/**' ]
+    branches: [ develop, 'feat/**' ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ develop ]
   workflow_dispatch:
     inputs:
       werror:
