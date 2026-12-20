@@ -10,15 +10,17 @@
 
 ## Fedora 45
 
-Verified with GCC 16.2.1, `powerpc64-linux-gnu-gcc` 16.2.1 (`-m32 -mcpu=601`) and CMake 4.3.0. It builds the host targets (`Release` and `Debug`), all 12 PowerPC 601 PEFs (`make pef`), the CTests, the Python fixtures and DingusPPC.
+Verified with GCC 16.2.1, `powerpc64-linux-gnu-gcc` 16.2.1 (`-m32 -mcpu=601`) and CMake 4.3.0. It builds the host targets (`Release` and `Debug`), all 18 PowerPC 601 PEFs (`make pef`), the CTests, the Python fixtures and DingusPPC.
 
 ```bash
-sudo dnf install -y gcc gcc-c++ cmake make git python3 gcc-powerpc64-linux-gnu qemu-user-static-ppc SDL2-devel xorg-x11-server-Xvfb xdotool ImageMagick hfsutils
-make check    # host Release build + CTest + the 12 PEFs + lint + docs
-make debug    # host Debug build + CTest + the 12 PEFs
+sudo dnf install -y gcc gcc-c++ cmake make git python3 gcc-powerpc64-linux-gnu binutils-m68k-linux-gnu qemu-user-static-ppc SDL2-devel xorg-x11-server-Xvfb xdotool ImageMagick hfsutils
+make check    # host Release build + CTest + the 18 PEFs + lint + docs
+make debug    # host Debug build + CTest + the 18 PEFs
 ```
 
 The `Makefile` picks `powerpc-linux-gnu-gcc` when it is present (Debian) and otherwise `powerpc64-linux-gnu-gcc -m32` (Fedora). No PowerPC `libc` headers are needed, because `source/copland/` compiles with `-ffreestanding`.
+
+`binutils-m68k-linux-gnu` assembles the Blue Box's small 68K stubs (`source/copland/system/m68k/*.s`) into C headers under `build/gen/m68k/` (owner decision 2026-12-19: generated, never committed). Without it, `make pef` builds the other 17 PEFs and prints a loud SKIP for `68kExceptionVectors.pef`.
 
 ## Debian 12 and Ubuntu
 
@@ -26,10 +28,12 @@ Verified on Debian 12 with GCC 12.2.0, `powerpc-linux-gnu-gcc` 12.2.0 and CMake 
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake git python3 libsdl2-dev gcc-powerpc-linux-gnu xvfb xdotool imagemagick
+sudo apt-get install -y build-essential cmake git python3 libsdl2-dev gcc-powerpc-linux-gnu binutils-m68k-linux-gnu xvfb xdotool imagemagick
 make check
 make debug
 ```
+
+`binutils-m68k-linux-gnu` is in Ubuntu 24.04's universe component (2.42) and is installed by CI. Whether Debian 12 ships it has not been checked; without it, `make pef` skips `68kExceptionVectors.pef` loudly, as on Fedora.
 
 ## Windows 11
 

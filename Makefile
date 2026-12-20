@@ -31,6 +31,15 @@ M68K_AS      ?= $(shell command -v $(M68K_PREFIX)as 2>/dev/null)
 M68K_LD      ?= $(shell command -v $(M68K_PREFIX)ld 2>/dev/null)
 M68K_OBJCOPY ?= $(shell command -v $(M68K_PREFIX)objcopy 2>/dev/null)
 M68K_NM      ?= $(shell command -v $(M68K_PREFIX)nm 2>/dev/null)
+# Generated 68K stub headers (68K toolchain Phase 2; owner decision 2026-12-19, option (a)): each
+# source/copland/system/m68k/*_stub.s is assembled with the m68k binutils above and turned into a C
+# header by stub2h under $(M68K_GEN_DIR), never committed. 68kExceptionVectors.pef includes them, so
+# it is built only when as, objcopy and nm are all present; otherwise `make pef` prints a loud SKIP.
+M68K_GEN_DIR := $(BUILD_DIR)/gen/m68k
+M68K_ASFLAGS := -m68020 --register-prefix-optional
+M68K_TOOLS   := $(and $(M68K_AS),$(M68K_OBJCOPY),$(M68K_NM))
+STUB2H       := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/stub2h
+M68K_STUB_HEADERS := $(M68K_GEN_DIR)/pack7_stub.h
 PPC_CFLAGS   := $(PPC_ARCH) -mbig-endian -mcpu=601 -msoft-float -maix-struct-return \
                 -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding \
                 -O2 -std=c99 -Wall -Wextra -Werror -I$(CURDIR)/include/copland
@@ -47,7 +56,6 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/LocalDiagnostics.pef \
 	$(PEF_DIR)/B2S_Drivers.pef \
 	$(PEF_DIR)/BSUSBMassStorage.pef \
-	$(PEF_DIR)/68kExceptionVectors.pef \
 	$(PEF_DIR)/GestaltHardware.pef \
 	$(PEF_DIR)/DebuggerSwitch.pef \
 	$(PEF_DIR)/PowerDebugger.pef \
@@ -55,6 +63,9 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/CarbonNetworking.pef \
 	$(PEF_DIR)/templates/ExamplePanel.pef \
 	$(PEF_DIR)/templates/ExampleHelper.pef
+ifneq ($(M68K_TOOLS),)
+PEF_TARGETS  += $(PEF_DIR)/68kExceptionVectors.pef
+endif
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates
@@ -110,6 +121,13 @@ debug:
 
 pef: $(PEF_TARGETS)
 	@echo "All $(words $(PEF_TARGETS)) PowerPC 601 CFM PEF binaries built in $(PEF_DIR)/."
+ifeq ($(M68K_TOOLS),)
+	@echo "=============================================================================="; \
+	echo "SKIP (loud): 68kExceptionVectors.pef was NOT built. Its 68K stubs are assembled"; \
+	echo "  at build time and need the m68k binutils (m68k-linux-gnu-as, -objcopy, -nm):"; \
+	echo "  Fedora: binutils-m68k-linux-gnu; Debian/Ubuntu: binutils-m68k-linux-gnu."; \
+	echo "=============================================================================="
+endif
 
 $(PEF_DIR):
 	mkdir -p $(CURDIR)/$(PEF_DIR)
@@ -119,8 +137,23 @@ $(PEF_DIR)/page_allocator.ppc.o: source/copland/kernel/page_allocator.c | $(PEF_
 $(PEF_DIR)/PageAllocator.pef: $(PEF_DIR)/page_allocator.ppc.o config/pef/page_allocator.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/page_allocator.json
 
-$(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o: source/copland/system/blue_box_68k_exception_vectors.c | $(PEF_DIR)
-	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(M68K_GEN_DIR):
+	mkdir -p $(CURDIR)/$(M68K_GEN_DIR)
+
+# $(call m68k_stub,ARRAY,BASE[,stub2h options]): assemble source/copland/system/m68k/BASE.s, take its
+# .text and symbols, and write $@ (ARRAY's header) with stub2h.
+define m68k_stub
+	$(M68K_AS) $(M68K_ASFLAGS) -o $(CURDIR)/$(M68K_GEN_DIR)/$(2).o $(CURDIR)/$<
+	$(M68K_OBJCOPY) -O binary -j .text $(CURDIR)/$(M68K_GEN_DIR)/$(2).o $(CURDIR)/$(M68K_GEN_DIR)/$(2).code
+	$(M68K_NM) $(CURDIR)/$(M68K_GEN_DIR)/$(2).o > $(CURDIR)/$(M68K_GEN_DIR)/$(2).nm
+	$(CURDIR)/$(STUB2H) $(1) $(CURDIR)/$(M68K_GEN_DIR)/$(2).code $(CURDIR)/$(M68K_GEN_DIR)/$(2).nm $(3) --out $(CURDIR)/$@
+endef
+
+$(M68K_GEN_DIR)/pack7_stub.h: source/copland/system/m68k/pack7_stub.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,gPack7Stub,pack7_stub)
+
+$(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o: source/copland/system/blue_box_68k_exception_vectors.c $(M68K_STUB_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -I$(CURDIR)/$(M68K_GEN_DIR) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/68kExceptionVectors.pef: $(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o config/pef/blue_box_68k_exception_vectors.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/blue_box_68k_exception_vectors.json
 

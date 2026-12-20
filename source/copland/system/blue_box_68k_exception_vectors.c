@@ -421,8 +421,12 @@ static Pack7Descriptor gPack7Decimal = {
  *     bcs.s   original        6506
  *     jmp     gPack7Decimal   4EF9 aaaa aaaa
  * original:
- *     jmp     <D11E4 RD>      4EF9 bbbb bbbb                                                       */
-static uint16_t gPack7Stub[10] = { 0x0C6F, 0x0002, 0x0004, 0x6506, 0x4EF9, 0, 0, 0x4EF9, 0, 0 };
+ *     jmp     <D11E4 RD>      4EF9 bbbb bbbb
+ * Assembled from m68k/pack7_stub.s at build time: the Makefile runs the host's m68k binutils and
+ * tools/mac68k/stub2h into build/gen/m68k/pack7_stub.h (68K toolchain Phase 2; owner decision
+ * 2026-12-19, option (a): generated, never committed). The header defines gPack7Stub[10] and
+ * kPack7StubPatch_ours_WordOffset / kPack7StubPatch_theirs_WordOffset (the aaaa / bbbb words). */
+#include "pack7_stub.h"
 
 /* Install once: only over a Mixed Mode descriptor (D11E4's), never over a program's own patch. */
 static void InstallPack7DecimalSelectors(void)
@@ -437,10 +441,10 @@ static void InstallPack7DecimalSelectors(void)
     }
     uint32_t ours = (uint32_t)(uintptr_t)&gPack7Decimal;
     uint32_t theirs = (uint32_t)(uintptr_t)original;
-    gPack7Stub[5] = (uint16_t)(ours >> 16);
-    gPack7Stub[6] = (uint16_t)ours;
-    gPack7Stub[8] = (uint16_t)(theirs >> 16);
-    gPack7Stub[9] = (uint16_t)theirs;
+    gPack7Stub[kPack7StubPatch_ours_WordOffset] = (uint16_t)(ours >> 16);
+    gPack7Stub[kPack7StubPatch_ours_WordOffset + 1] = (uint16_t)ours;
+    gPack7Stub[kPack7StubPatch_theirs_WordOffset] = (uint16_t)(theirs >> 16);
+    gPack7Stub[kPack7StubPatch_theirs_WordOffset + 1] = (uint16_t)theirs;
     toolboxTable[kPack7TrapIndex] = (void *)gPack7Stub;
 }
 

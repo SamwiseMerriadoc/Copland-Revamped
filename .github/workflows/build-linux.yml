@@ -18,7 +18,9 @@ jobs:
       - name: Install toolchain dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake gcc g++ make gcc-powerpc-linux-gnu python3 python3-pil
+          # binutils-m68k-linux-gnu (universe): 68kExceptionVectors.pef includes 68K stub headers
+          # generated at build time (owner decision 2026-12-19); without it make pef skips that PEF.
+          sudo apt-get install -y cmake gcc g++ make gcc-powerpc-linux-gnu binutils-m68k-linux-gnu python3 python3-pil
       - name: Build, unit tests and PEF cross-builds (make check)
         run: make check
 
@@ -53,7 +55,8 @@ jobs:
         run: |
           # diffutils (cmp/diff) is NOT in the fedora:45 base image (podman dry run
           # 2026-12-16 caught every equivalence comparison failing without it).
-          dnf install -y cmake gcc gcc-c++ make python3 gcc-powerpc64-linux-gnu diffutils
+          # binutils-m68k-linux-gnu: the generated 68K stub headers of 68kExceptionVectors.pef.
+          dnf install -y cmake gcc gcc-c++ make python3 gcc-powerpc64-linux-gnu binutils-m68k-linux-gnu diffutils
       - name: Build host tools and PEF objects
         run: make build
       - name: Build CST guest probes (ELF objects the equivalence gate checks)

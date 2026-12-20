@@ -72,8 +72,9 @@ Execute in order once Beta B4 ("Appalachia") begins.
 
 **Progress (2026-12-19, Claude):**
 - Step 1: done. `tools/mac68k/stub2h.c` (C99, CMake target `stub2h` in `tools/host/CMakeLists.txt`) and the asset-free CTest `tests/unit/test_stub2h.c` (`unit_stub2h`, `unit_stub2h_run`: exact header text for the `gPack7Stub` words, `--rows` output, five refusals) pass. The header names the input by its base name only, so no build path ends up in a committed file.
-- Step 2: waiting for the owner (B4 list item 2.7).
-- Step 3, words only: `gPack7Stub` written as GNU `.s` (scratch, `build/b4_defects_20261219/stub2h_pilot/pack7_stub.s`), assembled in the Podman image and run through `stub2h`, gives the same ten words as the hand-encoded array, and the patch offsets 5 and 8 match the indexes the install code writes (`VERIFIED`). Wiring it into the build, and the PEF hash check, wait for step 2.
+- Step 2: **decided by the owner on 2026-12-19: option (a).** The generated header lives under `build/`, and building `68kExceptionVectors.pef` requires the m68k assembler, skipped loudly when it is missing, as with `PPC_CC`.
+- Step 3: **done (2026-12-19, about 23:44).** `gPack7Stub` now lives in `source/copland/system/m68k/pack7_stub.s`. The Makefile assembles it with the host's `binutils-m68k-linux-gnu` 2.47 (installed by the owner the same evening), runs `stub2h` into `build/gen/m68k/pack7_stub.h`, and `blue_box_68k_exception_vectors.c` includes that header in place of the hand array; the install code uses the generated `kPack7StubPatch_*_WordOffset` names. Checks (`VERIFIED`): the generated array equals the hand array; the PowerPC object `blue_box_68k_exception_vectors.ppc.o` is byte-identical to the one built from the hand array (`cb3f6a15…`); `make toolchain-eq` reports the canonical `68kExceptionVectors.pef` equal to the C build (timestamp masked), 18 identical, 0 different. With `M68K_AS` empty, `make pef` builds the other 17 PEFs and prints a loud SKIP. CI's Ubuntu and Fedora 45 lanes now install the package.
+- Step 4 (the other stubs, then CST-15's `k68_guarded` words): next.
 
 ### Phase 3: Track 2 — `2B` first; `2A` only if `2B`'s ABI gaps prove costly
 
