@@ -13,3 +13,4 @@
 | [ADR-0009](ADR-0009-python-deprecation-and-native-tooling.md) | Deprecate Python; In-Guest Tests and C99 Host Tooling | Accepted (2026-11-30); completion is a Beta B4 exit gate (2026-12-02) |
 | [ADR-0010](ADR-0010-b3-closure-and-b4-carry-forward.md) | Beta B3 "Piedmont" Closure and B4 Carry-Forward | Accepted (2026-12-08) |
 | [ADR-0011](ADR-0011-documentation-structure.md) | Documentation Structure — One Home per Fact | Accepted (2026-12-17); all seven phases done (2026-12-17) |
+| [ADR-0012](ADR-0012-whole-system-test-suite.md) | Adopt the Whole-System Test Suite (WSS) | Accepted (2026-12-19); nothing built yet |

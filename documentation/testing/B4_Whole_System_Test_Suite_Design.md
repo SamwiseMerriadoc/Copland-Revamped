@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Document ID | `WSS-DESIGN-2026-12-19` |
-| Status | **ACCEPTED by the owner, 2026-12-19:** she accepted all eight open recommendations of §7 (decision 4 was already decided). A design only: nothing here is built or run yet. |
+| Status | **ADOPTED, 2026-12-19 ([ADR-0012](../decisions/architecture-decision-records/ADR-0012-whole-system-test-suite.md)).** The owner accepted all eight open recommendations of §7 (decision 4 was already decided) and then adopted the suite. Being built in the order of §5.1; nothing runs yet. |
 | Date | 2026-12-19 |
 | Author | Claude (Fable); reviewed by Claude (Opus) 2026-12-19: owner decisions of that evening applied, trap-probe evidence corrected |
 | Asked by | Owner, 2026-12-19: "is it prudent to have the Fable Model produce a new and more strenuous set of standardized tests meant \[to\] test every single aspect of the operating system, from kernel to GUI interactions, software usage, etc?" |
@@ -92,7 +92,7 @@ It also gives metric M3 (§6) for free.
 
 **What.** D11E4 runs system parsers over every resource file it opens. `DetermineLocalization` reads every `'lang'` resource; font registration reads every `FOND` ([F-33 deep dive](../failures/F-33_printer-utility-lang-resource.md) §2; [PPC Testers](../research/findings/PPC_Testers_2026-12-18.md) §7.4) (`VERIFIED`). The F-33 deep dive §5 already asks for this test.
 
-- **Step 0, desk work.** List every resource type that the open path and the Finder's bundle reading parse. Start from `OpenResFileCommon`, `RsrcFile_Open` and the Finder's `InstallBundle` (named in the two call chains). Known: `'lang'`, `FOND`. Everything else is `UNKNOWN` until surveyed; likely candidates are `BNDL`, `FREF`, the icon families, `SIZE`, `vers`, `cfrg` and the other font types (`HYPOTHESIS`).
+- **Step 0, desk work** (done 2026-12-20 as a first, static survey: [WSS step 0a](../research/findings/WSS_Step0a_Resource_Types_Parsed_On_Open_2026-12-20.md); it adds `'FONT'`, `'sfnt'`, the Finder's bundle and icon types, and the compressed-resource decompressors, and does not find `SIZE`, `vers` or `cfrg` on the open path). List every resource type that the open path and the Finder's bundle reading parse. Start from `OpenResFileCommon`, `RsrcFile_Open` and the Finder's `InstallBundle` (named in the two call chains). Known: `'lang'`, `FOND`. Everything else is `UNKNOWN` until surveyed; likely candidates are `BNDL`, `FREF`, the icon families, `SIZE`, `vers`, `cfrg` and the other font types (`HYPOTHESIS`).
 - **Cases, per type.** (a) empty; (b) shorter than its header; (c) every offset field set past the end; (d) counts set to the largest value; (e) fixed-seed random bytes, as the CST's PRNG is fixed-seed; (f) a **private-data shape**: plain text, or a small record from another program's format, under the system's type. For `'lang'` and `FOND` the shapes are described in the two findings; the cases are written from those descriptions, not copied from the programs.
 - **The resource map itself.** Bad type-list offset, bad name-list offset, a reference past the data, a map marked read-only.
 - **Two ways in.** (1) An in-guest runner calls `HOpenResFile` and `CloseResFile` on each file. Both failures' call chains pass through `OpenResFileCommon` or `HOpenResFile`, so this reaches the same code (`STRONGLY SUPPORTED`). (2) The Finder opens the folder that holds the files, which adds its own bundle reading.
