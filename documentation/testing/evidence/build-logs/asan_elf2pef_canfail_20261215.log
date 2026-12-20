@@ -1,0 +1,38 @@
+MUTATION: removed the single line 'trk_add(&text, TRK_BUF);' (line 960, the manifest buffer registration in main) from tools/host/elf2pef/elf2pef.c to prove the LSan check is non-vacuous; nothing else changed.
+RESTORED: registration re-inserted; 'git diff' on tools/host/elf2pef/elf2pef.c is empty; sha256 249e4246a34045b02037b0c3f1177592b3625866c8e209f667c9b410ccf4efb3 (byte-identical to pre-mutation); rebuilt; re-run clean.
+COMMAND: ASAN_OPTIONS=detect_leaks=1 ./build/asan/test_elf2pef_synthetic ./build/asan/tools/host/elf2pef build/asan/elf2pef_synthetic   (mutated run, then restored run)
+COMMAND: ASAN_OPTIONS=detect_leaks=1 ./build/asan/tools/host/elf2pef build/asan/elf2pef_synthetic/t.json   (mutated build, direct run against the last case's manifest)
+
+=== mutated build: test_elf2pef_synthetic (expected to fail) ===
+FAIL <workspace>/copland-os/tests/unit/test_elf2pef_synthetic.c:305 (body_unmodified_and_tvect_uses_thunk): r.ok
+FAIL <workspace>/copland-os/tests/unit/test_elf2pef_synthetic.c:334 (stack_argument_forwarding_stub): r.ok
+FAIL <workspace>/copland-os/tests/unit/test_elf2pef_synthetic.c:367 (toc_relative_data_beyond_32k): r.ok
+FAIL <workspace>/copland-os/tests/unit/test_elf2pef_synthetic.c:403 (data_import): r.ok
+FAIL <workspace>/copland-os/tests/unit/test_elf2pef_synthetic.c:471 (function_pointer_in_data_gets_internal_tvect): r.ok
+FAIL <workspace>/copland-os/tests/unit/test_elf2pef_synthetic.c:471 (static_function_pointer_via_section_symbol): r.ok
+FAIL <workspace>/copland-os/tests/unit/test_elf2pef_synthetic.c:557 (entry_point_gets_thunk): r.ok && r.f[R_THUNKS] == 1
+TEST_EXIT=1
+
+=== mutated build: elf2pef direct against the last case manifest (expected to fail) ===
+
+=================================================================
+==1180218==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 256 byte(s) in 1 object(s) allocated from:
+    #0 0x7f4cca36445f in realloc.part.0 (/lib64/libasan.so.8+0x16445f) (BuildId: a28ebf01aa54e339edbb18cfe63e166347ac64f3)
+    #1 0x000000428994 in ch_xrealloc <workspace>/copland-os/tools/host/libcoplandhost/src/buf.c:53
+    #2 0x000000428f74 in ch_buf_reserve <workspace>/copland-os/tools/host/libcoplandhost/src/buf.c:85
+    #3 0x000000429065 in ch_buf_put <workspace>/copland-os/tools/host/libcoplandhost/src/buf.c:91
+    #4 0x000000429ec8 in ch_read_file <workspace>/copland-os/tools/host/libcoplandhost/src/buf.c:157
+    #5 0x00000042766d in main <workspace>/copland-os/tools/host/elf2pef/elf2pef.c:960
+    #6 0x7f4cc987f300 in __libc_start_call_main (/lib64/libc.so.6+0x7d300) (BuildId: 02120880204b69a3b1f1e23a2eb47b2b12bc2636)
+    #7 0x7f4cc987f417 in __libc_start_main_impl (/lib64/libc.so.6+0x7d417) (BuildId: 02120880204b69a3b1f1e23a2eb47b2b12bc2636)
+    #8 0x000000412474 in _start (<workspace>/copland-os/build/asan/tools/host/elf2pef+0x412474) (BuildId: 6a11c49ef4d02913f312c625b62c2833ffb6489b)
+
+SUMMARY: AddressSanitizer: 256 byte(s) leaked in 1 allocation(s).
+TOOL_EXIT=1
+
+=== restored build: test_elf2pef_synthetic ===
+test_elf2pef_synthetic: 11 cases passed
+RESTORED_EXIT=0
+EXIT=0

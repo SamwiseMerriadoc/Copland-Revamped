@@ -1,11 +1,11 @@
-make -C /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os BUILD_TYPE=Debug build
-make[1]: Entering directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os'
-cmake -S /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os -B /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Debug -DCMAKE_BUILD_TYPE=Debug
+make -C <workspace>/copland-os BUILD_TYPE=Debug build
+make[1]: Entering directory '<workspace>/copland-os'
+cmake -S <workspace>/copland-os -B <workspace>/copland-os/build/Debug -DCMAKE_BUILD_TYPE=Debug
 -- Configuring done (0.0s)
 -- Generating done (0.0s)
--- Build files have been written to: /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Debug
-cmake --build /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Debug -j16
-gmake[2]: Entering directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Debug'
+-- Build files have been written to: <workspace>/copland-os/build/Debug
+cmake --build <workspace>/copland-os/build/Debug -j16
+gmake[2]: Entering directory '<workspace>/copland-os/build/Debug'
 [ 17%] Built target copland_device_manager_server
 [ 17%] Built target copland_b2s_drivers
 [ 17%] Built target copland_local_diag
@@ -30,33 +30,33 @@ gmake[2]: Entering directory '/home/sashacox/Documents/Copland_Reconstruction_Pr
 [ 97%] Built target elf2pef
 [100%] Linking C executable test_hfs_writer
 [100%] Built target test_hfs_writer
-gmake[2]: Leaving directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Debug'
-make[2]: Entering directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os'
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/page_allocator.json
+gmake[2]: Leaving directory '<workspace>/copland-os/build/Debug'
+make[2]: Entering directory '<workspace>/copland-os'
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/page_allocator.json
 [PEF PASS] PageAllocator.pef: 9,424 B (code=7072 B, data=1168 B, loader=1056 B) | 4 imp libs (15 syms) | 7 data-ptr, 95HA/95LO TOC relocs | 9/9 hash-verified exports | 8 CFM entry thunks | 64B mema ABI PASS
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/pool_allocator.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/pool_allocator.json
 [PEF PASS] PoolAllocator.pef: 4,976 B (code=3520 B, data=352 B, loader=976 B) | 3 imp libs (10 syms) | 0 data-ptr, 8HA/8LO TOC relocs | 11/11 hash-verified exports | 11 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/server_mgr.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/server_mgr.json
 [PEF PASS] ServerMgr.pef: 1,968 B (code=1104 B, data=560 B, loader=176 B) | 1 imp libs (3 syms) | 0 data-ptr, 4HA/9LO TOC relocs | 0/0 hash-verified exports | 1 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/process_server.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/process_server.json
 [PEF PASS] ProcessServer.pef: 2,848 B (code=960 B, data=1584 B, loader=176 B) | 1 imp libs (3 syms) | 0 data-ptr, 4HA/5LO TOC relocs | 0/0 hash-verified exports | 1 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/block_storage_server_d11e4.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/block_storage_server_d11e4.json
 [PEF PASS] BlockStorageServer_D11E4.pef: 37,152 B (code=29120 B, data=4880 B, loader=3024 B) | 15 imp libs (60 syms) | 8 data-ptr, 257HA/257LO TOC relocs | 22/22 hash-verified exports | 22 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/framebuffer_server.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/framebuffer_server.json
 [PEF PASS] FrameBufferServer.pef: 1,424 B (code=880 B, data=96 B, loader=320 B) | 2 imp libs (4 syms) | 0 data-ptr, 3HA/5LO TOC relocs | 2/2 hash-verified exports | 3 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/device_manager_server.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/device_manager_server.json
 [PEF PASS] DeviceManagerServer.pef: 1,056 B (code=432 B, data=256 B, loader=240 B) | 2 imp libs (2 syms) | 0 data-ptr, 3HA/3LO TOC relocs | 1/1 hash-verified exports | 2 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/local_diagnostics.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/local_diagnostics.json
 [PEF PASS] LocalDiagnostics.pef: 6,080 B (code=1168 B, data=4432 B, loader=352 B) | 1 imp libs (1 syms) | 0 data-ptr, 5HA/8LO TOC relocs | 5/5 hash-verified exports | 5 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/b2s_drivers.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/b2s_drivers.json
 [PEF PASS] B2S_Drivers.pef: 26,320 B (code=8416 B, data=16208 B, loader=1568 B) | 3 imp libs (8 syms) | 12 data-ptr, 50HA/57LO TOC relocs | 24/24 hash-verified exports | 23 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/bs_usb_mass_storage.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/bs_usb_mass_storage.json
 [PEF PASS] BSUSBMassStorage.pef: 4,048 B (code=2688 B, data=368 B, loader=864 B) | 6 imp libs (14 syms) | 10 data-ptr, 4HA/4LO TOC relocs | 2/2 hash-verified exports | 0 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/blue_box_68k_exception_vectors.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/blue_box_68k_exception_vectors.json
 [PEF PASS] 68kExceptionVectors.pef: 22,672 B (code=9968 B, data=10512 B, loader=2064 B) | 6 imp libs (14 syms) | 23 data-ptr, 26HA/31LO TOC relocs | 30/30 hash-verified exports | 30 CFM entry thunks
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/Debug/tools/host/elf2pef config/pef/gestalt_hardware.json
+cd <workspace>/copland-os && build/Debug/tools/host/elf2pef config/pef/gestalt_hardware.json
 [PEF PASS] GestaltHardware.pef: 3,808 B (code=2464 B, data=864 B, loader=352 B) | 2 imp libs (6 syms) | 0 data-ptr, 16HA/22LO TOC relocs | 1/1 hash-verified exports | 1 CFM entry thunks
 All 12 PowerPC 601 CFM PEF binaries built in build/pef/.
-make[2]: Leaving directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os'
-make[1]: Leaving directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os'
+make[2]: Leaving directory '<workspace>/copland-os'
+make[1]: Leaving directory '<workspace>/copland-os'
 EXIT=0

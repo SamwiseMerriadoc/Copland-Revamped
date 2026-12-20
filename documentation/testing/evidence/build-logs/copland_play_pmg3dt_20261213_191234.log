@@ -1,0 +1,22 @@
+=== copland_play session 2026-12-13T19:12:34-0500 ===
+machine=pmg3dt ram=128 MB fresh=0
+golden=<workspace>/copland-os/assets/disk-images/copland_b3_piedmont_256mb_gossamer.img
+rom=<workspace>/copland-os/assets/rom/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM
+emulator=<workspace>/copland-os/third_party/dingusppc/build/bin/dingusppc
+image=<workspace>/copland-os/build/playmode_src/home_pmg3dt/.local/share/copland-play/pmg3dt.img
+workdir=<workspace>/copland-os/build/playmode_src/home_pmg3dt/.local/share/copland-play/pmg3dt
+banner: INTERIM DEVELOPER play mode announced on stdout
+using persistent image <workspace>/copland-os/build/playmode_src/home_pmg3dt/.local/share/copland-play/pmg3dt.img (sidecar provenance not re-checked)
+seeded <workspace>/copland-os/build/playmode_src/home_pmg3dt/.local/share/copland-play/pmg3dt/nvram.bin from build/b2s_stress_env/golden (sha256 894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678)
+seeded <workspace>/copland-os/build/playmode_src/home_pmg3dt/.local/share/copland-play/pmg3dt/pram.bin from build/b2s_stress_env/golden (sha256 9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f)
+PSMotherboard AAPL,Gossamer check: native_g3_root=1 -> keep_legacy_root=0
+emulator argv: <workspace>/copland-os/third_party/dingusppc/build/bin/dingusppc -m pmg3dt -b "<workspace>/copland-os/assets/rom/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM" -w . --hdd_img2 <workspace>/copland-os/build/playmode_src/home_pmg3dt/.local/share/copland-play/pmg3dt.img --serial_backend socket --rambank1_size 128 --mon_id HiRes12-14in --swap-command-option --setenv auto-boot?=false --setenv input-device=ttya --setenv output-device=ttya -r
+emulator spawned (pid 318296); waiting for the serial socket
+serial socket connected
+OF prompt '0 > ' seen; typing Gossamer shim (keep_legacy_root=0)
+shim 'go' typed; boot complete
+responder loop start (indefinite; Ctrl-C or closing the window stops it)
+shutdown: interrupt (SIGINT/SIGTERM)
+emulator reaped (pid 318296)
+totals: events=0 duplicates=0 send_timeouts=0
+EXIT=0

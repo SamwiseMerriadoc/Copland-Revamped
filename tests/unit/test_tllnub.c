@@ -6,7 +6,7 @@
  * 2026-12-13 from the frozen Python reference
  * (tests/b2s_stress_env/copland_stress_env.py) by the port-support tool
  * build/playmode_src/gen_tllnub_vectors.py; the run log is
- * build/logs/tllnub_vectors_20261213_1650.log. The real TaskHalted frame is
+ * documentation/testing/evidence/build-logs/tllnub_vectors_20261213_1650.log. The real TaskHalted frame is
  * the seq-0x0045 event of the 2026-12-11 CST pm7500 run
  * (build/b2s_stress_env/runs/20261211_171922_cst_pm7500_all/result.json),
  * embedded here as its payload hex so the parser is exercised against a
@@ -82,7 +82,7 @@ static uint16_t cksum(const char *data)
 }
 
 /* The real 0x044d payload from the 2026-12-11 CST pm7500 run (186 bytes).
- * Embedded verbatim from build/logs/tllnub_vectors_20261213_1650.log. */
+ * Embedded verbatim from documentation/testing/evidence/build-logs/tllnub_vectors_20261213_1650.log. */
 static const char *REAL44_PAYLOAD_HEX =
     "0045044d000000120700000000d4000000000001000b000000000000000000000000000000243500093303f0f86c04e2c6d000000000c404001868345fc0c404001c692f1030c4030e9004e2623800000001c41fbc700002f03000000000000000000000000004e23df004e23db004e23dbc0000000500000008a98602000000000a10bc238004e23df8000000000000000004e234040000000000000001000000030000000075931ec07593212035000933c025dcfca000be6f";
 

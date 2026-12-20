@@ -1,0 +1,20 @@
+=== copland_play session 2026-12-13T19:14:54-0500 ===
+machine=pm7100 ram=128 MB fresh=0
+golden=<workspace>/copland-os/assets/disk-images/copland_b3_piedmont_256mb_pm7100.img
+rom=<workspace>/Old_World_Mac_Roms/4MB ROMs/1995-01 - 9B7A3AAD - Power Mac 7100 (newer).ROM
+emulator=<workspace>/copland-os/third_party/dingusppc/build/bin/dingusppc
+image=<workspace>/copland-os/build/playmode_src/home_pm7100/.local/share/copland-play/pm7100.img
+workdir=<workspace>/copland-os/build/playmode_src/home_pm7100/.local/share/copland-play/pm7100
+banner: INTERIM DEVELOPER play mode announced on stdout
+golden image copied to <workspace>/copland-os/build/playmode_src/home_pm7100/.local/share/copland-play/pm7100.img (sha256 c617c9945d1f58fe6edb35a8170dc25ec5e65f1fa31a74d6ab077c9e270d3a37); sidecar written
+seeded <workspace>/copland-os/build/playmode_src/home_pm7100/.local/share/copland-play/pm7100/nvram.bin from build/b2s_stress_env/golden (sha256 894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678)
+seeded <workspace>/copland-os/build/playmode_src/home_pm7100/.local/share/copland-play/pm7100/pram.bin from build/b2s_stress_env/golden (sha256 9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f)
+emulator argv: <workspace>/copland-os/third_party/dingusppc/build/bin/dingusppc -m pm7100 -b "<workspace>/Old_World_Mac_Roms/4MB ROMs/1995-01 - 9B7A3AAD - Power Mac 7100 (newer).ROM" -w . --hdd_img <workspace>/copland-os/build/playmode_src/home_pm7100/.local/share/copland-play/pm7100.img --serial_backend socket --rambank1_size 64 --rambank2_size 64 --mon_id HiRes12-14in --swap-command-option -r
+emulator spawned (pid 319536); waiting for the serial socket
+serial socket connected
+PDM board: the ROM boots the disk on its own; no boot words typed (harness NO_OPEN_FIRMWARE_MACHINES)
+responder loop start (indefinite; Ctrl-C or closing the window stops it)
+shutdown: interrupt (SIGINT/SIGTERM)
+emulator reaped (pid 319536)
+totals: events=0 duplicates=0 send_timeouts=0
+EXIT=0

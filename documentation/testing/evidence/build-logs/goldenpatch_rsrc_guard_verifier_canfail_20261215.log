@@ -2,7 +2,7 @@ MUTATION: expect_msg for case 111_type_list in test_goldenpatch_rsrc_guard.c ("t
 RESTORED: expect_msg back to "type list out of range"; source byte-exact (sha256 741054bd10a2ab0dc4be234d590e3f0096fe3e6a6176292a3acc2d98c646dd2b, identical before mutation and after restore); rebuilt; all 8 unit_goldenpatch_rsrc* CTests pass again.
 COMMAND: ctest -R unit_goldenpatch_rsrc_111_type_list --output-on-failure (build/Release)
 === mutated run (raw) ===
-Test project /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/Release
+Test project <workspace>/copland-os/build/Release
     Start 13: unit_goldenpatch_rsrc_111_type_list
 1/1 Test #13: unit_goldenpatch_rsrc_111_type_list ...***Failed    0.00 sec
 FAIL 111_type_list: stderr missing 'type list OUT OF RANGE (MUTATED)'; got: coplandhost: Resource fork map: type list out of range

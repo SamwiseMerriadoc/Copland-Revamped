@@ -1,4 +1,4 @@
-cmake -S /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os -B /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/Release -DCMAKE_BUILD_TYPE=Release
+cmake -S <workspace>/copland-os -B <workspace>/copland-os/build/claude_fbb12/Release -DCMAKE_BUILD_TYPE=Release
 -- The C compiler identification is GNU 16.2.1
 -- Detecting C compiler ABI info
 -- Detecting C compiler ABI info - done
@@ -7,9 +7,9 @@ cmake -S /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os -B /
 -- Detecting C compile features - done
 -- Configuring done (0.2s)
 -- Generating done (0.0s)
--- Build files have been written to: /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/Release
-cmake --build /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/Release -j16
-gmake[1]: Entering directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/Release'
+-- Build files have been written to: <workspace>/copland-os/build/claude_fbb12/Release
+cmake --build <workspace>/copland-os/build/claude_fbb12/Release -j16
+gmake[1]: Entering directory '<workspace>/copland-os/build/claude_fbb12/Release'
 [  4%] Building C object tools/host/CMakeFiles/coplandhost.dir/libcoplandhost/src/buf.c.o
 [  4%] Building C object CMakeFiles/copland_b2s_drivers.dir/source/copland/drivers/b2s_drivers.c.o
 [  4%] Building C object CMakeFiles/copland_local_diag.dir/source/copland/kernel/copland_local_diag.c.o
@@ -110,49 +110,49 @@ gmake[1]: Entering directory '/home/sashacox/Documents/Copland_Reconstruction_Pr
 [100%] Built target goldenpatch
 [100%] Built target copland_play
 [100%] Built target elf2pef
-gmake[1]: Leaving directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/Release'
-make[1]: Entering directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os'
-mkdir -p /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/kernel/page_allocator.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/page_allocator.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/page_allocator.json
+gmake[1]: Leaving directory '<workspace>/copland-os/build/claude_fbb12/Release'
+make[1]: Entering directory '<workspace>/copland-os'
+mkdir -p <workspace>/copland-os/build/claude_fbb12/pef
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/kernel/page_allocator.c -o <workspace>/copland-os/build/claude_fbb12/pef/page_allocator.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/page_allocator.json
 [PEF PASS] PageAllocator.pef: 9,424 B (code=7072 B, data=1168 B, loader=1056 B) | 4 imp libs (15 syms) | 7 data-ptr, 95HA/95LO TOC relocs | 9/9 hash-verified exports | 8 CFM entry thunks | 64B mema ABI PASS
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/kernel/pool_allocator.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/pool_allocator.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/pool_allocator.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/kernel/pool_allocator.c -o <workspace>/copland-os/build/claude_fbb12/pef/pool_allocator.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/pool_allocator.json
 [PEF PASS] PoolAllocator.pef: 4,976 B (code=3520 B, data=352 B, loader=976 B) | 3 imp libs (10 syms) | 0 data-ptr, 8HA/8LO TOC relocs | 11/11 hash-verified exports | 11 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/system/server_mgr.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/server_mgr.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/server_mgr.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/system/server_mgr.c -o <workspace>/copland-os/build/claude_fbb12/pef/server_mgr.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/server_mgr.json
 [PEF PASS] ServerMgr.pef: 1,968 B (code=1104 B, data=560 B, loader=176 B) | 1 imp libs (3 syms) | 0 data-ptr, 4HA/9LO TOC relocs | 0/0 hash-verified exports | 1 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/system/process_server.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/process_server.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/process_server.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/system/process_server.c -o <workspace>/copland-os/build/claude_fbb12/pef/process_server.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/process_server.json
 [PEF PASS] ProcessServer.pef: 2,848 B (code=960 B, data=1584 B, loader=176 B) | 1 imp libs (3 syms) | 0 data-ptr, 4HA/5LO TOC relocs | 0/0 hash-verified exports | 1 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -fno-jump-tables -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/drivers/block_storage_server_d11e4.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/block_storage_server_d11e4.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/block_storage_server_d11e4.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -fno-jump-tables -c <workspace>/copland-os/source/copland/drivers/block_storage_server_d11e4.c -o <workspace>/copland-os/build/claude_fbb12/pef/block_storage_server_d11e4.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/block_storage_server_d11e4.json
 [PEF PASS] BlockStorageServer_D11E4.pef: 37,152 B (code=29120 B, data=4880 B, loader=3024 B) | 15 imp libs (60 syms) | 8 data-ptr, 257HA/257LO TOC relocs | 22/22 hash-verified exports | 22 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/drivers/framebuffer_server.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/framebuffer_server.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/framebuffer_server.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/drivers/framebuffer_server.c -o <workspace>/copland-os/build/claude_fbb12/pef/framebuffer_server.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/framebuffer_server.json
 [PEF PASS] FrameBufferServer.pef: 1,424 B (code=880 B, data=96 B, loader=320 B) | 2 imp libs (4 syms) | 0 data-ptr, 3HA/5LO TOC relocs | 2/2 hash-verified exports | 3 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/drivers/device_manager_server.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/device_manager_server.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/device_manager_server.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/drivers/device_manager_server.c -o <workspace>/copland-os/build/claude_fbb12/pef/device_manager_server.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/device_manager_server.json
 [PEF PASS] DeviceManagerServer.pef: 1,056 B (code=432 B, data=256 B, loader=240 B) | 2 imp libs (2 syms) | 0 data-ptr, 3HA/3LO TOC relocs | 1/1 hash-verified exports | 2 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/kernel/copland_local_diag.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/copland_local_diag.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/local_diagnostics.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/kernel/copland_local_diag.c -o <workspace>/copland-os/build/claude_fbb12/pef/copland_local_diag.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/local_diagnostics.json
 [PEF PASS] LocalDiagnostics.pef: 6,080 B (code=1168 B, data=4432 B, loader=352 B) | 1 imp libs (1 syms) | 0 data-ptr, 5HA/8LO TOC relocs | 5/5 hash-verified exports | 5 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/drivers/b2s_drivers.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/b2s_drivers.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/b2s_drivers.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/drivers/b2s_drivers.c -o <workspace>/copland-os/build/claude_fbb12/pef/b2s_drivers.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/b2s_drivers.json
 [PEF PASS] B2S_Drivers.pef: 26,320 B (code=8416 B, data=16208 B, loader=1568 B) | 3 imp libs (8 syms) | 12 data-ptr, 50HA/57LO TOC relocs | 24/24 hash-verified exports | 23 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -fno-jump-tables -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/drivers/bs_usb_mass_storage.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/bs_usb_mass_storage.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/bs_usb_mass_storage.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -fno-jump-tables -c <workspace>/copland-os/source/copland/drivers/bs_usb_mass_storage.c -o <workspace>/copland-os/build/claude_fbb12/pef/bs_usb_mass_storage.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/bs_usb_mass_storage.json
 [PEF PASS] BSUSBMassStorage.pef: 4,048 B (code=2688 B, data=368 B, loader=864 B) | 6 imp libs (14 syms) | 10 data-ptr, 4HA/4LO TOC relocs | 2/2 hash-verified exports | 0 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/system/blue_box_68k_exception_vectors.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/blue_box_68k_exception_vectors.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/blue_box_68k_exception_vectors.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/system/blue_box_68k_exception_vectors.c -o <workspace>/copland-os/build/claude_fbb12/pef/blue_box_68k_exception_vectors.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/blue_box_68k_exception_vectors.json
 [PEF PASS] 68kExceptionVectors.pef: 23,040 B (code=10272 B, data=10576 B, loader=2064 B) | 6 imp libs (14 syms) | 23 data-ptr, 26HA/30LO TOC relocs | 30/30 hash-verified exports | 30 CFM entry thunks
-powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/include/copland -c /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/source/copland/system/gestalt_hardware.c -o /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/pef/gestalt_hardware.ppc.o
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/gestalt_hardware.json
+powerpc64-linux-gnu-gcc -m32 -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror -I<workspace>/copland-os/include/copland -c <workspace>/copland-os/source/copland/system/gestalt_hardware.c -o <workspace>/copland-os/build/claude_fbb12/pef/gestalt_hardware.ppc.o
+cd <workspace>/copland-os && build/claude_fbb12/Release/tools/host/elf2pef config/pef/gestalt_hardware.json
 [PEF PASS] GestaltHardware.pef: 3,808 B (code=2464 B, data=864 B, loader=352 B) | 2 imp libs (6 syms) | 0 data-ptr, 16HA/22LO TOC relocs | 1/1 hash-verified exports | 1 CFM entry thunks
 All 12 PowerPC 601 CFM PEF binaries built in build/claude_fbb12/pef/.
-make[1]: Leaving directory '/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os'
-ctest --test-dir /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/Release --output-on-failure
-Test project /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/build/claude_fbb12/Release
+make[1]: Leaving directory '<workspace>/copland-os'
+ctest --test-dir <workspace>/copland-os/build/claude_fbb12/Release --output-on-failure
+Test project <workspace>/copland-os/build/claude_fbb12/Release
       Start  1: unit_local_diag_host
  1/25 Test  #1: unit_local_diag_host .........................   Passed    0.00 sec
       Start  2: unit_b2s_drivers_host
@@ -207,16 +207,16 @@ Test project /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/
 100% tests passed, 0 tests failed out of 25
 
 Total Test time (real) =  39.17 sec
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_binary_tools_fixture.py
+cd <workspace>/copland-os && python3 tests/unit/test_binary_tools_fixture.py
 [INJECT OK] PageAllocator: dlen 112 -> 256 B (dpy=2,048 B, cap=4,096 B, rsrc=140 B sha=ce7ed83e0f27 UNTOUCHED) | new pef sha=18ceee5d8265
 [SYNTHETIC FIXTURE TEST PASS] HFS classic injector + Rule 15 guard + elf2pef CFM hash verified.
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_b2s_golden_patcher.py
+cd <workspace>/copland-os && python3 tests/unit/test_b2s_golden_patcher.py
 .........................................................................................................
 ----------------------------------------------------------------------
 Ran 105 tests in 0.135s
 
 OK
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_pef_weak_import.py
+cd <workspace>/copland-os && python3 tests/unit/test_pef_weak_import.py
 test_appends_library_symbol_slot_and_relocations (__main__.AppendImportTests.test_appends_library_symbol_slot_and_relocations) ... ok
 test_obit_region_code (__main__.AppendImportTests.test_obit_region_code) ... ok
 test_tracked_pef_is_canonical (__main__.CanonicalVectorsPefTests.test_tracked_pef_is_canonical) ... ok
@@ -228,13 +228,13 @@ test_refuses_duplicate (__main__.WeakImportTests.test_refuses_duplicate) ... ok
 Ran 6 tests in 0.001s
 
 OK
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_elf2pef_cfm_abi.py
+cd <workspace>/copland-os && python3 tests/unit/test_elf2pef_cfm_abi.py
 ...........
 ----------------------------------------------------------------------
 Ran 11 tests in 0.004s
 
 OK
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_finder_menu_title.py
+cd <workspace>/copland-os && python3 tests/unit/test_finder_menu_title.py
 usage: test_finder_menu_title.py [-h] --src SRC [--out OUT] [--in-place]
                                  [--from OLD] [--to NEW]
 test_finder_menu_title.py: error: Refusing in-place write without --in-place or a distinct --out path (Rule 15)
@@ -246,20 +246,20 @@ test_finder_menu_title.py: error: Refusing src == dst write without explicit --i
 Ran 5 tests in 0.002s
 
 OK
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_cst_host.py
+cd <workspace>/copland-os && python3 tests/unit/test_cst_host.py
 .................zstd: /tmp/tmpbf7jh_uu/s/scratch.img.zst: Permission denied
 ..
 ----------------------------------------------------------------------
 Ran 19 tests in 0.138s
 
 OK
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_llnub_inspect.py
+cd <workspace>/copland-os && python3 tests/unit/test_llnub_inspect.py
 ......
 ----------------------------------------------------------------------
 Ran 6 tests in 0.002s
 
 OK
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 tests/unit/test_screenshot_archive.py
+cd <workspace>/copland-os && python3 tests/unit/test_screenshot_archive.py
 test_changed_content_gets_new_name (__main__.ArchiveTests.test_changed_content_gets_new_name) ... ok
 test_disabled_and_missing_file (__main__.ArchiveTests.test_disabled_and_missing_file) ... ok
 test_identical_copy_not_duplicated (__main__.ArchiveTests.test_identical_copy_not_duplicated) ... ok
@@ -270,12 +270,12 @@ test_machine_from_run_id_and_untimestamped_run (__main__.ArchiveTests.test_machi
 Ran 5 tests in 0.004s
 
 OK
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && python3 -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py \
+cd <workspace>/copland-os && python3 -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py \
 	tests/b2s_stress_env/*.py tests/b3_stress_suite/*.py
 Python syntax lint PASS.
 [PEF PASS] CSTRunner.pef: 80,336 B (code=35104 B, data=42800 B, loader=2304 B) | 6 imp libs (83 syms) | 56 data-ptr, 288HA/306LO TOC relocs | 4/4 hash-verified exports | 5 CFM entry thunks
 [APP OK] CSTRunner.bin: data 80,336 B, rsrc 432 B, type APPL/CSTS
-cd /home/sashacox/Documents/Copland_Reconstruction_Project/copland-os && sh tools/host/check_toolchain_equivalence.sh build/claude_fbb12/Release/tools/host/elf2pef build/claude_fbb12/Release/tools/host/mkcfmapp build/claude_fbb12/Release/tools/host/pefdump
+cd <workspace>/copland-os && sh tools/host/check_toolchain_equivalence.sh build/claude_fbb12/Release/tools/host/elf2pef build/claude_fbb12/Release/tools/host/mkcfmapp build/claude_fbb12/Release/tools/host/pefdump
 OK    config/pef/b2s_drivers.json -> B2S_Drivers.pef (26320 B; report line identical)
 OK    mkcfmapp B2S_Drivers.pef -> MacBinary II identical (27008 B)
 OK    config/pef/block_storage_server_d11e4.json -> BlockStorageServer_D11E4.pef (37152 B; report line identical)

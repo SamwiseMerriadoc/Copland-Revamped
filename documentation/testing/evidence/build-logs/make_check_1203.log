@@ -1,0 +1,153 @@
+cmake -S <workspace>/copland-os -B <workspace>/copland-os/build/Release -DCMAKE_BUILD_TYPE=Release
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: <workspace>/copland-os/build/Release
+cmake --build <workspace>/copland-os/build/Release -j16
+gmake[1]: Entering directory '<workspace>/copland-os/build/Release'
+[ 17%] Built target copland_b2s_drivers
+[ 17%] Built target copland_device_manager_server
+[ 17%] Built target copland_local_diag
+[ 41%] Built target coplandhost
+[ 64%] Built target test_coplandhost
+[ 64%] Built target test_b2s_drivers_host
+[ 64%] Built target test_local_diag_host
+[ 64%] Built target elf2pef
+[ 70%] Built target test_hfs_reader
+[ 76%] Built target pefdump
+[ 82%] Built target mkcfmapp
+[ 94%] Built target test_hfs_writer
+[ 94%] Built target test_usb_storage_os_integration
+[100%] Built target test_elf2pef_synthetic
+gmake[1]: Leaving directory '<workspace>/copland-os/build/Release'
+make[1]: Entering directory '<workspace>/copland-os'
+All 12 PowerPC 601 CFM PEF binaries built in build/pef/.
+make[1]: Leaving directory '<workspace>/copland-os'
+ctest --test-dir <workspace>/copland-os/build/Release --output-on-failure
+Test project <workspace>/copland-os/build/Release
+    Start 1: unit_local_diag_host
+1/7 Test #1: unit_local_diag_host .............   Passed    0.00 sec
+    Start 2: unit_b2s_drivers_host
+2/7 Test #2: unit_b2s_drivers_host ............   Passed    0.00 sec
+    Start 3: integration_usb_storage_os
+3/7 Test #3: integration_usb_storage_os .......   Passed    0.00 sec
+    Start 4: unit_coplandhost
+4/7 Test #4: unit_coplandhost .................   Passed    0.00 sec
+    Start 5: unit_elf2pef_synthetic
+5/7 Test #5: unit_elf2pef_synthetic ...........   Passed    0.02 sec
+    Start 6: unit_hfs_reader
+6/7 Test #6: unit_hfs_reader ..................   Passed    0.00 sec
+    Start 7: unit_hfs_writer
+7/7 Test #7: unit_hfs_writer ..................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) =   0.03 sec
+cd <workspace>/copland-os && python3 tests/unit/test_binary_tools_fixture.py
+[INJECT OK] PageAllocator: dlen 112 -> 256 B (dpy=2,048 B, cap=4,096 B, rsrc=140 B sha=ce7ed83e0f27 UNTOUCHED) | new pef sha=18ceee5d8265
+[SYNTHETIC FIXTURE TEST PASS] HFS classic injector + Rule 15 guard + elf2pef CFM hash verified.
+cd <workspace>/copland-os && python3 tests/unit/test_b2s_golden_patcher.py
+.........................................................................................................
+----------------------------------------------------------------------
+Ran 105 tests in 0.139s
+
+OK
+cd <workspace>/copland-os && python3 tests/unit/test_pef_weak_import.py
+test_appends_library_symbol_slot_and_relocations (__main__.AppendImportTests.test_appends_library_symbol_slot_and_relocations) ... ok
+test_obit_region_code (__main__.AppendImportTests.test_obit_region_code) ... ok
+test_tracked_pef_is_canonical (__main__.CanonicalVectorsPefTests.test_tracked_pef_is_canonical) ... ok
+test_adds_weak_library_without_symbols (__main__.WeakImportTests.test_adds_weak_library_without_symbols) ... ok
+test_library_cfrg_clone (__main__.WeakImportTests.test_library_cfrg_clone) ... ok
+test_refuses_duplicate (__main__.WeakImportTests.test_refuses_duplicate) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK
+cd <workspace>/copland-os && python3 tests/unit/test_elf2pef_cfm_abi.py
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.003s
+
+OK
+cd <workspace>/copland-os && python3 tests/unit/test_finder_menu_title.py
+usage: test_finder_menu_title.py [-h] --src SRC [--out OUT] [--in-place]
+                                 [--from OLD] [--to NEW]
+test_finder_menu_title.py: error: Refusing in-place write without --in-place or a distinct --out path (Rule 15)
+usage: test_finder_menu_title.py [-h] --src SRC [--out OUT] [--in-place]
+                                 [--from OLD] [--to NEW]
+test_finder_menu_title.py: error: Refusing src == dst write without explicit --in-place (Rule 15)
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.002s
+
+OK
+cd <workspace>/copland-os && python3 tests/unit/test_cst_host.py
+.................zstd: /tmp/tmp4vxc83i1/s/scratch.img.zst: Permission denied
+..
+----------------------------------------------------------------------
+Ran 19 tests in 0.110s
+
+OK
+cd <workspace>/copland-os && python3 tests/unit/test_llnub_inspect.py
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.002s
+
+OK
+cd <workspace>/copland-os && python3 tests/unit/test_screenshot_archive.py
+test_changed_content_gets_new_name (__main__.ArchiveTests.test_changed_content_gets_new_name) ... ok
+test_disabled_and_missing_file (__main__.ArchiveTests.test_disabled_and_missing_file) ... ok
+test_identical_copy_not_duplicated (__main__.ArchiveTests.test_identical_copy_not_duplicated) ... ok
+test_layout_and_index (__main__.ArchiveTests.test_layout_and_index) ... ok
+test_machine_from_run_id_and_untimestamped_run (__main__.ArchiveTests.test_machine_from_run_id_and_untimestamped_run) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.003s
+
+OK
+cd <workspace>/copland-os && python3 -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py \
+	tests/b2s_stress_env/*.py tests/b3_stress_suite/*.py
+Python syntax lint PASS.
+[PEF PASS] CSTRunner.pef: 80,336 B (code=35104 B, data=42800 B, loader=2304 B) | 6 imp libs (83 syms) | 56 data-ptr, 288HA/306LO TOC relocs | 4/4 hash-verified exports | 5 CFM entry thunks
+[APP OK] CSTRunner.bin: data 80,336 B, rsrc 432 B, type APPL/CSTS
+cd <workspace>/copland-os && sh tools/host/check_toolchain_equivalence.sh build/Release/tools/host/elf2pef build/Release/tools/host/mkcfmapp build/Release/tools/host/pefdump
+OK    config/pef/b2s_drivers.json -> B2S_Drivers.pef (26320 B; report line identical)
+OK    mkcfmapp B2S_Drivers.pef -> MacBinary II identical (27008 B)
+OK    config/pef/block_storage_server_d11e4.json -> BlockStorageServer_D11E4.pef (37152 B; report line identical)
+OK    mkcfmapp BlockStorageServer_D11E4.pef -> MacBinary II identical (37888 B)
+OK    config/pef/blue_box_68k_exception_vectors.json -> 68kExceptionVectors.pef (22672 B; report line identical)
+OK    mkcfmapp 68kExceptionVectors.pef -> MacBinary II identical (23424 B)
+OK    config/pef/canonical/68kExceptionVectors.pef = C build of config/pef/blue_box_68k_exception_vectors.json (timestamp masked)
+OK    config/pef/bs_usb_mass_storage.json -> BSUSBMassStorage.pef (4048 B; report line identical)
+OK    mkcfmapp BSUSBMassStorage.pef -> MacBinary II identical (4736 B)
+OK    config/pef/device_manager_server.json -> DeviceManagerServer.pef (1056 B; report line identical)
+OK    mkcfmapp DeviceManagerServer.pef -> MacBinary II identical (1792 B)
+OK    config/pef/framebuffer_server.json -> FrameBufferServer.pef (1424 B; report line identical)
+OK    mkcfmapp FrameBufferServer.pef -> MacBinary II identical (2176 B)
+OK    config/pef/gestalt_hardware.json -> GestaltHardware.pef (3808 B; report line identical)
+OK    mkcfmapp GestaltHardware.pef -> MacBinary II identical (4480 B)
+OK    config/pef/canonical/GestaltHardware.pef = C build of config/pef/gestalt_hardware.json (timestamp masked)
+OK    config/pef/local_diagnostics.json -> LocalDiagnostics.pef (6080 B; report line identical)
+OK    mkcfmapp LocalDiagnostics.pef -> MacBinary II identical (6784 B)
+OK    config/pef/page_allocator.json -> PageAllocator.pef (9424 B; report line identical)
+OK    mkcfmapp PageAllocator.pef -> MacBinary II identical (10112 B)
+OK    config/pef/pool_allocator.json -> PoolAllocator.pef (4976 B; report line identical)
+OK    mkcfmapp PoolAllocator.pef -> MacBinary II identical (5632 B)
+OK    config/pef/process_server.json -> ProcessServer.pef (2848 B; report line identical)
+OK    mkcfmapp ProcessServer.pef -> MacBinary II identical (3584 B)
+OK    config/pef/server_mgr.json -> ServerMgr.pef (1968 B; report line identical)
+OK    mkcfmapp ServerMgr.pef -> MacBinary II identical (2688 B)
+OK    tests/b3_stress_suite/manifests/cst_hello.json -> CSTHello.pef (432 B; report line identical)
+OK    mkcfmapp CSTHello.pef -> MacBinary II identical (1152 B)
+OK    tests/b3_stress_suite/manifests/cst_runner.json -> CSTRunner.pef (80336 B; report line identical)
+OK    mkcfmapp CSTRunner.pef -> MacBinary II identical (81024 B)
+OK    tests/hw_probe/hw_probe.json -> HWProbe.pef (82032 B; report line identical)
+OK    mkcfmapp HWProbe.pef -> MacBinary II identical (82688 B)
+OK    tests/mt_probe/mt_probe.json -> MTProbe.pef (96160 B; report line identical)
+OK    mkcfmapp MTProbe.pef -> MacBinary II identical (96896 B)
+OK    pefdump --image copland_b3_piedmont_256mb_pm7500.img 'System Libraries:Kernel'
+OK    pefdump --image copland_b3_piedmont_256mb_pm7500.img 'System Libraries:CodeFragments'
+OK    pefdump --image copland_b3_piedmont_256mb_pm7500.img 'System Libraries:AppleEventsBundle:AppleEvents'
+equivalence: 16 identical, 0 different, 0 skipped
+Checked 76 Markdown files, 0 broken relative links.
+EXIT=0
