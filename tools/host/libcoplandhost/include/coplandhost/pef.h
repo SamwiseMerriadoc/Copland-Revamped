@@ -24,6 +24,15 @@ enum { CH_PEF_CODE_SYMBOL = 0, CH_PEF_DATA_SYMBOL = 1, CH_PEF_TVECT_SYMBOL = 2 }
 uint32_t ch_pef_hash_word(const uint8_t *name, size_t len);
 uint32_t ch_pef_hash_index(uint32_t hash_word, unsigned table_power);
 
+/* Loader-section word encoders that refuse a value its PEF field cannot hold, instead of truncating
+ * it (code review A1-13; Claude, 2026-12-19). Each returns 0 and sets *out, or -1 when a value does not
+ * fit. Export hash slot: chain count (14 bits) and first export index (18 bits). Symbol entry: class
+ * (8 bits) and name offset in the loader string table (24 bits). RelocSetPosition: a section offset of
+ * 26 bits, as the opcode's two halfwords. */
+int ch_pef_enc_hash_slot(uint32_t chain_count, uint32_t first_index, uint32_t *out);
+int ch_pef_enc_symbol(uint32_t sym_class, uint32_t name_offset, uint32_t *out);
+int ch_pef_enc_set_position(uint32_t offset, uint16_t out[2]);
+
 /* ---- reader (mirrors tools/binary-analysis/pef_dump.py) ---- */
 typedef struct {
     int32_t name_off;

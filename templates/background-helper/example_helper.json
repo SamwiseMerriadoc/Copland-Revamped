@@ -1,0 +1,27 @@
+{
+  "elf": "build/pef/templates/example_helper.ppc.o",
+  "out_pef": "build/pef/templates/ExampleHelper.pef",
+  "main": "ExampleHelperMain",
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "imports": {
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "FSClose": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FindFolder": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "GetEOF": "InterfaceLib",
+    "SetFPos": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib"
+  },
+  "exports": [
+    "ExampleHelperTask"
+  ]
+}

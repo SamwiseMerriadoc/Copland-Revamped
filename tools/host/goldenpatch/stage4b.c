@@ -70,6 +70,17 @@ static size_t find_first(const uint8_t *hay, size_t hlen, const uint8_t *pat, si
     return (size_t)-1;
 }
 
+/* Zero-pads a rewritten fork up to its physical (allocated) length. Content longer than the
+ * allocation can only come from a malformed catalog; refuse it instead of letting the pad length
+ * wrap into a huge zero fill (code review A1-12, 2026-12-15; Claude, 2026-12-19). */
+static void pad_to_physical(ch_buf *b, size_t physical, const char *what)
+{
+    if (b->len > physical)
+        ch_die("%s: %lu bytes of content exceed the fork's %lu-byte allocation (malformed catalog?)", what,
+               (unsigned long)b->len, (unsigned long)physical);
+    ch_buf_zero(b, physical - b->len);
+}
+
 /* ------------------------------------------------------------------ finder_menu_title
  * Port of tools/reverse-engineering/patch_finder_menu_title.py @ fcb12b68 (rename_in_image,
  * rename_menu_title, read_finder_title, title_pstring, _parse_resource_fork) driven from the
@@ -391,6 +402,18 @@ void ch_stage4b_test_rename_menu_title(const uint8_t *rsrc, size_t rlen, const u
     memset(&out, 0, sizeof out);
     rename_menu_title(rsrc, rlen, old_ps, old_ps_len, new_ps, new_ps_len, &out);
     ch_buf_free(&out);
+}
+
+size_t ch_stage4b_test_pad_to_physical(size_t content_len, size_t physical)
+{
+    ch_buf b;
+    size_t n;
+    ch_buf_init(&b);
+    ch_buf_zero(&b, content_len);
+    pad_to_physical(&b, physical, "test fork");
+    n = b.len;
+    ch_buf_free(&b);
+    return n;
 }
 #endif /* GOLDENPATCH_RSRC_TEST */
 
@@ -1509,7 +1532,7 @@ static void apply_aelib_coercion_fix(ch_buf *work, ch_hfs *v, const ch_stage4b_i
     ch_wr32(new_pef.p + at, 0x40860000u | ((AELIB_ALLOCATE_PATH - AELIB_STUB_CHECK) & 0xFFFC));
     ch_buf_init(&padded);
     ch_buf_put(&padded, new_pef.p, new_pef.len);
-    ch_buf_zero(&padded, ent->d_py_len - new_pef.len);
+    pad_to_physical(&padded, ent->d_py_len, "AppleEventsLib");
     ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
     ch_buf_free(&padded);
     ch_buf_free(&new_pef);
@@ -1556,7 +1579,7 @@ static void apply_mixedmode_zero_fill(ch_buf *work, ch_hfs *v, const ch_stage4b_
     memset(new_pef.p + at, 0, sizeof mixedmode_fill);
     ch_buf_init(&padded);
     ch_buf_put(&padded, new_pef.p, new_pef.len);
-    ch_buf_zero(&padded, ent->d_py_len - new_pef.len);
+    pad_to_physical(&padded, ent->d_py_len, "MixedMode");
     ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
     ch_buf_free(&padded);
     ch_buf_free(&new_pef);
@@ -1804,7 +1827,7 @@ static void install_menus_growth(ch_buf *work, ch_hfs *v, const ch_hfs_file *ent
     ch_buf_free(new_pef);
     ch_buf_init(&padded);
     ch_buf_put(&padded, rsrc->p, rsrc->len);
-    ch_buf_zero(&padded, ent->r_py_len - rsrc->len);
+    pad_to_physical(&padded, ent->r_py_len, "MenusBundle resource fork");
     ch_hfs_write_fork(v, work, ent->r_exts, padded.p, padded.len);
     ch_buf_free(&padded);
     ch_buf_free(rsrc);
@@ -2364,7 +2387,7 @@ static void apply_patchesserver_nil_guard(ch_buf *work, ch_hfs *v, const ch_stag
         ch_wr32(old.p + at + 4u * k, patchesserver_new[k]);
     ch_buf_init(&padded);
     ch_buf_put(&padded, old.p, old.len);
-    ch_buf_zero(&padded, ent->d_py_len - old.len);
+    pad_to_physical(&padded, ent->d_py_len, "PatchesServer");
     ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
     ch_buf_free(&padded);
     ch_buf_free(&old);
@@ -2526,7 +2549,7 @@ static void apply_qtdil_weak_import(ch_buf *work, ch_hfs *v, const ch_stage4b_in
     (void)weak_quicktimelib_import(old.p, old.len, new_b.p, QTDIL_OFFSET, "QuickTimeLibDIL");
     (void)weak_quicktimelib_import(old.p, old.len, new_b.p, TEDIL_OFFSET, "TranslationExtensionsDIL");
     ch_buf_free(&old);
-    ch_buf_zero(&new_b, ent->d_py_len - new_b.len);
+    pad_to_physical(&new_b, ent->d_py_len, "IntermediateLibsBundle");
     ch_hfs_write_fork(v, work, ent->d_exts, new_b.p, new_b.len);
     ch_buf_free(&new_b);
 }
@@ -3057,7 +3080,7 @@ static void install_site_patches(ch_buf *work, ch_hfs *v, const ch_hfs_file *fil
     }
     for (k = 0; k < n_ps; k++)
         memcpy(old.p + code_off + ps[k].site, ps[k].new_b, ps[k].n);
-    ch_buf_zero(&old, ent->d_py_len - old.len);
+    pad_to_physical(&old, ent->d_py_len, path);
     ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
     ch_buf_free(&old);
 }

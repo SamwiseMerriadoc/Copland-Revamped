@@ -24,6 +24,13 @@ endif
 ELF2PEF      := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/elf2pef
 MKCFMAPP     := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/mkcfmapp
 PEFDUMP      := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/pefdump
+# m68k tools (68K toolchain Phase 1, B4): GNU binutils from the host's cross package
+# (binutils-m68k-linux-gnu); empty when it is not installed. Scripts fall back to the Podman image.
+M68K_PREFIX  ?= m68k-linux-gnu-
+M68K_AS      ?= $(shell command -v $(M68K_PREFIX)as 2>/dev/null)
+M68K_LD      ?= $(shell command -v $(M68K_PREFIX)ld 2>/dev/null)
+M68K_OBJCOPY ?= $(shell command -v $(M68K_PREFIX)objcopy 2>/dev/null)
+M68K_NM      ?= $(shell command -v $(M68K_PREFIX)nm 2>/dev/null)
 PPC_CFLAGS   := $(PPC_ARCH) -mbig-endian -mcpu=601 -msoft-float -maix-struct-return \
                 -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding \
                 -O2 -std=c99 -Wall -Wextra -Werror -I$(CURDIR)/include/copland
@@ -45,10 +52,12 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/DebuggerSwitch.pef \
 	$(PEF_DIR)/PowerDebugger.pef \
 	$(PEF_DIR)/CarbonLib.pef \
-	$(PEF_DIR)/CarbonNetworking.pef
+	$(PEF_DIR)/CarbonNetworking.pef \
+	$(PEF_DIR)/templates/ExamplePanel.pef \
+	$(PEF_DIR)/templates/ExampleHelper.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
-        test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs
+        test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates
 
 help:
 	@echo "Copland OS Build & Verification Targets:"
@@ -78,6 +87,8 @@ info:
 	@echo "GCC:     $$(gcc --version 2>/dev/null | head -n1 || echo MISSING)"
 	@echo "PPC GCC: $$($(PPC_CC) --version 2>/dev/null | head -n1 || echo MISSING)"
 	@echo "Python:  $$($(PYTHON) --version 2>/dev/null || echo MISSING)"
+	@echo "m68k as: $(if $(M68K_AS),$$($(M68K_AS) --version 2>/dev/null | head -n1),MISSING (Podman fallback))"
+	@echo "m68k ld/objcopy/nm: $(if $(M68K_LD),found,MISSING) / $(if $(M68K_OBJCOPY),found,MISSING) / $(if $(M68K_NM),found,MISSING)"
 
 configure:
 	@command -v $(CMAKE) >/dev/null 2>&1 || { echo "ERROR: cmake not found"; exit 1; }
@@ -123,6 +134,20 @@ $(PEF_DIR)/debugger_switch.ppc.o: source/copland/system/debugger_switch.c | $(PE
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/DebuggerSwitch.pef: $(PEF_DIR)/debugger_switch.ppc.o config/pef/debugger_switch.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/debugger_switch.json
+
+# Developer templates (B4, owner decision 2026-12-02): a control-panel program and a background helper,
+# built with every `make pef` so they keep compiling. See templates/README.md.
+templates: $(PEF_DIR)/templates/ExamplePanel.pef $(PEF_DIR)/templates/ExampleHelper.pef
+$(PEF_DIR)/templates:
+	mkdir -p $(CURDIR)/$(PEF_DIR)/templates
+$(PEF_DIR)/templates/example_panel.ppc.o: templates/control-panel-program/example_panel.c | $(PEF_DIR)/templates
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/templates/ExamplePanel.pef: $(PEF_DIR)/templates/example_panel.ppc.o templates/control-panel-program/example_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) templates/control-panel-program/example_panel.json
+$(PEF_DIR)/templates/example_helper.ppc.o: templates/background-helper/example_helper.c | $(PEF_DIR)/templates
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/templates/ExampleHelper.pef: $(PEF_DIR)/templates/example_helper.ppc.o templates/background-helper/example_helper.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) templates/background-helper/example_helper.json
 
 # PowerDebugger: the "Power Debugger" control panel (owner decisions 2026-12-18): low-level debugger and
 # crash log settings, read by the DebuggerSwitch at start-up.

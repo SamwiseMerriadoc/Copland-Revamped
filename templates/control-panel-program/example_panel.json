@@ -1,0 +1,37 @@
+{
+  "elf": "build/pef/templates/example_panel.ppc.o",
+  "out_pef": "build/pef/templates/ExamplePanel.pef",
+  "main": "ExamplePanelMain",
+  "import_stack_words": {
+    "NewDialog": 1
+  },
+  "imports": {
+    "InitGraf": "InterfaceLib",
+    "InitFonts": "InterfaceLib",
+    "InitWindows": "InterfaceLib",
+    "InitMenus": "InterfaceLib",
+    "TEInit": "InterfaceLib",
+    "InitDialogs": "InterfaceLib",
+    "InitCursor": "InterfaceLib",
+    "FlushEvents": "InterfaceLib",
+    "NewHandle": "InterfaceLib",
+    "NewDialog": "InterfaceLib",
+    "SetDialogDefaultItem": "InterfaceLib",
+    "SetDialogCancelItem": "InterfaceLib",
+    "ModalDialog": "InterfaceLib",
+    "GetDialogItem": "InterfaceLib",
+    "DisposeDialog": "InterfaceLib",
+    "GetControlValue": "InterfaceLib",
+    "SetControlValue": "InterfaceLib",
+    "FindFolder": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "SetEOF": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FlushVol": "InterfaceLib"
+  },
+  "exports": []
+}

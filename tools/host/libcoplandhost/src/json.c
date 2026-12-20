@@ -1,4 +1,10 @@
-/* json.c — libcoplandhost strict JSON reader (ADR-0009). */
+/* json.c — libcoplandhost strict JSON reader (ADR-0009).
+ *
+ * Port note (code review RV-09; checked by Claude 2026-12-19): numbers with a leading zero ("015",
+ * "-01", "[015]") are rejected, as Python's json rejects them. One accepted divergence remains: a lone
+ * surrogate escape (\uD800-\uDFFF without its pair) is accepted, as Python accepts it, but is stored as
+ * its raw 3-byte encoding (not valid UTF-8) where Python keeps a lone code point. Manifests are
+ * project-written and never contain one. */
 #include "coplandhost/json.h"
 #include "coplandhost/buf.h"
 

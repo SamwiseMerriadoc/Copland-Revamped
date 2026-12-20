@@ -22,6 +22,31 @@ uint32_t ch_pef_hash_index(uint32_t hash_word, unsigned table_power)
     return (hash_word ^ shifted) & mask;
 }
 
+int ch_pef_enc_hash_slot(uint32_t chain_count, uint32_t first_index, uint32_t *out)
+{
+    if (chain_count > 0x3FFFu || first_index > 0x3FFFFu)
+        return -1;
+    *out = (chain_count << 18) | first_index;
+    return 0;
+}
+
+int ch_pef_enc_symbol(uint32_t sym_class, uint32_t name_offset, uint32_t *out)
+{
+    if (sym_class > 0xFFu || name_offset > 0xFFFFFFu)
+        return -1;
+    *out = (sym_class << 24) | name_offset;
+    return 0;
+}
+
+int ch_pef_enc_set_position(uint32_t offset, uint16_t out[2])
+{
+    if (offset > 0x3FFFFFFu)
+        return -1;
+    out[0] = (uint16_t)(0xA000u | (offset >> 16));
+    out[1] = (uint16_t)(offset & 0xFFFFu);
+    return 0;
+}
+
 /* ------------------------------------------------------------------------------- reader */
 #include <stdint.h>
 #include <stdlib.h>

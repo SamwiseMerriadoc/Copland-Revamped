@@ -889,8 +889,12 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         ch_buf_u32(&libtbl, lib_first[l]);
         ch_buf_u32(&libtbl, 0);   /* options B, reservedA B, reservedB H */
     }
-    for (size_t k = 0; k < nimp; k++)
-        ch_buf_u32(&symtbl, (2u << 24) | add_str(&st, imp[k].name));
+    for (size_t k = 0; k < nimp; k++) {
+        uint32_t w;
+        if (ch_pef_enc_symbol(CH_PEF_TVECT_SYMBOL, add_str(&st, imp[k].name), &w) != 0)
+            EF_DIE("loader string table too large for import %s (24-bit name offset)", imp[k].name);
+        ch_buf_u32(&symtbl, w);
+    }
 
     uint32_t *sorted = (uint32_t *)ch_xmalloc((ndptr + 1) * sizeof *sorted);
     trk_add(sorted, TRK_FREE);
@@ -898,13 +902,19 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         memcpy(sorted, dptr, ndptr * sizeof *sorted);
     qsort(sorted, ndptr, sizeof *sorted, cmp_u32);
     for (size_t k = 0; k < ndptr; k++) {
-        ch_buf_u16(&relocs, (uint16_t)(0xA000u | ((sorted[k] >> 16) & 0x3FFu)));
-        ch_buf_u16(&relocs, (uint16_t)(sorted[k] & 0xFFFFu));
+        uint16_t sp[2];
+        if (ch_pef_enc_set_position(sorted[k], sp) != 0)
+            EF_DIE("data pointer at offset %#x is beyond RelocSetPosition's 26 bits", (unsigned)sorted[k]);
+        ch_buf_u16(&relocs, sp[0]);
+        ch_buf_u16(&relocs, sp[1]);
         ch_buf_u16(&relocs, 0x4200u);
     }
     if (nimp || ntvects) {
-        ch_buf_u16(&relocs, (uint16_t)(0xA000u | ((B.toc_base >> 16) & 0x3FFu)));
-        ch_buf_u16(&relocs, (uint16_t)(B.toc_base & 0xFFFFu));
+        uint16_t sp[2];
+        if (ch_pef_enc_set_position(B.toc_base, sp) != 0)
+            EF_DIE("TOC at offset %#x is beyond RelocSetPosition's 26 bits", (unsigned)B.toc_base);
+        ch_buf_u16(&relocs, sp[0]);
+        ch_buf_u16(&relocs, sp[1]);
         for (size_t done = 0; done < nimp; done += 512) {      /* RelocImportRun: 9-bit run length */
             size_t run = nimp - done < 512 ? nimp - done : 512;
             ch_buf_u16(&relocs, (uint16_t)(0x4A00u | ((uint32_t)(run - 1) & 0x1FFu)));
@@ -939,14 +949,20 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         for (size_t e = 0; e < nexp; e++)
             if (ch_pef_hash_index(ch_pef_hash_word((const uint8_t *)ex[e].name, strlen(ex[e].name)), hash_pow) == slot)
                 cnt++;
-        ch_buf_u32(&slots, (cnt << 18) | (cur & 0x3FFFFu));
+        uint32_t sw;
+        if (ch_pef_enc_hash_slot(cnt, cur, &sw) != 0)
+            EF_DIE("export hash slot does not fit (chain %u, first export %u)", (unsigned)cnt, (unsigned)cur);
+        ch_buf_u32(&slots, sw);
         for (size_t e = 0; e < nexp; e++) {
             uint32_t hw = ch_pef_hash_word((const uint8_t *)ex[e].name, strlen(ex[e].name));
             if (ch_pef_hash_index(hw, hash_pow) != slot)
                 continue;
             uint32_t noff = add_str(&st, ex[e].name);
             ch_buf_u32(&keys, hw);
-            ch_buf_u32(&esyms, (ex[e].sclass << 24) | noff);
+            uint32_t w;
+            if (ch_pef_enc_symbol(ex[e].sclass, noff, &w) != 0)
+                EF_DIE("loader string table too large for export %s (24-bit name offset)", ex[e].name);
+            ch_buf_u32(&esyms, w);
             ch_buf_u32(&esyms, ex[e].soff);
             ch_buf_u16(&esyms, (uint16_t)ex[e].sidx);
             cur++;

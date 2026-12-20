@@ -7,8 +7,12 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SRC=$ROOT/tests/b3_native_reference/launchprobe
 OUT=$ROOT/build/launchprobe
 mkdir -p "$OUT"
-podman run --rm --userns=keep-id --security-opt label=disable -v "$ROOT:$ROOT" -w "$OUT" \
-  localhost/m68k-binutils:f40 sh -c "
+# GNU as for m68k: the host's m68k-linux-gnu binutils when installed (68K toolchain Phase 1, B4),
+# otherwise the podman image, as tests/b3_stress_suite/guest68k/build.sh does.
+if command -v m68k-linux-gnu-as >/dev/null 2>&1; then RUN=(sh -c); else
+  RUN=(podman run --rm --userns=keep-id --security-opt label=disable -v "$ROOT:$ROOT" -w "$OUT" localhost/m68k-binutils:f40 sh -c)
+fi
+cd "$OUT" && "${RUN[@]}" "
     m68k-linux-gnu-as -m68040 --register-prefix-optional -o LaunchProbe.o '$SRC/LaunchProbe.s' &&
     m68k-linux-gnu-ld -Ttext=0 -e _start -o LaunchProbe.elf LaunchProbe.o &&
     m68k-linux-gnu-objcopy -O binary -j .text LaunchProbe.elf LaunchProbe.code &&

@@ -496,6 +496,24 @@ static void case_positive_rename_ok(void)
     free(fork);
 }
 
+/* pad_to_physical (review A1-12, 2026-12-19): content longer than the fork's allocation must die,
+ * not wrap the pad length into a huge zero fill. */
+static void case_pad_beyond_allocation(void)
+{
+    (void)ch_stage4b_test_pad_to_physical(600, 512);
+    g_hook_returned = 1;
+}
+
+static void case_pad_ok(void)
+{
+    size_t n = ch_stage4b_test_pad_to_physical(100, 512);
+    if (n != 512) {
+        fprintf(stderr, "pad_ok: padded to %lu bytes, want 512\n", (unsigned long)n);
+        return; /* hook_returned stays 0: the verifier fails the positive control */
+    }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ case table */
 typedef struct {
     const char *name;
@@ -514,6 +532,8 @@ static const tc_case g_cases[] = {
     { "353_output_too_large", 1, "more bytes than the existing logical length",
       case_353_output_too_large },
     { "positive_rename_ok", 0, NULL, case_positive_rename_ok },
+    { "pad_beyond_allocation", 1, "exceed the fork's 512-byte allocation", case_pad_beyond_allocation },
+    { "pad_ok", 0, NULL, case_pad_ok },
 };
 
 #define N_CASES (sizeof g_cases / sizeof g_cases[0])

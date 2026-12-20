@@ -14,12 +14,16 @@ set(COPLANDHOST_SOURCES
     # TLLNub wire protocol (ADR-0009 Phase 3, B4 step 3 interim play mode):
     # port of copland_stress_env's llnub_frame/parse/responder. Pure protocol logic — portable.
     libcoplandhost/src/tllnub.c
+    # CST run classification and verdict (ADR-0009 Phase 4, first `cstd` slice, 2026-12-19): pure logic.
+    libcoplandhost/src/cstverdict.c
 )
 # OF console paced send (same port) is POSIX-only (poll.h, BSD sockets, signals) and
 # belongs to Linux-only play mode (owner requirement). It must not be compiled on
 # Windows: C1083 on <poll.h> killed the MSVC lane (Claude, 2026-12-13 20:07).
 if(NOT WIN32)
     list(APPEND COPLANDHOST_SOURCES libcoplandhost/src/ofconsole.c)
+    # Screenshot archive (ADR-0009 Phase 4, second `cstd` slice, 2026-12-19): flock, realpath.
+    list(APPEND COPLANDHOST_SOURCES libcoplandhost/src/shotarchive.c)
 endif()
 add_library(coplandhost STATIC ${COPLANDHOST_SOURCES})
 target_include_directories(coplandhost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/libcoplandhost/include)
@@ -32,6 +36,9 @@ target_link_libraries(elf2pef PRIVATE coplandhost)
 
 add_executable(mkcfmapp mkcfmapp/mkcfmapp.c)
 target_link_libraries(mkcfmapp PRIVATE coplandhost)
+
+# stub2h (68K toolchain Phase 2, B4): assembled 68K stub -> C header (standard C only, no library).
+add_executable(stub2h ../mac68k/stub2h.c)
 
 add_executable(pefdump pefdump/pefdump.c)
 target_link_libraries(pefdump PRIVATE coplandhost)

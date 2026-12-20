@@ -31,6 +31,10 @@ void ch_stage4b_test_rsrc_parse(const uint8_t *rsrc, size_t rlen);
 void ch_stage4b_test_rename_menu_title(const uint8_t *rsrc, size_t rlen, const uint8_t *old_ps,
                                        size_t old_ps_len, const uint8_t *new_ps, size_t new_ps_len);
 
+/* Pad a buffer of content_len bytes to a fork's physical length exactly as stage 4b does; returns the
+ * padded length. ch_die (exit 1) when the content is longer than the allocation (review A1-12). */
+size_t ch_stage4b_test_pad_to_physical(size_t content_len, size_t physical);
+
 /* Apply every ported stage-4b+ op in reference order, but RETURN at the first not-yet-ported op
  * instead of ch_die-ing, so a test can drive the full ported chain on an image whose target files
  * have been relocated. Gated (gossamer_only) ops are skipped exactly as ch_stage4b_apply does.

@@ -116,6 +116,28 @@ if(COPLAND_BUILD_TESTS)
     add_test(NAME unit_mkcfmapp_flags
              COMMAND test_mkcfmapp_flags $<TARGET_FILE:mkcfmapp> ${CMAKE_CURRENT_BINARY_DIR}/mkcfmapp_flags_test)
 
+    # cstverdict (ADR-0009 Phase 4, first `cstd` slice, 2026-12-19): asset-free; run_cst.py's classify,
+    # RESULT_RE and verdict, with test_cst_host.py's cases.
+    add_executable(test_cstverdict tests/unit/test_cstverdict.c)
+    target_link_libraries(test_cstverdict PRIVATE coplandhost)
+    add_test(NAME unit_cstverdict COMMAND test_cstverdict)
+
+    # PEF loader-word encoders (code review A1-13, 2026-12-19): asset-free; fields refuse instead of
+    # truncating.
+    add_executable(test_pef_encoders tests/unit/test_pef_encoders.c)
+    target_link_libraries(test_pef_encoders PRIVATE coplandhost)
+    add_test(NAME unit_pef_encoders COMMAND test_pef_encoders)
+
+    # stub2h (68K toolchain Phase 2, B4, 2026-12-19): asset-free; synthetic gPack7Stub words, the exact
+    # header text, two-dimensional output and the refusals.
+    add_executable(test_stub2h tests/unit/test_stub2h.c)
+    add_test(NAME unit_stub2h
+             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/stub2h_test)
+    set_tests_properties(unit_stub2h PROPERTIES FIXTURES_SETUP stub2h_dir)
+    add_test(NAME unit_stub2h_run
+             COMMAND test_stub2h $<TARGET_FILE:stub2h> ${CMAKE_CURRENT_BINARY_DIR}/stub2h_test)
+    set_tests_properties(unit_stub2h_run PROPERTIES FIXTURES_REQUIRED stub2h_dir)
+
     # enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C option (b)): runs on the
     # local pm7500 B3 golden (read only) and checks the refusals, the 13-word patch, that nothing
     # outside the trap words changes, idempotency and the unknown-library refusal. assets/ is
@@ -182,7 +204,8 @@ if(COPLAND_BUILD_TESTS)
         125_resource_entry
         136_length_prefix
         277_payload_range
-        353_output_too_large)
+        353_output_too_large
+        pad_beyond_allocation)
     foreach(gp_case IN LISTS GP_RSRC_GUARD_CASES)
         add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
@@ -190,6 +213,7 @@ if(COPLAND_BUILD_TESTS)
     endforeach()
     add_test(NAME unit_goldenpatch_rsrc_positive_rename_ok
              COMMAND test_goldenpatch_rsrc_guard --child positive_rename_ok)
+    add_test(NAME unit_goldenpatch_rsrc_pad_ok COMMAND test_goldenpatch_rsrc_guard --child pad_ok)
 
     # Moved-file CTest (Claude ruling 2026-12-14 17:05, moved-file requirement): relocate every
     # ported stage-4b+ target to fresh allocation blocks (copy, delete original, rename), run the
@@ -265,6 +289,26 @@ if(COPLAND_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical)
     endif()
 
+    # Say which tests the checks above left out, so a smaller test count on a checkout without the
+    # local images is not a silent surprise (code review RV-10; Claude, 2026-12-19). Keep this list in
+    # step with the asset-gated blocks above.
+    set(COPLAND_ASSET_GATED_SKIPPED "")
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img)
+        list(APPEND COPLAND_ASSET_GATED_SKIPPED unit_enduserpatch unit_sha256_golden_match)
+    endif()
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
+        list(APPEND COPLAND_ASSET_GATED_SKIPPED unit_goldenpatch_moved_file unit_goldenpatch_partial_cleanup)
+        if(NOT WIN32)
+            list(APPEND COPLAND_ASSET_GATED_SKIPPED unit_goldenpatch_finder_title_reject)
+        endif()
+    endif()
+    if(COPLAND_ASSET_GATED_SKIPPED)
+        list(JOIN COPLAND_ASSET_GATED_SKIPPED ", " _copland_skipped)
+        message(STATUS "Tests not registered (their local images in assets/disk-images/ are missing): ${_copland_skipped}")
+    else()
+        message(STATUS "All asset-gated tests registered (local images present)")
+    endif()
+
     # Per-site patch-table size guard (Claude ruling 2026-12-14, moved-file gap list): "fail the
     # build if any site's old or new bytes exceed ~4 KB; report the largest site." Walks the two
     # generated tables (ch_golden_b2s_ops[] unique-byte before/after specs and ch_golden_prepatches[]
@@ -295,5 +339,9 @@ if(COPLAND_BUILD_TESTS)
         add_executable(test_ofconsole_prompt tests/unit/test_ofconsole_prompt.c)
         target_link_libraries(test_ofconsole_prompt PRIVATE coplandhost)
         add_test(NAME unit_ofconsole_prompt COMMAND test_ofconsole_prompt)
+        # shotarchive (ADR-0009 Phase 4, 2026-12-19): POSIX like ofconsole; test_screenshot_archive.py's cases.
+        add_executable(test_shotarchive tests/unit/test_shotarchive.c)
+        target_link_libraries(test_shotarchive PRIVATE coplandhost)
+        add_test(NAME unit_shotarchive COMMAND test_shotarchive)
     endif()
 endif()
