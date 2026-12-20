@@ -49,6 +49,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-29](failures/F-29_pci-high-ram-lock-ids.md) | PCI Power Macs | High-RAM failure | Cleared |
 | [F-31](failures/F-31_pm7100-disk-copy-dctl-range.md) | `pm7100` | Disk Copy 6: `GetDCtlEntry(0)` reads before the unit table (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [F-33](failures/F-33_printer-utility-lang-resource.md) | All current builds | Apple Printer Utility: a program's own `'lang'` resource stops the resource server (a B4 failure) | Cleared, promoted 2026-12-19 |
+| [F-34](failures/F-34_macbench-fond-registration.md) | All current builds | MacBench: font registration follows a private `FOND` offset and the Finder dies; D11E4 also frees the record's copy too early (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
@@ -71,6 +72,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [B3 Native 7.5.5 Comparison Plan](testing/B3_Native_7.5.5_Comparison_Plan.md) | 68K compatibility against real System 7.5.5 (A-01…A-10) | Approved 2026-12-01 |
 | [BlueSCSI PM 7100/80 Image Build & CST](testing/BlueSCSI_PM7100_Image_Build_and_CST_2026-12-07.md) | Boot image for a real 7100 and its full CST | Record 2026-12-07 |
 | [B4 Isolation Proof and Soak: Test Design](testing/B4_Isolation_and_Soak_Design.md) | Draft design for the B4 isolation proof (ISO-1…6) and leak-free soak | Draft 2026-12-19 |
+| [B4 Whole-System Test Suite: Design](testing/B4_Whole_System_Test_Suite_Design.md) | Whole-System Suite (WSS): ten test families in three tiers beside the CST (resource fuzzing, program corpus, API probes, 7.5.5 differential, fault injection, GUI, kernel stress, boot matrix, memory patterns) | Accepted by the owner 2026-12-19; not built |
 | [Model Boots at Minimum and Maximum RAM](testing/Model_RAM_Limits_2026-12-19.md) | All 14 model setups at their smallest and largest memory, read back by the hardware probe | Record 2026-12-19 |
 | [Play Disks After Forced Stops](testing/Play_Disk_Forced_Stops_2026-12-19.md) | One pm7500 play disk through five forced stops: every boot reached the desktop, `fsck_hfs` found no new damage; Copland never checks a dirty volume | Record 2026-12-19 |
 | [Power Mac 7100: Shut Down, Restart, AppleTalk Setup Rechecked](testing/PM7100_Shut_Down_Restart_Recheck_2026-12-19.md) | The 12-15 `pm7100` hangs rechecked: Shut Down powers off in four configurations, Restart resets but the ROM then finds no startup disk, AppleTalk Setup draws | Record 2026-12-19 |

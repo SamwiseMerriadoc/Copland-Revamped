@@ -9,11 +9,13 @@
  *
  * After the port (2026-12-19, B4 batch 1): two library fixes the frozen Python never had,
  * devices_dctl_range (F-31) and coreresources_lang_check (F-33), run after
- * devices_refnum0_badunit. Every op before them keeps the reference checkpoints; the frozen
- * Python is no longer the whole golden's reference.
+ * devices_refnum0_badunit; then fontobjects_fond_style_check (F-34, batch 2a, the same evening).
+ * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
+ * golden's reference.
  *
  * Divergences from the frozen Python (all documented):
- *  - ops 50-52 (add_vectors_file, add_gestalt_library, add_keepsake; 48-50 before batch 1): the frozen tool writes the
+ *  - ops 51-53 (add_vectors_file, add_gestalt_library, add_keepsake; 50-52 after batch 1,
+ *    48-50 before it): the frozen tool writes the
  *    image to disk and runs hfsutils (hmount / hcopy -m / humount) on it; here hfs_hcopy.c
  *    reproduces the bytes that leaves, in memory. Paths the golden build never takes (a dirty or
  *    locked volume, B*-tree growth, extents-overflow records, an existing file of the same name,
@@ -3373,6 +3375,153 @@ static void apply_coreresources_lang_check(ch_buf *work, ch_hfs *v, const ch_sta
     free(members);
 }
 
+/* op fontobjects_fond_style_check (F-34, owner 2026-12-19, "check the font record's offsets and skip
+ * bad ones"). Every resource file D11E4 opens has its fonts registered (_eFORegisterFontsInFile, one
+ * NewFontFamilySet + CheckForValidFOND per FOND, then AddFONDFontObjects). Nothing checks that the
+ * record's style table (FOND + ffStylOff, 58 bytes) lies inside the record. MacBench keeps 60-byte
+ * private records under FOND (ffStylOff 0x13F6F310) and the Finder dies: first in CountUniqueStyles,
+ * and, once that read is covered, in FOND_GetNameTable under AddFONDFontObjects, which reads the
+ * resource itself (VERIFIED 2026-12-19, runs 20261219_220842 and 20261219_225041). So a bad record
+ * is refused, not repaired. Three DEVIATIONS from D11E4:
+ *  1. CheckForValidFOND's copy path (storage 1, the path registration takes when the caller's flag
+ *     0x2 is set; the record is a private copy of known size n): a stub appended to the code section
+ *     refuses the record when n < 54 (shorter than the fixed header D11E4 itself reads at +52), when
+ *     ffStylOff is negative, or when ffStylOff + 58 > n (ffStylOff 0 = no style table, accepted). A
+ *     refused record takes D11E4's own invalid-FOND exit: result -1, the copy freed, and
+ *     NewFontFamilySet then asserts (line 386) and returns -1, as for D11E4's numAssoc < 0 check.
+ *     Only ffStylOff is checked (the fork has 64 bytes of slack); the storage-0 path keeps a pointer
+ *     into the resource with no size at hand and is not checked (a known gap);
+ *  2. D11E4 stores the copy's address in the family set (code+0x86FC) and then frees the copy on the
+ *     way out (MemDbgDisposeVariable at code+0x8758), so every storage-1 entry points at freed memory
+ *     (VERIFIED 2026-12-19: a build that only repaired the copy left MacBench's crash unchanged). The
+ *     success path now branches past the free (code+0x8714: b +0x44 -> b +0x74, to the function's
+ *     return, which loads the same result). DeleteMatchingFontFamilySets frees only storage-3 entries
+ *     and the register loop passes only storage 0 or 1, so nothing else frees the copy: it stays
+ *     allocated (a small leak per registered FOND), as op 40 keeps replaced family records for the
+ *     same reason (other processes' font caches still point at them);
+ *  3. the register loop ignores NewFontFamilySet's result and calls AddFONDFontObjects with the family
+ *     index of the previous record (92(r1)). code+0x94E4..0x9520 is rewritten in place, same length:
+ *     a nonzero result (or the earlier Get1IndResource error, which reaches the same place) now goes
+ *     to the next record (code+0x958C). The space comes from reading the list head from r6 instead of
+ *     reloading it, and from letting a NULL family entry fall through into its assert (line 671),
+ *     which then continues at code+0x9554 exactly as before. */
+#define FONTOBJ_PATH ":System Libraries:FontObjectsBundle"
+#define FONTOBJ_SHA256 "1bc60fdb4fbaae71c38be2f23849149fbfaa43f8fe328a5fd71247e23d329dfe" /* D11E4 + op 40 */
+#define FONTOBJ_MEMBER 0u      /* FontObjects; member 1 (FontObjectGlobals, 608 B) follows it */
+#define FONTOBJ_SITE 0x86F4u   /* lwz r3,60(r1): the FOND copy was read, load it */
+#define FONTOBJ_RESUME 0x86F8u /* lwz r4,132(r1) */
+#define FONTOBJ_FREE 0x8758u   /* the shared exit: free the copy, return 56(r1) */
+#define FONTOBJ_STUB_WORDS 15u
+#define FONTOBJ_KEEP 0x8714u   /* b to the free (+0x44); becomes b to the return (+0x74) */
+#define FONTOBJ_LOOP 0x94E4u   /* register loop, right after bl NewFontFamilySet */
+#define FONTOBJ_LOOP_WORDS 16u
+
+static const uint32_t fontobj_loop_old[FONTOBJ_LOOP_WORDS] = {
+    0x80810044u, 0x2C040001u, 0x408200A0u, 0x80A2FEACu, 0x80C50000u, 0x90C10060u, 0x80E1005Cu,
+    0x54E8103Au, 0x7D083814u, 0x5508103Au, 0x81210060u, 0x39290008u, 0x7D49402Eu, 0x2C8A0000u,
+    0x41860008u, 0x48000034u
+};
+static const uint32_t fontobj_loop_new[FONTOBJ_LOOP_WORDS] = {
+    0x2C030000u, /* cmpwi r3,0          NewFontFamilySet's result */
+    0x408200A4u, /* bne 0x958C          refused: next record */
+    0x80810044u, /* lwz r4,68(r1)       storage, as before */
+    0x2C040001u, /* cmpwi r4,1 */
+    0x40820098u, /* bne 0x958C */
+    0x80A2FEACu, /* lwz r5,-340(r2) */
+    0x80C50000u, /* lwz r6,0(r5)        the family list */
+    0x90C10060u, /* stw r6,96(r1) */
+    0x80E1005Cu, /* lwz r7,92(r1)       family index */
+    0x54E8103Au, /* slwi r8,r7,2 */
+    0x7D083814u, /* addc r8,r8,r7 */
+    0x5508103Au, /* slwi r8,r8,2        index * 20 */
+    0x39260008u, /* addi r9,r6,8        (was lwz r9,96(r1); addi r9,r9,8) */
+    0x7D49402Eu, /* lwzx r10,r9,r8 */
+    0x2C8A0000u, /* cmpwi cr1,r10,0 */
+    0x40860034u  /* bne cr1,0x9554     NULL entry falls into the assert at 0x9524 */
+};
+
+static void fontobj_style_stub(uint32_t s, ch_buf *out)
+{
+    const uint32_t bad = s + 0x2Cu, done = s + 0x38u;
+    uint32_t w[FONTOBJ_STUB_WORDS];
+    unsigned k;
+
+    w[0] = 0x8061003Cu;                              /* lwz r3,60(r1)   the copy (the replaced word) */
+    w[1] = 0x80810040u;                              /* lwz r4,64(r1)   its size n */
+    w[2] = 0x28040036u;                              /* cmplwi r4,54    the fixed header fits? */
+    w[3] = pef_ppc_bc(s + 0x0Cu, bad, 0x41800000u);  /* blt bad */
+    w[4] = 0x80A30018u;                              /* lwz r5,0x18(r3) ffStylOff */
+    w[5] = 0x2C050000u;                              /* cmpwi r5,0 */
+    w[6] = pef_ppc_bc(s + 0x18u, done, 0x41820000u); /* beq done        no style table */
+    w[7] = pef_ppc_bc(s + 0x1Cu, bad, 0x41800000u);  /* blt bad         negative offset */
+    w[8] = 0x38E5003Au;                              /* addi r7,r5,58   end of the table */
+    w[9] = 0x7C072040u;                              /* cmplw r7,r4 */
+    w[10] = pef_ppc_bc(s + 0x28u, done, 0x40810000u);/* ble done        the table fits */
+    w[11] = 0x38A0FFFFu;                             /* bad: li r5,-1   D11E4's invalid-FOND result */
+    w[12] = 0x90A10038u;                             /* stw r5,56(r1) */
+    w[13] = ch_ppc_branch(s + 0x34u, FONTOBJ_FREE, 0); /* b 0x8758: free the copy, return -1 */
+    w[14] = ch_ppc_branch(done, FONTOBJ_RESUME, 0);  /* done: b back, r3 = the copy */
+    for (k = 0; k < FONTOBJ_STUB_WORDS; k++) {
+        uint8_t b[4];
+        ch_wr32(b, w[k]);
+        ch_buf_put(out, b, 4);
+    }
+}
+
+static void apply_fontobjects_fond_style_check(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                               const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FONTOBJ_PATH);
+    ch_buf old, rsrc, extra, grown, new_fork;
+    ch_menus_member *members;
+    size_t n_members, m_len, code_off, code_len;
+    uint32_t start;
+    unsigned k;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, FONTOBJ_SHA256) != 0)
+        ch_die("FontObjectsBundle is not D11E4 + the FBB-7 family-set fix; refusing the F-34 patch");
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= FONTOBJ_MEMBER || members[FONTOBJ_MEMBER].off != 0 ||
+        members[FONTOBJ_MEMBER].ln > old.len)
+        ch_die("unexpected FontObjectsBundle cfrg member 0");
+    m_len = members[FONTOBJ_MEMBER].ln;
+    code_off = ch_rd32(old.p + 40 + 20);
+    code_len = ch_rd32(old.p + 40 + 16);
+    if (code_len & 3u)
+        ch_die("FontObjects code section does not end on a word");
+    if (ch_rd32(old.p + code_off + FONTOBJ_SITE) != 0x8061003Cu ||
+        ch_rd32(old.p + code_off + FONTOBJ_RESUME) != 0x80810084u ||
+        ch_rd32(old.p + code_off + FONTOBJ_KEEP) != 0x48000044u)
+        ch_die("unexpected CheckForValidFOND bytes");
+    for (k = 0; k < FONTOBJ_LOOP_WORDS; k++)
+        if (ch_rd32(old.p + code_off + FONTOBJ_LOOP + 4u * k) != fontobj_loop_old[k])
+            ch_die("unexpected FORegisterFontsInFile bytes (code+0x%x)", FONTOBJ_LOOP + 4u * k);
+    ch_buf_init(&extra);
+    fontobj_style_stub((uint32_t)code_len, &extra);
+    ch_buf_zero(&extra, (16u - (extra.len & 15u)) & 15u);
+    ch_pef_grow_code_section(old.p, m_len, extra.p, extra.len, &grown, &start);
+    if (start != code_len)
+        ch_die("code growth offset mismatch");
+    ch_wr32(grown.p + code_off + FONTOBJ_SITE, ch_ppc_branch(FONTOBJ_SITE, (uint32_t)code_len, 0));
+    ch_wr32(grown.p + code_off + FONTOBJ_KEEP, 0x48000074u);
+    for (k = 0; k < FONTOBJ_LOOP_WORDS; k++)
+        ch_wr32(grown.p + code_off + FONTOBJ_LOOP + 4u * k, fontobj_loop_new[k]);
+    ch_buf_init(&new_fork);
+    ch_buf_put(&new_fork, grown.p, grown.len);
+    ch_buf_put(&new_fork, old.p + m_len, old.len - m_len);
+    install_member_growth(work, v, ent, "FontObjectsBundle", members, n_members, FONTOBJ_MEMBER, 0u,
+                          (uint32_t)extra.len, &new_fork, &rsrc, ct);
+    ch_buf_free(&grown);
+    ch_buf_free(&extra);
+    ch_buf_free(&old);
+    free(members);
+}
+
 /* op 44 kernelcore_evnt_max (F-29, owner 2026-12-07): the 'EVNT' ID category maximum rises from
  * 32,767 (li r4,32767) to 131,072 (lis r4,2), so the File Manager cache's buffer locks fit above
  * 512 MB. */
@@ -3918,6 +4067,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "devices_refnum0_badunit", 0, apply_devices_refnum0_badunit },
     { "devices_dctl_range", 0, apply_devices_dctl_range },
     { "coreresources_lang_check", 0, apply_coreresources_lang_check },
+    { "fontobjects_fond_style_check", 0, apply_fontobjects_fond_style_check },
     { "kernelcore_evnt_max", 0, apply_kernelcore_evnt_max },
     { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
     { "gestalt_hardware_hook", 0, apply_gestalt_hardware_hook },

@@ -52,6 +52,7 @@ A stage is added only when the stage or the overall state changes, for example a
 | 44 | Failure FBB-12 Dissected and Fixed — 68K Exception-Exit Cleanup Once per Boot (2026-12-15) | [Stage 44](../archive/history/Copland_Project_Chronological_History_to_2026-12-17.md#stage-44-failure-fbb-12-dissected-and-fixed--68k-exception-exit-cleanup-once-per-boot-2026-12-15) |
 | 45 | FBB-12 Promoted — Per-Process 68K Exception-Exit Cleanup in the Goldens (2026-12-16) | [Stage 45](../archive/history/Copland_Project_Chronological_History_to_2026-12-17.md#stage-45-fbb-12-promoted--per-process-68k-exception-exit-cleanup-in-the-goldens-2026-12-16) |
 | 46 | B4 Batch 1 Promoted — F-31 (`GetDCtlEntry` Range) and F-33 (`'lang'` Bounds Check) in the Goldens (2026-12-19) | [F-31 deep dive](../failures/F-31_pm7100-disk-copy-dctl-range.md) · [F-33 deep dive](../failures/F-33_printer-utility-lang-resource.md) · [development log](development-log/2026-12.md#2026-12-19--b4-batch-1-f-31-and-f-33-fixed-and-promoted-f-34-and-fbb-14-traced-again) |
+| 47 | B4 Batch 2a Promoted — F-34 (`FOND` Refused, Registration Loop Skips It) in the Goldens (2026-12-19) | [F-34 deep dive](../failures/F-34_macbench-fond-registration.md) · [development log](development-log/2026-12.md#2026-12-19--b4-batch-2a-f-34-fixed-and-promoted-whole-system-test-suite-accepted) |
 
 ## Other sections of the archived chronology
 

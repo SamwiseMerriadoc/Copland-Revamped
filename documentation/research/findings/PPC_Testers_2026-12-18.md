@@ -310,7 +310,7 @@ traps stop at that call.
   textured area stays at the top left, and the screen does not change for two minutes (liveness probe: no menu bar). Crash log:
   `Finder (task 'MACS') kUnmappedMemoryException at 0x6E6D2A04 LR 0x6E6D2E70 data address 0x83D9971A`.
 - **The code (`VERIFIED`, halt capture with symbols).** The same program on the golden-based test image, with the
-  capture armed (run `20261219_193047_mbcap_pm7500`). Crash at `0x741D2A04` (same page offsets as above), in
+  capture armed (run `20261219_192949_mbcap_pm7500`). Crash at `0x741D2A04` (same page offsets as above), in
   `FontObjectsBundle` (PEF SHA-256 `3695f54e541f056a…`). Call chain from the Finder:
   `TFile` constructor → `InstallFinderInfo` → `CheckInstallBundle` → `InstallBundle` → `OpenResourceFile` →
   `HOpenResFile` → `OpenResFileCommon` → `ModernOpenResFileCommon` → `RsrcFile_Open` → `FMRegisterFontsInFile` →
@@ -330,5 +330,9 @@ Where a fix could go (owner's call; not numbered): `FontObjectsBundle` could che
 (`ffWTabOff`, `ffKernOff`, `ffStylOff`) against the resource's size and skip a family that does not fit. That
 changes shipped code, so it needs a full CST and a promotion. Leaving it means a program with such a record can take
 the Finder down whenever the Finder reads its bundle.
+
+**Update (2026-12-19 night):** numbered F-34 by the owner and cleared live: D11E4 also frees its copy of the record right
+after storing it, a second reader (`FOND_GetNameTable`) follows the same offset, and the registration loop ignores
+errors, so the fix refuses a bad record and skips it. See the [F-34 deep dive](../../failures/F-34_macbench-fond-registration.md).
 
 The crash log ([Crash_Log_and_Power_Debugger_2026-12-18.md](Crash_Log_and_Power_Debugger_2026-12-18.md)) now records the program, exception and address of each such crash on a machine with no debugger host. Its §5.3 has the end-user-image runs quoted above.

@@ -36,13 +36,14 @@
 #include "coplandhost/buf.h"
 #include "coplandhost/hfs.h"
 
-/* The pm7500 golden hash, re-pinned at the B4 batch-1 promotion (2026-12-19): two library
- * fixes the frozen Python never had (F-31 devices_dctl_range, F-33 coreresources_lang_check)
- * make 52 numbered ops and the promoted golden 96f4614d…; full CST PASS on pm7500, pmg3dt and
- * pm7100. Before: 02ecfbb1… / 50 ops (FBB-12 promotion, 2026-12-16; frozen
+/* The pm7500 golden hash, re-pinned at the B4 batch-2a promotion (2026-12-19): three library
+ * fixes the frozen Python never had (F-31 devices_dctl_range, F-33 coreresources_lang_check,
+ * F-34 fontobjects_fond_style_check) make 53 numbered ops and the promoted golden 86635e03…;
+ * full CST PASS on pm7500, pmg3dt and pm7100. Before: 96f4614d… / 52 ops (batch 1, the same
+ * evening, kept as *.pre_b4b2a.img); 02ecfbb1… / 50 ops (FBB-12 promotion, 2026-12-16; frozen
  * b2s_golden_patcher.py output, kept as *.pre_b4b1.img). */
-#define PM7500_GOLDEN_SHA256 "96f4614dd95323c7a5a2a3e2f341a4672fcf83bc4522c48b96815db300d7526c"
-#define PM7500_OPS 52
+#define PM7500_GOLDEN_SHA256 "86635e030885418a4563119ac07ac4ca25e63d985390bac0f9a7e40953c8feae"
+#define PM7500_OPS 53
 
 static int file_exists(const char *path)
 {

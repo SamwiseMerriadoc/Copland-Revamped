@@ -12,11 +12,11 @@
 
 | Group | Files | Lines | What it needs |
 | --- | ---: | ---: | --- |
-| **A. Prune now** (superseded, closed milestones) | 10 | 2,551 | Removal only. A2 needs the owner's word (her decision 3 of 2026-11-30 kept the B2-S GUI suites until F-23 was dissected; F-23 is cleared). |
+| **A. Prune now** (superseded, closed milestones) | 10 | 2,551 | Removal only. **A2: the owner said yes on 2026-12-19.** (Before: A2 needed the owner's word; her decision 3 of 2026-11-30 kept the B2-S GUI suites until F-23 was dissected; F-23 is cleared). |
 | **B. C99 port done; Python reference still imported** | 14 | 7,937 | Cut the last importers, then remove. No new port. |
 | **C. Phase 4: the CST harness (`cstd`)** | 7 | 2,800 | Port to C99. `copland_play` already holds the emulator start-up, boot words, the LLNub protocol and the OF console. |
 | **D. Phase 5: the driver harnesses** | 6 | 1,818 | Move the checks into Open Firmware Forth and in-guest C. |
-| **E. 7.5.5 comparison harness (register: KEEP, GUI automation)** | 9 | 1,614 | **Owner decision:** port to C99, or exempt like the Ghidra scripts. KEEP is neither "ported" nor "pruned", so as written the gate cannot pass with these files present. |
+| **E. 7.5.5 comparison harness (register: KEEP, GUI automation)** | 9 | 1,614 | **Owner decision (2026-12-19): port to C99.** (The choice was port, or exempt like the Ghidra scripts.) KEEP is neither "ported" nor "pruned", so as written the gate cannot pass with these files present. |
 | **F. Small HFS tools (register: PORT)** | 6 | 559 | Short C99 ports on `libcoplandhost` (or POSIX `sh` + hfsutils). Good first tasks. |
 | **Total** | **52** | **17,279** | |
 
@@ -65,7 +65,7 @@ So about 61 % of the lines (A + B, 10,488) need no new code at all, only removal
 
 ## 3. Proposed order
 
-1. **Prune A2 and `run_busprobe_copland.py`** (owner's word for A2).
+1. **Prune A2 and `run_busprobe_copland.py`** (owner: yes for A2, 2026-12-19).
 2. **Port F** (small, independent; Qwen tasks under review).
 3. **Phase 4, `cstd`**, in slices with tests: report and telemetry parser first (no emulator), then the session, then the firmware stages, then CST-15's screen check. When its gate passes, remove C, A3 and the importer links in B.
 4. **Phase 5**, the driver checks as Forth plus in-guest C; then remove D and `copland_a2_harness.py`.

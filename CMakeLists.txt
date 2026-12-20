@@ -155,9 +155,10 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (96f4614d… = sha256sum,
-    # the B4 batch-1 promoted pm7500 golden of 2026-12-19, F-31 + F-33; the previous pin 02ecfbb1…
-    # is the FBB-12 golden of 2026-12-16, kept as *.pre_b4b1.img).
+    # at configure time; on this machine it runs against the tracked golden (86635e03… = sha256sum,
+    # the B4 batch-2a promoted pm7500 golden of 2026-12-19, F-31 + F-33 + F-34; the previous pins
+    # are 96f4614d…, batch 1 of the same evening, kept as *.pre_b4b2a.img, and 02ecfbb1…, the
+    # FBB-12 golden of 2026-12-16, kept as *.pre_b4b1.img).
     add_executable(test_sha256 tests/unit/test_sha256.c)
     target_link_libraries(test_sha256 PRIVATE coplandhost)
     add_test(NAME unit_sha256 COMMAND test_sha256)
@@ -165,7 +166,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         96f4614dd95323c7a5a2a3e2f341a4672fcf83bc4522c48b96815db300d7526c)
+                         86635e030885418a4563119ac07ac4ca25e63d985390bac0f9a7e40953c8feae)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
