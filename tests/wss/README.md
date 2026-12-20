@@ -8,7 +8,9 @@ The project's second standing test suite, beside the CST: real programs and othe
 | --- | --- | --- |
 | 0a | Survey of the resource types D11E4 reads when a file is opened (the input list for WS-R) | [findings](../../documentation/research/findings/WSS_Step0a_Resource_Types_Parsed_On_Open_2026-12-20.md) |
 | 0b | The corpus manifest and its checker | [corpus/manifest.tsv](corpus/manifest.tsv), `tools/host/wsscorpus/`, `tests/unit/test_wsscorpus.c` |
-| 0c | WS-L link closure | next |
+| 0c | WS-L link closure: each PowerPC program's imports against its own folder and the golden's `Mac OS Folder`, the loader's result predicted and compared with `expect` | [findings](../../documentation/research/findings/WSS_Step0c_Link_Closure_2026-12-20.md), `tools/host/wsscorpus/links.c`, `tests/unit/test_wslinks.c` |
+
+Step 0 is complete. WS-R is next.
 
 ## The corpus manifest
 
@@ -64,7 +66,7 @@ build/Release/tools/host/wsscorpus lint tests/wss/corpus/manifest.tsv
 1. A new download source needs the owner's approval first (decision 7).
 2. Put the program, with what it needs, under `assets/corpus/<id>/` as MacBinary II files laid out as on the volume.
 3. `wsscorpus info` gives the hashes, the `'vers'` string and the facts that decide `kind`.
-4. Add the row, then `wsscorpus lint` and `make wss-corpus`.
+4. Add the row, then `wsscorpus lint`, `make wss-corpus` and `make wss-links`.
 
 ### Corrections the binaries made
 
@@ -72,3 +74,23 @@ build/Release/tools/host/wsscorpus lint tests/wss/corpus/manifest.tsv
 - **MacBench 5.0's program file is 68K** (20 `CODE` resources, no `cfrg`), not PowerPC as the same table says.
 
 Not in the manifest: `BusErrProbe` (the project's own program, built from source) and the TeachText copies that came with the comparison set.
+
+## WS-L: link closure
+
+```bash
+make wss-links       # every current golden present (WSS_GOLDENS); a missing golden is a loud SKIP
+build/Release/tools/host/wsscorpus links tests/wss/corpus/manifest.tsv --golden IMAGE [--root DIR] [--verbose] [--fragments]
+```
+
+For each program with a PowerPC application fragment, `links` follows the imports the way the Code Fragment Manager does: by fragment name, first the program itself, then the files beside it, then every file under `:Mac OS Folder:`, depth first. It prints `LOADS`, or `LOADER` with the message the loader would show (−2804 "Can't load X, from Y, …" or −2807 "Can't resolve S from L"), and compares that with `expect`:
+
+| Row | Passes when |
+| --- | --- |
+| `expect` = `loader` | a required import is missing |
+| `expect` = `runs`, `alert` or `crash` | every required import resolves (weak ones may be missing) |
+| `expect` = `unknown` | always: reported as `INFO` |
+| No PowerPC application fragment | the manifest's `kind` is `68k` or `installer` |
+
+A copy whose hashes differ from the manifest is refused. Exit status: 0 = no difference, 1 = a difference, 2 = usage or I/O error. `--verbose` lists every missing library and symbol, weak ones included; `--fragments` lists the system's fragments. `--system DIR` takes the system's fragments from a host folder of MacBinary files instead of an image (the unit test uses it).
+
+On 2026-12-20, on all three goldens: 34 rows agree, 4 are `INFO`, none differs. The predictions match all seven loader stops seen in earlier runs (two of them word for word), and the system's 658 importable fragments export 27,153 symbols, of which the corpus imports 2,483 (M3 = 9.1 %).

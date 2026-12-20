@@ -70,6 +70,11 @@ int ch_path_is_absolute(const char *path);
 int ch_path_exists(const char *path);
 /* Create a directory and its missing parents (mkdir -p). Returns 0 on success. */
 int ch_mkdirs(const char *path);
+/* The entries of a directory, without "." and "..", sorted by strcmp (WSS step 0c, 2026-12-20):
+ * returns their number with *names set (malloc'd; free with ch_free_names), or -1 if the directory
+ * cannot be read. */
+long ch_list_dir(const char *dir, char ***names);
+void ch_free_names(char **names, long n);
 
 /* "1234567" -> "1,234,567" (Python's "{:,}"); returns a pointer to a static buffer. */
 const char *ch_thousands(unsigned long long v);

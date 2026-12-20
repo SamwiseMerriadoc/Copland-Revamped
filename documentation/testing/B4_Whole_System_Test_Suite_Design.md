@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Document ID | `WSS-DESIGN-2026-12-19` |
-| Status | **ADOPTED, 2026-12-19 ([ADR-0012](../decisions/architecture-decision-records/ADR-0012-whole-system-test-suite.md)).** The owner accepted all eight open recommendations of §7 (decision 4 was already decided) and then adopted the suite. Being built in the order of §5.1; nothing runs yet. |
+| Status | **ADOPTED, 2026-12-19 ([ADR-0012](../decisions/architecture-decision-records/ADR-0012-whole-system-test-suite.md)).** The owner accepted all eight open recommendations of §7 (decision 4 was already decided) and then adopted the suite. Being built in the order of §5.1: step 0 is done (2026-12-20); nothing runs in the emulator yet. |
 | Date | 2026-12-19 |
 | Author | Claude (Fable); reviewed by Claude (Opus) 2026-12-19: owner decisions of that evening applied, trap-probe evidence corrected |
 | Asked by | Owner, 2026-12-19: "is it prudent to have the Fable Model produce a new and more strenuous set of standardized tests meant \[to\] test every single aspect of the operating system, from kernel to GUI interactions, software usage, etc?" |
@@ -87,6 +87,8 @@ Rules common to all families:
 | Needs | `pefdump` (C99, exists); an export table of the golden's fragments, built once per promotion; the corpus manifest (§4.3) |
 
 It also gives metric M3 (§6) for free.
+
+**Built 2026-12-20** (`wsscorpus links`, `make wss-links`; [step 0c findings](../research/findings/WSS_Step0c_Link_Closure_2026-12-20.md)). With decision 3 the pass rule above becomes: the prediction must agree with each row's `expect` (a program expected at the loader must have a missing required import; any other must have none). On all three goldens, 34 rows agree, 4 are not established yet, none differs. The predictions match all seven loader stops seen in earlier runs; Internet Explorer's and SoundApp's messages word for word (`VERIFIED`).
 
 ### 4.2 WS-R: resource fuzzing on file open
 
@@ -262,7 +264,7 @@ Extends the CST's kernel block. It does not replace ISO or SOAK, which the owner
 
 | Step | What | Why here | Emulator needed to build it |
 | --- | --- | --- | --- |
-| 0 | **Desk work:** corpus manifest; WS-L link closure; the survey of resource types parsed on open | No emulator, so it can go on while a CST or another session runs. Gives the denominators of §6 | No |
+| 0 | **Desk work:** corpus manifest; WS-L link closure; the survey of resource types parsed on open. **Done 2026-12-20** ([tests/wss/README.md](../../tests/wss/README.md)) | No emulator, so it can go on while a CST or another session runs. Gives the denominators of §6 | No |
 | 1 | **WS-R** resource fuzzing | The class with the worst outcomes (system panic, Finder down), one failure still open (F-34), asset-free, and built from parts that exist | Short runs |
 | 2 | **WS-P at depth P0** on goldens and end-user images | The method that found every failure of 12-19, made standing. Needs no pointer automation | Yes |
 | 3 | **WS-A** native sets A-DEV, A-AE, A-RES, A-GEST; the 68K set A-TRAP | Turns four known failure classes into checks that need no third-party program | Short runs |
@@ -316,7 +318,7 @@ The remaining-Python plan lists what `cstd` must still write: per-run scratch co
 | --- | --- | --- |
 | **M1 Programs exercised** | Manifest programs with a PASS at each depth (P0, P1, P2), per machine and image kind / all manifest programs × 3 machines × 2 image kinds | From the WS-P `result.json` files. `SKIP (asset missing)` counts against it |
 | **M2 Traps and selectors exercised** | Trap numbers (and selectors of dispatch traps) called by at least one probe or corpus program / all trap numbers 7.5.5 implements (the WS-D census) | Static part: a host scan of each corpus program's 68K `CODE` for trap words (approximate: data can look like traps, and compressed `CODE` must be unpacked first). Dynamic part: on goldens, D11E4 itself reports each unimplemented trap reached ("0x…/0x… is unimplemented", [PPC Testers](../research/findings/PPC_Testers_2026-12-18.md) §7.3); the harness counts those lines per program. A full dynamic count needs an instrumented scratch build of our own trap stubs; whether those stubs see every trap is `UNKNOWN` |
-| **M3 Library exports exercised** | Exports imported by at least one corpus program or probe / all exports of the golden's fragments | Static, from WS-L (`pefdump` on both sides). A dynamic version (was each export's entry ever executed) needs an executed-address bitmap from the emulator and the load bases from the nub; that is a later option, on goldens only |
+| **M3 Library exports exercised** | Exports imported by at least one corpus program or probe / all exports of the golden's fragments | Static, from WS-L (`wsscorpus links`; 2026-12-20: 2,483 of 27,153, 9.1 %, the same on the three goldens). A dynamic version (was each export's entry ever executed) needs an executed-address bitmap from the emulator and the load bases from the nub; that is a later option, on goldens only |
 | **M4 Resource types parsed on open** | Types with the full case set (a)–(f) in WS-R / types the step-0 survey finds parsed on open | From the survey list and the generator's case table |
 | **M5 Failure classes held** | Numbered failures (whole ledger) with a standing case that passes / all numbered failures | From the ledger and the case table. Open failures appear as known failures |
 | **M6 Agreement** | Cases with the same result on all three machines, and under every WS-U pattern / all cases | From the result files. The disagreements are listed by name |
@@ -365,7 +367,7 @@ None of these is "percent of the operating system tested". Together they say whi
 
 - No test was run. Every "would have caught" is reasoning from the findings documents, classed as marked.
 - The complete list of resource types D11E4 parses on open: only `'lang'` and `FOND` are `VERIFIED`. Step 0 finds the rest.
-- The number of exports in the 664 fragments, and the number of trap numbers 7.5.5 implements: `UNKNOWN`; WS-L and WS-D produce them.
+- The number of exports in the 664 fragments: WS-L counted them on 2026-12-20 (658 importable PowerPC fragments, 27,153 exports; the 664 counted fragment names of every kind). The number of trap numbers 7.5.5 implements: `UNKNOWN`; WS-D produces it.
 - Whether the CST runner gives a usable verdict on an end-user image from its `CST Results` file alone: `HYPOTHESIS`.
 - Whether a RAM fill pattern survives start-up, and whether Toolbox calls may be made from preemptive tasks: `UNKNOWN`.
 - The trap-address results come from one scratch run (`20261219_212300_fbb14tap_pm7500`, probe source git-ignored); they are not yet written into a tracked findings document. The brief's statement that all unimplemented traps share one descriptor was wrong: `_GetToolTrapAddress` returns one address for all of them, but [PPC Testers](../research/findings/PPC_Testers_2026-12-18.md) §7.3 shows each has its own (528 such descriptors, 493 with handler index 1).

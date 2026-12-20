@@ -18,6 +18,9 @@
  *       read-only; without --golden they are skipped.
  *   wsscorpus lint MANIFEST
  *       The format only; needs no asset (Rule 17). CTest runs it on the tracked manifest.
+ *   wsscorpus links MANIFEST (--golden IMAGE | --system DIR) [--root DIR] [--verbose] [--fragments]
+ *       WS-L link closure (step 0c; links.c): every PowerPC program's imports against the fragments
+ *       its own folder and the system provide, the loader message predicted, compared with expect.
  *
  * Manifest: UTF-8 text, '#' comments, one program per line, 11 tab-separated fields:
  *   id kind source name version main data_sha256 rsrc_sha256 expect known evidence
@@ -26,6 +29,8 @@
  * Exit status: 0 = every present copy matches (skips allowed) or the format is right;
  * 1 = a mismatch or a bad copy; 2 = usage, I/O or format error.
  */
+#include "corpus.h"
+
 #include "coplandhost/buf.h"
 #include "coplandhost/hfs.h"
 #include "coplandhost/rsrc.h"
@@ -36,26 +41,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NFIELDS 11
 #define MAX_LINE 8192
 #define MAX_ROWS 1024
 #define MAX_RSRC (64u * 1024u * 1024u) /* a resource map's 24-bit offsets cap real forks at 16 MiB */
+#define MAX_DATA (512u * 1024u * 1024u) /* a data fork kept in memory (MB_KEEP_DATA) */
 
-enum { F_ID, F_KIND, F_SOURCE, F_NAME, F_VERSION, F_MAIN, F_DATA, F_RSRC, F_EXPECT, F_KNOWN, F_EVIDENCE };
 static const char *const FIELD_NAMES[NFIELDS] = { "id", "kind", "source", "name", "version", "main",
                                                   "data_sha256", "rsrc_sha256", "expect", "known",
                                                   "evidence" };
 
 /* ---------- MacBinary II ---------- */
-
-typedef struct {
-    uint8_t name[64]; /* Pascal-free: name_len bytes, MacRoman */
-    unsigned name_len;
-    char type[5], creator[5];
-    uint32_t dlen, rlen;
-    char dhex[65], rhex[65];
-    uint8_t *rsrc; /* the resource fork, when kept */
-} mb_file;
 
 static void hex32(const uint8_t d[CH_SHA256_DIGEST_SIZE], char out[65])
 {
@@ -84,9 +79,8 @@ static uint32_t pad128(uint32_t n)
     return (uint32_t)((128u - (n & 127u)) & 127u);
 }
 
-/* Read a MacBinary II file: 0 = read (mb filled), 1 = cannot open, -1 = not MacBinary II or truncated
- * (err says why). The resource fork is kept in mb->rsrc when keep_rsrc (free it with free()). */
-static int mb_read(const char *path, int keep_rsrc, mb_file *mb, char *err, size_t errlen)
+/* Read a MacBinary II file (corpus.h): the forks are kept when keep asks for them. */
+int mb_read(const char *path, unsigned keep, mb_file *mb, char *err, size_t errlen)
 {
     memset(mb, 0, sizeof *mb);
     FILE *f = fopen(path, "rb");
@@ -120,38 +114,49 @@ static int mb_read(const char *path, int keep_rsrc, mb_file *mb, char *err, size
     ch_sha256_ctx ctx;
     uint8_t dig[CH_SHA256_DIGEST_SIZE];
     static uint8_t chunk[65536];
+    if ((keep & MB_KEEP_DATA) && mb->dlen > MAX_DATA) {
+        snprintf(err, errlen, "data fork of %lu bytes is too large to keep", (unsigned long)mb->dlen);
+        goto out;
+    }
+    uint8_t *dk = (keep & MB_KEEP_DATA) ? (uint8_t *)ch_xmalloc(mb->dlen ? mb->dlen : 1) : NULL;
     ch_sha256_init(&ctx);
     for (uint32_t left = mb->dlen; left > 0;) {
         size_t k = left < sizeof chunk ? left : sizeof chunk;
-        if (fread(chunk, 1, k, f) != k) {
+        uint8_t *dst = dk ? dk + (mb->dlen - left) : chunk;
+        if (fread(dst, 1, k, f) != k) {
+            free(dk);
             snprintf(err, errlen, "truncated in the data fork (%lu bytes declared)", (unsigned long)mb->dlen);
             goto out;
         }
-        ch_sha256_update(&ctx, chunk, k);
+        ch_sha256_update(&ctx, dst, k);
         left -= (uint32_t)k;
     }
     ch_sha256_final(&ctx, dig);
     hex32(dig, mb->dhex);
     if (mb->rlen > 0 && skip_bytes(f, pad128(mb->dlen)) != 0) {
+        free(dk);
         snprintf(err, errlen, "truncated after the data fork");
         goto out;
     }
     if (mb->rlen > MAX_RSRC) {
+        free(dk);
         snprintf(err, errlen, "resource fork of %lu bytes is larger than any real one", (unsigned long)mb->rlen);
         goto out;
     }
     uint8_t *r = (uint8_t *)ch_xmalloc(mb->rlen ? mb->rlen : 1);
     if (fread(r, 1, mb->rlen, f) != mb->rlen) {
         free(r);
+        free(dk);
         snprintf(err, errlen, "truncated in the resource fork (%lu bytes declared)", (unsigned long)mb->rlen);
         goto out;
     }
     ch_sha256(r, mb->rlen, dig);
     hex32(dig, mb->rhex);
-    if (keep_rsrc)
+    if (keep & MB_KEEP_RSRC)
         mb->rsrc = r;
     else
         free(r);
+    mb->data = dk;
     rc = 0;
 out:
     fclose(f);
@@ -159,7 +164,7 @@ out:
 }
 
 /* Print bytes that may be MacRoman: printable ASCII as is, the rest as \xNN. */
-static void put_escaped(const uint8_t *s, size_t n)
+void put_escaped(const uint8_t *s, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
         if (s[i] >= 0x20 && s[i] < 0x7F && s[i] != '\\' && s[i] != '"')
@@ -175,7 +180,7 @@ static int cmd_info(int argc, char **argv)
     for (int i = 0; i < argc; i++) {
         mb_file mb;
         char err[160];
-        int r = mb_read(argv[i], 1, &mb, err, sizeof err);
+        int r = mb_read(argv[i], MB_KEEP_RSRC, &mb, err, sizeof err);
         if (r != 0) {
             fprintf(stderr, "wsscorpus: %s: %s\n", argv[i], r == 1 ? "cannot open" : err);
             status = 2;
@@ -214,11 +219,6 @@ static int cmd_info(int argc, char **argv)
 }
 
 /* ---------- the manifest ---------- */
-
-typedef struct {
-    char *f[NFIELDS];
-    unsigned line;
-} row;
 
 static int one_of(const char *s, const char *const *set)
 {
@@ -327,7 +327,7 @@ static const char *check_row(const row *r)
 }
 
 /* Parse the manifest into rows; 0, or 2 after printing every format error. */
-static int load_manifest(const char *path, row **rows_out, size_t *n_out)
+int load_manifest(const char *path, row **rows_out, size_t *n_out)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -401,7 +401,7 @@ static int load_manifest(const char *path, row **rows_out, size_t *n_out)
     return 0;
 }
 
-static void free_rows(row *rows, size_t n)
+void free_rows(row *rows, size_t n)
 {
     for (size_t k = 0; k < n; k++)
         free(rows[k].f[0]);
@@ -420,21 +420,35 @@ static int cmd_lint(const char *manifest)
 }
 
 /* The golden image, opened once on first use (read-only; Rule 15). */
-typedef struct {
-    const char *path;
-    int open;
-    ch_hfs v;
-    ch_hfs_file *files;
-    size_t n;
-} golden;
-
-static const ch_hfs_file *golden_find(golden *g, const char *hfs_path)
+void golden_load(golden *g)
 {
     if (!g->open) {
         ch_hfs_open(g->path, &g->v);
         g->n = ch_hfs_catalog(&g->v, &g->files);
         g->open = 1;
     }
+}
+
+void golden_close(golden *g)
+{
+    if (g->open) {
+        ch_hfs_free_catalog(g->files, g->n);
+        ch_hfs_close(&g->v);
+        g->open = 0;
+    }
+}
+
+int golden_fork_inline(const golden *g, const uint16_t exts[6], uint32_t length)
+{
+    uint64_t have = 0;
+    for (int i = 0; i < 6; i += 2)
+        have += (uint64_t)exts[i + 1] * g->v.dr_al_blk_siz;
+    return have >= length;
+}
+
+const ch_hfs_file *golden_find(golden *g, const char *hfs_path)
+{
+    golden_load(g);
     for (size_t i = 0; i < g->n; i++) {
         const char *colon = strchr(g->files[i].path, ':'); /* after the volume name */
         if (colon && strcmp(colon, hfs_path) == 0)
@@ -520,10 +534,7 @@ static int cmd_check(const char *manifest, const char *root, const char *golden_
             ok++;
         }
     }
-    if (g.open) {
-        ch_hfs_free_catalog(g.files, g.n);
-        ch_hfs_close(&g.v);
-    }
+    golden_close(&g);
     printf("wsscorpus: %lu rows: %u OK, %u SKIP (asset missing), %u MISMATCH, %u BAD\n", (unsigned long)n, ok,
            skip, mismatch, badcopy);
     if (skip)
@@ -536,7 +547,8 @@ static int usage(void)
 {
     fputs("usage: wsscorpus info FILE.bin...\n"
           "       wsscorpus check MANIFEST [--root DIR] [--golden IMAGE]\n"
-          "       wsscorpus lint MANIFEST\n",
+          "       wsscorpus lint MANIFEST\n"
+          "       wsscorpus links MANIFEST (--golden IMAGE | --system DIR) [--root DIR] [--verbose] [--fragments]\n",
           stderr);
     return 2;
 }
@@ -548,6 +560,8 @@ int main(int argc, char **argv)
         return usage();
     if (strcmp(argv[1], "info") == 0)
         return cmd_info(argc - 2, argv + 2);
+    if (strcmp(argv[1], "links") == 0)
+        return cmd_links(argc - 2, argv + 2);
     if (strcmp(argv[1], "lint") == 0)
         return argc == 3 ? cmd_lint(argv[2]) : usage();
     if (strcmp(argv[1], "check") == 0) {

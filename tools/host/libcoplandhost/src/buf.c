@@ -11,9 +11,11 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <io.h> /* _findfirst: ch_list_dir */
 #define getcwd _getcwd
 #define mkdir_one(p) _mkdir(p)
 #else
+#include <dirent.h>
 #include <unistd.h>
 #define mkdir_one(p) mkdir((p), 0777)
 #endif
@@ -350,4 +352,60 @@ const char *ch_thousands(unsigned long long v)
     }
     out[o] = '\0';
     return out;
+}
+
+static int cmp_name(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+void ch_free_names(char **names, long n)
+{
+    for (long i = 0; names && i < n; i++)
+        free(names[i]);
+    free(names);
+}
+
+long ch_list_dir(const char *dir, char ***names)
+{
+    size_t n = 0, cap = 16;
+    char **v = (char **)ch_xmalloc_array(cap, sizeof *v);
+#ifdef _WIN32
+    char *pat = ch_path_join(dir, "*");
+    struct _finddata_t fd;
+    intptr_t h = _findfirst(pat, &fd);
+    free(pat);
+    if (h == -1) {
+        free(v);
+        return -1;
+    }
+    do {
+        const char *e = fd.name;
+#else
+    DIR *d = opendir(dir);
+    if (!d) {
+        free(v);
+        return -1;
+    }
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        const char *e = de->d_name;
+#endif
+        if (strcmp(e, ".") == 0 || strcmp(e, "..") == 0)
+            continue;
+        if (n == cap) {
+            cap *= 2;
+            v = (char **)ch_xrealloc(v, cap * sizeof *v);
+        }
+        v[n++] = ch_xstrdup(e);
+#ifdef _WIN32
+    } while (_findnext(h, &fd) == 0);
+    _findclose(h);
+#else
+    }
+    closedir(d);
+#endif
+    qsort(v, n, sizeof *v, cmp_name);
+    *names = v;
+    return (long)n;
 }

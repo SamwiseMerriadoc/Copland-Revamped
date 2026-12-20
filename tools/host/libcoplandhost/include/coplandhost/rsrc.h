@@ -39,6 +39,23 @@ int ch_rsrc_get(const uint8_t *fork, size_t len, const char type[4], int16_t id,
                 size_t *dlen);
 long ch_rsrc_count(const uint8_t *fork, size_t len, const char type[4], size_t *total);
 
+/* One member of a 'cfrg' 0 resource (the Code Fragment Manager's list of fragments in a file; WSS step
+ * 0c, 2026-12-20). usage: 0 import library, 1 application, 2 drop-in, 3 stub library, 4 weak stub
+ * library. where: 0 memory, 1 data fork (offset, length; length 0 = to the end of the fork),
+ * 2 resource. name: raw MacRoman, NUL-terminated. */
+typedef struct {
+    char arch[4]; /* 'pwpc' or 'm68k' */
+    uint32_t current_version, old_def_version;
+    uint8_t usage, where;
+    uint32_t offset, length;
+    uint8_t name[64];
+    unsigned name_len;
+} ch_cfrg_member;
+
+/* The members of 'cfrg' 0: 1 with *out (malloc'd; free it) and *n set, 0 when the fork has no
+ * 'cfrg' 0, -1 when the fork or the resource is malformed. Bounds-checked like ch_rsrc_get. */
+int ch_cfrg_read(const uint8_t *fork, size_t len, ch_cfrg_member **out, size_t *n);
+
 #ifdef __cplusplus
 }
 #endif

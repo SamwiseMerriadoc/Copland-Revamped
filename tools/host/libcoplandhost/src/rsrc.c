@@ -197,3 +197,53 @@ long ch_rsrc_count(const uint8_t *fork, size_t len, const char type[4], size_t *
         *total = r > 0 ? sum : 0;
     return r;
 }
+
+/* 'cfrg' 0 (WSS step 0c, 2026-12-20). Header: 32 bytes, member count at 30 (UInt16). Member: architecture
+ * (0), currentVersion (8), oldDefVersion (12), usage (22), where (23), offset (24), length (28),
+ * memberSize (40), name Str63 (42). Every member must fit its memberSize and the resource. */
+int ch_cfrg_read(const uint8_t *fork, size_t len, ch_cfrg_member **out, size_t *n_out)
+{
+    const uint8_t *b = NULL;
+    size_t blen = 0;
+    *out = NULL;
+    *n_out = 0;
+    int got = ch_rsrc_get(fork, len, "cfrg", 0, &b, &blen);
+    if (got <= 0)
+        return got;
+    if (blen < 32)
+        return -1;
+    unsigned n = ch_rd16(b + 30);
+    ch_cfrg_member *m = (ch_cfrg_member *)ch_xmalloc_array(n ? n : 1, sizeof *m);
+    size_t p = 32;
+    for (unsigned i = 0; i < n; i++) {
+        if (p + 43 > blen) {
+            free(m);
+            return -1;
+        }
+        unsigned size = ch_rd16(b + p + 40), nl = b[p + 42];
+        /* The last member's memberSize is not needed to find another member, and Graphing Calculator
+         * 1.0b13 (1993 SDK) has 0x6B7E there, yet D11E4 starts it: for the last member only, a bad size
+         * stands for the member's own length (43 + name). */
+        if (i + 1 == n && nl <= 63 && p + 43u + nl <= blen && (size < 43u + nl || p + size > blen))
+            size = 43u + nl;
+        if (nl > 63 || size < 43u + nl || p + size > blen) {
+            free(m);
+            return -1;
+        }
+        ch_cfrg_member *e = &m[i];
+        memcpy(e->arch, b + p, 4);
+        e->current_version = ch_rd32(b + p + 8);
+        e->old_def_version = ch_rd32(b + p + 12);
+        e->usage = b[p + 22];
+        e->where = b[p + 23];
+        e->offset = ch_rd32(b + p + 24);
+        e->length = ch_rd32(b + p + 28);
+        e->name_len = nl;
+        memcpy(e->name, b + p + 43, nl);
+        e->name[nl] = '\0';
+        p += size;
+    }
+    *out = m;
+    *n_out = n;
+    return 1;
+}

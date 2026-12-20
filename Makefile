@@ -69,7 +69,7 @@ endif
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
-        wss-corpus
+        wss-corpus wss-links
 
 help:
 	@echo "Copland OS Build & Verification Targets:"
@@ -93,6 +93,8 @@ help:
 	@echo "  make docs              Check every Markdown link and #anchor (C99 mdlinkcheck)"
 	@echo "  make wss-corpus        WSS corpus: check the local program copies (assets/corpus/) and the"
 	@echo "                         bundled programs on WSS_GOLDEN against tests/wss/corpus/manifest.tsv"
+	@echo "  make wss-links         WS-L link closure: each program's imports against every current golden"
+	@echo "                         (WSS_GOLDENS); the predicted loader result must match the manifest"
 	@echo "  make clean             Remove generated build/ artifacts (preserves source & research)"
 	@echo "  make info              Display detected toolchain versions"
 
@@ -283,6 +285,21 @@ wss-corpus: build
 	else \
 		$(WSSCORPUS) check tests/wss/corpus/manifest.tsv; \
 	fi
+
+# WS-L link closure (ADR-0012, step 0c): no emulator, under a second per image. Runs on every current
+# build's golden (AGENTS.md rule 7) that is present; a missing golden is a loud SKIP, a difference fails.
+WSS_GOLDENS ?= assets/disk-images/copland_b3_piedmont_256mb_pm7500.img \
+               assets/disk-images/copland_b3_piedmont_256mb_gossamer.img \
+               assets/disk-images/copland_b3_piedmont_256mb_pm7100.img
+wss-links: build
+	@cd $(CURDIR) && rc=0; for g in $(WSS_GOLDENS); do \
+		if [ -f "$$g" ]; then \
+			echo "== WS-L on $$g"; \
+			$(WSSCORPUS) links tests/wss/corpus/manifest.tsv --golden "$$g" || rc=1; \
+		else \
+			echo "*** WS-L SKIPPED: $$g is missing ***"; \
+		fi; \
+	done; exit $$rc
 
 test-unit: build
 	$(CTEST) --test-dir $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --output-on-failure

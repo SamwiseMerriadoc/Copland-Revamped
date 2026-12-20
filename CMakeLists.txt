@@ -131,6 +131,12 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_wsscorpus $<TARGET_FILE:wsscorpus> ${CMAKE_CURRENT_BINARY_DIR}/wsscorpus_test)
     add_test(NAME unit_wsscorpus_manifest
              COMMAND wsscorpus lint ${CMAKE_CURRENT_SOURCE_DIR}/tests/wss/corpus/manifest.tsv)
+    # WS-L link closure (WSS step 0c, 2026-12-20): asset-free; synthetic PEF fragments and 'cfrg'
+    # resources, the "system" a host folder (--system). Also the cfrg, PEF linkage and folder readers.
+    add_executable(test_wslinks tests/unit/test_wslinks.c)
+    target_link_libraries(test_wslinks PRIVATE coplandhost)
+    add_test(NAME unit_wslinks
+             COMMAND test_wslinks $<TARGET_FILE:wsscorpus> ${CMAKE_CURRENT_BINARY_DIR}/wslinks_test)
 
     # PEF loader-word encoders (code review A1-13, 2026-12-19): asset-free; fields refuse instead of
     # truncating.

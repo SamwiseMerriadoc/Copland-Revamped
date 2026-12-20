@@ -6,6 +6,7 @@ set(COPLANDHOST_SOURCES
     libcoplandhost/src/json.c
     libcoplandhost/src/elf32.c
     libcoplandhost/src/pef.c
+    libcoplandhost/src/pef_linkage.c
     libcoplandhost/src/rsrc.c
     libcoplandhost/src/hfs.c
     libcoplandhost/src/hfs_write.c
@@ -51,7 +52,7 @@ target_link_libraries(pefdump PRIVATE coplandhost)
 # wsscorpus (WSS step 0b, ADR-0012, 2026-12-20): the corpus manifest's checker. Hashes both forks of
 # each program's local MacBinary copy (or of a bundled program on the golden, read-only) against
 # tests/wss/corpus/manifest.tsv; `lint` checks the format alone (asset-free).
-add_executable(wsscorpus wsscorpus/wsscorpus.c)
+add_executable(wsscorpus wsscorpus/wsscorpus.c wsscorpus/links.c)
 target_link_libraries(wsscorpus PRIVATE coplandhost)
 
 # ADR-0009 Phase 3 goldenpatch tool (golden-path build: all stages ported, stage 4b+

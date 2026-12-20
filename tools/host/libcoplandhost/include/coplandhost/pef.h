@@ -81,6 +81,40 @@ size_t ch_pef_import_slots(const ch_pef *p, ch_pef_slot **out);
  * name-sorted export order. Dies if the fragment exports no such vector. */
 uint32_t ch_pef_fragment_toc(const ch_pef *p);
 
+/* ---- linkage of a fragment someone else built (WSS step 0c, link closure; 2026-12-20) ----
+ * Unlike ch_pef_open(), this reader never dies: every offset is checked against len, and a malformed
+ * container is reported through err. Names are raw MacRoman bytes, copied and NUL-terminated.
+ * Library options: 0x40 = weak library (kPEFWeakImportLibMask). Import class: low nibble = symbol
+ * class, 0x80 = weak symbol (kPEFWeakImportSymMask). */
+typedef struct {
+    char *name;
+    uint32_t old_imp_version, current_version;
+    uint32_t first, count; /* range in imps[] */
+    int weak;
+} ch_pef_implib;
+
+typedef struct {
+    char *name;
+    uint8_t cls;
+    int weak;
+} ch_pef_imp;
+
+typedef struct {
+    char *name;
+    uint8_t cls;
+} ch_pef_exp;
+
+typedef struct {
+    uint32_t n_libs, n_imps, n_exps;
+    ch_pef_implib *libs;
+    ch_pef_imp *imps;
+    ch_pef_exp *exps; /* in the container's order */
+} ch_pef_linkage;
+
+/* 0 with *out filled (free with ch_pef_linkage_free), or -1 with a reason in err. */
+int ch_pef_linkage_read(const uint8_t *data, size_t len, ch_pef_linkage *out, char *err, size_t errlen);
+void ch_pef_linkage_free(ch_pef_linkage *l);
+
 /* ---- PowerPC instruction encodings used by the compatibility stubs (mirror b2s_golden_patcher.py
  * _ppc / _ppc_branch; displacements and immediates mask to their field width like the Python) ---- */
 static inline uint32_t ch_ppc_lwz(unsigned d, int disp, unsigned ra)
