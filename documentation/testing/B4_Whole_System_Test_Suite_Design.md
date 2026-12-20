@@ -286,7 +286,7 @@ Extends the CST's kernel block. It does not replace ISO or SOAK, which the owner
 
 **The Rule 21 step at T3.** Rule 21 asks that all tests be re-evaluated "to force failures of the OS by any means necessary". For this suite that means, at each close: (1) every failure numbered since the last close has a case; (2) each family gains new cases aimed at the code those failures touched; (3) the coverage figures of §6 are published with the closure, with what fell and what rose; (4) every `INVALID` and `SKIP` of the period is listed, so a test that quietly stopped testing is seen.
 
-ISO and SOAK stay a separate suite, as decided on 2026-12-19; the soak's 8 hours per machine on goldens and end-user images come on top at the Golden Master.
+ISO and SOAK stay a separate suite, as decided on 2026-12-19; the soak's 8 hours per machine on goldens and end-user images come on top in Gamma Dev (the stage called the Golden Master when this was decided; renamed 2026-12-20).
 
 ### 5.3 How it plugs into ADR-0009 Phase 4 (`cstd`)
 
@@ -361,7 +361,7 @@ None of these is "percent of the operating system tested". Together they say whi
 
 9. **Nightly runs.**
    Tier T2 needs the emulator for 5 to 6 hours a night (estimate), one machine per night. Options: (a) every night, unattended, report in the morning; (b) only on nights you name; (c) no nightly tier, T2 runs only at milestone close.
-   **Recommendation: (a)**, yielding to any session that needs the emulator, and to the soak at the Golden Master.
+   **Recommendation: (a)**, yielding to any session that needs the emulator, and to the soak in Gamma Dev.
 
 ## 8. What this design could not verify
 

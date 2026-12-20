@@ -71,7 +71,7 @@ All **VERIFIED** (immediate opcode and TOC-resolved format string at each build 
 | 404 | — | — | `HandleInitialConnectionAttempt`, `ResetNubConnection` |
 | 500–503 | `WWX`/`WW`/`WW`/`WWX` | — / — / `WX` / `WX` | `TASP::Configure/Enable/Disable/GetConfiguration/GetReport` |
 
-Four further build sites take their opcode at run time (formats `WL`, `{LLD}WL`, `{LLD}{LLL{{WLP64}L}}WL`, `{LLD}LWL`; reply `LWLL`). Their opcodes are **UNKNOWN**.
+Four further build sites take their opcode at run time (formats `WL`, `{LLD}WL`, `{LLD}{LLL{{WLP64}L}}WL`, `{LLD}LWL`; reply `LWLL`). Their opcodes are **UNKNOWN**. *Resolved 2026-12-20:* they are the multi-part list requests 112, 313–317 and 408 ([LLNub_Protocol_From_D9_Kernel_2026-12-20.md](LLNub_Protocol_From_D9_Kernel_2026-12-20.md) §4).
 
 ## 4. Target → host notifications (`TNub::HandleNubPacket`, code `0x84b84`)
 
@@ -88,7 +88,7 @@ Four further build sites take their opcode at run time (formats `WL`, `{LLD}WL`,
 
 * **ACK.** `0x12d54c` sends a type-**2** packet carrying the notification's sequence number (header builder `0x12c090` with opcode 2). It does nothing when connection byte `+1624` is set; that this flag means a reliable, already-acknowledged transport is a **HYPOTHESIS**. `HandleTaskHalted` ACKs once, then posts a `THaltEvent` to the UI. The task stays halted until the user resumes it.
 * **Repeated sequence number.** If a notification's sequence number equals the last one handled (`+3254`), `HandleNubPacket` **re-ACKs it and does not dispatch it again** (**VERIFIED**).
-* **TaskHalted payload.** `HandleTaskHalted` parses `WWLL{LLD}WW` (`0x1295c4`) into ExceptionType, a short, two longs and the `TargetProcessID`. The register set follows separately. Our captured `0x044d` frames are 186 bytes. The exact alignment of these fields against the harness's `decode_044d_exception` offsets is a **HYPOTHESIS** (the header-length boundary is not yet settled).
+* **TaskHalted payload.** `HandleTaskHalted` parses `WWLL{LLD}WW` (`0x1295c4`) into ExceptionType, a short, two longs and the `TargetProcessID`. The register set follows separately. Our captured `0x044d` frames are 186 bytes. The exact alignment of these fields against the harness's `decode_044d_exception` offsets is a **HYPOTHESIS** (the header-length boundary is not yet settled). *Resolved 2026-12-20:* target packets carry a 2-byte result word after the type, so the body starts at payload byte 6; field by field in [LLNub_Protocol_From_D9_Kernel_2026-12-20.md](LLNub_Protocol_From_D9_Kernel_2026-12-20.md) §3, checked against live frames.
 
 ## 5. How the real debugger resumes a halted task
 
