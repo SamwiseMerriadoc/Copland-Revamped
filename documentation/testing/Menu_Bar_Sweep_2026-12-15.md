@@ -7,7 +7,7 @@
 | Requested by | Owner, 2026-12-15 ~14:20 EST: "run a test by clicking through each menu item on the menu bar" |
 | Machines | `pm7100` (Power Mac 7100/80, ROM `9B7A3AAD`, 128 MB) and `pm7500` (Power Mac 7500, ROM `9630C68B`, 128 MB). `pmg3dt` was not swept: its play mode does not boot (open defect, see the development log for 2026-12-15). |
 | Operating system | Copland D11E4, Beta B3 "Piedmont" goldens (fresh copies; goldens untouched) |
-| Status | Findings only. **No fixes made and no failure numbers assigned**; numbering is the owner's call. |
+| Status | Findings only. **No fixes made and no failure numbers assigned**; numbering is the owner's call. The `pm7100` Shut Down, Restart and AppleTalk Setup results were rechecked on 2026-12-19: [PM7100_Shut_Down_Restart_Recheck_2026-12-19.md](PM7100_Shut_Down_Restart_Recheck_2026-12-19.md). |
 
 ## 1. Executive summary
 

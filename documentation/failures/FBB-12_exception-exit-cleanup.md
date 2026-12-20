@@ -193,4 +193,15 @@ The owner delegated the promotion decision to the supervisor for 2026-12-16 ([`d
 - **Owner's decisions:** the promotion, the `pm7100` rebuild and the CST on all current builds were made 2026-12-16 as owner-delegated decision #3 (with decision #2's C-parity condition), §4.1; the fix commits were made at the owner's request on 2026-12-15. Still open for the owner:
   - whether to keep the screenshot rows the two pre-fix trace runs added to `screenshots/index.csv` (`screenshots/2026-12-15/`).
 - **Suggested test, still open:** a two-crash boot where the second program has windows, e.g. BusErrProbe, then a TattleTech exception exit. TattleTech's quit exceptions are rare since FBB-8, so a scripted crash is more practical.
+- **Done 2026-12-19 (`VERIFIED`, one run per machine):** a scripted two-crash boot. BusErrProbe crashes first. The second crasher is **WinCrash**, a 258-byte 68K test program built like BusErrProbe (scratch, not committed). It opens a window whose `WindowRecord` is on its own stack and one in its heap, draws in them, then takes an unhandled bus error at `0x60000000`. BusErrProbe then crashes a third time. Driver: a scratch scenario (`X-2CW`) on `run_compare.py`, goldens only read.
+
+  | Run | Image | Result |
+  | --- | --- | --- |
+  | `20261219_141615_X-2CW_copland_pm7500` | `pm7500` golden | All three crashes end with the "unexpectedly quit" alert (error of type 1); the Finder works after each. WinCrash faults at its own load (fault address `0x60000000`, next opcode `A9F4`) with its stack window on screen |
+  | `20261219_143239_X-2CW_copland_pmg3dt` | Gossamer golden | The same |
+  | `20261219_143801_X-2CW_copland_pm7100` | `pm7100` golden | The same |
+  | `20261219_142239_X-2CW_copland_pm7500` | `pm7500` `pre_fbb12` | All three alerts too; WinCrash's windows were already gone at its alert. The damage reasoned in §2.5 did not show in this run |
+
+  **The fix holds for a second crash in a program with windows.** The pre-fix image did not show the reasoned damage either, so this run does not by itself prove that damage exists.
+- **New, not this failure:** after the exception exit, the stack window's pixels stay on screen until the Finder redraws that area. That happens on the first crash too (`20261219_142803_X-1CW_copland_pm7500`) and on all three machines. The System 7.5.5 PowerPC reference removes the windows before its alert and leaves nothing (`20261219_144322_X-1CW_refppc`). This is FBB-11's open point (dead stack-resident windows are not repainted); see the [FBB-11 deep dive](FBB-11_macdraw-cancel-stack.md) §5. For the owner to number.
 - **Next failure:** none isolated. Other findings of the same review (C2 F-28 resident buffers, C3 `BSReqFinished` NULL dereference) are not FBB failures and have no numbers.

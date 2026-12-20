@@ -177,7 +177,7 @@ The owner approved §8 ("You may proceed"). Condition 1 is one run per machine o
 **Results:**
 - **The switch adds no failure on any machine (`VERIFIED`; one run per machine plus the two controls).** With the switch, each machine behaves like configuration B alone on the menu triggers, and the crash still ends cleanly.
 - **New: under option (b) the Chooser does not open on `pm7500` and `pmg3dt` (`VERIFIED`, 2 runs per machine).** The machine stays responsive. It opens on `pm7100` (here and in Study C, which tested (b) only on `pm7100`). This affects end-user images as the patcher builds them today; it is not caused by the switch. On `pm7500` the Chooser opened in the 2026-12-15 menu-bar sweep (no patch, a debugger host that continues), and in R5 (traps live) it got as far as its menu bar.
-- **Mechanism: `UNKNOWN`.** `HYPOTHESIS`: on these two machines the Chooser's start passes through one of the 13 patched traps, and the code after it fails quietly. Not run: a wait longer than 40 s; the Chooser on an unpatched image with the acknowledging host.
+- **Mechanism: `UNKNOWN`.** `HYPOTHESIS`: on these two machines the Chooser's start passes through one of the 13 patched traps, and the code after it fails quietly. **Later (2026-12-19): `DISPROVEN`.** A fresh copy of the `pm7500` golden, traps live and the host continuing, fails the same way: the Chooser quits because AppleTalk cannot open on these machines in the emulator ([Chooser findings](Chooser_Quits_Without_AppleTalk_2026-12-19.md)). Not run: a wait longer than 40 s; the Chooser on an unpatched image with the acknowledging host.
 
 **Conditions:** 1 is done. 2 (where the program lives) waits on the owner. 3 stands.
 

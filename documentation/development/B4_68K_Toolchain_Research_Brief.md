@@ -54,6 +54,11 @@ Execute in order once Beta B4 ("Appalachia") begins.
 3. **Integrate detection into the [Makefile](../../Makefile):** `M68K_AS`, `M68K_LD`, `M68K_OBJCOPY`, `M68K_NM`, printed by `make info`, alongside `PPC_CC`.
 4. **Probe builds:** give `tests/b3_native_reference/{busprobe,launchprobe,gestaltprobe}/build.sh` the host-first / Podman-fallback logic `guest68k/build.sh` already has, and confirm identical bytes against the current Podman outputs.
 
+**Progress (2026-12-19, Claude):**
+- Step 2: Ubuntu 24.04 ships `binutils-m68k-linux-gnu` (universe, 2.42-4ubuntu2.x; packages.ubuntu.com and Launchpad, `VERIFIED` from the package pages). Debian 12: `UNKNOWN` (not found in this search). This Fedora host does not have the package installed; installing it needs the owner's approval (a system change).
+- Step 3: done. The Makefile sets `M68K_AS`, `M68K_LD`, `M68K_OBJCOPY` and `M68K_NM` from `m68k-linux-gnu-*` on the `PATH` (empty when missing), and `make info` prints them.
+- Step 4: done for the Podman path. `busprobe`, `launchprobe` and `gestaltprobe` `build.sh` use the host tools when present and the Podman image otherwise, as `guest68k/build.sh` does. Rebuilt through the edited scripts, all six outputs (`.code` and `.bin` of each probe) are byte-identical to the earlier Podman builds (`VERIFIED`, SHA-256). The host path waits for the package.
+
 ### Phase 2: C99 Stub Emitter (`stub2h.c`) & Byte-Exact Proof
 
 1. **Write `tools/mac68k/stub2h.c`** (C99, registered in `CMakeLists.txt` like `mk68kapp.c`; no Python):
@@ -64,6 +69,11 @@ Execute in order once Beta B4 ("Appalachia") begins.
 2. **Decide where the generated header lives (owner decision before wiring).** Either (a) generate it under `build/` and make the `68kExceptionVectors.pef` build require the m68k assembler, with the same skip-if-missing behaviour as `PPC_CC`; or (b) commit the generated header next to its `.s` source and have `make check` re-assemble and diff it when the assembler is present. (b) keeps every PEF buildable without m68k tools but bends AGENTS.md §4 Rule 4.
 3. **Pilot, byte-exact:** translate one template (`gLayerDispatchStub` or `gPack7Stub`) into `.s` (e.g. `source/copland/system/m68k/`), wire it into the build, and require that the generated words equal the current array and that `build/pef/68kExceptionVectors.pef` still hashes `2dddd6dd…` (the canonical file).
 4. **Migrate the rest** (`gSoundDispatchStub`, `gFixMathStubs`, `gResForkStubs`) with the same check, then replace the hand-copied CST-15 `k68_guarded` words with the generated header.
+
+**Progress (2026-12-19, Claude):**
+- Step 1: done. `tools/mac68k/stub2h.c` (C99, CMake target `stub2h` in `tools/host/CMakeLists.txt`) and the asset-free CTest `tests/unit/test_stub2h.c` (`unit_stub2h`, `unit_stub2h_run`: exact header text for the `gPack7Stub` words, `--rows` output, five refusals) pass. The header names the input by its base name only, so no build path ends up in a committed file.
+- Step 2: waiting for the owner (B4 list item 2.7).
+- Step 3, words only: `gPack7Stub` written as GNU `.s` (scratch, `build/b4_defects_20261219/stub2h_pilot/pack7_stub.s`), assembled in the Podman image and run through `stub2h`, gives the same ten words as the hand-encoded array, and the patch offsets 5 and 8 match the indexes the install code writes (`VERIFIED`). Wiring it into the build, and the PEF hash check, wait for step 2.
 
 ### Phase 3: Track 2 — `2B` first; `2A` only if `2B`'s ABI gaps prove costly
 

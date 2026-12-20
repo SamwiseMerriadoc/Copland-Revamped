@@ -68,9 +68,14 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [Copland Stress Suite (CST) Specification](testing/CST_Suite_Specification.md) | The 15-test suite and "all current builds" (§3.1) | Current |
 | [B3 Native 7.5.5 Comparison Plan](testing/B3_Native_7.5.5_Comparison_Plan.md) | 68K compatibility against real System 7.5.5 (A-01…A-10) | Approved 2026-12-01 |
 | [BlueSCSI PM 7100/80 Image Build & CST](testing/BlueSCSI_PM7100_Image_Build_and_CST_2026-12-07.md) | Boot image for a real 7100 and its full CST | Record 2026-12-07 |
+| [B4 Isolation Proof and Soak: Test Design](testing/B4_Isolation_and_Soak_Design.md) | Draft design for the B4 isolation proof (ISO-1…6) and leak-free soak | Draft 2026-12-19 |
+| [Model Boots at Minimum and Maximum RAM](testing/Model_RAM_Limits_2026-12-19.md) | All 14 model setups at their smallest and largest memory, read back by the hardware probe | Record 2026-12-19 |
+| [Play Disks After Forced Stops](testing/Play_Disk_Forced_Stops_2026-12-19.md) | One pm7500 play disk through five forced stops: every boot reached the desktop, `fsck_hfs` found no new damage; Copland never checks a dirty volume | Record 2026-12-19 |
+| [Power Mac 7100: Shut Down, Restart, AppleTalk Setup Rechecked](testing/PM7100_Shut_Down_Restart_Recheck_2026-12-19.md) | The 12-15 `pm7100` hangs rechecked: Shut Down powers off in four configurations, Restart resets but the ROM then finds no startup disk, AppleTalk Setup draws | Record 2026-12-19 |
 | [Finder Menu-Bar Sweep & No-Host Freeze](testing/Menu_Bar_Sweep_2026-12-15.md) | Every Finder menu item, and the freeze with no debugger host | Record 2026-12-15 |
 | [Gossamer B2-S 256 MB Verification Summary](testing/Gossamer_B2S_256MB_Verification_Summary.md) | Beige G3 verification at the B2-S close | Historical |
 | [F-23 candidate evidence](testing/evidence/F23_candidate_2026-11-30.json), [F-24 candidate evidence](testing/evidence/F24_candidate_2026-11-30.json) | Raw evidence behind F-23 and F-24 | Record |
+| [Build and test logs (evidence)](testing/evidence/build-logs/README.md) | 21 logs from the B4 host-tool work, moved from `build/logs/` on 2026-12-19 | Record |
 
 ## Development and platforms
 
@@ -78,6 +83,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | --- | --- | --- |
 | [Build Instructions](development/build-instructions.md) | `make check`, `make check-min`, `make debug` and the toolchains | Current |
 | [Python Code Register](development/Python_Code_Register.md) | Every Python file and its C99/POSIX replacement (ADR-0009) | Current |
+| [ADR-0009: the Remaining Python, Sorted](development/ADR-0009_Remaining_Python_Plan_2026-12-19.md) | The 52 files left, in six groups, with the order of work for the B4 exit gate | Proposal 2026-12-19 |
 | [B4 68K Toolchain Research Brief](development/B4_68K_Toolchain_Research_Brief.md) | Dedicated 68K assembler and C toolchain | Approved 2026-12-07 (with corrections) |
 | [Host platforms](platforms/host-platforms.md) | Fedora, Debian/Ubuntu and Windows 11: what is verified, prerequisites, limits | Current (2026-12-17) |
 
@@ -89,10 +95,16 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [Study C: Debugger-Free Options](research/findings/Study_C_Debugger_Free_Options_2026-12-15.md) | Running Copland with no debugger host: three options compared | Record 2026-12-15 |
 | [PPC Testers](research/findings/PPC_Testers_2026-12-18.md) | Native PowerPC programs from the owner's archive, the Internet Archive, the Apple SDK and the Mac OS 9.2.1 CD on all three builds: what runs, what fails to load and why, the installer pass, open items (2026-12-18) |
 | [Crash Log and Power Debugger](research/findings/Crash_Log_and_Power_Debugger_2026-12-18.md) | The crash log (D11E4's debugger hook, a kernel-task logger in the Debugger Switch) and the "Power Debugger" control panel: design, tests on all three builds | Record 2026-12-18 |
+| [Chooser Quits Without AppleTalk](research/findings/Chooser_Quits_Without_AppleTalk_2026-12-19.md) | Why the Chooser ends at once on the 7500 and the Beige G3: AppleTalk cannot open in the emulator; fix options | Open, 2026-12-19 |
 | [Carbon Proof of Concept](research/findings/Carbon_Proof_of_Concept_2026-12-18.md) | A clean-room `CarbonLib` for D11E4 (roadmap LT-3): survey, design, tests on all three builds | Record 2026-12-18 |
 | [Study C Addendum: Run-Time Nub Switch](research/findings/Study_C_Addendum_Runtime_Nub_Switch_2026-12-18.md) | Task 3.2: switching the nub off at run time, R1–R5 on all three builds; proposal for the owner | Record 2026-12-18 |
 | [D11E4 Multitasking Workup](research/findings/Copland_D11E4_Multitasking_Workup.md) | The scheduler, the cooperative layer and preemption feasibility | Record 2026-12-07 |
-| [USB-MSC Block Storage Publication](research/findings/USB_MSC_Block_Storage_Publication.md) | USB storage published to Block Storage on `pmg3dt` | Record 2026-12-08 |
+| [QuickDraw GX and OpenDoc in D11E4](research/findings/GX_and_OpenDoc_in_D11E4_2026-12-19.md) | B4 survey: GX ships as native libraries; OpenDoc is absent (SOM only) | Record 2026-12-19 |
+| [Shipped-Code Review Sites Checked Against D11E4](research/findings/BlockStorageServer_Fidelity_Check_2026-12-19.md) | BlockStorageServer: 13 review sites, all faithful copies of D11E4 defects (fix candidates for the owner); `Dec2Str`: MathLib bounds its own output | Findings 2026-12-19 |
+| [Power Mac 7100: 53C94 Interrupt Timing](research/findings/PM7100_53C94_Interrupt_Timing_2026-12-19.md) | The emulator raises some SCSI interrupts inside the command write; 10 boots with mouse motion gave no fault | Findings 2026-12-19 |
+| [About This Macintosh: Test of the One-Word Fix, and the Options](research/findings/About_This_Macintosh_Options_2026-12-19.md) | One Finder word makes the About box work (unpatched control: nothing); options A, A+, B, C for the owner | Findings 2026-12-19 |
+| [Disk-Catalog Hygiene: Start-Block Fields and the `CatalogMoveRename` Lead](research/findings/Disk_Catalog_Hygiene_2026-12-19.md) | hfsutils writes stale start-block fields, the only thing `fsck_hfs` finds wrong with the goldens; the 12-01 rename message came from Finder renames and does not recur | Findings 2026-12-19 |
+| [USB-MSC Block Storage Publication](research/findings/USB_MSC_Block_Storage_Publication.md) | USB storage published to Block Storage; open, copy and Put Away on `pmg3dt` and `pm7500` | Record 2026-12-08, updated 2026-12-19 |
 | [BlockStorageServer D11E4 Rebuild](research/findings/BlockStorageServer_D11E4_Rebuild.md) | Full rebuild for B3 gate G3 | Record 2026-12-06 |
 | [D11E4 Image Lineage & End-User Patcher Feasibility](research/findings/Copland_D11E4_Image_Lineage_and_EndUser_Patcher_Feasibility.md) | Every step from the original release to the B3 images | Record 2026-12-01 |
 | [F-24 Re-Scope: Native 7.5.5 Exception Semantics](research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md) | Re-scope of F-24 and the CST-15 revision | Approved 2026-12-01 |
