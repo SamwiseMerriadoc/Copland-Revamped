@@ -51,6 +51,7 @@ A stage is added only when the stage or the overall state changes, for example a
 | 43 | Option D Removed from the B4 Timeline; Demoted to a Side Project (2026-12-09) | [Stage 43](../archive/history/Copland_Project_Chronological_History_to_2026-12-17.md#stage-43-option-d-removed-from-the-b4-timeline-demoted-to-a-side-project-2026-12-09) |
 | 44 | Failure FBB-12 Dissected and Fixed — 68K Exception-Exit Cleanup Once per Boot (2026-12-15) | [Stage 44](../archive/history/Copland_Project_Chronological_History_to_2026-12-17.md#stage-44-failure-fbb-12-dissected-and-fixed--68k-exception-exit-cleanup-once-per-boot-2026-12-15) |
 | 45 | FBB-12 Promoted — Per-Process 68K Exception-Exit Cleanup in the Goldens (2026-12-16) | [Stage 45](../archive/history/Copland_Project_Chronological_History_to_2026-12-17.md#stage-45-fbb-12-promoted--per-process-68k-exception-exit-cleanup-in-the-goldens-2026-12-16) |
+| 46 | B4 Batch 1 Promoted — F-31 (`GetDCtlEntry` Range) and F-33 (`'lang'` Bounds Check) in the Goldens (2026-12-19) | [F-31 deep dive](../failures/F-31_pm7100-disk-copy-dctl-range.md) · [F-33 deep dive](../failures/F-33_printer-utility-lang-resource.md) · [development log](development-log/2026-12.md#2026-12-19--b4-batch-1-f-31-and-f-33-fixed-and-promoted-f-34-and-fbb-14-traced-again) |
 
 ## Other sections of the archived chronology
 

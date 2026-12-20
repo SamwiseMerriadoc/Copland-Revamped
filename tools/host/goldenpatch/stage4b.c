@@ -7,8 +7,13 @@
  * against the reference OP list; every op is ported (2026-12-15). A NULL entry in the op table
  * would stop the tool with the fail-loud message before any output is written.
  *
+ * After the port (2026-12-19, B4 batch 1): two library fixes the frozen Python never had,
+ * devices_dctl_range (F-31) and coreresources_lang_check (F-33), run after
+ * devices_refnum0_badunit. Every op before them keeps the reference checkpoints; the frozen
+ * Python is no longer the whole golden's reference.
+ *
  * Divergences from the frozen Python (all documented):
- *  - ops 48-50 (add_vectors_file, add_gestalt_library, add_keepsake): the frozen tool writes the
+ *  - ops 50-52 (add_vectors_file, add_gestalt_library, add_keepsake; 48-50 before batch 1): the frozen tool writes the
  *    image to disk and runs hfsutils (hmount / hcopy -m / humount) on it; here hfs_hcopy.c
  *    reproduces the bytes that leaves, in memory. Paths the golden build never takes (a dirty or
  *    locked volume, B*-tree growth, extents-overflow records, an existing file of the same name,
@@ -3188,6 +3193,186 @@ static void apply_devices_refnum0_badunit(ch_buf *work, ch_hfs *v, const ch_stag
                          "unexpected Devices bytes at code+0x%x", ps, 1);
 }
 
+/* op devices_dctl_range (F-31, owner option b, 2026-12-19): _eGetDCtlEntry computes index = ~refNum
+ * and returns UTableBase[index] when index < UnitNtryCnt, but compares signed, so refNum 0 (index
+ * -1) or any positive refNum reads before the unit table (Disk Copy 6 on pm7100 got 'samB').
+ * DEVIATION from D11E4: cmpw -> cmplw at code+0x1470, so a negative index fails the bound and the
+ * call returns NIL; every valid driver refNum (index 0..count-1) behaves as before. */
+static const uint8_t dctl_old[12] = { 0xa8, 0x81, 0x00, 0x38, 0x7c, 0x04, 0x18, 0x00, 0x41, 0x80, 0x00, 0x0c };
+static const uint8_t dctl_new[12] = { 0xa8, 0x81, 0x00, 0x38, 0x7c, 0x04, 0x18, 0x40, 0x41, 0x80, 0x00, 0x0c };
+
+static void apply_devices_dctl_range(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                     const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const ch_site_patch ps[1] = { { 0x146Cu, dctl_old, dctl_new, 12 } };
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":System Libraries:Devices",
+                         "c29da0bb9713c65246761eb0227a239acd8d1a39665ed0d9ec8cbb861718f99f",
+                         "Devices is not D11E4 + the F-27 refNum-0 fix; refusing the F-31 patch",
+                         "unexpected Devices bytes at code+0x%x", ps, 1);
+}
+
+/* install_member_growth: install_menus_growth for any cfrg member `idx` of a data fork (F-33 onward;
+ * the frozen Menus copy above stays as it is). Member idx's length grows by `grow`, every member
+ * after it shifts by grow; the grown data fork, the edited resource fork and the catalog's logical
+ * length go back. `new_fork` and `rsrc` are consumed. */
+static void install_member_growth(ch_buf *work, ch_hfs *v, const ch_hfs_file *ent, const char *name,
+                                  const ch_menus_member *members, size_t n_members, size_t idx,
+                                  uint32_t m_off, uint32_t grow, ch_buf *new_fork, ch_buf *rsrc,
+                                  ch_buf *ct)
+{
+    ch_buf padded;
+    size_t i, dlen_off;
+    uint32_t new_len = (uint32_t)new_fork->len;
+
+    for (i = 0; i < n_members; i++) {
+        if (i == idx)
+            ch_wr32(rsrc->p + members[i].p + 28, members[i].ln + grow);
+        else if (members[i].off > m_off)
+            ch_wr32(rsrc->p + members[i].p + 24, members[i].off + grow);
+    }
+    if (new_len > ent->d_py_len)
+        ch_die("%s grows to %lu B, beyond its %u B allocation", name, (unsigned long)new_len,
+               ent->d_py_len);
+    ch_buf_init(&padded);
+    ch_buf_put(&padded, new_fork->p, new_fork->len);
+    ch_buf_zero(&padded, ent->d_py_len - new_fork->len);
+    ch_hfs_write_fork(v, work, ent->d_exts, padded.p, padded.len);
+    ch_buf_free(&padded);
+    ch_buf_free(new_fork);
+    ch_buf_init(&padded);
+    ch_buf_put(&padded, rsrc->p, rsrc->len);
+    pad_to_physical(&padded, ent->r_py_len, name);
+    ch_hfs_write_fork(v, work, ent->r_exts, padded.p, padded.len);
+    ch_buf_free(&padded);
+    ch_buf_free(rsrc);
+    dlen_off = (size_t)ent->leaf_node * 512 + ent->data_off + 26;
+    if (dlen_off + 4 > ct->len)
+        ch_die("catalog record runs past the end of the catalog fork");
+    ch_wr32(ct->p + dlen_off, new_len);
+    ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
+}
+
+/* op coreresources_lang_check (F-33, owner option a, 2026-12-19). DetermineLocalization reads every
+ * opened file's 'lang' resources as Copland language descriptors, and LanguagesBoot's
+ * LNGRestartResourceIterator then walks offsets taken from them with no bounds check: a program's own
+ * 'lang' data (Apple Printer Utility's Japanese font table) sends the resource server outside the
+ * buffer and the system stops. DEVIATION from D11E4: after each 'lang' read, a stub appended to the
+ * code section checks the walk's bounds (B = the resource, n = its size): n >= 0x34; if the word at
+ * B+0x28 is not 0, p = 0x2C + the word at B+0x30, then p+0x1C, q+10 (q = p + u16 at p+0x18) and
+ * p + u16 at p+0x1A must lie inside n. A resource that fails makes the whole file unlocalized: both
+ * buffers are freed and the function takes its own no-'lang' path (SetLangContainer(this, 0), return
+ * -192). Only the restart's reads are checked; later iteration of a resource that passes is as D11E4
+ * does it. */
+#define CORERES_PATH ":System Libraries:CoreResources"
+#define CORERES_SHA256 "cb7c28c4faa4d5e1446f69c28ad59eb29060b5f0bc96b2141e4750e62ae1da1b" /* D11E4 */
+#define CORERES_MEMBER 0u           /* the CoreResources fragment; member 1 (448 B) follows it */
+#define CORERES_SITE 0xB48Cu        /* lwz r3,316(r1): the read succeeded, load the buffer */
+#define CORERES_RESUME 0xB490u      /* lwz r3,16(r3) */
+#define CORERES_UNLOCALIZED 0xB1D0u /* the no-'lang' path; it uses r29 as 0 */
+#define CORERES_ALLOC_FREE 0x1AC4u  /* Alloc_Free (local) */
+#define CORERES_STUB_WORDS 28u
+
+static void coreres_lang_stub(uint32_t s, ch_buf *out)
+{
+    const uint32_t good = s + 0x58u, bad = s + 0x5Cu;
+    uint32_t w[CORERES_STUB_WORDS];
+    unsigned k;
+
+    w[0] = 0x8061013Cu;                         /* lwz r3,316(r1)   B (the replaced word) */
+    w[1] = 0x80810138u;                         /* lwz r4,312(r1)   n */
+    w[2] = 0x28040034u;                         /* cmplwi r4,0x34 */
+    w[3] = pef_ppc_bc(s + 0x0Cu, bad, 0x41800000u);  /* blt bad */
+    w[4] = 0x80A30028u;                         /* lwz r5,0x28(r3) */
+    w[5] = 0x2C050000u;                         /* cmpwi r5,0 */
+    w[6] = pef_ppc_bc(s + 0x18u, good, 0x41820000u); /* beq good: nothing to walk */
+    w[7] = 0x80A30030u;                         /* lwz r5,0x30(r3) */
+    w[8] = 0x38A5002Cu;                         /* addi r5,r5,0x2C  p */
+    w[9] = 0x7C052040u;                         /* cmplw r5,r4 */
+    w[10] = pef_ppc_bc(s + 0x28u, bad, 0x40800000u); /* bge bad */
+    w[11] = 0x7CC52050u;                        /* subf r6,r5,r4   n - p */
+    w[12] = 0x2806001Cu;                        /* cmplwi r6,0x1C */
+    w[13] = pef_ppc_bc(s + 0x34u, bad, 0x41800000u); /* blt bad */
+    w[14] = 0x7CE32A14u;                        /* add r7,r3,r5    B + p */
+    w[15] = 0xA1070018u;                        /* lhz r8,0x18(r7) */
+    w[16] = 0x3908000Au;                        /* addi r8,r8,10 */
+    w[17] = 0x7C083040u;                        /* cmplw r8,r6 */
+    w[18] = pef_ppc_bc(s + 0x48u, bad, 0x41810000u); /* bgt bad */
+    w[19] = 0xA127001Au;                        /* lhz r9,0x1A(r7) */
+    w[20] = 0x7C093040u;                        /* cmplw r9,r6 */
+    w[21] = pef_ppc_bc(s + 0x54u, bad, 0x41810000u); /* bgt bad */
+    w[22] = ch_ppc_branch(good, CORERES_RESUME, 0);  /* good: b back, r3 = B */
+    w[23] = ch_ppc_branch(bad, CORERES_ALLOC_FREE, 1); /* bad: bl Alloc_Free(B) */
+    w[24] = 0x80610198u;                        /* lwz r3,408(r1)  the id array */
+    w[25] = ch_ppc_branch(s + 0x64u, CORERES_ALLOC_FREE, 1); /* bl Alloc_Free */
+    w[26] = 0x3BA00000u;                        /* li r29,0 */
+    w[27] = ch_ppc_branch(s + 0x6Cu, CORERES_UNLOCALIZED, 0); /* b the no-'lang' path */
+    for (k = 0; k < CORERES_STUB_WORDS; k++) {
+        uint8_t b[4];
+        ch_wr32(b, w[k]);
+        ch_buf_put(out, b, 4);
+    }
+}
+
+static void apply_coreresources_lang_check(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const uint32_t site_old[2] = { 0x8061013Cu, 0x80630010u };
+    static const uint32_t path_old[2] = { 0x806101F8u, 0x38800000u };
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, CORERES_PATH);
+    ch_buf old, rsrc, extra, grown, new_fork;
+    ch_menus_member *members;
+    size_t n_members, m_off, m_len, code_off, code_len, pad;
+    uint32_t stub, start;
+    char sha[65];
+    unsigned k;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, CORERES_SHA256) != 0)
+        ch_die("CoreResources is not the known D11E4 original; refusing the F-33 patch");
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= CORERES_MEMBER)
+        ch_die("CoreResources has no cfrg member 0");
+    m_off = members[CORERES_MEMBER].off;
+    m_len = members[CORERES_MEMBER].ln;
+    if (m_off != 0 || m_len > old.len)
+        ch_die("unexpected CoreResources cfrg member 0");
+    code_off = ch_rd32(old.p + 40 + 20);
+    code_len = ch_rd32(old.p + 40 + 16);
+    for (k = 0; k < 2; k++) {
+        if (ch_rd32(old.p + code_off + CORERES_SITE + 4 * k) != site_old[k] ||
+            ch_rd32(old.p + code_off + CORERES_UNLOCALIZED + 4 * k) != path_old[k])
+            ch_die("unexpected DetermineLocalization bytes");
+    }
+    if (ch_rd32(old.p + code_off + CORERES_ALLOC_FREE) != 0x7C0802A6u)
+        ch_die("unexpected Alloc_Free prologue");
+    /* The code section ends unaligned (0x24EFF): pad to a word, then the stub, then zeros to a
+     * multiple of 16 so the sections after it keep their file alignment. */
+    pad = (4u - (code_len & 3u)) & 3u;
+    stub = (uint32_t)(code_len + pad);
+    ch_buf_init(&extra);
+    ch_buf_zero(&extra, pad);
+    coreres_lang_stub(stub, &extra);
+    ch_buf_zero(&extra, (16u - (extra.len & 15u)) & 15u);
+    ch_pef_grow_code_section(old.p, m_len, extra.p, extra.len, &grown, &start);
+    if (start != code_len)
+        ch_die("code growth offset mismatch");
+    ch_wr32(grown.p + code_off + CORERES_SITE, ch_ppc_branch(CORERES_SITE, stub, 0));
+    ch_buf_init(&new_fork);
+    ch_buf_put(&new_fork, grown.p, grown.len);
+    ch_buf_put(&new_fork, old.p + m_len, old.len - m_len);
+    install_member_growth(work, v, ent, "CoreResources", members, n_members, CORERES_MEMBER,
+                          (uint32_t)m_off, (uint32_t)extra.len, &new_fork, &rsrc, ct);
+    ch_buf_free(&grown);
+    ch_buf_free(&extra);
+    ch_buf_free(&old);
+    free(members);
+}
+
 /* op 44 kernelcore_evnt_max (F-29, owner 2026-12-07): the 'EVNT' ID category maximum rises from
  * 32,767 (li r4,32767) to 131,072 (lis r4,2), so the File Manager cache's buffer locks fit above
  * 512 MB. */
@@ -3731,6 +3916,8 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "interrupt_wrappers_full_context", 0, apply_interrupt_wrappers_full_context },
     { "inputdevices_name_from_record", 0, apply_inputdevices_name_from_record },
     { "devices_refnum0_badunit", 0, apply_devices_refnum0_badunit },
+    { "devices_dctl_range", 0, apply_devices_dctl_range },
+    { "coreresources_lang_check", 0, apply_coreresources_lang_check },
     { "kernelcore_evnt_max", 0, apply_kernelcore_evnt_max },
     { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
     { "gestalt_hardware_hook", 0, apply_gestalt_hardware_hook },

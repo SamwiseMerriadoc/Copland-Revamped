@@ -568,11 +568,12 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     size_t t;
     int failures = 0;
     int op = 0;
-    /* Full reference list: pm7500 = 50 numbered ops (staging + b2s batch + every stage-4b
-     * install through op 50 add_keepsake), gossamer = 63 numbered ops (same installs plus
+    /* Full reference list: pm7500 = 52 numbered ops (staging + b2s batch + every stage-4b
+     * install through op 52 add_keepsake), gossamer = 65 numbered ops (same installs plus
      * gossamer_identity; expand is numbered there). The hook must run the whole list, not
-     * silently apply nothing. */
-    const int expect_ops = gossamer ? 63 : 50;
+     * silently apply nothing. (50/63 until 2026-12-19, when B4 batch 1 added two library
+     * fixes: F-31, F-33.) */
+    const int expect_ops = gossamer ? 65 : 52;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);

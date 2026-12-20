@@ -7,8 +7,8 @@
  * full op list ported (Claude 2026-12-15) the test runs two cases instead:
  *
  *  1. success: the real goldenpatch (pm mode) on the real B2 asset must exit 0, print every
- *     numbered op (50 "OP " lines), write the output image, leave no .partial, and end with the
- *     pinned pm7500 golden hash on its FINAL line (the frozen Python's output, ADR-0009 Phase 3:
+ *     numbered op (52 "OP " lines), write the output image, leave no .partial, and end with the
+ *     pinned pm7500 golden hash on its FINAL line (the frozen Python's output up to 2026-12-16, ADR-0009 Phase 3:
  *     this is also the end-to-end equivalence check on every `make check`);
  *  2. die after staging: the same run on a copy of the asset with one byte of ProcessServer's data
  *     fork flipped must die at the ProcessServer hash guard (stage 4b, after the .partial is
@@ -36,12 +36,13 @@
 #include "coplandhost/buf.h"
 #include "coplandhost/hfs.h"
 
-/* The pm7500 golden hash, re-pinned at the FBB-12 promotion (2026-12-16): the canonical
- * 68kExceptionVectors.pef is now fef2a8cd… (per-process exception-exit cleanup, commits c821ee0 +
- * 3a64c89), and the promoted pm7500 golden is 02ecfbb1… (frozen b2s_golden_patcher.py output for
- * the pm7500 golden path, FINAL line). */
-#define PM7500_GOLDEN_SHA256 "02ecfbb1f60a623824f56ccca556a4c510ead36d5c65e0582801c0170afb0ee2"
-#define PM7500_OPS 50
+/* The pm7500 golden hash, re-pinned at the B4 batch-1 promotion (2026-12-19): two library
+ * fixes the frozen Python never had (F-31 devices_dctl_range, F-33 coreresources_lang_check)
+ * make 52 numbered ops and the promoted golden 96f4614d…; full CST PASS on pm7500, pmg3dt and
+ * pm7100. Before: 02ecfbb1… / 50 ops (FBB-12 promotion, 2026-12-16; frozen
+ * b2s_golden_patcher.py output, kept as *.pre_b4b1.img). */
+#define PM7500_GOLDEN_SHA256 "96f4614dd95323c7a5a2a3e2f341a4672fcf83bc4522c48b96815db300d7526c"
+#define PM7500_OPS 52
 
 static int file_exists(const char *path)
 {

@@ -47,6 +47,8 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-27](failures/F-27_pm7100-get-info-refnum-0.md) | `pm7100` | Get Info on a disk (refNum 0) | Cleared |
 | [F-28](failures/F-28_pci-boot-above-340mb.md) | PCI Power Macs | Boot above ~340 MB | Cleared |
 | [F-29](failures/F-29_pci-high-ram-lock-ids.md) | PCI Power Macs | High-RAM failure | Cleared |
+| [F-31](failures/F-31_pm7100-disk-copy-dctl-range.md) | `pm7100` | Disk Copy 6: `GetDCtlEntry(0)` reads before the unit table (a B4 failure) | Cleared, promoted 2026-12-19 |
+| [F-33](failures/F-33_printer-utility-lang-resource.md) | All current builds | Apple Printer Utility: a program's own `'lang'` resource stops the resource server (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
