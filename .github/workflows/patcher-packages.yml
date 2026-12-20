@@ -11,9 +11,8 @@
 # build therefore uses an empty stand-in for "Copland D11E4.sit" and stops at its check.
 name: Patcher packages (Windows, Mac OS X, Linux)
 
+# Started by hand or called by patcher-release.yml; the work branch it also ran on was deleted 2026-12-19.
 on:
-  push:
-    branches: ['work/patcher-ports']
   workflow_dispatch:
   workflow_call:
 

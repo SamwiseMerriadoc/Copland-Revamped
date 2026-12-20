@@ -183,8 +183,9 @@ make helpers
   Windows no longer matters for a `.sit`. A folder unpacked elsewhere is read where it is.
 - **Mac OS X** needs nothing beyond GTK, so an image build should work there. It has not been run:
   the machines used for the checks may not hold a Copland release.
-- `.github/workflows/patcher-ports.yml` is how both were built and looked at: it runs on the
-  branch `work/patcher-ports` and when started by hand, and keeps the screenshots as an artifact.
+- `.github/workflows/patcher-ports.yml` is how both were built and looked at: it runs when started
+  by hand and keeps the screenshots as an artifact (it also ran on the work branch `work/patcher-ports`,
+  deleted 2026-12-19).
 
 ## Downloads (packages)
 

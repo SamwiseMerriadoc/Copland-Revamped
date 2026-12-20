@@ -4,16 +4,14 @@
 # system's light and dark appearance. The screenshots and logs are kept as an artifact: this is how
 # the look on these two systems is judged, since neither runs on the project's own machine.
 #
-# It runs on pushes to the work branch and when started by hand (Actions > Run workflow), not on
-# develop: the patcher prototype is not part of the main build.
+# It runs when started by hand (Actions > Run workflow), not on develop: the patcher prototype is not
+# part of the main build. (It also ran on pushes to the work branch, deleted 2026-12-19.)
 #
 # These machines hold no Copland release and no ROM, and none may ever be put there. The image build
 # itself therefore cannot run here.
 name: Patcher ports (Mac OS X, Windows)
 
 on:
-  push:
-    branches: ['work/patcher-ports']
   workflow_dispatch:
 
 permissions:
