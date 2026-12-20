@@ -29,6 +29,16 @@ uint16_t ch_crc_ccitt(const uint8_t *data, size_t len);
 int ch_macbinary2(const char *name, const char type[4], const char creator[4], const uint8_t *data, size_t dlen,
                   const uint8_t *rsrc, size_t rlen, ch_buf *out);
 
+/* Reading a resource fork someone else wrote (WSS, ADR-0012; 2026-12-20). Every offset is checked
+ * against len before it is used, so a malformed fork is reported, never read past.
+ * ch_rsrc_get: resource (type, id) -> 1 with *data / *dlen set (pointing into fork), 0 when absent,
+ * -1 when the fork is malformed. An empty fork (len 0) holds nothing: 0.
+ * ch_rsrc_count: number of resources of a type (0 when absent), and their total data length in
+ * *total (may be NULL); -1 when the fork is malformed. */
+int ch_rsrc_get(const uint8_t *fork, size_t len, const char type[4], int16_t id, const uint8_t **data,
+                size_t *dlen);
+long ch_rsrc_count(const uint8_t *fork, size_t len, const char type[4], size_t *total);
+
 #ifdef __cplusplus
 }
 #endif

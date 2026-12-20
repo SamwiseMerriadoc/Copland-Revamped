@@ -36,6 +36,9 @@ assets/disk-images/*.sit
 assets/reference/*.pdf
 # Apple-copyrighted reference corpora (PDFs, pdftotext extractions, SDK headers) stay local-only
 assets/reference/*/
+# The Whole-System Suite's program corpus (ADR-0012): the owner's local MacBinary copies of other
+# people's programs. Only their manifest is tracked (tests/wss/corpus/manifest.tsv).
+assets/corpus/
 Copland_Master_Archive_Alpha_v3.0_to_Beta_v2.1_Complete/
 Old_World_Mac_Roms/
 third_party/dingusppc

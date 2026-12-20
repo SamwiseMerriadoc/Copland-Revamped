@@ -107,3 +107,93 @@ int ch_macbinary2(const char *name, const char type[4], const char creator[4], c
     ch_buf_align(out, 128);
     return 0;
 }
+
+/* ---------- reading (WSS, ADR-0012) ---------- */
+
+/* The type list of a resource fork: *tl = its offset in fork, *ntypes, *doff = data area offset.
+ * 0, or -1 when a header or map field points outside the fork. */
+static int rsrc_map(const uint8_t *f, size_t len, size_t *tl, unsigned *ntypes, size_t *doff, size_t *dlen)
+{
+    if (len < 16)
+        return -1;
+    uint32_t d_off = ch_rd32(f), m_off = ch_rd32(f + 4), d_len = ch_rd32(f + 8), m_len = ch_rd32(f + 12);
+    if ((uint64_t)d_off + d_len > len || (uint64_t)m_off + m_len > len || m_len < 30)
+        return -1;
+    const uint8_t *m = f + m_off;
+    size_t t_off = (size_t)m_off + ch_rd16(m + 24);
+    if (t_off + 2 > (size_t)m_off + m_len)
+        return -1;
+    unsigned n = (ch_rd16(f + t_off) + 1u) & 0xFFFFu; /* count-1; 0xFFFF means no types */
+    if ((uint64_t)t_off + 2 + 8ull * n > (uint64_t)m_off + m_len)
+        return -1;
+    *tl = t_off;
+    *ntypes = n;
+    *doff = d_off;
+    *dlen = d_len;
+    return 0;
+}
+
+/* Walk the references of one type: count them and sum their lengths (match_id 0), or find want_id
+ * (match_id 1: 1 with *out / *out_len set, or 0). -1 when malformed. */
+static long rsrc_walk(const uint8_t *f, size_t len, const char type[4], int16_t want_id, int match_id,
+                      const uint8_t **out, size_t *out_len, size_t *total)
+{
+    size_t tl, doff, dlen;
+    unsigned ntypes;
+    if (len == 0)
+        return 0;
+    if (rsrc_map(f, len, &tl, &ntypes, &doff, &dlen) != 0)
+        return -1;
+    long count = 0;
+    size_t sum = 0;
+    for (unsigned i = 0; i < ntypes; i++) {
+        const uint8_t *te = f + tl + 2 + 8u * i;
+        if (memcmp(te, type, 4) != 0)
+            continue;
+        unsigned nrefs = ch_rd16(te + 4) + 1u;
+        size_t r_off = tl + ch_rd16(te + 6);
+        if ((uint64_t)r_off + 12ull * nrefs > len)
+            return -1;
+        for (unsigned k = 0; k < nrefs; k++) {
+            const uint8_t *ref = f + r_off + 12u * k;
+            uint32_t off = ch_rd32(ref + 4) & 0xFFFFFFu;
+            if ((uint64_t)off + 4 > dlen)
+                return -1;
+            uint32_t body = ch_rd32(f + doff + off);
+            if ((uint64_t)off + 4 + body > dlen)
+                return -1;
+            count++;
+            sum += body;
+            if (match_id && (int16_t)ch_rd16(ref) == want_id) {
+                *out = f + doff + off + 4;
+                *out_len = body;
+                return 1;
+            }
+        }
+    }
+    if (total)
+        *total = sum;
+    return match_id ? 0 : count;
+}
+
+int ch_rsrc_get(const uint8_t *fork, size_t len, const char type[4], int16_t id, const uint8_t **data,
+                size_t *dlen)
+{
+    const uint8_t *p = NULL;
+    size_t n = 0;
+    long r = rsrc_walk(fork, len, type, id, 1, &p, &n, NULL);
+    if (r == 1) {
+        *data = p;
+        *dlen = n;
+    }
+    return (int)r;
+}
+
+long ch_rsrc_count(const uint8_t *fork, size_t len, const char type[4], size_t *total)
+{
+    size_t sum = 0;
+    long r = rsrc_walk(fork, len, type, 0, 0, NULL, NULL, &sum);
+    if (total)
+        *total = r > 0 ? sum : 0;
+    return r;
+}

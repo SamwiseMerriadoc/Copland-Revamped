@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-20** — WSS step 0b: the corpus manifest (`tests/wss/corpus/manifest.tsv`, 38 programs: names, versions, both fork hashes, expected result, open ledger entries; never the programs) and its C99 checker `wsscorpus` (`make wss-corpus`; CTest lints the manifest); the host library gains a bounds-checked resource-fork reader · [README](tests/wss/README.md)
 - **2026-12-20** — WSS step 0a: first survey of the resource types D11E4 reads by content when a file is opened (`'lang'`, the map, `'FOND'`/`'FONT'`/`'sfnt'`, compressed data, the Finder's bundle and icon types); the input list for WS-R · [findings](documentation/research/findings/WSS_Step0a_Resource_Types_Parsed_On_Open_2026-12-20.md)
 - **2026-12-19** — Whole-System Suite adopted by the owner (ADR-0012): the second standing suite beside the CST, built in the design's order; WS-R and WS-A join the promotion gate as each is built · [ADR-0012](documentation/decisions/architecture-decision-records/ADR-0012-whole-system-test-suite.md)
 - **2026-12-19** — 68K toolchain Phase 2 pilot wired (owner decision: generated headers under `build/`): `gPack7Stub` is assembled from `source/copland/system/m68k/pack7_stub.s` with the host's `binutils-m68k-linux-gnu` and `stub2h` at build time; the PowerPC object is byte-identical; `make pef` skips `68kExceptionVectors.pef` loudly without the m68k tools; CI's Linux lanes install them · [brief](documentation/development/B4_68K_Toolchain_Research_Brief.md)

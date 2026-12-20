@@ -122,6 +122,16 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_cstverdict PRIVATE coplandhost)
     add_test(NAME unit_cstverdict COMMAND test_cstverdict)
 
+    # wsscorpus (WSS step 0b, ADR-0012, 2026-12-20): asset-free; synthetic MacBinary II copies and
+    # manifests (OK / SKIP / MISMATCH / BAD and every lint refusal) plus the resource-fork reader. The
+    # second test lints the tracked manifest, so a malformed row fails `make check` and CI.
+    add_executable(test_wsscorpus tests/unit/test_wsscorpus.c)
+    target_link_libraries(test_wsscorpus PRIVATE coplandhost)
+    add_test(NAME unit_wsscorpus
+             COMMAND test_wsscorpus $<TARGET_FILE:wsscorpus> ${CMAKE_CURRENT_BINARY_DIR}/wsscorpus_test)
+    add_test(NAME unit_wsscorpus_manifest
+             COMMAND wsscorpus lint ${CMAKE_CURRENT_SOURCE_DIR}/tests/wss/corpus/manifest.tsv)
+
     # PEF loader-word encoders (code review A1-13, 2026-12-19): asset-free; fields refuse instead of
     # truncating.
     add_executable(test_pef_encoders tests/unit/test_pef_encoders.c)

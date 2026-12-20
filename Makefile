@@ -68,7 +68,8 @@ PEF_TARGETS  += $(PEF_DIR)/68kExceptionVectors.pef
 endif
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
-        test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates
+        test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
+        wss-corpus
 
 help:
 	@echo "Copland OS Build & Verification Targets:"
@@ -90,6 +91,8 @@ help:
 	@echo "  make pack-runs         Pack disk images + big logs of runs >= PACK_DAYS (3) days old, verified, lossless"
 	@echo "  make run               Show DingusPPC Copland boot invocation instructions"
 	@echo "  make docs              Check every Markdown link and #anchor (C99 mdlinkcheck)"
+	@echo "  make wss-corpus        WSS corpus: check the local program copies (assets/corpus/) and the"
+	@echo "                         bundled programs on WSS_GOLDEN against tests/wss/corpus/manifest.tsv"
 	@echo "  make clean             Remove generated build/ artifacts (preserves source & research)"
 	@echo "  make info              Display detected toolchain versions"
 
@@ -268,6 +271,18 @@ toolchain-eq: $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
 	cd $(CURDIR) && sh tools/host/check_toolchain_equivalence.sh $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
 
 test: test-unit
+
+# Whole-System Suite corpus (ADR-0012, step 0b): hash both forks of every program in the manifest,
+# from the owner's local MacBinary copies (assets/corpus/, git-ignored) and, for programs bundled with
+# D11E4, from the golden image (read-only). Missing copies are a loud SKIP; a mismatch fails.
+WSSCORPUS  := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/wsscorpus
+WSS_GOLDEN ?= assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
+wss-corpus: build
+	@cd $(CURDIR) && if [ -f "$(WSS_GOLDEN)" ]; then \
+		$(WSSCORPUS) check tests/wss/corpus/manifest.tsv --golden "$(WSS_GOLDEN)"; \
+	else \
+		$(WSSCORPUS) check tests/wss/corpus/manifest.tsv; \
+	fi
 
 test-unit: build
 	$(CTEST) --test-dir $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --output-on-failure
