@@ -2,15 +2,16 @@
 
 The project's second standing test suite, beside the CST: real programs and other people's inputs, from the kernel to the GUI. Adopted 2026-12-19 ([ADR-0012](../../documentation/decisions/architecture-decision-records/ADR-0012-whole-system-test-suite.md)); the design is [B4_Whole_System_Test_Suite_Design.md](../../documentation/testing/B4_Whole_System_Test_Suite_Design.md).
 
-**Built so far** (step 0, desk work; nothing runs in the emulator yet):
+**Built so far:**
 
 | Step | What | Where |
 | --- | --- | --- |
 | 0a | Survey of the resource types D11E4 reads when a file is opened (the input list for WS-R) | [findings](../../documentation/research/findings/WSS_Step0a_Resource_Types_Parsed_On_Open_2026-12-20.md) |
 | 0b | The corpus manifest and its checker | [corpus/manifest.tsv](corpus/manifest.tsv), `tools/host/wsscorpus/`, `tests/unit/test_wsscorpus.c` |
 | 0c | WS-L link closure: each PowerPC program's imports against its own folder and the golden's `Mac OS Folder`, the loader's result predicted and compared with `expect` | [findings](../../documentation/research/findings/WSS_Step0c_Link_Closure_2026-12-20.md), `tools/host/wsscorpus/links.c`, `tests/unit/test_wslinks.c` |
+| 1 | WS-R, resource fuzzing on file open: 127 synthetic files opened in the guest; first runs on all three builds | [below](#ws-r-resource-fuzzing-on-file-open), [first runs](../../documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md), `tools/host/wssrsrc/`, `tests/wss/wsr/`, `tests/unit/test_wssrsrc.c` |
 
-Step 0 is complete. WS-R is next.
+Step 0 and step 1 (WS-R) are built. **WS-R does not pass on any build yet:** it found two ways to bring the system down and four groups of failures, all waiting for the owner's numbers ([first runs](../../documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)). Next by the design: WS-P at P0, then WS-A.
 
 ## The corpus manifest
 
@@ -94,3 +95,34 @@ For each program with a PowerPC application fragment, `links` follows the import
 A copy whose hashes differ from the manifest is refused. Exit status: 0 = no difference, 1 = a difference, 2 = usage or I/O error. `--verbose` lists every missing library and symbol, weak ones included; `--fragments` lists the system's fragments. `--system DIR` takes the system's fragments from a host folder of MacBinary files instead of an image (the unit test uses it).
 
 On 2026-12-20, on all three goldens: 34 rows agree, 4 are `INFO`, none differs. The predictions match all seven loader stops seen in earlier runs (two of them word for word), and the system's 658 importable fragments export 27,153 symbols, of which the corpus imports 2,483 (M3 = 9.1 %).
+
+## WS-R: resource fuzzing on file open
+
+```bash
+make wss-r                                   # pm7500, pmg3dt, pm7100 in turn (WSR_MACHINES); emulator
+tests/wss/wsr/run_wsr.sh pm7500 [--exclude CASE]...
+build/Release/tools/host/wssrsrc list        # the cases
+build/Release/tools/host/wssrsrc gen DIR [--seed HEX] [--exclude CASE]...
+build/Release/tools/host/wssrsrc verdict DIR/cases.tsv RUN_DIR/cst_report.json
+```
+
+D11E4 reads the contents of some resources in every file it opens ([step 0a](../../documentation/research/findings/WSS_Step0a_Resource_Types_Parsed_On_Open_2026-12-20.md)); F-33 (`'lang'`) and F-34 (`FOND`) were both a program's own data under one of those types. WS-R opens files built to break those readers, inside the guest, and checks that the system survives.
+
+- **The cases** (`tools/host/wssrsrc/`): 127 synthetic files, written from the published formats and the two deep dives, never copied from a program. Per type (`'lang'`, `FOND`, `FONT`, `sfnt`, `BNDL`, `FREF` and six icon types) the design's cases (a) empty, (b) shorter than the header, (c) offsets past the end, (d) counts at their maximum, (e) fixed-seed random bytes, (f) plain text or a private record; `FONT` and `sfnt` sit behind a valid `FOND` that names them, as registration needs. 28 cases damage the resource map itself, 19 the header of a compressed resource. A control file is opened before and after. Random bytes are seeded per case by its name (`--seed` changes them all), so a case's bytes never depend on the others.
+- **The runner** (`tests/wss/wsr/wsr_runner.c`) runs on the CST runtime in place of the CST's own tests, as the multitasking probe does. For each file named in `:WSR Cases:WSR List` it logs `BEGIN-FILE`, opens the file read-only (`HOpenResFile`), loads every resource (`Get1IndResource`, at most 32 types of 16), closes it, and logs a `FILE` line. A fault in its own task is caught and logged; the loop goes on.
+- **`run_wsr.sh`** generates the cases, builds the runner, copies the machine's golden (Rule 15) and puts the files in a root folder `:WSR Cases:`, then runs `run_cst.py --only 1 2 3` on the copy with the runner in the CST runner's place. `run_cst.py`'s own `VERDICT FAIL` is expected (the CST's IDs are absent); the WS-R verdict is the last line.
+
+| | |
+| --- | --- |
+| Pass | Every case file has a `FILE … -> PASS` line (any return code from the open is fine; a caught fault is not); WSR-01 and WSR-03 read the control back; `SUITE END`; no task halt reported to the nub; no unexpected unhandled-exception message; no `TCoreServer` line. Debug asserts and other `0x0451` text are not failures (Rule 14): the verdict lists them against the file as notes |
+| A file that kills the system | The run ends without its `FILE` line: the verdict names it ("began this file and never finished it"). Rerun with `--exclude` that case to test the rest |
+| Not yet built | The second way in (the Finder opening the folder, which adds its bundle reading); a run on an end-user image (`--no-debugger-traps`) |
+
+**First runs (2026-12-20).** On all three builds, every result below was the same:
+
+- A `'lang'` resource that passes F-33's check panics the CoreResources server, and the next file opened dies.
+- Eight bad resource maps panic the server or fault inside the open.
+- Every `'sfnt'` traps during the open.
+- Damaged compressed resources fault the decompressor and damage the heap until the control file no longer reads.
+
+With the two system-killing cases run on their own, 94 of the other 124 files pass on `pm7100` and the G3 ([findings](../../documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)).

@@ -137,6 +137,13 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_wslinks PRIVATE coplandhost)
     add_test(NAME unit_wslinks
              COMMAND test_wslinks $<TARGET_FILE:wsscorpus> ${CMAKE_CURRENT_BINARY_DIR}/wslinks_test)
+    # WS-R (2026-12-20): asset-free; the generated case files (hashes, where each case's damage sits,
+    # the F-33 check boundary, determinism, --exclude, the guest list) and the verdict on synthetic
+    # cst_report.json files.
+    add_executable(test_wssrsrc tests/unit/test_wssrsrc.c)
+    target_link_libraries(test_wssrsrc PRIVATE coplandhost)
+    add_test(NAME unit_wssrsrc
+             COMMAND test_wssrsrc $<TARGET_FILE:wssrsrc> ${CMAKE_CURRENT_BINARY_DIR}/wssrsrc_test)
 
     # PEF loader-word encoders (code review A1-13, 2026-12-19): asset-free; fields refuse instead of
     # truncating.

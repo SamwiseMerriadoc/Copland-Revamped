@@ -92,6 +92,8 @@ It also gives metric M3 (§6) for free.
 
 ### 4.2 WS-R: resource fuzzing on file open
 
+**Built 2026-12-20** (the in-guest way in; the Finder way in is not yet built): [tests/wss/README.md](../../tests/wss/README.md#ws-r-resource-fuzzing-on-file-open); first runs on all three builds: [findings](../research/findings/WSS_WS-R_First_Runs_2026-12-20.md).
+
 **What.** D11E4 runs system parsers over every resource file it opens. `DetermineLocalization` reads every `'lang'` resource; font registration reads every `FOND` ([F-33 deep dive](../failures/F-33_printer-utility-lang-resource.md) §2; [PPC Testers](../research/findings/PPC_Testers_2026-12-18.md) §7.4) (`VERIFIED`). The F-33 deep dive §5 already asks for this test.
 
 - **Step 0, desk work** (corpus manifest done 2026-12-20: [tests/wss/README.md](../../tests/wss/README.md), 38 programs, all hashes checked; resource-type survey done 2026-12-20 as a first, static survey: [WSS step 0a](../research/findings/WSS_Step0a_Resource_Types_Parsed_On_Open_2026-12-20.md); it adds `'FONT'`, `'sfnt'`, the Finder's bundle and icon types, and the compressed-resource decompressors, and does not find `SIZE`, `vers` or `cfrg` on the open path). List every resource type that the open path and the Finder's bundle reading parse. Start from `OpenResFileCommon`, `RsrcFile_Open` and the Finder's `InstallBundle` (named in the two call chains). Known: `'lang'`, `FOND`. Everything else is `UNKNOWN` until surveyed; likely candidates are `BNDL`, `FREF`, the icon families, `SIZE`, `vers`, `cfrg` and the other font types (`HYPOTHESIS`).

@@ -69,7 +69,7 @@ endif
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
-        wss-corpus wss-links
+        wss-corpus wss-links wss-r
 
 help:
 	@echo "Copland OS Build & Verification Targets:"
@@ -95,6 +95,8 @@ help:
 	@echo "                         bundled programs on WSS_GOLDEN against tests/wss/corpus/manifest.tsv"
 	@echo "  make wss-links         WS-L link closure: each program's imports against every current golden"
 	@echo "                         (WSS_GOLDENS); the predicted loader result must match the manifest"
+	@echo "  make wss-r             WS-R resource fuzzing on file open: emulator, each machine in"
+	@echo "                         WSR_MACHINES in turn (about 10 minutes each; memory gate is yours)"
 	@echo "  make clean             Remove generated build/ artifacts (preserves source & research)"
 	@echo "  make info              Display detected toolchain versions"
 
@@ -301,6 +303,15 @@ wss-links: build
 		fi; \
 	done; exit $$rc
 
+# WS-R resource fuzzing on file open (ADR-0012, design 4.2): an emulator run per machine, one at a
+# time (AGENTS.md rule 7: all current builds). Not part of `make check`. A missing golden fails.
+WSR_MACHINES ?= pm7500 pmg3dt pm7100
+wss-r: build
+	@cd $(CURDIR) && rc=0; for m in $(WSR_MACHINES); do \
+		echo "== WS-R on $$m"; \
+		bash tests/wss/wsr/run_wsr.sh "$$m" || rc=1; \
+	done; exit $$rc
+
 test-unit: build
 	$(CTEST) --test-dir $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --output-on-failure
 	cd $(CURDIR) && $(PYTHON) tests/unit/test_binary_tools_fixture.py
@@ -337,7 +348,7 @@ lint:
 # B3 CST in-guest runner (C99/PPC -> PEF -> CFM app). Needs a PowerPC cross GCC; skipped otherwise.
 cst-guest:
 	@if command -v powerpc-linux-gnu-gcc >/dev/null 2>&1 || command -v powerpc64-linux-gnu-gcc >/dev/null 2>&1; then \
-		cd $(CURDIR) && bash tests/b3_stress_suite/build_guest.sh; \
+		cd $(CURDIR) && bash tests/b3_stress_suite/build_guest.sh && bash tests/wss/wsr/build_wsr.sh; \
 	else \
 		echo "SKIP cst-guest: no powerpc(64)-linux-gnu-gcc cross compiler found"; \
 	fi

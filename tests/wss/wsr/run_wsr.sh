@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# WS-R, resource fuzzing on file open (WSS, ADR-0012, design §4.2; 2026-12-20): one machine.
+#
+# usage: tests/wss/wsr/run_wsr.sh <pm7500|pmg3dt|pm7100> [--exclude CASE]... | [--only CASE]... [run_cst.py args]
+#
+#  1. wssrsrc gen: the synthetic case files (build/wss_r/<machine>/cases/), fixed seed.
+#  2. build_wsr.sh: the in-guest runner (build/wss_r/WSRRunner.bin).
+#  3. A copy of the machine's golden (Rule 15: the golden is only read) gets a root folder
+#     ":WSR Cases:" holding the case files and the list (hfsutils, HOME in build/wss_r/).
+#  4. The runner takes the CST runner's place for one run_cst.py session on that copy (the real runner
+#     is always restored), as tests/mt_probe does. run_cst.py ends "VERDICT FAIL" because the CST's own
+#     IDs are absent; that line is expected and ignored.
+#  5. wssrsrc verdict judges the run's cst_report.json: the WS-R verdict is the last line.
+# Exit status: 0 PASS, 1 FAIL, 2 usage or setup error. One emulator at a time; the memory gate
+# (free -m >= 3 GB, MemoryMax scope) is the caller's, as for any run_cst.py run.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+machine="${1:-}"
+case "$machine" in
+  pm7500) golden=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img ;;
+  pmg3dt) golden=assets/disk-images/copland_b3_piedmont_256mb_gossamer.img ;;
+  pm7100) golden=assets/disk-images/copland_b3_piedmont_256mb_pm7100.img ;;
+  *) echo "usage: $0 <pm7500|pmg3dt|pm7100> [--exclude CASE]... | [--only CASE]... [run_cst.py args]" >&2; exit 2 ;;
+esac
+shift
+excludes=()
+while [ $# -gt 0 ] && { [ "$1" = "--exclude" ] || [ "$1" = "--only" ]; }; do
+  [ $# -ge 2 ] || { echo "$0: $1 needs a case name" >&2; exit 2; }
+  excludes+=("$1" "$2"); shift 2
+done
+[ -f "$golden" ] || { echo "$0: $golden is missing" >&2; exit 2; }
+
+WSRSRC=build/Release/tools/host/wssrsrc
+cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build build/Release --target wssrsrc elf2pef mkcfmapp >/dev/null
+work=build/wss_r/$machine
+rm -rf "$work"
+mkdir -p "$work/hh"
+"$WSRSRC" gen "$work/cases" "${excludes[@]}"
+bash tests/wss/wsr/build_wsr.sh
+
+src=$work/source.img
+cp --reflink=auto "$golden" "$src"
+chmod u+w "$src"
+(
+  export HOME=$PWD/$work/hh
+  hmount "$src" 1 >/dev/null
+  trap 'humount >/dev/null 2>&1 || true' EXIT
+  hmkdir ":WSR Cases"
+  for f in "$work"/cases/*.bin; do hcopy -m "$f" ":WSR Cases:"; done
+  echo "WS-R: $(hls ":WSR Cases" | wc -l) files in :WSR Cases: on a copy of $(basename "$golden")"
+)
+
+runner=build/cst/CSTRunner.bin
+[ -f "$runner" ] || bash tests/b3_stress_suite/build_guest.sh
+backup="$(mktemp "${TMPDIR:-/tmp}/CSTRunner.real.XXXXXX")"
+cp -p "$runner" "$backup"
+restore() { cp -p "$backup" "$runner"; cmp -s "$backup" "$runner" && rm -f "$backup"; rm -f "$src"; echo "real CST runner restored"; }
+trap restore EXIT
+cp -p build/wss_r/WSRRunner.bin "$runner"
+stamp=$(date +%s)
+# --only 1 2 3: a "CST Plan" naming WSR-01..03 (the runtime reads the two digits of each ID). It also
+# keeps out the CST Fault Helper, whose deliberate 68K crash (CST-15) would count as unexpected here.
+python3 tests/b3_stress_suite/run_cst.py --machine "$machine" --image "$src" --no-build --no-firmware \
+  --only 1 2 3 --timeout 900 "$@" 2>&1 | tee "$work/run_cst.log" || true
+run_dir=$(sed -n 's/^.*run dir \(.*\)$/\1/p' "$work/run_cst.log" | tail -1)
+[ -n "$run_dir" ] && [ -f "$run_dir/cst_report.json" ] || { echo "$0: no cst_report.json from this run" >&2; exit 2; }
+[ "$(stat -c %Y "$run_dir/cst_report.json")" -ge "$stamp" ] || { echo "$0: stale report in $run_dir" >&2; exit 2; }
+echo "== WS-R verdict ($machine, run $(basename "$run_dir"))"
+"$WSRSRC" verdict "$work/cases/cases.tsv" "$run_dir/cst_report.json" | tee "$work/verdict.txt"

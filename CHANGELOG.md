@@ -4,6 +4,8 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-20** — WSS step 1, WS-R built (`wssrsrc`, `tests/wss/wsr/`, `make wss-r`, `test_wssrsrc`) and run on all three builds. It does not pass: two ways to bring the system down (`'lang'` past F-33's check; damaged compressed resources) and four groups of failures (`'lang'`, resource maps, every `'sfnt'`, compressed resources), all waiting for the owner's numbers · [first runs](documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)
+- **2026-12-20** — Gamma Dev codename scheme set by the owner: major North Carolina cities (none assigned yet) · [roadmap](documentation/mvp/roadmap.md#stages-after-beta-owner-decision-2026-12-20)
 - **2026-12-20** — Stages after Beta renamed by the owner: the "Golden Master stage" becomes **Gamma Dev** (sub-stages and codenames hers, not yet set), and the long-term items LT-1 to LT-3 become the **Golden Master**'s closing gates GM-1 to GM-3 · [roadmap](documentation/mvp/roadmap.md#stages-after-beta-owner-decision-2026-12-20)
 - **2026-12-20** — Rule 14 corrected (owner): `0x044c` is TaskCreated, a notification, never a fault · [AGENTS.md](AGENTS.md)
 - **2026-12-20** — The nub protocol read from D9's named kernel and checked in D11E4: a result word in every target packet, the 0x044d record field by field (matches live frames), every opcode's handler, the four run-time-opcode list requests, transport errors and retry limits, 57,600 baud 8N1, the no-host wait by design · [findings](documentation/research/findings/LLNub_Protocol_From_D9_Kernel_2026-12-20.md)

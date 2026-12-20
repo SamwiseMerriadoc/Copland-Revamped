@@ -55,6 +55,11 @@ target_link_libraries(pefdump PRIVATE coplandhost)
 add_executable(wsscorpus wsscorpus/wsscorpus.c wsscorpus/links.c)
 target_link_libraries(wsscorpus PRIVATE coplandhost)
 
+# wssrsrc (WS-R, ADR-0012, 2026-12-20): writes the synthetic malformed resource files that the
+# in-guest WS-R runner opens (tests/wss/wsr/), and judges a run's cst_report.json. Asset-free.
+add_executable(wssrsrc wssrsrc/wssrsrc.c)
+target_link_libraries(wssrsrc PRIVATE coplandhost)
+
 # ADR-0009 Phase 3 goldenpatch tool (golden-path build: all stages ported, stage 4b+
 # installs included 2026-12-15; --json-report still refused. Claude review 2026-12-14
 # 09:06). golden_prepatches.c
