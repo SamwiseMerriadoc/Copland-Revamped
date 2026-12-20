@@ -39,6 +39,11 @@ target_link_libraries(mkcfmapp PRIVATE coplandhost)
 
 # stub2h (68K toolchain Phase 2, B4): assembled 68K stub -> C header (standard C only, no library).
 add_executable(stub2h ../mac68k/stub2h.c)
+# It links no library, so it does not inherit coplandhost's define: without it MSVC's C4996 on
+# fopen/sscanf/strcpy is an error under /WX (Windows lane, 2026-12-19).
+if(MSVC)
+    target_compile_definitions(stub2h PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 
 add_executable(pefdump pefdump/pefdump.c)
 target_link_libraries(pefdump PRIVATE coplandhost)

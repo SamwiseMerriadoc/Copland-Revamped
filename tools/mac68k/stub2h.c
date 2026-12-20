@@ -144,7 +144,8 @@ int main(int argc, char **argv)
     }
 
     FILE *o = stdout;
-    if (out_path && !(o = fopen(out_path, "w")))
+    /* Binary mode: the header has LF line ends on every host (text mode would write CRLF on Windows). */
+    if (out_path && !(o = fopen(out_path, "wb")))
         return fail("cannot write", out_path);
     /* Base name only: a full path would put the build host's directories (and user name) into the header. */
     const char *base = code_path;
