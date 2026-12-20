@@ -11,7 +11,7 @@ The project's second standing test suite, beside the CST: real programs and othe
 | 0c | WS-L link closure: each PowerPC program's imports against its own folder and the golden's `Mac OS Folder`, the loader's result predicted and compared with `expect` | [findings](../../documentation/research/findings/WSS_Step0c_Link_Closure_2026-12-20.md), `tools/host/wsscorpus/links.c`, `tests/unit/test_wslinks.c` |
 | 1 | WS-R, resource fuzzing on file open: 127 synthetic files opened in the guest; first runs on all three builds | [below](#ws-r-resource-fuzzing-on-file-open), [first runs](../../documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md), `tools/host/wssrsrc/`, `tests/wss/wsr/`, `tests/unit/test_wssrsrc.c` |
 
-Step 0 and step 1 (WS-R) are built. **WS-R does not pass on any build yet:** it found two ways to bring the system down and four groups of failures, all waiting for the owner's numbers ([first runs](../../documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)). Next by the design: WS-P at P0, then WS-A.
+Step 0 and step 1 (WS-R) are built. **WS-R does not pass on any build yet:** it found two ways to bring the system down and four groups of failures, numbered F-35 to F-38 ([first runs](../../documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)). Next by the design: WS-P at P0, then WS-A.
 
 ## The corpus manifest
 

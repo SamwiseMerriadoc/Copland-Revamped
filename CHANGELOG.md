@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-20** — WS-R's four failure groups numbered by the owner: F-35 (`'lang'` past F-33's check, system death), F-36 (bad resource maps), F-37 (every `'sfnt'` traps), F-38 (compressed resources, heap damage); none dissected. Also the Windows build fix for `test_wssrsrc` (MSVC C4701) · [ledger](documentation/failures/LEDGER.md)
 - **2026-12-20** — WSS step 1, WS-R built (`wssrsrc`, `tests/wss/wsr/`, `make wss-r`, `test_wssrsrc`) and run on all three builds. It does not pass: two ways to bring the system down (`'lang'` past F-33's check; damaged compressed resources) and four groups of failures (`'lang'`, resource maps, every `'sfnt'`, compressed resources), all waiting for the owner's numbers · [first runs](documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)
 - **2026-12-20** — Gamma Dev codename scheme set by the owner: major North Carolina cities (none assigned yet) · [roadmap](documentation/mvp/roadmap.md#stages-after-beta-owner-decision-2026-12-20)
 - **2026-12-20** — Stages after Beta renamed by the owner: the "Golden Master stage" becomes **Gamma Dev** (sub-stages and codenames hers, not yet set), and the long-term items LT-1 to LT-3 become the **Golden Master**'s closing gates GM-1 to GM-3 · [roadmap](documentation/mvp/roadmap.md#stages-after-beta-owner-decision-2026-12-20)

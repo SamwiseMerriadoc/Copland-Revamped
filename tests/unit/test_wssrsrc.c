@@ -322,7 +322,7 @@ static void test_seed(void)
     char p1[1024], p2[1024];
     path_in(p1, sizeof p1, "g1", "cases.tsv");
     path_in(p2, sizeof p2, "g2", "cases.tsv");
-    ch_buf a, b;
+    ch_buf a = {0}, b = {0}; /* b is not read when a fails: MSVC C4701 */
     CHECK(ch_read_file(p1, &a) == 0 && ch_read_file(p2, &b) == 0);
     CHECK(a.len == b.len && !memcmp(a.p, b.p, a.len));
     ch_buf_free(&a);
