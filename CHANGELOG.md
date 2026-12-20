@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-20** — AGENTS.md rule 8, model roles (owner): Qwen not active → Sonnet does all coding, Opus plans, does large architectural work and reviews; Qwen active → Opus is lead developer and reviewer/QA, Qwen does most of the work; Fable only on the owner's explicit request · [AGENTS.md](AGENTS.md)
 - **2026-12-20** — WS-R's four failure groups numbered by the owner: F-35 (`'lang'` past F-33's check, system death), F-36 (bad resource maps), F-37 (every `'sfnt'` traps), F-38 (compressed resources, heap damage); none dissected. Also the Windows build fix for `test_wssrsrc` (MSVC C4701) · [ledger](documentation/failures/LEDGER.md)
 - **2026-12-20** — WSS step 1, WS-R built (`wssrsrc`, `tests/wss/wsr/`, `make wss-r`, `test_wssrsrc`) and run on all three builds. It does not pass: two ways to bring the system down (`'lang'` past F-33's check; damaged compressed resources) and four groups of failures (`'lang'`, resource maps, every `'sfnt'`, compressed resources), all waiting for the owner's numbers · [first runs](documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)
 - **2026-12-20** — Gamma Dev codename scheme set by the owner: major North Carolina cities (none assigned yet) · [roadmap](documentation/mvp/roadmap.md#stages-after-beta-owner-decision-2026-12-20)
