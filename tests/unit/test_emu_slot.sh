@@ -47,6 +47,8 @@ meminfo() { # meminfo AVAILABLE_MB SWAPFREE_MB
     printf 'MemTotal: 99999999 kB\nMemAvailable: %s kB\nSwapFree: %s kB\n' $(($1 * 1024)) $(($2 * 1024)) >"$T/meminfo"
 }
 meminfo 100000 100000
+mkdir -p "$T/proc"     # fake /proc: never scan the real one (another session may run a real emulator)
+export EMU_SLOT_PROC=$T/proc
 export EMU_SLOT_DIR=$T/slots EMU_SLOT_SYSTEMD_RUN=$T/fake-systemd-run EMU_SLOT_MEMINFO=$T/meminfo
 export EMU_SLOT_RESERVE_MB=0 EMU_SLOT_MIN_SWAP_MB=0
 HOLD='echo "$COPLAND_EMU_SLOT $COPLAND_EMU_DISPLAY" >"$1"; exec sleep 60'
@@ -146,6 +148,83 @@ for p in $PIDS; do kill -9 "$p" 2>/dev/null; done
 PIDS=
 export EMU_SLOT_RESERVE_MB=0
 
+# 6b. unmanaged emulators (fake process tree, no real process)
+fakeproc() { # fakeproc PID COMM CGROUPTEXT
+    mkdir -p "$T/proc/$1"
+    printf '%s\n' "$2" >"$T/proc/$1/comm"
+    printf '%s\n' "$3" >"$T/proc/$1/cgroup"
+}
+meminfo 100000 100000
+fakeproc 4242 dingusppc "0::/user.slice/user-1000.slice/session-3.scope"
+HOLD1='exec sleep 60'
+sh "$TOOL" -- sh -c "$HOLD1" >/dev/null 2>&1 &
+PIDS="$PIDS $!"
+sh "$TOOL" -- sh -c "$HOLD1" >/dev/null 2>&1 &
+PIDS="$PIDS $!"
+sleep 1
+sh "$TOOL" --status >"$T/status2.txt" 2>&1
+check "unmanaged: two slots held" 2 "$(grep -c HELD "$T/status2.txt")"
+check "--status lists the unmanaged emulator" 1 "$(grep -c 'pid 4242  dingusppc' "$T/status2.txt")"
+sh "$TOOL" -- true >"$T/u.out" 2>&1
+check "unmanaged dingusppc + 2 held with --slots 3: third holder gets exit 3" 3 $?
+grep -q 4242 "$T/u.out" && pass "the refusal names the unmanaged PID" || fail "refusal does not name PID 4242" "$(cat "$T/u.out")"
+for p in $PIDS; do kill -9 "$p" 2>/dev/null; done
+PIDS=
+sleep 0.5
+sh "$TOOL" -- true >/dev/null 2>&1
+check "unmanaged dingusppc + 0 held: a holder is admitted" 0 $?
+sh "$TOOL" --slots 1 -- true >/dev/null 2>&1
+check "unmanaged dingusppc with --slots 1: refused (exit 3)" 3 $?
+
+# managed (cgroup holds the unit prefix) is not counted; other names are not counted; qemu-system-* is
+rm -rf "$T/proc"/*
+fakeproc 4300 dingusppc "0::/user.slice/user-1000.slice/user@1000.service/app.slice/copland-emu-slot2.scope"
+fakeproc 4301 bash "0::/user.slice/x.scope"
+fakeproc 4302 dingusppc-tool "0::/user.slice/x.scope"
+mkdir -p "$T/proc/self" "$T/proc/vanished"; echo dingusppc >"$T/proc/self/comm"   # non-numeric / half-built entries
+sh "$TOOL" --slots 1 -- true >/dev/null 2>&1
+check "managed dingusppc, other names and non-numeric entries are not counted" 0 $?
+fakeproc 4303 qemu-system-m68k "0::/user.slice/x.scope"
+fakeproc 4304 qemu-system-ppc "0::/user.slice/x.scope"
+sh "$TOOL" --slots 2 -- true >"$T/u2.out" 2>&1
+check "two qemu-system-* count: --slots 2 refused (exit 3)" 3 $?
+grep -q 4303 "$T/u2.out" && grep -q 4304 "$T/u2.out" && pass "refusal names both qemu PIDs" || fail "refusal does not name 4303/4304" "$(cat "$T/u2.out")"
+sh "$TOOL" --slots 3 -- true >/dev/null 2>&1
+check "two qemu-system-* with --slots 3: one slot left, admitted" 0 $?
+
+# memory: each unmanaged emulator adds a full cap. cap 1000, reserve 0, avail 1500: fine alone, 2000 needed with one
+rm -rf "$T/proc"/*
+meminfo 1500 100000
+sh "$TOOL" --mem-mb 1000 -- true >/dev/null 2>&1
+check "memory: 1500 MB available admits a 1000 MB cap with no unmanaged emulator" 0 $?
+fakeproc 4400 dingusppc "0::/user.slice/x.scope"
+sh "$TOOL" --mem-mb 1000 -- true >"$T/m.out" 2>&1
+check "memory: the same request with one unmanaged emulator is refused (exit 4)" 4 $?
+grep -q 'unmanaged' "$T/m.out" && pass "memory refusal mentions the unmanaged emulator" || fail "memory refusal silent about unmanaged" "$(cat "$T/m.out")"
+meminfo 2000 100000
+sh "$TOOL" --mem-mb 1000 -- true >/dev/null 2>&1
+check "memory: 2000 MB available admits it again with one unmanaged emulator" 0 $?
+rm -rf "$T/proc"/*
+meminfo 100000 100000
+
+# 6c. default slot directory (EMU_SLOT_DIR unset); always temporary directories, never the real runtime dir
+mkdir -p "$T/xdg" "$T/tmpd"
+chmod 700 "$T/xdg"
+(unset EMU_SLOT_DIR; XDG_RUNTIME_DIR=$T/xdg TMPDIR=$T/tmpd sh "$TOOL" -- true >/dev/null 2>&1)
+check "default dir with XDG_RUNTIME_DIR: run succeeds" 0 $?
+[ -e "$T/xdg/copland-emu-slots/gate.lock" ] && pass "locks are in \$XDG_RUNTIME_DIR/copland-emu-slots" || fail "no gate.lock in XDG dir"
+check "XDG slot directory has mode 700" 700 "$(stat -c %a "$T/xdg/copland-emu-slots" 2>/dev/null)"
+uid=$(id -u)
+(unset EMU_SLOT_DIR XDG_RUNTIME_DIR; TMPDIR=$T/tmpd sh "$TOOL" -- true >/dev/null 2>&1)
+check "default dir without XDG_RUNTIME_DIR: run succeeds" 0 $?
+[ -e "$T/tmpd/copland-emu-slots-$uid/gate.lock" ] && pass "locks are in \$TMPDIR/copland-emu-slots-<uid>" || fail "no gate.lock in TMPDIR dir"
+check "fallback slot directory has mode 700" 700 "$(stat -c %a "$T/tmpd/copland-emu-slots-$uid" 2>/dev/null)"
+# a symlinked fallback directory is refused (exit 6); a foreign-owned one needs another user and is not tested
+mkdir -p "$T/tmpd2" "$T/elsewhere"
+ln -s "$T/elsewhere" "$T/tmpd2/copland-emu-slots-$uid"
+(unset EMU_SLOT_DIR XDG_RUNTIME_DIR; TMPDIR=$T/tmpd2 sh "$TOOL" -- true >/dev/null 2>&1)
+check "symlinked fallback directory is refused (exit 6)" 6 $?
+
 # 7. systemd-run missing is refused, never run uncapped
 EMU_SLOT_SYSTEMD_RUN=/nonexistent/systemd-run sh "$TOOL" -- touch "$T/uncapped" >/dev/null 2>&1
 check "missing systemd-run is refused with exit 5" 5 $?
@@ -153,6 +232,7 @@ check "missing systemd-run is refused with exit 5" 5 $?
 
 # 8. the real systemd-run --user --scope, when the host can do it
 unset EMU_SLOT_SYSTEMD_RUN EMU_SLOT_MEMINFO
+rm -rf "$T/slots"
 if command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q -- true >/dev/null 2>&1; then
     export EMU_SLOT_UNIT_PREFIX=copland-emu-test$$-
     got=$(sh "$TOOL" --mem-mb 512 -- sh -c 'cg=$(sed "s/^0:://" /proc/self/cgroup); echo "$(cat /sys/fs/cgroup$cg/memory.max) $(cat /sys/fs/cgroup$cg/memory.swap.max) $COPLAND_EMU_DISPLAY"' 2>/dev/null)

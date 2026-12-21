@@ -14,7 +14,14 @@
 #           --wait S      wait up to S seconds for a free slot and for the memory gate (default 0: fail at once)
 #           --mem-mb M    memory cap of the command in MB (default 3072)
 #
-# Slots: lock files <repo>/build/emu_slots/slot<K>.lock. The lowest free slot is taken with flock -n on file
+# Slot directory (shared by every checkout and worktree of the repository for the same user, because the
+# displays :51..:53 and the memory are per machine, not per checkout):
+#     $XDG_RUNTIME_DIR/copland-emu-slots           when XDG_RUNTIME_DIR is a writable directory
+#     ${TMPDIR:-/tmp}/copland-emu-slots-<uid>      otherwise
+# created with mode 700. A directory that exists but is a symbolic link or is not owned by the current user
+# is refused (exit 6). EMU_SLOT_DIR overrides it (tests).
+#
+# Slots: lock files <slot directory>/slot<K>.lock. The lowest free slot is taken with flock -n on file
 # descriptor 9, which the command inherits (the wrapper exec()s into it, same PID), so the slot stays held for
 # the life of the command and a crashed or killed run frees it automatically. The file's text (pid, cap, time,
 # command) is only for --status: the lock, not the text, is the truth.
@@ -22,7 +29,7 @@
 # Memory gate (rule that cannot over-commit). The project rule is: available RAM >= 3072 MB and free swap >=
 # 1024 MB before an emulator boots, each emulator capped at 3 GB. With several emulators the available figure
 # alone is not enough: a running emulator may still grow up to its cap. So, under the short lock
-# build/emu_slots/gate.lock (which also covers slot acquisition and the write of the slot's text, so two
+# <slot directory>/gate.lock (which also covers slot acquisition and the write of the slot's text, so two
 # wrappers starting in the same instant are serialized), a new emulator is admitted only if
 #     MemAvailable >= cap + reserve + SUM over the other held slots j of headroom(j)
 #     headroom(j) = cap(j) - (anon + shmem of slot j's cgroup)      (0 at the least)
@@ -33,14 +40,23 @@
 # available; nothing is double-counted in the optimistic direction (anon is rounded down). Free swap must be
 # >= 1024 MB. Both checks are repeated by every attempt of --wait.
 #
+# Unmanaged emulators. Older scripts start an emulator directly, outside any slot. An "unmanaged emulator" is a
+# running process whose name (/proc/<pid>/comm) is exactly dingusppc or starts with qemu-system- and whose
+# cgroup (/proc/<pid>/cgroup) does not contain the slot unit prefix (a process inside a slot scope is managed
+# and is already counted through its slot). Under the gate lock the number of held slots (including the one
+# being taken) plus the unmanaged emulators must not exceed --slots N, otherwise exit 3 with a message naming
+# the unmanaged PIDs; and each unmanaged emulator adds a full cap to the headroom term (we do not cap it, so it
+# may still grow by that much). --status lists them.
+#
 # Exit codes (the wrapper's own; once the command runs its exit status is passed through unchanged, because
 # the wrapper exec()s into it, so a command that itself exits 2..6 is not distinguishable by number alone):
 #   0  command succeeded (or --status printed)       2  usage error
-#   3  no free slot                                  4  memory gate refused (RAM or swap)
+#   3  no free slot (incl. unmanaged ones)          4  memory gate refused (RAM or swap)
 #   5  systemd-run missing or cannot create a user scope (never runs the command uncapped)
-#   6  environment error (flock missing, directory not writable, /proc/meminfo unreadable)
+#   6  environment error (flock missing, directory not writable or not yours, /proc/meminfo unreadable)
 #
 # Test knobs (tests/unit/test_emu_slot.sh only; unset in real use): EMU_SLOT_DIR (lock directory),
+# EMU_SLOT_PROC (directory scanned for unmanaged emulators, default /proc; <dir>/<pid>/comm and /cgroup),
 # EMU_SLOT_MEMINFO (a file in /proc/meminfo format), EMU_SLOT_RESERVE_MB (default 1536), EMU_SLOT_MIN_SWAP_MB
 # (default 1024), EMU_SLOT_SYSTEMD_RUN (command used instead of systemd-run; the cgroup headroom reading is
 # then skipped), EMU_SLOT_UNIT_PREFIX (default copland-emu-slot; the scope unit is <prefix><K>.scope).
@@ -48,8 +64,7 @@
 set -u
 
 PROG=emu_slot.sh
-ROOT=$(cd "$(dirname "$0")/../.." && pwd) || exit 6
-DIR=${EMU_SLOT_DIR:-$ROOT/build/emu_slots}
+PROC=${EMU_SLOT_PROC:-/proc}
 MEMINFO=${EMU_SLOT_MEMINFO:-/proc/meminfo}
 RESERVE=${EMU_SLOT_RESERVE_MB:-1536}
 MINSWAP=${EMU_SLOT_MIN_SWAP_MB:-1024}
@@ -103,7 +118,25 @@ if [ "$STATUS" -eq 0 ] && [ $# -eq 0 ]; then
 fi
 
 command -v flock >/dev/null 2>&1 || die 6 "flock (util-linux) not found"
-mkdir -p "$DIR" 2>/dev/null && : >>"$DIR/gate.lock" 2>/dev/null || die 6 "cannot write to $DIR"
+
+# Slot directory: see the header. The ownership check comes after mkdir so that a directory somebody else
+# prepared is caught whether it existed before or appeared in between.
+if [ -n "${EMU_SLOT_DIR:-}" ]; then
+    DIR=$EMU_SLOT_DIR
+    mkdir -p "$DIR" 2>/dev/null || die 6 "cannot create $DIR"
+else
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -w "$XDG_RUNTIME_DIR" ]; then
+        DIR=$XDG_RUNTIME_DIR/copland-emu-slots
+    else
+        DIR=${TMPDIR:-/tmp}/copland-emu-slots-$(id -u)
+    fi
+    (umask 077 && mkdir -p "$DIR") 2>/dev/null || die 6 "cannot create $DIR"
+    if [ -L "$DIR" ] || [ ! -d "$DIR" ] || [ ! -O "$DIR" ]; then
+        die 6 "$DIR is not a directory owned by you; refusing to use it"
+    fi
+    chmod 700 "$DIR" 2>/dev/null
+fi
+: >>"$DIR/gate.lock" 2>/dev/null || die 6 "cannot write to $DIR"
 
 meminfo_kb() { # meminfo_kb KEY -> kB, empty if missing
     awk -v k="$1:" '$1 == k { print $2; exit }' "$MEMINFO" 2>/dev/null
@@ -125,6 +158,36 @@ slot_used_mb() {
     cg=$(systemctl --user show -p ControlGroup --value "$UNIT_PREFIX$1.scope" 2>/dev/null)
     [ -n "$cg" ] && [ -r "/sys/fs/cgroup$cg/memory.stat" ] || return 0
     awk '$1 == "anon" || $1 == "shmem" { s += $2 } END { if (NR) printf "%d", s / 1048576 }' "/sys/fs/cgroup$cg/memory.stat"
+}
+
+# Unmanaged emulators (see the header). Sets UNM_COUNT, UNM_PIDS ("123 456") and UNM_LIST ("123:dingusppc ...").
+# One pass over the numeric entries of $PROC, two reads each at most; a process that vanishes mid-scan is skipped.
+UNM_COUNT=0
+UNM_PIDS=
+UNM_LIST=
+scan_unmanaged() {
+    UNM_COUNT=0
+    UNM_PIDS=
+    UNM_LIST=
+    for d in "$PROC"/[0-9]*; do
+        p=${d##*/}
+        is_uint "$p" || continue
+        name=
+        { IFS= read -r name || [ -n "$name" ]; } 2>/dev/null <"$d/comm" || continue
+        case $name in dingusppc | qemu-system-*) ;; *) continue ;; esac
+        managed=0
+        if ! { while IFS= read -r line || [ -n "$line" ]; do
+            case $line in *"$UNIT_PREFIX"*) managed=1 ;; esac
+            line=
+        done; } 2>/dev/null <"$d/cgroup"; then
+            # cgroup unreadable: skip if the process is gone (comm unreadable too), else count it
+            { IFS= read -r name || [ -n "$name" ]; } 2>/dev/null <"$d/comm" || continue
+        fi
+        [ "$managed" -eq 0 ] || continue
+        UNM_COUNT=$((UNM_COUNT + 1))
+        UNM_PIDS="${UNM_PIDS:+$UNM_PIDS }$p"
+        UNM_LIST="${UNM_LIST:+$UNM_LIST }$p:$name"
+    done
 }
 
 all_slot_numbers() { # every slot number that has a lock file, plus 1..SLOTS, ascending
@@ -156,6 +219,18 @@ if [ "$STATUS" -eq 1 ]; then
                 "${pid:-?}" "${cap:-?}" "${when:-?}" "${cmd:-?}"
         fi
     done
+    scan_unmanaged
+    if [ "$UNM_COUNT" -eq 0 ]; then
+        echo "unmanaged emulators (outside any slot): none"
+    else
+        echo "unmanaged emulators (outside any slot; each counts against --slots $SLOTS):"
+        for e in $UNM_LIST; do
+            epid=${e%%:*}
+            ename=${e#*:}
+            et=$(ps -o etime= -p "$epid" 2>/dev/null | tr -d ' ')
+            printf 'pid %s  %s  running %s\n' "$epid" "$ename" "${et:-?}"
+        done
+    fi
     a=$(meminfo_kb MemAvailable)
     s=$(meminfo_kb SwapFree)
     if is_uint "$a" && is_uint "$s"; then
@@ -200,10 +275,13 @@ attempt() {
     fi
     avail=$((avail_kb / 1024))
     swap=$((swap_kb / 1024))
+    scan_unmanaged
     headroom=0
+    held=1
     for j in $(all_slot_numbers); do
         [ "$j" = "$SLOT" ] && continue
         slot_is_free "$j" && continue
+        held=$((held + 1))
         hcap=$(slot_field cap_mb "$j")
         is_uint "$hcap" || hcap=$CAP
         used=$(slot_used_mb "$j")
@@ -212,9 +290,16 @@ attempt() {
         [ "$h" -lt 0 ] && h=0
         headroom=$((headroom + h))
     done
+    if [ $((held + UNM_COUNT)) -gt "$SLOTS" ]; then
+        MSG="no free slot: $((held - 1)) slot(s) held + $UNM_COUNT unmanaged emulator(s) (PID $UNM_PIDS) + this one > --slots $SLOTS"
+        exec 9>&- 8>&-
+        SLOT=
+        return 3
+    fi
+    headroom=$((headroom + UNM_COUNT * CAP))
     need=$((CAP + RESERVE + headroom))
     if [ "$avail" -lt "$need" ]; then
-        MSG="memory gate: $avail MB available < $need MB needed (cap $CAP + reserve $RESERVE + $headroom MB still growable by running emulators)"
+        MSG="memory gate: $avail MB available < $need MB needed (cap $CAP + reserve $RESERVE + $headroom MB still growable by running emulators, $UNM_COUNT unmanaged counted at a full cap each)"
         exec 9>&- 8>&-
         SLOT=
         return 4

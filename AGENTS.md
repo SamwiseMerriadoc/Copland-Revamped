@@ -52,6 +52,12 @@ make debug      # Verify Debug configuration
    - **Before committing:** `make docs` must report 0 broken links, and the privacy grep must be clean.
    - **Commit:** `README.md` alone (`git commit … README.md`, so nothing else that is staged is included), only when it changed.
    - **Push** to `develop` and the feature branch the same night, but only if no other local commits are waiting to be published. If some are, the README commit waits and goes out with them. The nightly update never publishes other work early.
+10. **Emulator runs (owner decisions, 2026-12-14 and 2026-12-21).** The rule covers every emulator run, DingusPPC and QEMU.
+   - **Memory first (2026-12-14):** an emulator boots only if memory is available and the boot does not put the host at risk of the Linux kernel closing other programs. Every emulator runs under a memory cap. A run stopped by its cap is "memory cap hit"; it is not a Copland failure.
+   - **Up to three emulators at once (2026-12-21),** each started through the slot tool: `tools/scripts/emu_slot.sh -- <command>`. The tool takes one of three slots shared by every checkout on the machine, checks memory for each new emulator, gives the run its own hidden display (`:51` to `:53`, through `COPLAND_EMU_DISPLAY`) and runs it under the cap. It refuses when no slot is free or memory is short. `emu_slot.sh --status` shows the slots.
+   - **A script that starts an emulator without the slot tool is exclusive:** it runs only when no other emulator is running. The slot tool counts such an emulator against the three.
+   - **Before the change this was "one emulator at a time".** Dated records that say so describe how those runs were made.
+   - A pause on emulation ordered by the owner overrides this rule.
 
 ## 5. Numbered Permanent Project Rules
 `AGENTS.md` is the only rules file (owner decision D7, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). The rules below were kept until then in a separate workspace file, `COPLAND_PROJECT_RULES.md`, now retired; their text is unchanged, except Rule 14's `0x044c` wording, corrected by the owner on 2026-12-20. They keep their numbers because code, tests and skills cite them (for example the patchers' "Rule 15" refusals).
