@@ -82,7 +82,7 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 | Beta B2-S | — | The beige Power Mac G3; the first drivers written by the project (USB storage) | Done, 2026-11-30 |
 | Beta B3 | Piedmont | System 7.5.5 programs run in the Blue Box as on a real Mac; the 15-stage stress suite | Done, 2026-12-08 |
 | **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, QuickDraw GX and OpenDoc** | **In progress since 2026-12-08** |
-| Gamma Dev | Cities of North Carolina (not yet named) | Networking, a universal motherboard expert, PearPC | Planned |
+| Gamma Dev | Cities of North Carolina (not yet named) | Networking, a universal motherboard expert, PearPC; ends with a full cleanup to shrink the system | Planned |
 | Golden Master | — | The final stage: three closing gates | Planned |
 
 ### Beta B4 "Appalachia"
@@ -108,6 +108,7 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 - **Networking first.** TCP/IP on the Power Mac 7500 model, using Apple's TCP/IP from the user's own Mac OS 7.5 or later install (never included here).
 - **GD1, the universal motherboard expert.** One editable, project-written motherboard driver for many Power Mac models, starting with the beige G3.
 - **GD1, PearPC.** Make Copland run on the PearPC emulator as well as DingusPPC.
+- **Closing gate: a full cleanup of the code.** Gamma Dev ends with a full cleanup of the code, to make the system as small as possible. The target is a Power Mac with the smallest memory it supports (32 MB today) and a hard disk of no more than 500 MB. Where a target cannot be met, the cleanup gets as close to it as it can ([details](documentation/mvp/roadmap.md#gamma-dev-closing-gate-footprint-cleanup)).
 
 **Golden Master closing gates.** The Golden Master is finished only when all three pass:
 1. **GM-1: preemptive multitasking for applications.** Make the Toolbox safe to run in preemptive tasks.
