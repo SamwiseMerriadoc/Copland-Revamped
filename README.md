@@ -4,6 +4,8 @@ Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and repro
 
 > Apple ROMs, Copland disk images and other Apple binaries are **not** part of this repository. You need your own copies to run anything in the emulator.
 
+> **Runs on:** the [DingusPPC](https://github.com/dingusdev/dingusppc) emulator, built from [mist64's fork](https://github.com/mist64/dingusppc) with this project's patch, as a Power Mac 7500, a beige Power Mac G3 or a Power Mac 7100. **Other emulators (QEMU, PearPC, SheepShaver, MAME) cannot run it yet.** See [Emulator compatibility](#emulator-compatibility).
+
 ## Download the Power Patcher (preview)
 
 The Power Patcher makes a Copland start-up disk for your Power Macintosh (through a BlueSCSI adapter) or for an emulator, from your own copy of the D11E4 release. It includes no Apple or Copland files: you need your own `Copland D11E4.sit` and your Macintosh's ROM.
@@ -11,6 +13,40 @@ The Power Patcher makes a Copland start-up disk for your Power Macintosh (throug
 **[Windows](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Windows-x64.zip)** (10 or later, 64-bit) · **[Mac OS X](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Mac-OS-X-arm64.zip)** (15 or later, Apple silicon) · **[Linux](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Linux-x86_64.tar.gz)** (x86_64, GTK 4.10 or later)
 
 The downloads are not signed, so Windows and Mac OS X ask once before the first start; the README in each download says how. This is a preview: the Windows and Mac OS X downloads have not yet built a disk on a real Windows PC or Mac. [All releases](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases) · [How the patcher works](tools/power-patcher/README.md)
+
+## Emulator compatibility
+
+**Supported: DingusPPC with this project's patch, and nothing else.** The patch is [tools/scripts/dingusppc_copland.patch](tools/scripts/dingusppc_copland.patch). It applies to the `copland-boot` branch of [mist64's DingusPPC fork](https://github.com/mist64/dingusppc) at commit `8dcac6f`; [The emulator, on every host](documentation/platforms/host-platforms.md#the-emulator-on-every-host) says how to build it and which ROM files go where. The disks the [Power Patcher](#download-the-power-patcher-preview) makes are tested in this emulator. You also need your own ROM file for the Macintosh model you choose.
+
+### Machines
+
+| Emulated machine | DingusPPC name | Memory | How far it is tested |
+| --- | --- | --- | --- |
+| **Power Macintosh 7500/100** | `pm7500` | 32 MB – 1 GB | **Full test suite on every release image.** Also runs with 604, 604e and 750 (G3) processors. |
+| **Power Macintosh G3 Desktop (beige)** | `pmg3dt` | 32 – 768 MB | **Full test suite on every release image.** |
+| **Power Macintosh 7100/66 and 7100/80** | `pm7100` | 72 or 136 MB | **Full test suite on every release image.** |
+| Power Macintosh 7200, 8500 and 9500; Power Macintosh 6100, Performa 6110CD–6118CD and 8100 | `pm7200`, `pm8500`, `pm9500`, `pm6100`, `pm8100` | see the [Power Patcher's machine list](tools/power-patcher/README.md) | Start up to the Finder at their smallest and largest memory and report their own model and memory (2026-12-19). Not covered by the full test suite. |
+
+"Full test suite" means the Copland Stress Suite ([CST-01 to CST-15](documentation/testing/CST_Suite_Specification.md)) and the resource-file tests of the [whole-system suite](documentation/testing/B4_Whole_System_Test_Suite_Design.md). They run on all three machines before each update of the images. Latest pass: 2026-12-20.
+
+### Other emulators
+
+Each of these was tried with this project's Copland images ([emulator study](documentation/research/findings/Copland_Alternative_Emulators_Study.md), 2026-12-17; PearPC re-checked 2026-12-20).
+
+| Emulator | Runs Copland? | How far it gets |
+| --- | --- | --- |
+| DingusPPC without the patch (mist64's `copland-boot` fork, `8dcac6f`) | **Power Mac 7500 only, not supported** | The 7500 reaches the Finder. The beige G3 stops on a disk transfer, and the 7100 stops in its ROM; both need the patch. |
+| DingusPPC 1.05 (the official release) | **No** | Gets as far as loading the system libraries, then stops. |
+| DingusPPC in a web browser (WebAssembly build) | **Partly, not supported** | A Power Mac 7500 with 32 MB reaches the Finder. At 128 MB the browser runs out of memory. |
+| PearPC | **No; planned** | The Copland loader starts, then stops: PearPC cannot run Apple's Open Firmware start-up script or load an Apple ROM. Making Copland run on it is planned for Gamma Dev (see the [Roadmap](#roadmap)). |
+| QEMU 11.2 | **No** | Loads the Copland loader but has no model of the older PCI Power Macs Copland needs. |
+| SheepShaver 2.5 | **No** | Emulates no Power Mac hardware, only the Mac OS ROM. |
+| MAME 0.289 | **No** | Its Power Mac models do not start. Not pursued. |
+| Mac-on-Linux | **No** | Needs a PowerPC computer to run on. |
+
+### Real Power Macintosh computers
+
+The Power Patcher can also write a disk for a BlueSCSI adapter in a real Power Macintosh. **That route has not yet been tested on a real computer.**
 
 ## Current Status
 
@@ -21,7 +57,7 @@ The downloads are not signed, so Windows and Mac OS X ask once before the first 
 
 **Patched Apple Copland D11E4 binaries (live emulation):**
 
-- **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-08 (the B3 release images). The Beige G3 now reports itself as a Power Mac G3 (Gestalt 510).
+- **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-20. The Beige G3 now reports itself as a Power Mac G3 (Gestalt 510).
 - **Blue Box (classic 68K environment):** System 7.5.5-era programs are compared side by side with two native System 7.5.5 reference machines (DingusPPC Power Mac 7500 and QEMU Quadra 800). A crashing 68K program ends with the native "unexpectedly quit" alert, as on 7.5.5 ([F-24](documentation/failures/F-24_blue-box-68k-bus-error.md)). The seven programs of the comparison set — ClarisWorks, HyperCard, MacDraw Pro, Disinfectant, TattleTech, ResEdit and Lemmings — launch, work and quit on `pm7500` and `pmg3dt` with no task halts (2026-12-08); failures FBB-1 to FBB-11 are cleared ([failure ledger](documentation/failures/LEDGER.md)). Known differences that remain (HyperCard's System menu, a late Finder repaint) are carried into B4.
 - **More RAM (2026-12-07):** the images boot with up to 1024 MB (Power Mac 7500/7200/8500 image) and 768 MB (Beige G3 image), the machines' maximums ([F-28](documentation/failures/F-28_pci-boot-above-340mb.md), [F-29](documentation/failures/F-29_pci-high-ram-lock-ids.md)).
 - **In progress (B4):** more Power Mac models. The 6100, 7100, 8100, 7200, 7500, 8500 and 9500 families, including the Performa 611x, boot to the Finder and report their own machine type (2026-12-07). Known limitation: on a 6100 with two SIMM banks, a disk DMA transfer that crosses the banks aborts in the emulator, so the 6100/66 AV and DOS were verified at 32 MB.
@@ -32,6 +68,51 @@ The downloads are not signed, so Windows and Mac OS X ask once before the first 
 - **C99 PowerPC 601 PEF toolchain:** `elf2pef.py` v3.5 (CFM entry thunks, [ADR-0007](documentation/decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md)) builds **12** PEF libraries, among them `68kExceptionVectors` (68K exception handlers for the Blue Box), `GestaltHardware`, a rebuilt `BlockStorageServer`, `B2S_Drivers`, `BSUSBMassStorage` and `LocalDiagnostics`.
 - **DingusPPC extensions** ([tools/scripts/dingusppc_copland.patch](tools/scripts/dingusppc_copland.patch)): Beige G3 boot fixes, a PCI OHCI USB controller, and the Power Mac 7100 memory layout and interrupt mode.
 - **ABI-shape stubs not yet live-replaced in NuKernel:** `PageAllocator`, `PoolAllocator`, `ServerMgr`, `ProcessServer`, `FrameBufferServer`, `DeviceManagerServer` and others remain freestanding C99 reconstructions pending live verification.
+
+## Roadmap
+
+Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages will be named after its major cities. The full plan, with each stage's exit criteria, is in the [roadmap](documentation/mvp/roadmap.md).
+
+| Stage | Codename | Focus | Status |
+| --- | --- | --- | --- |
+| Pre-Alpha | — | The repository, and a first standalone boot of D11E4 | Done, 2026-11-21 |
+| Alpha | — | Tools that build the project's C99 code into Copland's PEF library format | Done, 2026-11-22 |
+| Beta B1 | Tidewater | Starts up to the desktop without a debugger attached, and writes to its disk | Done, 2026-11-22 |
+| Beta B2 | Outer Banks | Runs on four PowerPC processors (601, 604, 604e, 750); survives the first stress tests | Done, 2026-11-22 |
+| Beta B2-S | — | The beige Power Mac G3; the first drivers written by the project (USB storage) | Done, 2026-11-30 |
+| Beta B3 | Piedmont | System 7.5.5 programs run in the Blue Box as on a real Mac; the 15-stage stress suite | Done, 2026-12-08 |
+| **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, QuickDraw GX and OpenDoc** | **In progress since 2026-12-08** |
+| Gamma Dev | Cities of North Carolina (not yet named) | Networking, a universal motherboard expert, PearPC | Planned |
+| Golden Master | — | The final stage: three closing gates | Planned |
+
+### Beta B4 "Appalachia"
+
+**Done so far:**
+- Fourteen model setups, from the Power Macintosh 6100 to the 9500, start up to the Finder at their smallest and largest memory.
+- The [Power Patcher](#download-the-power-patcher-preview) builds Copland disks for emulators and for BlueSCSI adapters.
+- End-user disks run without a debugger attached. A crash is written to a crash log, and the "Power Debugger" panel controls the settings.
+- A new whole-system test suite was designed. Its resource-file tests already run on every image update, and the failures they find are being fixed in batches ([failure ledger](documentation/failures/LEDGER.md)).
+
+**Still to do:**
+- Fix the open failures in the [failure ledger](documentation/failures/LEDGER.md).
+- Put two of the project's own libraries in the images: `PageAllocator` (memory) and `B2S_Drivers` (USB storage and other drivers).
+- Prove that the Blue Box and the native system cannot reach each other's memory (isolation tests ISO-1 to ISO-6, [design](documentation/testing/B4_Isolation_and_Soak_Design.md)).
+- Build the rest of the whole-system test suite. Run 8-hour endurance tests on every machine.
+- QuickDraw GX (D11E4 has it) and OpenDoc document containers (D11E4 has no OpenDoc; it is to be added).
+- Document the developer templates (a control-panel program and a background helper), and continue the 68K toolchain.
+- **Exit gate:** every Python tool in the repository replaced by C99 or POSIX shell, or removed ([ADR-0009](documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md)).
+
+### After Beta
+
+**Gamma Dev:**
+- **Networking first.** TCP/IP on the Power Mac 7500 model, using Apple's TCP/IP from the user's own Mac OS 7.5 or later install (never included here).
+- **GD1, the universal motherboard expert.** One editable, project-written motherboard driver for many Power Mac models, starting with the beige G3.
+- **GD1, PearPC.** Make Copland run on the PearPC emulator as well as DingusPPC.
+
+**Golden Master closing gates.** The Golden Master is finished only when all three pass:
+1. **GM-1: preemptive multitasking for applications.** Make the Toolbox safe to run in preemptive tasks.
+2. **GM-2: Mac OS 8.5–9.1 features in the Blue Box,** rewritten clean-room: Appearance, Navigation Services, HFS Plus, TCP/IP and a QuickTime core.
+3. **GM-3: Carbon.** A clean-room `CarbonLib`, so that Carbon programs for Mac OS 8.6–9 run. A proof of concept already runs StuffIt Expander 6 and DropStuff 6 ([details](documentation/research/findings/Carbon_Proof_of_Concept_2026-12-18.md)).
 
 ## Supported Host Platforms
 
