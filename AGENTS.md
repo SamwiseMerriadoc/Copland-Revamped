@@ -46,6 +46,12 @@ make debug      # Verify Debug configuration
    - **Qwen active** (the local model, reached through the `qwen` MCP bridge at the workspace root): Opus is the Lead Developer and hands the majority of the work to Qwen. Opus then acts only as reviewer and QA of Qwen's work.
    - **Fable** is used only when the owner explicitly asks for it.
    - "Coding work" means writing or changing code. Running tests and the emulator, reading binaries, documentation and project records are not coding work.
+9. **Nightly README update (owner decision, 2026-12-21).** The repository's `README.md`, the GitHub landing page, is brought up to date every night. A scheduled task does it (`copland-readme-nightly`, 23:15 local time).
+   - **What to refresh:** the current status, the verified capabilities, emulator compatibility, and the roadmap's stage statuses and B4 progress.
+   - **Where the facts come from:** only files as they stand on `origin/develop` (`documentation/progress/current-status.md`, `documentation/mvp/roadmap.md`, `CHANGELOG.md`, `documentation/failures/LEDGER.md`, the emulator study). So the README never describes work that is not yet published. Nothing is invented; a claim stays only if one of those files supports it.
+   - **Before committing:** `make docs` must report 0 broken links, and the privacy grep must be clean.
+   - **Commit:** `README.md` alone (`git commit … README.md`, so nothing else that is staged is included), only when it changed.
+   - **Push** to `develop` and the feature branch the same night, but only if no other local commits are waiting to be published. If some are, the README commit waits and goes out with them. The nightly update never publishes other work early.
 
 ## 5. Numbered Permanent Project Rules
 `AGENTS.md` is the only rules file (owner decision D7, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). The rules below were kept until then in a separate workspace file, `COPLAND_PROJECT_RULES.md`, now retired; their text is unchanged, except Rule 14's `0x044c` wording, corrected by the owner on 2026-12-20. They keep their numbers because code, tests and skills cite them (for example the patchers' "Rule 15" refusals).
