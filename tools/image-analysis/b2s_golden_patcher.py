@@ -1063,7 +1063,7 @@ def add_keepsake_file(image: Path, pict: bytes) -> dict:
 
 
 CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
-CANONICAL_68K_VECTORS_SHA256 = "fef2a8cd0c0059cea32e9f0404d0e29fddc4ba9132fe3347ef7248f854cc81ac"   # tracked build input
+CANONICAL_68K_VECTORS_SHA256 = "aab5f07d9c5c6f6f7274fba28642718b8690c16f5191b1b36def674558a89dc8"   # tracked build input
 CANONICAL_GESTALT_HW_PEF = REPO_ROOT / "config/pef/canonical/GestaltHardware.pef"
 CANONICAL_GESTALT_HW_SHA256 = "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"   # tracked build input
 

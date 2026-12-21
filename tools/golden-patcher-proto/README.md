@@ -20,7 +20,7 @@ step is the project's C99 `goldenpatch` (owner decision "Native route") and the 
 system needs Python, hfsutils or `unar` any more: see "Build (Mac OS X, Windows)".
 
 From the user's own `Copland D11E4.sit` (or the unpacked release folder) the program builds one
-Beta B3 "Piedmont" **end-user** start-up disk for one machine. It is not a golden image and not the
+Beta B4 "Appalachia" **end-user** start-up disk for one machine. It is not a golden image and not the
 Golden Master. Acceptance is a boot to the Finder, not a CST run.
 
 ## What the user chooses
@@ -31,7 +31,7 @@ Golden Master. Acceptance is a boot to the Finder, not a CST run.
 | Macintosh ROM | optional; a 4 MB ROM file. It selects the machine and is checked against it. It is not written into the disk |
 | Machine | see the table below |
 | Memory | the machine's sizes. On PCI machines and the beige G3 it sets the early kernel pool size (`--ram-ceiling-mb`) |
-| Runs on | an emulator: `Copland_B3_EndUser_<machine>.img` (raw disk image). Real hardware with a BlueSCSI adapter: the same disk named `HD<id>0_512.hda` for the adapter's SD card, SCSI ID 0–6 |
+| Runs on | an emulator: `Copland_B4_EndUser_<machine>.img` (raw disk image). Real hardware with a BlueSCSI adapter: the same disk named `HD<id>0_512.hda` for the adapter's SD card, SCSI ID 0–6 |
 | System 7.5 disk | NuBus machines only: the user's own hard-disk image with System 7.5. Apple's disk driver and the `itlc` and `KCHR` resources are copied from it, because the project ships no Apple files |
 
 | ID | Machine | Memory (MB) |
@@ -82,7 +82,7 @@ and copies the documentation ZIP next to the disk image.
 6. NuBus machines: Apple driver partitions and driver map, `itlc` and `KCHR`, the loader's `nvrm`
    resource and the boot block, as the project's 7100 builder does;
 7. the output file for the chosen target;
-8. the documentation ZIP and the report `Copland_B3_EndUser_build.txt` (machine, memory, target,
+8. the documentation ZIP and the report `Copland_B4_EndUser_build.txt` (machine, memory, target,
    SHA-256, commit).
 
 The program never saves or shows the host's user name or machine name (`gp_redact()`).

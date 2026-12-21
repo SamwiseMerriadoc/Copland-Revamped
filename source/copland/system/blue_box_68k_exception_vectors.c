@@ -83,6 +83,7 @@ static volatile uintptr_t gLowMemoryBase = 0;
 
 static void HideApplicationLayer(void);   /* FBB-6, see the end of this file */
 static void MarkReleasedStackForWindows(void);   /* FBB-11, see the end of this file */
+static void RepaintDeadStackWindows(uintptr_t layer);   /* FBB-13, see the end of this file */
 static void DisposeProcessGXClients(void); /* D13, see below */
 static void ForgetProcessWindows(void);    /* FBB-4 Windows lookups, see CallWindows1 */
 
@@ -1446,7 +1447,9 @@ enum {
     kWinPrimaryLayer = 0,               /* Windows:GetContextPrimaryLayer */
     kWinLayerWindowList,                /* Windows:GetLayerWindowList */
     kWinHideLayer,                      /* Windows:HideLayer */
-    kWinRoutineCount
+    kWinRedrawAll,                      /* Windows:RedrawAll (FBB-13); optional, see WindowsRoutine */
+    kWinRoutineCount,
+    kWinRequiredCount = kWinHideLayer + 1   /* the routines whose absence disables the cache */
 };
 static struct {
     uint32_t process;                   /* 0: free */
@@ -1474,6 +1477,7 @@ __attribute__((noinline)) static const void *WindowsRoutine(int which)
     static const uint8_t kGetContextPrimaryLayer[] = "\x16" "GetContextPrimaryLayer";
     static const uint8_t kGetLayerWindowList[] = "\x12" "GetLayerWindowList";
     static const uint8_t kHideLayer[] = "\x09" "HideLayer";
+    static const uint8_t kRedrawAll[] = "\x09" "RedrawAll";
     uint32_t process = CurrentKernelProcessID();
     uint32_t slot = kWindowsCacheSlots;
     for (uint32_t i = 0; process != 0 && i < kWindowsCacheSlots; i++) {
@@ -1492,8 +1496,11 @@ __attribute__((noinline)) static const void *WindowsRoutine(int which)
         }
         for (int r = 0; r < kWinRoutineCount; r++) {
             tv[r] = LookUp(conn, r == kWinPrimaryLayer ? kGetContextPrimaryLayer
-                                 : r == kWinLayerWindowList ? kGetLayerWindowList : kHideLayer);
-            complete &= tv[r] != 0;
+                                 : r == kWinLayerWindowList ? kGetLayerWindowList
+                                 : r == kWinHideLayer ? kHideLayer : kRedrawAll);
+            if (r < kWinRequiredCount) {   /* FBB-13: a missing RedrawAll must not disable the others */
+                complete &= tv[r] != 0;
+            }
         }
         if (!complete || process == 0) {
             return tv[which];                                                     /* not cached */
@@ -1600,6 +1607,7 @@ static void HideApplicationLayer(void)
         return;
     }
     (void)CallWindows1(kWinHideLayer, (uint32_t)layer);
+    RepaintDeadStackWindows(layer);   /* FBB-13: after the hide, once per process (same guard) */
 }
 
 /* ===================================================================================================
@@ -1669,4 +1677,100 @@ static void MarkReleasedStackForWindows(void)
     volatile uint32_t *range = (volatile uint32_t *)(uintptr_t)(hideLayer[1] + kWindowsDeadRangeTocDisp);
     range[0] = low;
     range[1] = high;
+}
+
+/* ===================================================================================================
+ * FBB-13 (owner decision 2026-12-20: our code calls RedrawAll, Apple's Windows bytes stay untouched).
+ *
+ * A program that dies with a window whose record lies in its own stack (the FBB-11 case, reached here
+ * through the 68K exception exit) leaves that window's pixels on the screen. ShowHideLayer's hide
+ * repaints only the layer's aggregate region (layer+0x20), and CalculateLayerAggregate, patched by
+ * FBB-11, no longer counts a window whose port lies in the dead range, so nothing is painted over it.
+ * Its bounds cannot be recovered safely: WindowData (+0 ref, +8 port, +0xC next, +0x14 owner, +0x18
+ * layer) holds no rectangle, and the port record holding the regions is the memory that is gone. So,
+ * after the hide, when a window of the hidden layer is positively found to be one of the dead ones,
+ * Windows' exported RedrawAll (PaintFromLayerToDesktop of the first layer over the whole desktop) is
+ * called once. Hidden layers are skipped before any window is looked at (PaintWindowRangeInContext tests
+ * layer+0x25), so the dead port is never touched by the repaint either.
+ *
+ * Detection reads only WindowData fields, which are Windows' own heap objects and outlive the program
+ * until TERM_Windows: +8 (port) is compared as a value against [low, high) and never dereferenced, +0xC
+ * is the next window, +0x18 the layer. The first window is *(layer + 0), and a layer with a validated
+ * chain (layer+0x33 != 0) is not walked. The call is made only when Windows has the layout this was
+ * written against: the FBB-11 branch (DeadStackRange), RedrawAll in the same TOC as HideLayer, its
+ * transition vector 0xBC94 bytes of code after HideLayer's (RedrawAll +0xF180, HideLayer +0x34EC) and
+ * its first two code words (mflr r0; stw r0,8(r1)). Any other Windows: nothing happens, silently.
+ * Cost: when it fires, every visible window is redrawn once and the other programs get update events.
+ * Build with -DFBB13_TRACE (scratch only, never committed) for dprintf traces.
+ * =================================================================================================== */
+#ifdef FBB13_TRACE
+extern void dprintf(uint32_t unused, const char *format, ...);   /* Debugger */
+#define FBB13_LOG(...) dprintf(0, __VA_ARGS__)
+#else
+#define FBB13_LOG(...) ((void)0)
+#endif
+
+enum {
+    kRedrawAllFromHideLayer = 0xBC94,   /* RedrawAll +0xF180 - HideLayer +0x34EC */
+    kRedrawAllWord0 = 0x7C0802A6,       /* mflr r0 */
+    kRedrawAllWord1 = 0x90010008,       /* stw r0,8(r1) */
+    kMaxDeadWindowWalk = 64
+};
+
+/* The range MarkReleasedStackForWindows stored in Windows, or 0 when Windows has no FBB-11 patch or the
+ * range is empty. */
+__attribute__((noinline)) static int DeadStackRange(uint32_t *low, uint32_t *high)
+{
+    const uint32_t *hideLayer = (const uint32_t *)WindowsRoutine(kWinHideLayer);
+    if (hideLayer == 0) {
+        return 0;
+    }
+    uint32_t loopWord = *(const volatile uint32_t *)(uintptr_t)(hideLayer[0] + kShowHideLoopFromHideLayer);
+    if ((loopWord >> 26) != 18) {
+        return 0;
+    }
+    const volatile uint32_t *range = (const volatile uint32_t *)(uintptr_t)(hideLayer[1] + kWindowsDeadRangeTocDisp);
+    *low = range[0];
+    *high = range[1];
+    return *low != 0 || *high != 0;
+}
+
+__attribute__((noinline)) static void RepaintDeadStackWindows(uintptr_t layer)
+{
+    uint32_t low = 0, high = 0;
+    if (!DeadStackRange(&low, &high) || high <= low) {
+        return;
+    }
+    if (*(const volatile uint8_t *)(layer + 0x33) != 0) {
+        return;                                   /* validated chain: not conclusive, do nothing */
+    }
+    uintptr_t w = *(const volatile uint32_t *)layer;
+    int found = 0;
+    for (int n = 0; w != 0 && n < (int)kMaxDeadWindowWalk; n++) {
+        if ((w & 3u) != 0 || w < 0x10000u || *(const volatile uint32_t *)(w + 0x18) != layer) {
+            break;
+        }
+        uint32_t port = *(const volatile uint32_t *)(w + 8);   /* a value only: never dereferenced */
+        if (port >= low && port < high) {
+            FBB13_LOG("FBB13 dead window %x port %x range %x..%x\n", (uint32_t)w, port, low, high);
+            found = 1;
+            break;
+        }
+        w = *(const volatile uint32_t *)(w + 0xC);
+    }
+    if (!found) {
+        return;
+    }
+    const uint32_t *hideLayer = (const uint32_t *)WindowsRoutine(kWinHideLayer);
+    const volatile uint32_t *redraw = (const volatile uint32_t *)WindowsRoutine(kWinRedrawAll);
+    int ok = hideLayer != 0 && redraw != 0 && redraw[1] == hideLayer[1] &&
+             redraw[0] - hideLayer[0] == kRedrawAllFromHideLayer &&
+             ((const volatile uint32_t *)(uintptr_t)redraw[0])[0] == kRedrawAllWord0 &&
+             ((const volatile uint32_t *)(uintptr_t)redraw[0])[1] == kRedrawAllWord1;
+    FBB13_LOG("FBB13 layout guards %d\n", ok);
+    if (!ok) {
+        return;
+    }
+    (void)CallWindows1(kWinRedrawAll, 0);
+    FBB13_LOG("FBB13 RedrawAll returned\n");
 }

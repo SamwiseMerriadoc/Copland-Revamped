@@ -16,7 +16,7 @@
  *   3. fresh 120 MiB HFS volume through libhfs; APM disk (DDM, partition map, MacOSPrep '2ldr' 1,
  *      HFS with Mac OS Loader 'boot' 1 boot blocks), P4 blessing of "Mac OS Folder"
  *   4. B3: the C99 goldenpatch in its end-user mode (--end-user, since 2026-12-19; before, the
- *      Python b2s_golden_patcher.py) with the full B3 set: --finder-menu-title Piedmont
+ *      Python b2s_golden_patcher.py) with the full B3 set: --finder-menu-title Appalachia
  *      --classic-compat --blue-box-68k-vectors --gestalt-hardware --block-storage-server, and
  *      --ram-ceiling-mb for the user's memory (F-28); beige G3: --gossamer-identity
  *   5. end-user stage: enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C
@@ -25,7 +25,7 @@
  *   6. machine stage: NuBus machines (6100, 7100, 8100) get Apple's disk driver and 'itlc' 0 /
  *      'KCHR' 0 from the user's own System 7.5 disk, the loader's boot settings and the boot
  *      block changes (C port of the 7100 builder)
- *   7. the image under the name its target wants: Copland_B3_EndUser_<machine>.img, or
+ *   7. the image under the name its target wants: Copland_B4_EndUser_<machine>.img, or
  *      HD<id>0_512.hda for a BlueSCSI adapter
  *   8. copy the documentation ZIP (if given) and write a build report
  */
@@ -1367,7 +1367,7 @@ void gp_output_name(const gp_machine *m, gp_target target, int scsi_id, char *ou
     if (target == GP_TARGET_BLUESCSI)
         snprintf(out, outn, "HD%d0_512.hda", scsi_id);
     else
-        snprintf(out, outn, "Copland_B3_EndUser_%s.img", m->file_tag);
+        snprintf(out, outn, "Copland_B4_EndUser_%s.img", m->file_tag);
 }
 
 /* ------------------------------------------------------------------------------------- the ROM */
@@ -2431,7 +2431,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
          * machine's ceiling. The beige G3 pre-patches went in file by file above (table GOSSAMER);
          * its identity install runs in goldenpatch (--gossamer-identity). */
         char *argv[] = {goldenpatch, "--end-user", "--files-root", root, "--src", b2, "--out", b3,
-                        "--finder-menu-title", "Piedmont", "--classic-compat", "--blue-box-68k-vectors", pef,
+                        "--finder-menu-title", "Appalachia", "--classic-compat", "--blue-box-68k-vectors", pef,
                         "--gestalt-hardware", gpef, "--block-storage-server", bpef, "--ram-ceiling-mb", ramarg,
                         M->family == GP_FAMILY_GOSSAMER ? "--gossamer-identity" : NULL, NULL};
         unsigned steps = 0;
@@ -2493,6 +2493,23 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         say(&L, "  nothing to add for this machine");
     }
 
+    /* 6b. the catalog clean-up, the last write to the volume (owner-approved 2026-12-20): libhfs
+     *     wrote each fork's start block into the unused filStBlk/filRStBlk fields of the catalog
+     *     file records (the stage-5 and stage-6 writes above included), and Apple's fsck_hfs calls
+     *     any nonzero value damage. goldenpatch's own copy of the step ran before them; this
+     *     one, goldenpatch --clear-start-blocks (the same C function), runs after. The image
+     *     is the same volume for the BlueSCSI target, only the file name differs. */
+    {
+        char b3c[PATH_MAX];
+        char *argv[] = {goldenpatch, "--clear-start-blocks", "--src", b3, "--out", b3c, NULL};
+        snprintf(b3c, sizeof b3c, "%s/b3_clean.img", work);
+        if (run(&L, argv, NULL, 0) != 0 || remove(b3) != 0 || rename(b3c, b3) != 0) {
+            say(&L, "ERROR: the catalog clean-up step failed");
+            goto done;
+        }
+        say(&L, "  catalog start-block fields cleared");
+    }
+
     /* 7. the image, under the name its target wants */
     say(&L, "[7/8] Disk image");
     if (stat(b3, &st) != 0 || st.st_size % 512 != 0 || rename(b3, outimg) != 0 || sha256_file(outimg, hex) != 0) {
@@ -2518,12 +2535,12 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
             strcpy(commit, "unknown");
         commit[strcspn(commit, "\n")] = 0;
     }
-    snprintf(report, sizeof report, "%s/Copland_B3_EndUser_build.txt", opt->out_dir);
+    snprintf(report, sizeof report, "%s/Copland_B4_EndUser_build.txt", opt->out_dir);
     rf = fopen(report, "w");
     if (rf) {
         char ts[64];
         strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S %Z", localtime(&now));
-        fprintf(rf, "Copland D11E4 Beta B3 \"Piedmont\" END-USER build (not a golden image; not the Golden Master)\n");
+        fprintf(rf, "Copland D11E4 Beta B4 \"Appalachia\" END-USER build (not a golden image; not the Golden Master)\n");
         fprintf(rf, "built:        %s by golden-patcher-proto %s\n", ts, GP_VERSION);
         fprintf(rf, "machine:      %s\n", M->name);
         fprintf(rf, "memory:       %d MB (early kernel pool sized for at most %d MB)\n", opt->ram_mb, ceiling);
@@ -2544,6 +2561,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         fprintf(rf, "  Alpha and B2 patches on a fresh disk built from the release\n");
         fprintf(rf, "  B3 patch set: --classic-compat, 68kExceptionVectors, GestaltHardware, BlockStorageServer\n");
         fprintf(rf, "  end-user: debugger assert traps off (runs with no debugger host)\n");
+        fprintf(rf, "  catalog clean-up: filStBlk/filRStBlk cleared in every file record (Apple's fsck_hfs finds nothing)\n");
         fprintf(rf, "  end-user: Debugger Switch in Mac OS Folder:Extensions (switches the debugger nub off after "
                     "start-up%s)  %.16s\n", strcmp(dswhex, DEBUGGER_SWITCH_SHA256) == 0
                     ? "; keeps Preferences:Crash Log" : "; not the build this program was tested with", dswhex);

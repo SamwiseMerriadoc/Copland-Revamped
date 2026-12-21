@@ -35,6 +35,38 @@ void ch_stage4b_test_rename_menu_title(const uint8_t *rsrc, size_t rlen, const u
  * padded length. ch_die (exit 1) when the content is longer than the allocation (review A1-12). */
 size_t ch_stage4b_test_pad_to_physical(size_t content_len, size_t physical);
 
+/* F-30: run the Chooser two-site patch on a synthetic fork held in fork (code section 0 offset read
+ * from the PEF header at +60). sha_override NULL uses the real D11E4 Chooser SHA-256; otherwise the
+ * given hex string stands in for it. ch_die (exit 1) on a wrong hash or wrong site bytes; on success
+ * the fork is patched in place. Defined with the other GOLDENPATCH_RSRC_TEST hooks. */
+void ch_stage4b_test_chooser_patch(ch_buf *fork, const char *sha_override);
+
+/* F-32: run the AEDataModel transform (guards + Kernel:CheckUserAccess import + appended stub) on a
+ * synthetic fork. sha_override NULL uses the real D11E4 AEDataModel SHA-256. max_len is the physical
+ * length the grown fork must fit in. ch_die (exit 1) on a wrong hash, wrong site bytes or a fork that
+ * does not fit; on success *out holds the new container. Defined with the GOLDENPATCH_RSRC_TEST
+ * hooks. */
+void ch_stage4b_test_aedatamodel_patch(const ch_buf *fork, const char *sha_override, size_t max_len,
+                                       ch_buf *out);
+
+/* finder_about_enable: the Finder About-item enable patch (one byte, plus guard words around it) on a
+ * synthetic fork whose section-0 container offset is read from the PEF header at +60. sha_override
+ * NULL uses the real golden-path Finder SHA-256. ch_die (exit 1) on a wrong hash or wrong bytes. */
+void ch_stage4b_test_finder_about_patch(ch_buf *fork, const char *sha_override);
+
+/* coremenu_nilport_wmgr: the CoreMenu transform (nil-port stub + LowMem:LMGetWMgrPort import) on a
+ * synthetic fork. sha_override NULL uses the real D11E4 CoreMenu SHA-256; max_len is the physical
+ * length the grown fork must fit in. ch_die on a wrong hash, wrong bytes or a fork that does not fit;
+ * on success *out holds the new container. */
+void ch_stage4b_test_coremenu_patch(const ch_buf *fork, const char *sha_override, size_t max_len,
+                                    ch_buf *out);
+
+/* system_menus_add: add MENU -16473/-16472/-16471 to a synthetic System resource fork of logical
+ * length rlen (the output has the same length). sha_override NULL uses the real System fork SHA-256.
+ * ch_die on a wrong hash, an unexpected layout, existing MENU resources or growth beyond the slack. */
+void ch_stage4b_test_system_menus(const uint8_t *rsrc, size_t rlen, const char *sha_override,
+                                  ch_buf *out);
+
 /* Apply every ported stage-4b+ op in reference order, but RETURN at the first not-yet-ported op
  * instead of ch_die-ing, so a test can drive the full ported chain on an image whose target files
  * have been relocated. Gated (gossamer_only) ops are skipped exactly as ch_stage4b_apply does.

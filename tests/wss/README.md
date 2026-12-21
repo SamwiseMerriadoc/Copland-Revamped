@@ -25,7 +25,7 @@ Step 0 and step 1 (WS-R) are built. **WS-R does not pass on any build yet:** it 
 | PPC Testers §5, Internet Archive | 7 | The owner-approved Internet Archive downloads (as built into the 12-18 images) |
 | Bundled with D11E4 | 5 | The golden image itself |
 
-By kind: 9 68K, 18 PowerPC, 5 fat, 6 installers. By expected result: 24 run, 3 stop with their own alert, 7 are refused by the loader (a library D11E4 lacks), and 4 bundled programs are not established yet. Nine carry an open ledger entry (or an unnumbered failure) in `known`.
+By kind: 9 68K, 18 PowerPC, 5 fat, 6 installers. By expected result: 24 run, 3 stop with their own alert, 7 are refused by the loader (a library D11E4 lacks), and 4 bundled programs are not established yet. Six carry an open ledger entry (or an unnumbered failure) in `known`.
 
 ### Fields
 
@@ -101,6 +101,7 @@ On 2026-12-20, on all three goldens: 34 rows agree, 4 are `INFO`, none differs. 
 ```bash
 make wss-r                                   # pm7500, pmg3dt, pm7100 in turn (WSR_MACHINES); emulator
 tests/wss/wsr/run_wsr.sh pm7500 [--exclude CASE]...
+WSR_IMAGE=build/b4b2_staged/pm7500.img tests/wss/wsr/run_wsr.sh pm7500   # a staged image, not the golden
 build/Release/tools/host/wssrsrc list        # the cases
 build/Release/tools/host/wssrsrc gen DIR [--seed HEX] [--exclude CASE]...
 build/Release/tools/host/wssrsrc verdict DIR/cases.tsv RUN_DIR/cst_report.json
@@ -110,7 +111,7 @@ D11E4 reads the contents of some resources in every file it opens ([step 0a](../
 
 - **The cases** (`tools/host/wssrsrc/`): 127 synthetic files, written from the published formats and the two deep dives, never copied from a program. Per type (`'lang'`, `FOND`, `FONT`, `sfnt`, `BNDL`, `FREF` and six icon types) the design's cases (a) empty, (b) shorter than the header, (c) offsets past the end, (d) counts at their maximum, (e) fixed-seed random bytes, (f) plain text or a private record; `FONT` and `sfnt` sit behind a valid `FOND` that names them, as registration needs. 28 cases damage the resource map itself, 19 the header of a compressed resource. A control file is opened before and after. Random bytes are seeded per case by its name (`--seed` changes them all), so a case's bytes never depend on the others.
 - **The runner** (`tests/wss/wsr/wsr_runner.c`) runs on the CST runtime in place of the CST's own tests, as the multitasking probe does. For each file named in `:WSR Cases:WSR List` it logs `BEGIN-FILE`, opens the file read-only (`HOpenResFile`), loads every resource (`Get1IndResource`, at most 32 types of 16), closes it, and logs a `FILE` line. A fault in its own task is caught and logged; the loop goes on.
-- **`run_wsr.sh`** generates the cases, builds the runner, copies the machine's golden (Rule 15) and puts the files in a root folder `:WSR Cases:`, then runs `run_cst.py --only 1 2 3` on the copy with the runner in the CST runner's place. `run_cst.py`'s own `VERDICT FAIL` is expected (the CST's IDs are absent); the WS-R verdict is the last line.
+- **`run_wsr.sh`** generates the cases, builds the runner, copies the machine's golden (Rule 15) and puts the files in a root folder `:WSR Cases:`, then runs `run_cst.py --only 1 2 3` on the copy, with the runner in the CST runner's place. Set `WSR_IMAGE` (a path from the repository root) to copy a staged image instead of the golden; it is only read. `run_cst.py`'s own `VERDICT FAIL` is expected (the CST's IDs are absent); the WS-R verdict is the last line.
 
 | | |
 | --- | --- |

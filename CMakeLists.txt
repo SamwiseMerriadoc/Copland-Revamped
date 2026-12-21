@@ -94,6 +94,15 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_hfs_writer PRIVATE coplandhost)
     add_test(NAME unit_hfs_writer COMMAND test_hfs_writer ${CMAKE_CURRENT_BINARY_DIR}/hfs_writer)
 
+    # Catalog clean-up step (owner-approved 2026-12-20): ch_hfs_clear_start_blocks and goldenpatch
+    # --clear-start-blocks on a synthetic volume; every byte but the filStBlk/filRStBlk of file
+    # records is compared. Asset-free (Rule 17).
+    add_executable(test_hfs_clear_start_blocks tests/unit/test_hfs_clear_start_blocks.c)
+    target_link_libraries(test_hfs_clear_start_blocks PRIVATE coplandhost)
+    add_test(NAME unit_hfs_clear_start_blocks
+             COMMAND test_hfs_clear_start_blocks ${CMAKE_CURRENT_BINARY_DIR}/hfs_clear_start_blocks
+                     $<TARGET_FILE:goldenpatch>)
+
     # HFS volume expansion (port of expand_hfs_volume, ADR-0009 Phase 3 G1): synthetic 64 KiB
     # fixture expanded to 1 MiB with 4096 B blocks; geometry, VBM, MDB/AltMDB and fork round trip.
     add_executable(test_hfs_expand tests/unit/test_hfs_expand.c)
@@ -178,10 +187,11 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (86635e03… = sha256sum,
-    # the B4 batch-2a promoted pm7500 golden of 2026-12-19, F-31 + F-33 + F-34; the previous pins
-    # are 96f4614d…, batch 1 of the same evening, kept as *.pre_b4b2a.img, and 02ecfbb1…, the
-    # FBB-12 golden of 2026-12-16, kept as *.pre_b4b1.img).
+    # at configure time; on this machine it runs against the tracked golden (76b242e7… = sha256sum,
+    # the B4 batch-2 promoted pm7500 golden of 2026-12-20: F-30, F-32, FBB-13, About This Macintosh,
+    # HyperCard nil-port menus, Appalachia, catalog clean-up; the previous pins are 86635e03…, batch
+    # 2a of 2026-12-19, kept as *.pre_b4b2.img, 96f4614d…, batch 1, kept as *.pre_b4b2a.img, and
+    # 02ecfbb1…, the FBB-12 golden of 2026-12-16, kept as *.pre_b4b1.img).
     add_executable(test_sha256 tests/unit/test_sha256.c)
     target_link_libraries(test_sha256 PRIVATE coplandhost)
     add_test(NAME unit_sha256 COMMAND test_sha256)
@@ -189,7 +199,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         86635e030885418a4563119ac07ac4ca25e63d985390bac0f9a7e40953c8feae)
+                         76b242e75fc9381b88b178980ea34459586f00123c9122edb6abd7379c1e2ff4)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -228,7 +238,21 @@ if(COPLAND_BUILD_TESTS)
         136_length_prefix
         277_payload_range
         353_output_too_large
-        pad_beyond_allocation)
+        pad_beyond_allocation
+        chooser_wrong_hash
+        chooser_wrong_bytes
+        aedm_wrong_hash
+        aedm_wrong_bytes
+        aedm_too_big
+        finder_about_wrong_hash
+        finder_about_wrong_bytes
+        finder_about_wrong_context
+        coremenu_wrong_hash
+        coremenu_wrong_bytes
+        coremenu_too_big
+        sysmenu_wrong_hash
+        sysmenu_has_menu
+        sysmenu_too_big)
     foreach(gp_case IN LISTS GP_RSRC_GUARD_CASES)
         add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
@@ -237,6 +261,14 @@ if(COPLAND_BUILD_TESTS)
     add_test(NAME unit_goldenpatch_rsrc_positive_rename_ok
              COMMAND test_goldenpatch_rsrc_guard --child positive_rename_ok)
     add_test(NAME unit_goldenpatch_rsrc_pad_ok COMMAND test_goldenpatch_rsrc_guard --child pad_ok)
+    add_test(NAME unit_goldenpatch_rsrc_chooser_patch_ok
+             COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
+    add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
+             COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
+    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok sysmenu_ok)
+        add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
+                 COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
+    endforeach()
 
     # Moved-file CTest (Claude ruling 2026-12-14 17:05, moved-file requirement): relocate every
     # ported stage-4b+ target to fresh allocation blocks (copy, delete original, rename), run the

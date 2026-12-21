@@ -50,6 +50,7 @@
 # define fd_fileno(f) fileno(f)
 #endif
 
+#include "coplandhost/sha256.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 
 /* ------------------------------------------------------------------ big-endian helpers
@@ -478,7 +479,7 @@ static void case_positive_rename_ok(void)
     size_t pa = fmnu_title_payload("Outer Banks", pay_a);
     size_t pb = fmnu_title_payload("Outer Banks", pay_b);
     size_t old_len = title_pstring("Outer Banks", old_ps);
-    size_t new_short_len = title_pstring("Piedmont", new_short);
+    size_t new_short_len = title_pstring("Appalachia", new_short);
     tf_res fm[2];
     uint8_t *fork;
     size_t rlen;
@@ -514,6 +515,644 @@ static void case_pad_ok(void)
     g_hook_returned = 1;
 }
 
+/* F-30 (chooser_no_appletalk): the two-site patch on a synthetic fork, no D11E4 asset. The fork is a
+ * zero-filled buffer whose section-0 container offset (header +60) is CH_CODE_OFF, with the Chooser's
+ * original bytes planted at code+0xAB90 (P1) and code+0x2E0 (P2). The real Chooser SHA-256 cannot be
+ * matched by a synthetic fork, so the success and wrong-site cases substitute the fork's own hash. */
+#define CH_CODE_OFF 0x40u
+#define CH_P1_SITE 0xAB90u
+#define CH_P2_SITE 0x2E0u
+#define CH_FORK_LEN (CH_CODE_OFF + CH_P1_SITE + 16u)
+
+static void chooser_fork(ch_buf *b, int corrupt_p2)
+{
+    static const uint8_t p1_old[4] = { 0x41, 0x82, 0x00, 0x0C };
+    static const uint8_t p2_old[4] = { 0x7C, 0x7F, 0x1B, 0x78 };
+    ch_buf_init(b);
+    ch_buf_zero(b, CH_FORK_LEN);
+    put32(b->p + 60, CH_CODE_OFF);
+    memcpy(b->p + CH_CODE_OFF + CH_P1_SITE, p1_old, 4);
+    memcpy(b->p + CH_CODE_OFF + CH_P2_SITE, p2_old, 4);
+    if (corrupt_p2)
+        b->p[CH_CODE_OFF + CH_P2_SITE + 3] ^= 0xFF;
+}
+
+/* A fork that does not hash to the real Chooser: refused before any byte changes. */
+static void case_chooser_wrong_hash(void)
+{
+    ch_buf b;
+    chooser_fork(&b, 0);
+    ch_stage4b_test_chooser_patch(&b, NULL);
+    g_hook_returned = 1;
+}
+
+/* Hash accepted (the fork's own), but P2's bytes differ: refused with the site offset. */
+static void case_chooser_wrong_bytes(void)
+{
+    ch_buf b;
+    char sha[65];
+    chooser_fork(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_chooser_patch(&b, sha);
+    g_hook_returned = 1;
+}
+
+/* Success: exactly the two 4-byte sites change, to nop and li r31,0; every other byte is unchanged. */
+static void case_chooser_patch_ok(void)
+{
+    static const uint8_t p1_new[4] = { 0x60, 0x00, 0x00, 0x00 };
+    static const uint8_t p2_new[4] = { 0x3B, 0xE0, 0x00, 0x00 };
+    ch_buf b, ref;
+    char sha[65];
+    size_t i;
+    chooser_fork(&b, 0);
+    chooser_fork(&ref, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_chooser_patch(&b, sha);
+    memcpy(ref.p + CH_CODE_OFF + CH_P1_SITE, p1_new, 4);
+    memcpy(ref.p + CH_CODE_OFF + CH_P2_SITE, p2_new, 4);
+    if (b.len != ref.len)
+        return;
+    for (i = 0; i < b.len; i++)
+        if (b.p[i] != ref.p[i]) {
+            fprintf(stderr, "chooser_patch_ok: byte 0x%lx differs\n", (unsigned long)i);
+            return;
+        }
+    g_hook_returned = 1; /* left 0 on any mismatch: the verifier fails the positive control */
+}
+
+/* F-32 (aedatamodel_desc_check): the AEDataModel transform on a synthetic PEF, no D11E4 asset. The
+ * fork has the real section layout (code 0xF4D8 B, data with a TOC-bearing transition vector,
+ * loader last with one relocation block and one export) and the original words around the two
+ * guard sites. The real SHA-256 cannot be matched, so the success and wrong-site cases substitute
+ * the fork's own hash. */
+#define AE_CODE_LEN 0xF4D8u
+#define AE_CODE_OFF 0x80u
+#define AE_DATA_OFF 0xF560u
+#define AE_TOTAL 0x3C38u
+#define AE_TOC 0x1E0u
+#define AE_LOADER_OFF 0xF570u
+#define AE_LOADER_LEN 92u
+
+static const struct { uint32_t off, w; } ae_words[] = {
+    { 0xDC6Cu, 0x48001469u }, { 0xDC78u, 0x4182000Cu }, { 0xDC7Cu, 0x3860F935u }, { 0xDC80u, 0x48000054u },
+    { 0xDC84u, 0x80810038u }, { 0xDC88u, 0x38A00000u }, { 0xDCD4u, 0x38210040u },
+    { 0xDB3Cu, 0x4182000Cu }, { 0xDB40u, 0x3860F958u }, { 0xDB44u, 0x48000070u }, { 0xDB5Cu, 0x4186000Cu },
+    { 0xDB60u, 0x3860F959u }, { 0xDB64u, 0x48000050u }, { 0xDB68u, 0x80E10038u }, { 0xDB6Cu, 0x39000000u },
+    { 0xDBB4u, 0x38210040u },
+    { 0x78B4u, 0x408200A4u }, { 0x78B8u, 0x80610078u }, { 0x78BCu, 0x48000555u }, { 0x79FCu, 0x80C10038u },
+    { 0x7780u, 0x408200ACu }, { 0x7784u, 0x80810058u }, { 0x7788u, 0x80A40000u }, { 0x782Cu, 0x80610058u },
+    { 0x7830u, 0x48007695u }, { 0x7840u, 0x38210040u },
+    { 0x65FCu, 0x4182000Cu }, { 0x6600u, 0x3860F958u }, { 0x6604u, 0x48000098u }, { 0x6608u, 0x80610078u },
+    { 0x660Cu, 0x480018A1u },
+    { 0x4EB8u, 0x4182000Cu }, { 0x4EBCu, 0x38600000u }, { 0x4EC0u, 0x48000160u }, { 0x4EC4u, 0x80610078u },
+    { 0x4EC8u, 0x8081007Cu },
+    { 0x5080u, 0x4182000Cu }, { 0x5084u, 0x38600000u }, { 0x5088u, 0x480000D4u }, { 0x508Cu, 0x80610068u },
+    { 0x5090u, 0x4800A0EDu },
+    { 0xBF98u, 0x9061003Cu }, { 0xBF9Cu, 0x8061006Cu }, { 0xBFA0u, 0x4800320Du }, { 0xC1CCu, 0x38210050u },
+    { 0x43ACu, 0x91410094u }, { 0x43B0u, 0x38600000u }, { 0x43B4u, 0x90610038u }, { 0x43B8u, 0x8081008Cu },
+    { 0x4764u, 0x38210060u }
+};
+
+/* The 120 stub words (A, B, Valid, padding, then C1..C6), hand-assembled for -1704 exits (written
+ * independently of stage4b.c; C1..C5 as assembled and disassembled in the F-32 gap analysis). */
+static const uint32_t ae_stub[130] = {
+    0x80610058u, 0x48000035u, 0x2C030000u, 0x40820024u, 0x80810038u, 0x4BFFE79Cu,
+    0x80610058u, 0x4800001Du, 0x2C030000u, 0x4082E644u, 0x80E10038u, 0x4BFFE668u,
+    0x3860F958u, 0x4BFFE7C8u, 0x7C0802A6u, 0x90010008u, 0x9421FFC0u, 0x80830004u,
+    0x70850003u, 0x40820098u, 0x90810038u, 0x7C832378u, 0x38800018u, 0x38A00001u,
+    0x81823A58u, 0x90410014u, 0x800C0000u, 0x804C0004u, 0x7C0903A6u, 0x4E800421u,
+    0x80410014u, 0x2C030000u, 0x40820064u, 0x80810038u, 0x80A40000u, 0x3CC06165u,
+    0x60C67674u, 0x7C053040u, 0x4082004Cu, 0x80640008u, 0x28030000u, 0x41820038u,
+    0x70650003u, 0x40820038u, 0x38800004u, 0x38A00001u, 0x81823A58u, 0x90410014u,
+    0x800C0000u, 0x804C0004u, 0x7C0903A6u, 0x4E800421u, 0x80410014u, 0x2C030000u,
+    0x4082000Cu, 0x38600000u, 0x48000008u, 0x38600001u, 0x38210040u, 0x80010008u,
+    0x7C0803A6u, 0x4E800020u, 0x00000000u, 0x00000000u, 0x80610078u, 0x4BFFFF35u,
+    0x2C030000u, 0x4082000Cu, 0x80610078u, 0x4BFF82D0u, 0x3860F958u, 0x90610038u,
+    0x4BFF8404u, 0x80610058u, 0x4BFFFF11u, 0x2C030000u, 0x4082000Cu, 0x80810058u,
+    0x4BFF8178u, 0x80610058u, 0x4BFFF8ADu, 0x80410014u, 0x3860F958u, 0x4BFF821Cu,
+    0x80610078u, 0x4BFFFEE5u, 0x2C030000u, 0x4082000Cu, 0x80610078u, 0x4BFF6FD0u,
+    0x4BFF6FC0u, 0x80610078u, 0x4BFFFEC9u, 0x2C030000u, 0x4082000Cu, 0x80610078u,
+    0x4BFF5870u, 0x4BFF5860u, 0x80610068u, 0x4BFFFEADu, 0x2C030000u, 0x4082000Cu,
+    0x80610068u, 0x4BFF5A1Cu, 0x4BFF5A0Cu, 0x80610068u, 0x80830004u, 0x28040000u,
+    0x41820018u, 0x4BFFFE85u, 0x2C030000u, 0x4082000Cu, 0x8061006Cu, 0x4BFFC904u,
+    0x80810070u, 0x38A00000u, 0x90A40000u, 0x3860F958u, 0x4BFFCB1Cu, 
+    0x80610080u, 0x80830004u, 0x28040000u, 0x41820018u, 0x4BFFFE4Du, 0x2C030000u, 0x4082000Cu, 0x38600000u, 0x4BFF4CE0u, 0x3860F958u, 0x4BFF5088u
+};
+
+static void ae_sechdr(uint8_t *h, uint32_t total, uint32_t unpacked, uint32_t packed, uint32_t off,
+                      uint8_t kind)
+{
+    put32(h + 0, 0xFFFFFFFFu);
+    put32(h + 8, total);
+    put32(h + 12, unpacked);
+    put32(h + 16, packed);
+    put32(h + 20, off);
+    h[24] = kind;
+}
+
+static void aedm_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p, *ld;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, AE_LOADER_OFF + AE_LOADER_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put32(p + 12, 1);
+    put16(p + 32, 3);
+    put16(p + 34, 3);
+    ae_sechdr(p + 40, AE_CODE_LEN, AE_CODE_LEN, AE_CODE_LEN, AE_CODE_OFF, 0);
+    ae_sechdr(p + 68, AE_TOTAL, 16, 16, AE_DATA_OFF, 1);
+    ae_sechdr(p + 96, AE_LOADER_LEN, AE_LOADER_LEN, AE_LOADER_LEN, AE_LOADER_OFF, 4);
+    for (i = 0; i < sizeof ae_words / sizeof ae_words[0]; i++)
+        put32(p + AE_CODE_OFF + ae_words[i].off, ae_words[i].w);
+    if (corrupt)
+        p[AE_CODE_OFF + 0xDC84u + 3] ^= 0xFF;
+    put32(p + AE_DATA_OFF + 4, AE_TOC); /* transition vector: code addr 0, TOC */
+    ld = p + AE_LOADER_OFF;
+    put32(ld + 0, 0xFFFFFFFFu);
+    put32(ld + 8, 0xFFFFFFFFu);
+    put32(ld + 16, 0xFFFFFFFFu);
+    put32(ld + 32, 1);  /* one relocation header */
+    put32(ld + 36, 68); /* relocation opcodes (none) */
+    put32(ld + 40, 68); /* string table */
+    put32(ld + 44, 72); /* export hash table */
+    put32(ld + 52, 1);  /* one export */
+    put16(ld + 56, 1);  /* the data section's relocation block: empty */
+    memcpy(ld + 68, "tv", 2);
+    put32(ld + 72, 0x00040000u);
+    put32(ld + 76, 0x00020000u);
+    put32(ld + 80, 2u << 24); /* class 2 (transition vector), name offset 0 */
+    put16(ld + 88, 1);        /* section 1, value 0 */
+}
+
+static void case_aedm_wrong_hash(void)
+{
+    ch_buf b, out;
+    aedm_fork(&b, 0);
+    ch_stage4b_test_aedatamodel_patch(&b, NULL, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+static void case_aedm_wrong_bytes(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    aedm_fork(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_aedatamodel_patch(&b, sha, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+/* Fits no better than the input's own length: the grown fork exceeds the file's physical length. */
+static void case_aedm_too_big(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    aedm_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_aedatamodel_patch(&b, sha, b.len + 255, &out);
+    g_hook_returned = 1;
+}
+
+/* Success: the code section grows by 520 B holding the expected stubs, exactly the nine sites change
+ * (to branches into the stub), the Kernel:CheckUserAccess import is added and the data section gains
+ * the TOC slot; every other code byte is unchanged. */
+static void case_aedm_patch_ok(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    size_t i, co;
+    uint32_t nsec_code;
+    aedm_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_aedatamodel_patch(&b, sha, b.len + 4096, &out);
+    if (get32(out.p + 40 + 8) != AE_CODE_LEN + 520 || get32(out.p + 40 + 16) != AE_CODE_LEN + 520) {
+        fprintf(stderr, "aedm_patch_ok: code section header not grown by 520\n");
+        return;
+    }
+    nsec_code = get32(out.p + 40 + 20);
+    co = nsec_code;
+    if (get32(out.p + 68 + 8) != AE_TOTAL + 4) {
+        fprintf(stderr, "aedm_patch_ok: data section total not grown by the TOC slot\n");
+        return;
+    }
+    for (i = 0; i < AE_CODE_LEN; i += 4) {
+        uint32_t want = get32(b.p + AE_CODE_OFF + i);
+        if (i == 0xDC84u)
+            want = 0x48001854u; /* b S+0 */
+        if (i == 0xDB68u)
+            want = 0x48001988u; /* b S+0x18 */
+        if (i == 0x78B8u)
+            want = 0x48007D20u; /* C1 b S+0x100 */
+        if (i == 0x7784u)
+            want = 0x48007E78u; /* C2 b S+0x124 */
+        if (i == 0x6608u)
+            want = 0x48009020u; /* C3 b S+0x150 */
+        if (i == 0x4EC4u)
+            want = 0x4800A780u; /* C4 b S+0x16C */
+        if (i == 0x508Cu)
+            want = 0x4800A5D4u; /* C5 b S+0x188 */
+        if (i == 0xBF9Cu)
+            want = 0x480036E0u; /* C6 b S+0x1A4 */
+        if (i == 0x43B0u)
+            want = 0x4800B304u; /* C7 b S+0x1DC */
+        if (get32(out.p + co + i) != want) {
+            fprintf(stderr, "aedm_patch_ok: code word 0x%lx differs\n", (unsigned long)i);
+            return;
+        }
+    }
+    for (i = 0; i < 130; i++)
+        if (get32(out.p + co + AE_CODE_LEN + 4 * i) != ae_stub[i]) {
+            fprintf(stderr, "aedm_patch_ok: stub word %lu is %08x, want %08x\n", (unsigned long)i,
+                    (unsigned)get32(out.p + co + AE_CODE_LEN + 4 * i), (unsigned)ae_stub[i]);
+            return;
+        }
+    for (i = 248; i < 256; i++) /* the two padding words between Valid and C1 */
+        if (out.p[co + AE_CODE_LEN + i] != 0) {
+            fprintf(stderr, "aedm_patch_ok: stub padding is not zero\n");
+            return;
+        }
+    {
+        size_t k, found_lib = 0, found_sym = 0;
+        for (k = 0; k + 16 <= out.len; k++) {
+            if (memcmp(out.p + k, "Kernel", 7) == 0)
+                found_lib = 1;
+            if (memcmp(out.p + k, "CheckUserAccess", 16) == 0)
+                found_sym = 1;
+        }
+        if (!found_lib || !found_sym) {
+            fprintf(stderr, "aedm_patch_ok: Kernel:CheckUserAccess import not added\n");
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
+
+/* ------------------------------------------------------------------ finder_about_enable
+ * The one-byte patch on a synthetic fork, no D11E4 asset. The section-0 container offset (header
+ * +60) is FA_CODE_OFF; the guard words and the old `li r5,0` sit at the real code offsets. The real
+ * SHA-256 cannot be matched, so the success and wrong-site cases substitute the fork's own hash. */
+#define FA_CODE_OFF 0x40u
+#define FA_SITE 0x14AB68u
+#define FA_FORK_LEN (FA_CODE_OFF + FA_SITE + 16u)
+static const uint8_t fa_ctx1[8] = { 0x80, 0x7F, 0x00, 0x0C, 0x7F, 0xA4, 0xEB, 0x78 };
+static const uint8_t fa_li[4] = { 0x38, 0xA0, 0x00, 0x00 };
+static const uint8_t fa_ctx2[8] = { 0x48, 0x02, 0x95, 0x2D, 0x80, 0x41, 0x00, 0x14 };
+
+static void finder_about_fork(ch_buf *b, int corrupt)
+{
+    ch_buf_init(b);
+    ch_buf_zero(b, FA_FORK_LEN);
+    put32(b->p + 60, FA_CODE_OFF);
+    memcpy(b->p + FA_CODE_OFF + FA_SITE - 8, fa_ctx1, 8);
+    memcpy(b->p + FA_CODE_OFF + FA_SITE, fa_li, 4);
+    memcpy(b->p + FA_CODE_OFF + FA_SITE + 4, fa_ctx2, 8);
+    if (corrupt == 1)
+        b->p[FA_CODE_OFF + FA_SITE + 3] = 0x01; /* the earlier test value, li r5,1 */
+    if (corrupt == 2)
+        b->p[FA_CODE_OFF + FA_SITE + 4] ^= 0xFF; /* the word after the site */
+}
+
+static void case_finder_about_wrong_hash(void)
+{
+    ch_buf b;
+    finder_about_fork(&b, 0);
+    ch_stage4b_test_finder_about_patch(&b, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_finder_about_wrong_bytes(void)
+{
+    ch_buf b;
+    char sha[65];
+    finder_about_fork(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_finder_about_patch(&b, sha);
+    g_hook_returned = 1;
+}
+
+static void case_finder_about_wrong_context(void)
+{
+    ch_buf b;
+    char sha[65];
+    finder_about_fork(&b, 2);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_finder_about_patch(&b, sha);
+    g_hook_returned = 1;
+}
+
+/* Success: exactly one byte changes (0x00 -> 0xFF, the low byte of the li). */
+static void case_finder_about_patch_ok(void)
+{
+    ch_buf b, ref;
+    char sha[65];
+    size_t i;
+    finder_about_fork(&b, 0);
+    finder_about_fork(&ref, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_finder_about_patch(&b, sha);
+    ref.p[FA_CODE_OFF + FA_SITE + 3] = 0xFF;
+    if (b.len != ref.len)
+        return;
+    for (i = 0; i < b.len; i++)
+        if (b.p[i] != ref.p[i]) {
+            fprintf(stderr, "finder_about_patch_ok: byte 0x%lx differs\n", (unsigned long)i);
+            return;
+        }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ coremenu_nilport_wmgr
+ * The CoreMenu transform on a synthetic PEF: code 0x7324 B, a data section that holds the init
+ * transition vector (word 1 = the TOC), loader last with the init entry, one relocation block and
+ * one export. The real SHA-256 cannot be matched, so the success and wrong-site cases substitute
+ * the fork's own hash. */
+#define CM_CODE_LEN 0x7324u
+#define CM_CODE_OFF 0x80u
+#define CM_DATA_OFF 0x73B0u
+#define CM_DATA_LEN 0x1F0u
+#define CM_TOTAL 0x1004u
+#define CM_TOC 0x1D8u
+#define CM_INIT_TV 0x1E8u
+#define CM_LOADER_OFF (CM_DATA_OFF + CM_DATA_LEN)
+#define CM_LOADER_LEN 92u
+
+static const struct { uint32_t off, w; } cm_words[] = {
+    { 0x458u, 0x7C0802A6u }, { 0x460u, 0x9421FFB0u }, { 0x484u, 0x480066ADu }, { 0x488u, 0x80410014u },
+    { 0x490u, 0x38630114u }, { 0x494u, 0x80C1003Cu }, { 0x498u, 0x39000000u }, { 0x4ACu, 0x48006C85u },
+    { 0x4B0u, 0x80410014u }
+};
+
+/* The 15 stub words, hand-assembled (written independently of stage4b.c). The slot is the old data
+ * total size (0x1004), the TOC is 0x1D8: displacement 0xE2C. The branches: +0x8 over the call,
+ * back to 0x498 from 0x7330 and from 0x735C. */
+static const uint32_t cm_stub[15] = {
+    0x80C1003Cu, 0x28060000u, 0x41820008u, 0x4BFF9168u, 0x90610048u, 0x81820E2Cu, 0x90410014u,
+    0x800C0000u, 0x804C0004u, 0x7C0903A6u, 0x4E800421u, 0x80410014u, 0x7C661B78u, 0x80610048u,
+    0x4BFF913Cu
+};
+
+static void cm_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p, *ld;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, CM_LOADER_OFF + CM_LOADER_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put32(p + 12, 1);
+    put16(p + 32, 3);
+    put16(p + 34, 3);
+    ae_sechdr(p + 40, CM_CODE_LEN, CM_CODE_LEN, CM_CODE_LEN, CM_CODE_OFF, 0);
+    ae_sechdr(p + 68, CM_TOTAL, CM_DATA_LEN, CM_DATA_LEN, CM_DATA_OFF, 1);
+    ae_sechdr(p + 96, CM_LOADER_LEN, CM_LOADER_LEN, CM_LOADER_LEN, CM_LOADER_OFF, 4);
+    for (i = 0; i < sizeof cm_words / sizeof cm_words[0]; i++)
+        put32(p + CM_CODE_OFF + cm_words[i].off, cm_words[i].w);
+    if (corrupt)
+        p[CM_CODE_OFF + 0x494u + 3] ^= 0xFF;
+    put32(p + CM_DATA_OFF + CM_INIT_TV + 4, CM_TOC); /* init transition vector: code addr 0, TOC */
+    ld = p + CM_LOADER_OFF;
+    put32(ld + 0, 0xFFFFFFFFu);  /* no main */
+    put32(ld + 8, 1);            /* init: data section 1 ... */
+    put32(ld + 12, CM_INIT_TV);  /* ... offset 0x1E8 */
+    put32(ld + 16, 0xFFFFFFFFu);
+    put32(ld + 32, 1);
+    put32(ld + 36, 68);
+    put32(ld + 40, 68);
+    put32(ld + 44, 72);
+    put32(ld + 52, 1);
+    put16(ld + 56, 1);
+    memcpy(ld + 68, "tv", 2);
+    put32(ld + 72, 0x00040000u);
+    put32(ld + 76, 0x00020000u);
+    put32(ld + 80, 2u << 24);
+    put16(ld + 88, 1);
+}
+
+static void case_coremenu_wrong_hash(void)
+{
+    ch_buf b, out;
+    cm_fork(&b, 0);
+    ch_stage4b_test_coremenu_patch(&b, NULL, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+static void case_coremenu_wrong_bytes(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    cm_fork(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_coremenu_patch(&b, sha, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+/* The grown fork exceeds the file's physical length. */
+static void case_coremenu_too_big(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    cm_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_coremenu_patch(&b, sha, b.len + 63, &out);
+    g_hook_returned = 1;
+}
+
+/* Success: the code section grows by 64 B holding the stub, exactly the one site changes (to a
+ * branch into the stub), LowMem:LMGetWMgrPort is imported and the data section gains the TOC slot. */
+static void case_coremenu_patch_ok(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    size_t i, co;
+    int lib = 0, sym = 0;
+    cm_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_coremenu_patch(&b, sha, b.len + 4096, &out);
+    if (get32(out.p + 40 + 8) != CM_CODE_LEN + 64 || get32(out.p + 40 + 16) != CM_CODE_LEN + 64) {
+        fprintf(stderr, "coremenu_patch_ok: code section header not grown by 64\n");
+        return;
+    }
+    if (get32(out.p + 68 + 8) != CM_TOTAL + 4) {
+        fprintf(stderr, "coremenu_patch_ok: data section total not grown by the TOC slot\n");
+        return;
+    }
+    co = get32(out.p + 40 + 20);
+    for (i = 0; i < CM_CODE_LEN; i += 4) {
+        uint32_t want = get32(b.p + CM_CODE_OFF + i);
+        if (i == 0x494u)
+            want = 0x48006E90u; /* b 0x7324 */
+        if (get32(out.p + co + i) != want) {
+            fprintf(stderr, "coremenu_patch_ok: code word 0x%lx differs\n", (unsigned long)i);
+            return;
+        }
+    }
+    for (i = 0; i < 15; i++)
+        if (get32(out.p + co + CM_CODE_LEN + 4 * i) != cm_stub[i]) {
+            fprintf(stderr, "coremenu_patch_ok: stub word %lu is %08x, want %08x\n", (unsigned long)i,
+                    (unsigned)get32(out.p + co + CM_CODE_LEN + 4 * i), (unsigned)cm_stub[i]);
+            return;
+        }
+    for (i = 60; i < 64; i++)
+        if (out.p[co + CM_CODE_LEN + i] != 0) {
+            fprintf(stderr, "coremenu_patch_ok: stub padding is not zero\n");
+            return;
+        }
+    for (i = 0; i + 14 <= out.len; i++) {
+        if (memcmp(out.p + i, "LowMem", 7) == 0)
+            lib = 1;
+        if (memcmp(out.p + i, "LMGetWMgrPort", 14) == 0)
+            sym = 1;
+    }
+    if (!lib || !sym) {
+        fprintf(stderr, "coremenu_patch_ok: LowMem:LMGetWMgrPort import not added\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ system_menus_add
+ * A synthetic System resource fork (build_fork: three old resources of two types) gets MENU
+ * -16473..-16471. The expected records are typed in here from the classic MENU layout. */
+static const uint8_t sm_apple[37] = {
+    0x40, 0x59, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFB, 0x01, 0x14, 0x09, 'A', 'b', 'o', 'u', 't', ' ',
+    '^', '0', 0xC9, 0, 0, 0, 0, 0x01, '-', 0, 0, 0, 0, 0
+};
+static const uint8_t sm_file[39] = {
+    0x40, 0x58, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x04, 'F', 'i', 'l', 'e', 0x05, 'C', 'l', 'o',
+    's', 'e', 0, 'W', 0, 0, 0x04, 'Q', 'u', 'i', 't', 0, 'Q', 0, 0, 0
+};
+static const uint8_t sm_edit[72] = {
+    0x40, 0x57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x7B, 0x04, 'E', 'd', 'i', 't', 0x04, 'U', 'n', 'd', 'o', 0,
+    'Z', 0, 0, 0x01, '-', 0, 0, 0, 0, 0x03, 'C', 'u', 't', 0, 'X', 0, 0, 0x04, 'C', 'o', 'p', 'y', 0, 'C', 0,
+    0, 0x05, 'P', 'a', 's', 't', 'e', 0, 'V', 0, 0, 0x05, 'C', 'l', 'e', 'a', 'r', 0, 0, 0, 0, 0
+};
+
+static const uint8_t sm_p1[] = { 1, 2, 3, 4, 5 };
+static const uint8_t sm_p2[] = { 9, 8, 7 };
+static const uint8_t sm_p3[] = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11 };
+
+/* A fork carrying a MENU resource already (refused) or not (accepted). */
+static size_t sm_build(uint8_t **buf, size_t slack, int with_menu)
+{
+    tf_res r[4] = { { { 'S', 'T', 'R', ' ' }, 128, sm_p1, sizeof sm_p1 },
+                    { { 'S', 'T', 'R', ' ' }, 129, sm_p2, sizeof sm_p2 },
+                    { { 'c', 'u', 'r', 's' }, -4000, sm_p3, sizeof sm_p3 },
+                    { { 'M', 'E', 'N', 'U' }, 5, sm_p2, sizeof sm_p2 } };
+    return build_fork(r, with_menu ? 4 : 3, slack, buf);
+}
+
+/* Find the data of (type, id) through the fork's own map; returns its length or -1. */
+static long sm_find(const uint8_t *f, size_t flen, const char *type, int id, const uint8_t **data)
+{
+    uint32_t doff = get32(f), moff = get32(f + 4), tl = moff + ((uint32_t)f[moff + 24] << 8 | f[moff + 25]);
+    uint32_t nt = ((uint32_t)f[tl] << 8 | f[tl + 1]) + 1, i, j;
+    for (i = 0; i < nt; i++) {
+        const uint8_t *te = f + tl + 2 + 8 * i;
+        uint32_t cnt = ((uint32_t)te[4] << 8 | te[5]) + 1, ro = tl + ((uint32_t)te[6] << 8 | te[7]);
+        if (memcmp(te, type, 4) != 0)
+            continue;
+        for (j = 0; j < cnt; j++) {
+            const uint8_t *re = f + ro + 12 * j;
+            int rid = (int16_t)((uint32_t)re[0] << 8 | re[1]);
+            uint32_t off = ((uint32_t)re[5] << 16) | ((uint32_t)re[6] << 8) | re[7];
+            if (rid == id && doff + off + 4 <= flen) {
+                *data = f + doff + off + 4;
+                return (long)get32(f + doff + off);
+            }
+        }
+    }
+    return -1;
+}
+
+static void case_sysmenu_wrong_hash(void)
+{
+    uint8_t *f;
+    size_t n = sm_build(&f, 300, 0);
+    ch_buf out;
+    ch_stage4b_test_system_menus(f, n, NULL, &out);
+    g_hook_returned = 1;
+}
+
+static void case_sysmenu_has_menu(void)
+{
+    uint8_t *f;
+    size_t n = sm_build(&f, 300, 1);
+    char sha[65];
+    ch_buf out;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_menus(f, n, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* 204 B of growth, 100 B of slack: refused, the fork's length is not allowed to change. */
+static void case_sysmenu_too_big(void)
+{
+    uint8_t *f;
+    size_t n = sm_build(&f, 100, 0);
+    char sha[65];
+    ch_buf out;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_menus(f, n, sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_sysmenu_ok(void)
+{
+    uint8_t *f;
+    size_t n = sm_build(&f, 300, 0), i;
+    char sha[65];
+    ch_buf out;
+    const uint8_t *d;
+    static const struct { const char *t; int id; const uint8_t *p; size_t n; } old[3] = {
+        { "STR ", 128, sm_p1, sizeof sm_p1 }, { "STR ", 129, sm_p2, sizeof sm_p2 },
+        { "curs", -4000, sm_p3, sizeof sm_p3 }
+    };
+    static const struct { int id; const uint8_t *p; size_t n; } mn[3] = {
+        { -16473, sm_apple, sizeof sm_apple }, { -16472, sm_file, sizeof sm_file },
+        { -16471, sm_edit, sizeof sm_edit }
+    };
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_menus(f, n, sha, &out);
+    if (out.len != n) {
+        fprintf(stderr, "sysmenu_ok: the fork length changed (%lu -> %lu)\n", (unsigned long)n,
+                (unsigned long)out.len);
+        return;
+    }
+    for (i = 0; i < 3; i++)
+        if (sm_find(out.p, out.len, old[i].t, old[i].id, &d) != (long)old[i].n ||
+            memcmp(d, old[i].p, old[i].n) != 0) {
+            fprintf(stderr, "sysmenu_ok: old resource %lu changed\n", (unsigned long)i);
+            return;
+        }
+    for (i = 0; i < 3; i++)
+        if (sm_find(out.p, out.len, "MENU", mn[i].id, &d) != (long)mn[i].n ||
+            memcmp(d, mn[i].p, mn[i].n) != 0) {
+            fprintf(stderr, "sysmenu_ok: MENU %d is wrong or missing\n", mn[i].id);
+            return;
+        }
+    /* header: data grew by 160, map by 44; the map's own copy of the header agrees; no MENU 5 */
+    if (get32(out.p + 8) != get32(f + 8) + 160 || get32(out.p + 12) != get32(f + 12) + 44 ||
+        get32(out.p + 4) != get32(f + 4) + 160 ||
+        memcmp(out.p, out.p + get32(out.p + 4), 16) != 0) {
+        fprintf(stderr, "sysmenu_ok: fork header or the map's header copy is wrong\n");
+        return;
+    }
+    if (sm_find(out.p, out.len, "MENU", 5, &d) != -1) {
+        fprintf(stderr, "sysmenu_ok: unexpected MENU 5\n");
+        return;
+    }
+    for (i = get32(out.p + 4) + get32(out.p + 12); i < out.len; i++)
+        if (out.p[i] != 0) {
+            fprintf(stderr, "sysmenu_ok: slack after the map is not zero\n");
+            return;
+        }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ case table */
 typedef struct {
     const char *name;
@@ -534,6 +1173,25 @@ static const tc_case g_cases[] = {
     { "positive_rename_ok", 0, NULL, case_positive_rename_ok },
     { "pad_beyond_allocation", 1, "exceed the fork's 512-byte allocation", case_pad_beyond_allocation },
     { "pad_ok", 0, NULL, case_pad_ok },
+    { "chooser_wrong_hash", 1, "Chooser is not the known D11E4 original", case_chooser_wrong_hash },
+    { "chooser_wrong_bytes", 1, "unexpected Chooser bytes at code+0x2e0", case_chooser_wrong_bytes },
+    { "chooser_patch_ok", 0, NULL, case_chooser_patch_ok },
+    { "aedm_wrong_hash", 1, "AEDataModel is not the known D11E4 original", case_aedm_wrong_hash },
+    { "aedm_wrong_bytes", 1, "unexpected AEDataModel bytes at code+0xdc84", case_aedm_wrong_bytes },
+    { "aedm_too_big", 1, "AEDataModel grows to", case_aedm_too_big },
+    { "aedm_patch_ok", 0, NULL, case_aedm_patch_ok },
+    { "finder_about_wrong_hash", 1, "Finder is not the known golden-path Finder", case_finder_about_wrong_hash },
+    { "finder_about_wrong_bytes", 1, "unexpected Finder bytes at code+0x14ab68", case_finder_about_wrong_bytes },
+    { "finder_about_wrong_context", 1, "unexpected Finder bytes at code+0x14ab6c", case_finder_about_wrong_context },
+    { "finder_about_patch_ok", 0, NULL, case_finder_about_patch_ok },
+    { "coremenu_wrong_hash", 1, "CoreMenu is not the known D11E4 original", case_coremenu_wrong_hash },
+    { "coremenu_wrong_bytes", 1, "unexpected CoreMenu bytes at code+0x494", case_coremenu_wrong_bytes },
+    { "coremenu_too_big", 1, "CoreMenu grows to", case_coremenu_too_big },
+    { "coremenu_patch_ok", 0, NULL, case_coremenu_patch_ok },
+    { "sysmenu_wrong_hash", 1, "System is not the known D11E4 original", case_sysmenu_wrong_hash },
+    { "sysmenu_has_menu", 1, "System already has MENU resources", case_sysmenu_has_menu },
+    { "sysmenu_too_big", 1, "more bytes than the System fork's logical length", case_sysmenu_too_big },
+    { "sysmenu_ok", 0, NULL, case_sysmenu_ok },
 };
 
 #define N_CASES (sizeof g_cases / sizeof g_cases[0])

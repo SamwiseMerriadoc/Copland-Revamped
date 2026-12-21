@@ -65,7 +65,7 @@
 #include "../../tools/host/goldenpatch/golden_prepatches.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 
-/* The 32 distinct target files the stage-4b+ ops patch (31 shared + PSMotherboard). These
+/* The 34 distinct target files the stage-4b+ ops patch (33 shared + PSMotherboard). These
  * are the exact path suffixes the ops resolve targets with (stage4b.c path macros and literals), so
  * ch_hfs_find resolves each uniquely. PSMotherboard is patched only by gossamer_identity
  * (gossamer-gated), so it is a no-op comparison on the pm7500 pass and load-bearing on the gossamer
@@ -104,6 +104,9 @@ static const char *const moved_targets[] = {
     ":System Libraries:MemAllocators",
     ":System Libraries:Gestalt",
     ":Hardware Support:BlockStorageServer",
+    ":Mac OS Folder:Apple Menu Items:Chooser",
+    ":System Libraries:AEDataModel",
+    ":System Libraries:CoreMenusAndControls:CoreMenu",
 };
 static const size_t n_moved_targets = sizeof moved_targets / sizeof moved_targets[0];
 
@@ -197,7 +200,7 @@ typedef struct {
     int has_d, has_r;
 } move_rec;
 
-#define MAX_MOVE_TARGETS 32
+#define MAX_MOVE_TARGETS 40
 static move_rec g_moves[MAX_MOVE_TARGETS];
 static size_t g_n_moves = 0;
 
@@ -572,8 +575,8 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
      * install through op 53 add_keepsake), gossamer = 66 numbered ops (same installs plus
      * gossamer_identity; expand is numbered there). The hook must run the whole list, not
      * silently apply nothing. (50/63 until 2026-12-19, when B4 batch 1 added two library
-     * fixes: F-31, F-33; 53/66 with F-34.) */
-    const int expect_ops = gossamer ? 66 : 53;
+     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20.) */
+    const int expect_ops = gossamer ? 70 : 57;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);
@@ -582,7 +585,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     ch_buf_init(&base);
     ch_buf_put(&base, work.p, work.len);
     memset(&in, 0, sizeof in);
-    in.finder_title = "Piedmont";
+    in.finder_title = "Appalachia";
     in.gossamer = gossamer;
     in.bss_pef = GOLDENPATCH_TEST_BSS_PEF; /* canonical PEFs, paths from CMake */
     in.vectors_pef = GOLDENPATCH_TEST_VECTORS_PEF;
@@ -621,7 +624,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     if (corrupt) {
         /* Canary: a different Finder title makes the moved run's Finder fork genuinely differ, so the
          * comparison must catch it — this run is EXPECTED to fail, proving the check is not vacuous. */
-        in.finder_title = "Ziedmont";
+        in.finder_title = "Zppalachia";
         printf("canary: moved run uses a different Finder title; failure is expected\n");
     }
     {

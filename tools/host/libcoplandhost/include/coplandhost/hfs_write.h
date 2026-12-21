@@ -32,6 +32,14 @@ void ch_hfs_write_fork(ch_hfs *v, ch_buf *img, const uint16_t exts[6],
  * capacity. tree must hold at least one 512-byte B-tree node; al_blk_siz must be >= 512. */
 void ch_hfs_align_btree(ch_buf *tree, uint32_t al_blk_siz);
 
+/* Clear filStBlk (record offset 24) and filRStBlk (offset 34) in every catalog file record (type 2,
+ * cdrFilRec) of the whole-image buffer img, in place; v supplies the geometry (open from the same
+ * bytes). Apple's fsck_hfs flags nonzero values; hfsutils/libhfs writes them. Nothing else is
+ * touched: folder records (1) and thread records (3, 4) stay as they are. Returns the number of
+ * records changed; *n_files (if not NULL) receives the number of file records seen. Dies on a
+ * catalog it cannot walk. */
+size_t ch_hfs_clear_start_blocks(const ch_hfs *v, ch_buf *img, size_t *n_files);
+
 #ifdef __cplusplus
 }
 #endif

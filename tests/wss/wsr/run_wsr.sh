@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # WS-R, resource fuzzing on file open (WSS, ADR-0012, design §4.2; 2026-12-20): one machine.
 #
-# usage: tests/wss/wsr/run_wsr.sh <pm7500|pmg3dt|pm7100> [--exclude CASE]... | [--only CASE]... [run_cst.py args]
+# usage: [WSR_IMAGE=IMAGE] tests/wss/wsr/run_wsr.sh <pm7500|pmg3dt|pm7100> [--exclude CASE]... | [--only CASE]... [run_cst.py args]
+#
+#  WSR_IMAGE (optional): the source image to copy in place of the golden, for a staged image before
+#  promotion (the gate, ADR-0012). It is only read. Example:
+#    WSR_IMAGE=build/b4b2_staged/pm7500.img tests/wss/wsr/run_wsr.sh pm7500
 #
 #  1. wssrsrc gen: the synthetic case files (build/wss_r/<machine>/cases/), fixed seed.
 #  2. build_wsr.sh: the in-guest runner (build/wss_r/WSRRunner.bin).
@@ -28,6 +32,10 @@ while [ $# -gt 0 ] && { [ "$1" = "--exclude" ] || [ "$1" = "--only" ]; }; do
   [ $# -ge 2 ] || { echo "$0: $1 needs a case name" >&2; exit 2; }
   excludes+=("$1" "$2"); shift 2
 done
+if [ -n "${WSR_IMAGE:-}" ]; then
+  [ -f "$WSR_IMAGE" ] || { echo "$0: WSR_IMAGE $WSR_IMAGE is missing" >&2; exit 2; }
+  golden=$WSR_IMAGE
+fi
 [ -f "$golden" ] || { echo "$0: $golden is missing" >&2; exit 2; }
 
 WSRSRC=build/Release/tools/host/wssrsrc

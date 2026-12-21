@@ -133,6 +133,19 @@ Not narrowed further (optional): which files inside the SCSI group, and whether 
 
 **Why:** PearPC's `interpret` recognises only a fixed list of Forth strings by their length (39, 47, 75, 81, 593, 648, 1644, 1967, 1972 bytes and a few more): the ones Mac OS X's BootX and Linux's yaboot send (`src/io/prom/promosi.cc`; `VERIFIED`). It has no Forth interpreter for Apple's 1996 script, and none of the hardware Copland has drivers for (no MESH or 53C94, no MACE, no Bandit or Grand Central; `VERIFIED` in the source). **Not runnable; adding it would mean a Forth interpreter plus old-world hardware models: months (`HYPOTHESIS`).**
 
+**Re-checked 2026-12-20 (owner's question: could PearPC widen what we can work on or check?).**
+- **Upstream:** unchanged since the build above (`2e27a1f`, 2026-07-27; GPL-2.0) (`VERIFIED`, GitHub API).
+- **What it offers that DingusPPC lacks:**
+  - a G4 CPU with AltiVec (`src/cpu/*/ppc_vec.cc`);
+  - a `mac-io` interrupt controller with two register banks, like the Beige G3's Heathrow (`src/io/pic`);
+  - PCI network cards (3c90x, RTL8139) with host networking (`VERIFIED`, source tree).
+- **None of these can be reached from Copland.**
+  - The boot stops at Apple's Forth script (above), and PearPC cannot use an Apple ROM, which the Blue Box needs (F-20).
+  - D11E4 has no driver for its CMD646 IDE disk, its USB, its network cards or its PCI bridge. [The universal motherboard expert study](Universal_Motherboard_Expert_Feasibility_2026-12-20.md) §5.5 lists the same hard limits.
+  - As a CPU reference for DingusPPC, the QEMU build in §3 is the stronger second opinion.
+- **Owner, 2026-12-20:** PearPC compatibility is added to Gamma Dev GD1 ([roadmap](../../mvp/roadmap.md#gamma-dev-stage)).
+- **Verdict:** it adds nothing we can work on or check today. It would matter only as a host for a project-written Forth interpreter, IDE store and bridge plug-in: the months of work its row in the summary table gives (`STRONGLY SUPPORTED`).
+
 ### 5.2 MAME (0.289)
 
 **Build:** Fedora 45's `mame-0.289` package in a saved user container (`localhost/altemu-mame:0.289`); log `altemu_build_mame_0.289_20261217.log`. MAME 0.289 has four PowerPC Macs: `pmac6100` (Power Mac 6100/60, `apple/macpdm.cpp`), `pwrmacg3` (Beige G3, `apple/powermacg3.cpp`), `imac` (iMac G3) and `pippin`. All are marked **preliminary** (not working) (`VERIFIED`, `-listxml`).

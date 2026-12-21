@@ -388,7 +388,7 @@ sha256sum assets/disk-images/*.img
 If both match, your disk images are **byte-for-byte identical** to the project's Beta B3 images of 2026-12-16.
 If they do not match, see Part 13.
 
-> **Newer project images (2026-12-19).** The project's own images now carry three more fixes, F-31 (Disk Copy 6), F-33 (Apple Printer Utility) and F-34 (MacBench), which only the project's C tool `goldenpatch` applies; the Python command above stops at the 2026-12-16 images. Those are complete for everything this guide does. The newer images start with `86635e030885418a` (Power Mac 7500) and `1b058230265c7fba` (Beige G3).
+> **Newer project images (2026-12-20).** The project's own images now carry more fixes: F-31 (Disk Copy 6), F-33 (Apple Printer Utility) and F-34 (MacBench) since 2026-12-19, and F-30 (Chooser), F-32 (Apple Events), FBB-13, About This Macintosh and the "Appalachia" menu since 2026-12-20. Only the project's C tool `goldenpatch` applies them; the Python command above stops at the 2026-12-16 images. Those are complete for everything this guide does. The newer images start with `76b242e75fc9381b` (Power Mac 7500) and `6b13605cda1a0649` (Beige G3).
 
 ---
 
@@ -563,9 +563,9 @@ changed, delete the emulator (`rm -rf ~/dingusppc`) and repeat Part 7.
 | Source disk image `copland_b2_outer_banks.img` | SHA-256 `0405747399943ade7c786b0933dc106cef3345d274137726bd6432c93cef4c78` |
 | `nvram.bin` (Power Mac 7500 firmware settings) | SHA-256 `894bb45ce96971d03d7a2e6b78de495a3ed5035139dd6768fbf8c2806f336678` |
 | `pram.bin` | SHA-256 `9a5497e53f70d4e5ca8307855c1ab709b255889d6c31603d9d098a42cb10026f` |
-| Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `fef2a8cd0c0059cea32e9f0404d0e29fddc4ba9132fe3347ef7248f854cc81ac`; `GestaltHardware.pef` `5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
-| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `02ecfbb1f60a623824f56ccca556a4c510ead36d5c65e0582801c0170afb0ee2` (2026-12-16; the project's current image, with F-31, F-33 and F-34, is `86635e030885418a4563119ac07ac4ca25e63d985390bac0f9a7e40953c8feae`) |
-| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `fae4d579852f1426d20034dd85bbab3ab841b3e374249308fe5d1616c80b276d` (2026-12-16; current: `1b058230265c7fbad5ef9685f8388f515b92b1bb6e28179268f73bd8934f1010`) |
+| Project libraries (stored in the repository) | `config/pef/canonical/68kExceptionVectors.pef` SHA-256 `aab5f07d9c5c6f6f7274fba28642718b8690c16f5191b1b36def674558a89dc8`; `GestaltHardware.pef` `5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198`; `BlockStorageServer.pef` `7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88` |
+| Beta B3 Power Mac 7500 image | `copland_b3_piedmont_256mb_pm7500.img`, SHA-256 `02ecfbb1f60a623824f56ccca556a4c510ead36d5c65e0582801c0170afb0ee2` (2026-12-16; the project's current image, with the B4 fixes of 2026-12-19 and 2026-12-20, is `76b242e75fc9381b88b178980ea34459586f00123c9122edb6abd7379c1e2ff4`) |
+| Beta B3 Beige G3 image | `copland_b3_piedmont_256mb_gossamer.img`, SHA-256 `fae4d579852f1426d20034dd85bbab3ab841b3e374249308fe5d1616c80b276d` (2026-12-16; current: `6b13605cda1a0649b5febc504b29e3b07d93532184974b1cd30b3c3a0641ea59`) |
 | Emulated memory | 128 MB (the scripts' default) |
 
 **What "exact" means here.** The disk images, ROMs, firmware settings, emulator source code and test

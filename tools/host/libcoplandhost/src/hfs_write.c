@@ -72,3 +72,60 @@ void ch_hfs_align_btree(ch_buf *tree, uint32_t al_blk_siz)
     ch_wr32(tree->p + 36, (uint32_t)new_nnodes);
     ch_wr32(tree->p + 40, bth_free + (uint32_t)added_nodes);
 }
+/* Clear filStBlk (+24) and filRStBlk (+34) in every catalog file record (type 2) of the image
+ * buffer img, in place. The catalog fork is walked through its three MDB extents; only those
+ * four bytes of a record are written (HFS B-tree nodes carry no checksum). */
+size_t ch_hfs_clear_start_blocks(const ch_hfs *v, ch_buf *img, size_t *n_files)
+{
+    ch_buf ct;
+    size_t changed = 0, files = 0, node_idx;
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
+    if (ct.len < 512 || ct.p[8] != 0x01)
+        ch_die("Invalid Catalog B-tree node 0 header");
+    for (node_idx = 0; node_idx < ct.len / 512; node_idx++) {
+        const uint8_t *node = ct.p + node_idx * 512;
+        uint64_t fork_off = (uint64_t)node_idx * 512, base = 0;
+        uint64_t img_off = 0;
+        unsigned num, r, e;
+        if (node[8] != 0xFF)
+            continue;
+        /* image offset of this node: the extent that holds fork byte fork_off */
+        for (e = 0; e < 6; e += 2) {
+            uint64_t span = (uint64_t)v->ct_exts[e + 1] * v->dr_al_blk_siz;
+            if (v->ct_exts[e + 1] != 0 && fork_off < base + span) {
+                img_off = v->ab_base + (uint64_t)v->ct_exts[e] * v->dr_al_blk_siz + (fork_off - base);
+                break;
+            }
+            base += span;
+        }
+        if (e == 6)
+            ch_die("catalog node %lu lies outside the catalog extents", (unsigned long)node_idx);
+        num = ch_rd16(node + 10);
+        for (r = 0; r < num; r++) {
+            unsigned ro, klen, doff;
+            if (512 < 2 * (r + 1))
+                break;
+            ro = ch_rd16(node + 512 - 2 * (r + 1));
+            if (ro >= 512)
+                ch_die("catalog node %lu record %u offset %u out of range", (unsigned long)node_idx, r, ro);
+            klen = node[ro];
+            if (klen == 0)
+                continue;
+            if (ro + 7 > 512 || ro + 7 + node[ro + 6] > 512)
+                ch_die("catalog node %lu record %u key out of range", (unsigned long)node_idx, r);
+            doff = ro + 1 + klen + ((1 + klen) % 2);
+            if (doff >= 512 || node[doff] != 2 || doff + 98 > 512)
+                continue; /* folder (1), threads (3, 4) and anything else stay untouched */
+            files++;
+            if (node[doff + 24] || node[doff + 25] || node[doff + 34] || node[doff + 35]) {
+                uint8_t *p = img->p + img_off + doff;
+                p[24] = p[25] = p[34] = p[35] = 0;
+                changed++;
+            }
+        }
+    }
+    ch_buf_free(&ct);
+    if (n_files)
+        *n_files = files;
+    return changed;
+}

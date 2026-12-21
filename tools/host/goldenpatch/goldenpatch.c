@@ -21,8 +21,13 @@
  *            (hfs_hcopy.c reproduces their bytes); the full per-op list and FINAL hash match
  *            the frozen tool on both machines. A NULL entry in the op table would still stop
  *            the tool before any output is written.
+ *   stage 5  catalog_clear_start_blocks (owner-approved 2026-12-20, B4): clears filStBlk and
+ *            filRStBlk in every catalog file record, the last step before the FINAL hash
+ *            (documentation/research/findings/Disk_Catalog_Hygiene_2026-12-19.md). Not in the
+ *            frozen tool. `--clear-start-blocks --src A --out B` runs this step alone, for the
+ *            end-user patcher and the local 7100 builder, whose libhfs writes come later.
  * The tool builds golden-path images only: the stage-4b+ flags are required, and their
- * values are validated against the golden path (canonical PEF hashes, "Piedmont" title,
+ * values are validated against the golden path (canonical PEF hashes, "Appalachia" title,
  * machine-default RAM ceiling, 256 MiB expansion, perm-pool off) before any work, so the
  * tool can never silently produce a partial or divergent golden.
  *
@@ -42,7 +47,7 @@
  *    file; the folders it needs must already exist (the frozen code would create them with
  *    hfsutils; the patcher builds them into the volume).
  *  - the output may not lie under assets/disk-images (Rule 15: goldens stay untouched).
- * Everything else (256 MiB expansion, perm-pool off, "Piedmont", classic compat, canonical PEFs,
+ * Everything else (256 MiB expansion, perm-pool off, "Appalachia", classic compat, canonical PEFs,
  * the per-op list) is the golden path's. Without --end-user, --files-root and --gossamer-identity
  * are refused and the golden path is unchanged.
  *
@@ -80,6 +85,7 @@
 #include "coplandhost/sha256.h"
 #include "coplandhost/hfs.h"
 #include "coplandhost/hfs_expand.h"
+#include "coplandhost/hfs_write.h"
 #include "b2s_apply.h"
 #include "golden_prepatches.h"
 #include "stage4b.h"
@@ -95,7 +101,7 @@ typedef struct {
     int perm_pool_2mb; /* last explicit --perm(-no)-pool-2mb wins; absent = frozen None -> off */
     /* Stage-4b+ flags: parsed here, then validated against the golden-path values before
      * any work runs (see the header note). */
-    const char *finder_title; /* --finder-menu-title; must be "Piedmont" */
+    const char *finder_title; /* --finder-menu-title; must be "Appalachia" (B3 was "Piedmont"; B4 "Appalachia" from 2026-12-20) */
     int classic_compat;       /* --classic-compat; required on the golden path */
     const char *vectors_pef;  /* --blue-box-68k-vectors; must hash canonical */
     const char *gestalt_pef;  /* --gestalt-hardware; must hash canonical */
@@ -106,6 +112,7 @@ typedef struct {
     int end_user;             /* --end-user (see the header note) */
     int gossamer_identity;    /* --gossamer-identity (end-user mode only) */
     const char *files_root;   /* --files-root (end-user mode only) */
+    int clear_only;           /* --clear-start-blocks: only the catalog clean-up step, SRC -> OUT */
 } opts;
 
 /* Rule-15 geometry staging file (<dst>.partial next to the output image) for stage 4a;
@@ -150,6 +157,8 @@ static void usage(FILE *f)
           "                             B3 step): any RAM ceiling; see the header comment\n"
           "  --gossamer-identity         (end-user) the beige G3 identity install alone\n"
           "  --files-root DIR            (end-user) read tracked build inputs below DIR\n"
+          "  --clear-start-blocks        Only the catalog clean-up step on SRC (needs --out; no other\n"
+          "                             option): clear filStBlk/filRStBlk in every file record\n"
           "  -h, --help                  Show this listing and exit\n",
           f);
 }
@@ -221,7 +230,7 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
  * 999 / 1001 / 2756 @ 6899163). Golden-path validation refuses a non-canonical PEF
  * before any work runs. */
 #define CANONICAL_68K_VECTORS_SHA256 \
-    "fef2a8cd0c0059cea32e9f0404d0e29fddc4ba9132fe3347ef7248f854cc81ac"
+    "aab5f07d9c5c6f6f7274fba28642718b8690c16f5191b1b36def674558a89dc8"
 #define CANONICAL_GESTALT_HW_SHA256 \
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \
@@ -256,6 +265,20 @@ static void check_pef_canonical(const char *path, const char *canonical_sha)
         ch_die("%s: sha256 %s != canonical %s (the stage-4b+ tables bake in the canonical "
                "PEF bytes)", path, sha, canonical_sha);
     ch_buf_free(&b);
+}
+
+/* Final step of every image build (owner-approved 2026-12-20, Disk_Catalog_Hygiene_2026-12-19.md):
+ * hfsutils/libhfs writes each fork's start block into the unused filStBlk/filRStBlk fields of a
+ * catalog file record, and Apple's fsck_hfs flags any nonzero value. Clear both in every file
+ * record, in place in the image buffer; v is open on a copy with the buffer's geometry. */
+static void catalog_clear_step(ch_hfs *v, ch_buf *work, int *op)
+{
+    size_t files = 0, changed;
+    char sha[65];
+    changed = ch_hfs_clear_start_blocks(v, work, &files);
+    ch_sha256_hex(work->p, work->len, sha);
+    printf("OP %02d catalog_clear_start_blocks %s\n", ++*op, sha);
+    printf("CATCLEAN file_records=%lu cleared=%lu\n", (unsigned long)files, (unsigned long)changed);
 }
 
 int main(int argc, char **argv)
@@ -326,6 +349,9 @@ int main(int argc, char **argv)
         } else if (flag_is(a, "--gossamer-identity", &val)) {
             want_no_inline("--gossamer-identity", val);
             o.gossamer_identity = 1;
+        } else if (flag_is(a, "--clear-start-blocks", &val)) {
+            want_no_inline("--clear-start-blocks", val);
+            o.clear_only = 1;
         } else if (flag_is(a, "--files-root", &val)) {
             o.files_root = want_value(argc, argv, &i, "--files-root", val);
         } else {
@@ -342,12 +368,43 @@ int main(int argc, char **argv)
         fprintf(stderr, "goldenpatch: error: the following arguments are required: --src\n");
         return 2;
     }
+    if (o.clear_only) {
+        /* The standalone step (the end-user patcher and the 7100 builder call it after their own
+         * libhfs writes). Rule 15: SRC is never modified; OUT must be a different file. */
+        ch_buf img;
+        ch_hfs v;
+        int op = 0;
+        char *s_res, *d_res;
+        char sha[65];
+        if (!o.out || o.in_place)
+            ch_die("--clear-start-blocks needs --out (a path other than --src; Rule 15)");
+        s_res = ch_abspath(o.src);
+        d_res = ch_abspath(o.out);
+        if (strcmp(s_res, d_res) == 0)
+            ch_die("Refusing src == dst write (Rule 15)");
+        free(s_res);
+        free(d_res);
+        ch_buf_init(&img);
+        if (ch_read_file(o.src, &img) != 0)
+            ch_die("cannot read source image: %s", o.src);
+        ch_hfs_open(o.src, &v);
+        ch_sha256_hex(img.p, img.len, sha);
+        printf("# src_sha256=%s\n", sha);
+        catalog_clear_step(&v, &img, &op);
+        ch_hfs_close(&v);
+        ch_sha256_hex(img.p, img.len, sha);
+        printf("FINAL %s\n", sha);
+        if (ch_write_file(o.out, img.p, img.len) != 0)
+            ch_die("cannot write output image: %s", o.out);
+        ch_buf_free(&img);
+        return 0;
+    }
     if (o.json_report) {
         ch_die("--json-report: not yet ported; the build report needs the frozen JSON "
                "summary pipeline (this build prints the per-op hash list instead)");
     }
     /* Golden-path input validation, before any work: the stage-4b+ tables bake in these
-     * exact inputs (256 MiB expansion, perm-pool off, canonical PEFs, "Piedmont" title,
+     * exact inputs (256 MiB expansion, perm-pool off, canonical PEFs, "Appalachia" title,
      * machine-default RAM ceiling, classic compat on). Divergent inputs would produce a
      * non-golden image or die mid-table, so they die here instead. */
     if (o.expand_mb != 256)
@@ -356,8 +413,8 @@ int main(int argc, char **argv)
     if (o.perm_pool_2mb)
         ch_die("--perm-pool-2mb: the stage-4b+ tables were captured on the perm-pool-off "
                "path (the golden default); the BASE-PermPool-* batch must stay off");
-    if (!o.finder_title || strcmp(o.finder_title, "Piedmont") != 0)
-        ch_die("--finder-menu-title must be \"Piedmont\" (the golden-path title baked into "
+    if (!o.finder_title || strcmp(o.finder_title, "Appalachia") != 0)
+        ch_die("--finder-menu-title must be \"Appalachia\" (the golden-path title baked into "
                "the stage-4b+ tables); got %s",
                o.finder_title ? o.finder_title : "(absent)");
     if (!o.classic_compat)
@@ -520,6 +577,9 @@ int main(int argc, char **argv)
         in4b.end_user = o.end_user;
         in4b.files_root = o.files_root;
         ch_stage4b_apply(&work, &v2, &in4b, &op);
+
+        /* the last step before the FINAL hash: nothing writes through libhfs-style code after it */
+        catalog_clear_step(&v2, &work, &op);
 
         ch_hfs_close(&v2);
         remove(g_tmp_path);

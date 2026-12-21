@@ -3,7 +3,7 @@
 # Local copies: MacBinary II files under assets/corpus/ (git-ignored); a "main" starting with ':' is an
 # HFS path on the golden image (programs bundled with D11E4). Check: wsscorpus check THIS_FILE --golden IMG
 # expect = what a correct system does at P0; known = open ledger entries that stop it today.
-# The bundled programs hash the same on all three goldens promoted 2026-12-19 (pm7500 86635e03..., G3 1b058230..., 7100 20ca8604...).
+# The bundled programs hash the same on all three goldens promoted 2026-12-20 (pm7500 76b242e7..., G3 6b13605c..., 7100 805e84e0...).
 #
 # id	kind	source	name	version	main	data_sha256	rsrc_sha256	expect	known	evidence
 #
@@ -32,8 +32,8 @@ printerutility	ppc	os921-cd	Apple Printer Utility	2.2	printerutility/PPC Testers
 ie517	ppc	owner-archive	Internet Explorer	5.1.7	ie517/PPC Testers/Internet Explorer 5.1/Internet Explorer.bin	4891600c78815dd0e6258784d1608e87b1d6379007d72109055409e7426a7189	29c83094bc01ce1ea957ee24a566f4624c7a8a88e604b4c5a3682f0d45d80c5f	loader	-	PPC-TESTERS §1, §2 (OTInetClientLib missing, -2804)
 #
 # PPC Testers §4: installers
-photoshop401-inst	installer	owner-archive	Adobe Photoshop 4.0.1 installer	4.0.1	photoshop401-inst/Installers/Photoshop 4.0.1/Install Adobe Photoshop® 4.0.1.bin	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	9fe9a77f4904ef83e18562d1f1851f6bb011dc0e0d73ec682bc0915090b8b689	runs	F-32	PPC-TESTERS §4, §7.2 (first screens; crash at a later step)
-photoshop502-update	installer	owner-archive	Adobe Photoshop 5.0.2 Update	5.0.2	photoshop502-update/Installers/Photoshop 5.0.2 Update/Adobe® Photoshop® 5.0.2 Update.bin	5b86ba0e4c9eb89c6634a5bdf03794e5e0611bcaaa8db1b2c3d53002fe6f7daa	978bc6abbc31fb6085e2e0b0b35c86198707f3b021833a479846d4f141214223	runs	F-32	PPC-TESTERS §4, §7.2 (first screens; crash at a later step)
+photoshop401-inst	installer	owner-archive	Adobe Photoshop 4.0.1 installer	4.0.1	photoshop401-inst/Installers/Photoshop 4.0.1/Install Adobe Photoshop® 4.0.1.bin	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	9fe9a77f4904ef83e18562d1f1851f6bb011dc0e0d73ec682bc0915090b8b689	runs	-	PPC-TESTERS §4, §7.2; F-32 cleared (installs on to "Please insert the disk: Disk 2")
+photoshop502-update	installer	owner-archive	Adobe Photoshop 5.0.2 Update	5.0.2	photoshop502-update/Installers/Photoshop 5.0.2 Update/Adobe® Photoshop® 5.0.2 Update.bin	5b86ba0e4c9eb89c6634a5bdf03794e5e0611bcaaa8db1b2c3d53002fe6f7daa	978bc6abbc31fb6085e2e0b0b35c86198707f3b021833a479846d4f141214223	runs	-	PPC-TESTERS §4, §7.2; F-32 cleared (passes the quit-others step; its own "File not found" with no Photoshop 5.0 on the disk)
 photoshop50-inst	installer	owner-archive	Adobe Photoshop 5.0 upgrade installer	5.0	photoshop50-inst/Installers/Photoshop 5.0/Install Adobe Photoshop®.bin	a6b7965243488d32c55c6d9cd2f1e922fa38cd2d397161afbd9fa22ad3b27a34	bbee90fb81f487cd95ae45845c2a1223c1cdce9530788c83d7ded0e913f6cb1a	alert	-	PPC-TESTERS §4 (Verification Error: no earlier Photoshop on the disk)
 quicktime25-inst	installer	owner-archive	QuickTime 2.5 installer (Installer 4.0.3)	2.5	quicktime25-inst/Installers/QuickTime 2.5/QuickTime™ Install Disk 1/Installer.bin	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	4774a9263091885befa1d4a6d6bac42aeeeb2bfb1595c0c7655055e310e7b112	runs	FBB-14	PPC-TESTERS §4, §7.3
 quicktime505-inst	installer	owner-archive	QuickTime 5.0.5 installer (self-mounting image)	5.0.5	quicktime505-inst/Installers/QuickTime 5.0.5/QuickTime Installer.smi.bin	66ba539b2c0e55601aa01ad4dd0556e9c5a7072567e40b219bc283121ee8363f	73714a71320a109d42f5d331863abb8d96da289109051dbab33f69127c31a57b	runs	unnumbered	PPC-TESTERS §4 (Mixed Mode fatal error E->N, SysError -2526 flood)
@@ -49,7 +49,7 @@ simpletext13	68k	internet-archive	SimpleText	1.3	simpletext13/IA Testers/SimpleT
 macbench5	68k	internet-archive	MacBench	5.0	macbench5/IA Testers/MacBench 5/MacBench® 5.0.bin	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	73baa4554958da06618ce868f58fabb08fd91c8240ddd51155cb49b0f067cb97	runs	-	PPC-TESTERS §5, §7.4; F-34 cleared (68K by its resources; the findings table says PPC)
 #
 # Bundled with D11E4 (on every image; checked with --golden)
-chooser	ppc	bundled	Chooser	8.0d11c6dbg	:Mac OS Folder:Apple Menu Items:Chooser	a957b03260a28ac1b003b75a0e5a99b86c5e01273115f5f66b0b3aea98dbce8b	36a50878b7192adfc3d7d939df2e009cc8153d5ef985866fff88af8fbf8dfc90	runs	F-30	ledger F-30 (quits at start without AppleTalk on pm7500 and pmg3dt)
+chooser	ppc	bundled	Chooser	8.0d11c6dbg	:Mac OS Folder:Apple Menu Items:Chooser	c38c198ce4dd2ec66bbaf1d8af3e0647c57ef3696543ebafa69321105ff821d2	36a50878b7192adfc3d7d939df2e009cc8153d5ef985866fff88af8fbf8dfc90	runs	-	ledger F-30; F-30 cleared (opens with its printer list without AppleTalk)
 appletalk-setup	ppc	bundled	AppleTalk Setup	8.0d11c4dbg	:Mac OS Folder:Apple Menu Items:AppleTalk Setup	f2676f3528557011116d2ecacd1577715f3d68d1072d91e9903c2b25d221080e	a86e564a99fa01470477ea77a2a50396aa2b31cedc29a5e9df56f48c7b26c023	unknown	-	not yet run as a corpus program
 gxslidemaster	ppc	bundled	GXSlidemaster	8d11c12	:Mac OS 8 Applications:GXSlidemaster	7b99fb800d89cc126c8b44bb1b9edf12068725ed0313b802c9f95aa66b98a083	e90f8dd847e5e89c2461be80b3f64bc45f6490e45d5408c3466dc65847b3eb5d	unknown	-	not yet run as a corpus program
 monitorscp-ppc	ppc	bundled	MonitorsCP.ppc	8d11c4	:Mac OS 8 Applications:MonitorsCP.ppc	62368b3e6ceb08910bd15c6dd829ffc8045d998e57307b5708a6afceac94ed3a	34fa6efadc4622a2329ffc9c7ca95964b6e63c0d2c0817503f5a824eb12c79c6	unknown	-	not yet run as a corpus program

@@ -7,7 +7,7 @@
  * full op list ported (Claude 2026-12-15) the test runs two cases instead:
  *
  *  1. success: the real goldenpatch (pm mode) on the real B2 asset must exit 0, print every
- *     numbered op (52 "OP " lines), write the output image, leave no .partial, and end with the
+ *     numbered op (58 "OP " lines), write the output image, leave no .partial, and end with the
  *     pinned pm7500 golden hash on its FINAL line (the frozen Python's output up to 2026-12-16, ADR-0009 Phase 3:
  *     this is also the end-to-end equivalence check on every `make check`);
  *  2. die after staging: the same run on a copy of the asset with one byte of ProcessServer's data
@@ -42,8 +42,26 @@
  * full CST PASS on pm7500, pmg3dt and pm7100. Before: 96f4614d… / 52 ops (batch 1, the same
  * evening, kept as *.pre_b4b2a.img); 02ecfbb1… / 50 ops (FBB-12 promotion, 2026-12-16; frozen
  * b2s_golden_patcher.py output, kept as *.pre_b4b1.img). */
-#define PM7500_GOLDEN_SHA256 "86635e030885418a4563119ac07ac4ca25e63d985390bac0f9a7e40953c8feae"
-#define PM7500_OPS 53
+/* 2026-12-20: F-30 chooser_no_appletalk is op 54 (pin c7ab1b36…); the Finder menu title Piedmont -> Appalachia (B4 codename) then moved it to faa712fc…. The promotion is
+ * pending (the golden on disk is still 86635e03… until the full CST x3 pass).
+ * 2026-12-20: op 55 catalog_clear_start_blocks (filStBlk/filRStBlk cleared in every catalog file
+ * record, the last step) moves the FINAL hash from faa712fc… to c08bf850….
+ * 2026-12-20: aedatamodel_desc_check (F-32, after chooser_no_appletalk; 56 numbered ops in all)
+ * moves it from c08bf850… to 5d17c0be…; promotion pending the full CST x3.
+ * 2026-12-20: finder_about_enable, coremenu_nilport_wmgr and system_menus_add (B4 batch 2: About item,
+ * HyperCard nil port and System menus, after aedatamodel_desc_check; 59 numbered ops) move it from
+ * 5d17c0be… to b80a1fce…; promotion pending the full CST x3.
+ * 2026-12-20: the canonical 68kExceptionVectors.pef moves to FBB-13 (aab5f07d…, 23,712 B) and the
+ * FINAL hash from b80a1fce… to 90d2c54b… (59 ops unchanged); promotion pending the full CST x3.
+ * 2026-12-20: F-32 widened to 8 guard sites (aedatamodel_desc_check, sites C1..C6; 59 ops unchanged):
+ * 90d2c54b… to eb1181b7…; promotion pending the full CST x3.
+ * 2026-12-20 (later): site C7 (AEConvertDescToAppleEvent, the target descriptor; sweep after the eight-site run):
+ * eb1181b7… to 1e6d1424…; promotion pending the full CST x3.
+ * 2026-12-20 (owner "Defer, keep it built"): system_menus_add left out of the golden build (58 ops); FINAL hash 1e6d1424… to the value below; promotion pending the full CST x3.
+ * 2026-12-20 19:57: PROMOTED after full CST x3 and WS-R x3; the golden on disk is now this value (the
+ * previous golden 86635e03… is kept as *.pre_b4b2.img). */
+#define PM7500_GOLDEN_SHA256 "76b242e75fc9381b88b178980ea34459586f00123c9122edb6abd7379c1e2ff4"
+#define PM7500_OPS 58
 
 static int file_exists(const char *path)
 {
@@ -63,7 +81,7 @@ static int run_goldenpatch(const char *exe, const char *src, const char *out, co
     *op_lines = 0;
     final_sha[0] = 0;
     snprintf(cmd, sizeof cmd,
-             "\"%s\" --src \"%s\" --out \"%s\" --finder-menu-title Piedmont --classic-compat "
+             "\"%s\" --src \"%s\" --out \"%s\" --finder-menu-title Appalachia --classic-compat "
              "--blue-box-68k-vectors \"%s/68kExceptionVectors.pef\" "
              "--gestalt-hardware \"%s/GestaltHardware.pef\" "
              "--block-storage-server \"%s/BlockStorageServer.pef\"",

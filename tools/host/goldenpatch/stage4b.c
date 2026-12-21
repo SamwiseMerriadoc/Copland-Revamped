@@ -9,7 +9,10 @@
  *
  * After the port (2026-12-19, B4 batch 1): two library fixes the frozen Python never had,
  * devices_dctl_range (F-31) and coreresources_lang_check (F-33), run after
- * devices_refnum0_badunit; then fontobjects_fond_style_check (F-34, batch 2a, the same evening).
+ * devices_refnum0_badunit; then fontobjects_fond_style_check (F-34, batch 2a, the same evening);
+ * then chooser_no_appletalk (F-30, 2026-12-20); then aedatamodel_desc_check (F-32, 2026-12-20);
+ * then finder_about_enable (About item) and coremenu_nilport_wmgr (HyperCard nil port), both
+ * 2026-12-20. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -3065,6 +3068,28 @@ typedef struct {
     size_t n;
 } ch_site_patch;
 
+/* Check the fork's SHA-256 and every site's old bytes, then write the new bytes (all in memory, no
+ * catalog). Dies before touching anything when the hash or any site differs. Split out of
+ * install_site_patches so the F-30 unit test can drive it on a synthetic fork. */
+static void patch_sites_in_fork(ch_buf *old, const char *sha256, const char *sha_msg,
+                                const char *site_msg, const ch_site_patch *ps, size_t n_ps)
+{
+    char sha[65];
+    size_t code_off, k;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha256) != 0)
+        ch_die("%s", sha_msg);
+    code_off = ch_rd32(old->p + 40 + 20); /* section-0 container offset */
+    for (k = 0; k < n_ps; k++) {
+        size_t at = code_off + ps[k].site;
+        if (at + ps[k].n > old->len || memcmp(old->p + at, ps[k].old_b, ps[k].n) != 0)
+            ch_die(site_msg, ps[k].site);
+    }
+    for (k = 0; k < n_ps; k++)
+        memcpy(old->p + code_off + ps[k].site, ps[k].new_b, ps[k].n);
+}
+
 /* sha_msg / site_msg: the frozen error messages (site_msg gets the site offset as %x) */
 static void install_site_patches(ch_buf *work, ch_hfs *v, const ch_hfs_file *files, size_t n_files,
                                  const char *path, const char *sha256, const char *sha_msg,
@@ -3072,21 +3097,9 @@ static void install_site_patches(ch_buf *work, ch_hfs *v, const ch_hfs_file *fil
 {
     const ch_hfs_file *ent = ch_hfs_find(files, n_files, path);
     ch_buf old;
-    char sha[65];
-    size_t code_off, k;
 
     ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
-    ch_sha256_hex(old.p, old.len, sha);
-    if (strcmp(sha, sha256) != 0)
-        ch_die("%s", sha_msg);
-    code_off = ch_rd32(old.p + 40 + 20); /* section-0 container offset */
-    for (k = 0; k < n_ps; k++) {
-        size_t at = code_off + ps[k].site;
-        if (at + ps[k].n > old.len || memcmp(old.p + at, ps[k].old_b, ps[k].n) != 0)
-            ch_die(site_msg, ps[k].site);
-    }
-    for (k = 0; k < n_ps; k++)
-        memcpy(old.p + code_off + ps[k].site, ps[k].new_b, ps[k].n);
+    patch_sites_in_fork(&old, sha256, sha_msg, site_msg, ps, n_ps);
     pad_to_physical(&old, ent->d_py_len, path);
     ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
     ch_buf_free(&old);
@@ -3520,6 +3533,760 @@ static void apply_fontobjects_fond_style_check(ch_buf *work, ch_hfs *v, const ch
     ch_buf_free(&extra);
     ch_buf_free(&old);
     free(members);
+}
+
+/* op chooser_no_appletalk (F-30, owner 2026-12-19, "let the Chooser run without AppleTalk"). The
+ * Chooser quits silently at start when Open Transport cannot open AppleTalk (pm7500 and pmg3dt:
+ * OTAsyncOpenAppleTalkServices returns -3201). Two same-size edits in its code fragment:
+ *  P1 code+0xAB90 (OTCreateZonesEnumerator): `beq` (scan failed -> delete the zone list) becomes
+ *     `nop`, so the enumerator is returned as a finished, empty list; the Chooser then lays out
+ *     its window without a zone list. A working AppleTalk never takes that branch.
+ *  P2 code+0x2E0 (AppleTalkLookup::Init): `or r31,r3,r3` becomes `li r31,0`, so a failed NBP
+ *     mapper open leaves an empty entity list instead of failing Initialize. No effect when the
+ *     mapper opens (r3 is already 0).
+ * DEVIATION from D11E4: the Chooser runs without AppleTalk; AppleTalk-only printing still fails. */
+static const uint8_t chooser_p1_old[4] = { 0x41, 0x82, 0x00, 0x0C };
+static const uint8_t chooser_p1_new[4] = { 0x60, 0x00, 0x00, 0x00 };
+static const uint8_t chooser_p2_old[4] = { 0x7C, 0x7F, 0x1B, 0x78 };
+static const uint8_t chooser_p2_new[4] = { 0x3B, 0xE0, 0x00, 0x00 };
+static const ch_site_patch chooser_ps[2] = { { 0xAB90u, chooser_p1_old, chooser_p1_new, 4 },
+                                             { 0x2E0u, chooser_p2_old, chooser_p2_new, 4 } };
+#define CHOOSER_SHA256 "a957b03260a28ac1b003b75a0e5a99b86c5e01273115f5f66b0b3aea98dbce8b"
+#define CHOOSER_SHA_MSG "Chooser is not the known D11E4 original; refusing the F-30 patch"
+#define CHOOSER_SITE_MSG "unexpected Chooser bytes at code+0x%x"
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* F-30 hook: run the Chooser's two-site patch on a synthetic fork. sha_override NULL = the real
+ * D11E4 Chooser hash (a synthetic fork then dies on the hash check); non-NULL stands in for it so
+ * the site checks and the byte edits can be tested asset-free. */
+void ch_stage4b_test_chooser_patch(ch_buf *fork, const char *sha_override)
+{
+    patch_sites_in_fork(fork, sha_override ? sha_override : CHOOSER_SHA256, CHOOSER_SHA_MSG,
+                        CHOOSER_SITE_MSG, chooser_ps, 2);
+}
+#endif
+
+static void apply_chooser_no_appletalk(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, ":Mac OS Folder:Apple Menu Items:Chooser",
+                         CHOOSER_SHA256, CHOOSER_SHA_MSG, CHOOSER_SITE_MSG, chooser_ps, 2);
+}
+
+/* op aedatamodel_desc_check (F-32, owner 2026-12-20: "AEDataModel checks that the descriptor is its
+ * own and otherwise returns -1704, errAENotAEDesc"). D11E4's AEDataModel reads dataHandle+8
+ * unchecked, so a program that passes a descriptor whose dataHandle is not one of the library's own
+ * 0x18-byte records (VISE installers: the 'from' attribute's value; the Finder alias path:
+ * dataHandle 0x009A0002) takes a task exception. Two sub-descriptor funnels get a guard:
+ *  A code+0xDC84 _eAEConvertDescToSubDesc (the word `lwz r4,0x38(r1)`, after the null test)
+ *  B code+0xDB68 _eAEConvertAppleEventAttributesToSubDesc (`lwz r7,0x38(r1)`, after its type test)
+ * Each becomes a branch to an appended stub that calls Valid(desc) and, when it refuses, returns
+ * -1704: A loads -1704 and leaves through its epilogue (+0xDCD4, which returns the result slot's
+ * register r3 after addi/lwz/mtlr/blr); B branches to its own existing `li r3,-1704` exit (+0xDB40).
+ * Valid(desc): dataHandle D is word aligned, readable for 0x18 bytes (Kernel:CheckUserAccess, one
+ * new import), starts with 'aevt' (the tag the library's one allocator stores), and its root (D+8)
+ * is 0 or a readable aligned word. dataHandle 0 is never probed (the caller tested AEDescIsNull);
+ * root 0 is accepted without a probe (address 0 reads as accessible, measured 2026-12-20). A
+ * non-zero probe status is "bad". Appended code is 120 words (480 B): the first 62 as above.
+ * Owner 2026-12-20 ("All 8 spots, test first") widened the guard to six more funnels that read a
+ * caller descriptor's record before any guarded call (gap analysis; each stub is the same pattern,
+ * `lwz r3,<desc slot>; bl Valid; cmpwi; bne fail`, then the displaced word and a branch back):
+ *  C1 +0x78B8 _eAEDuplicateDesc (also AECoerceDesc to the same type, the target/reply descriptor of
+ *     AECreateAppleEvent): fail = result slot -1704, then the function's own `result != 0` tail +0x79FC
+ *  C2 +0x7784 _eAEDisposeDesc, after its null test (null never probes): fail = AEClearDesc on the
+ *     descriptor, return -1704 through the epilogue +0x7840
+ *  C3 +0x6608 _eAEConvertDescToAEDF: fail = its own `li r3,-1704` (+0x6600)
+ *  C4 +0x4EC4 AddUnusedParameter: fail = its null exit +0x4EBC (returns 0; the caller's next,
+ *     guarded, call returns -1704)
+ *  C5 +0x508C RemoveUnusedParameter: fail = its null exit +0x5084 (same)
+ *  C6 +0xBF9C _eAECreateStreamToAppendDescList: no null test in the original and a null list only
+ *     faults there (AEGetDescNodeTreeRoot reads 8(0)), and no creator makes a null list, so a null
+ *     dataHandle fails too (no probe); fail = *stream = 0, return -1704 through the epilogue +0xC1CC
+ *  C7 +0x43B0 AEConvertDescToAppleEvent (the one function behind AECreateAppleEvent, AECustomCreateAppleEvent,
+ *     AEConvertAEDFToAppleEvent and AEConvertStreamToAppleEvent), the target address descriptor at 0x80(r1),
+ *     found by the sweep after the eight-site run (AECreateAttrsNodeTree, its only user, called
+ *     AEGetDescNodeTreeDepth on it unchecked). The guard sits at the top of the function, before the result
+ *     event is created, so nothing is allocated yet: a null dataHandle or a refused record leaves through
+ *     the function's own epilogue (+0x4764) with -1704 (r31 and LR restored there).
+ * DEVIATION from D11E4: a foreign descriptor fails with -1704 instead of faulting; stale
+ * (freed, unreused) descriptors still pass. AEGetAppleEventCommonData (no error channel) and the
+ * AESubDesc calls stay unguarded. */
+#define AEDM_PATH ":System Libraries:AEDataModel"
+#define AEDM_SHA256 "81046974f7b90bd55342cc2407ddf67973deff35d0d97ee29b158ef6547d06de"
+#define AEDM_CODE_LEN 0xF4D8u
+#define AEDM_SITE_A 0xDC84u    /* lwz r4,0x38(r1) */
+#define AEDM_RESUME_A 0xDC88u
+#define AEDM_EXIT_A 0xDCD4u    /* epilogue: addi r1,r1,64; lwz r0,8(r1); mtlr r0; blr */
+#define AEDM_SITE_B 0xDB68u    /* lwz r7,0x38(r1) */
+#define AEDM_RESUME_B 0xDB6Cu
+#define AEDM_FAIL_B 0xDB40u    /* li r3,-1704 ; b epilogue */
+#define AEDM_STUB_WORDS 130u
+#define AEDM_STUB_PAD 520u
+#define AEDM_CSTUBS 0x100u     /* offset in the appended area of the C1..C6 stubs (after A/B/Valid + pad) */
+#define AEDM_C1_SITE 0x78B8u   /* lwz r3,0x78(r1) */
+#define AEDM_C1_RESUME 0x78BCu
+#define AEDM_C1_FAIL 0x79FCu   /* the function's `result != 0` tail */
+#define AEDM_C2_SITE 0x7784u   /* lwz r4,0x58(r1) */
+#define AEDM_C2_RESUME 0x7788u
+#define AEDM_C2_CLEAR 0xEEC4u  /* _eAEClearDesc glue */
+#define AEDM_C2_EXIT 0x7840u   /* epilogue: addi r1,r1,64; ... blr */
+#define AEDM_C3_SITE 0x6608u   /* lwz r3,0x78(r1) */
+#define AEDM_C3_RESUME 0x660Cu
+#define AEDM_C3_FAIL 0x6600u   /* li r3,-1704 ; b epilogue */
+#define AEDM_C4_SITE 0x4EC4u   /* lwz r3,0x78(r1) */
+#define AEDM_C4_RESUME 0x4EC8u
+#define AEDM_C4_FAIL 0x4EBCu   /* li r3,0 ; b epilogue */
+#define AEDM_C5_SITE 0x508Cu   /* lwz r3,0x68(r1) */
+#define AEDM_C5_RESUME 0x5090u
+#define AEDM_C5_FAIL 0x5084u   /* li r3,0 ; b epilogue */
+#define AEDM_C6_SITE 0xBF9Cu   /* lwz r3,0x6C(r1) */
+#define AEDM_C6_RESUME 0xBFA0u
+#define AEDM_C6_EXIT 0xC1CCu   /* epilogue: addi r1,r1,80; lwz r0,8(r1); mtlr r0; blr */
+#define AEDM_C7_STUB 0x1DCu    /* offset in the appended area of the C7 stub (after C6) */
+#define AEDM_C7_SITE 0x43B0u   /* li r3,0 */
+#define AEDM_C7_RESUME 0x43B4u
+#define AEDM_C7_EXIT 0x4764u   /* epilogue: addi r1,r1,96; lwz r0,8(r1); mtlr r0; lwz r31,-4(r1); blr */
+#define AEDM_ERR_NOT_AE_DESC 0x3860F958u /* li r3,-1704 */
+
+/* unmodified words around the sites (code offset, word) */
+static const struct { uint32_t off, w; } aedm_expect[] = {
+    { 0xDC6Cu, 0x48001469u }, { 0xDC78u, 0x4182000Cu }, { 0xDC7Cu, 0x3860F935u },
+    { 0xDC80u, 0x48000054u }, { 0xDC84u, 0x80810038u }, { 0xDC88u, 0x38A00000u },
+    { 0xDCD4u, 0x38210040u },
+    { 0xDB3Cu, 0x4182000Cu }, { 0xDB40u, 0x3860F958u }, { 0xDB44u, 0x48000070u },
+    { 0xDB5Cu, 0x4186000Cu }, { 0xDB60u, 0x3860F959u }, { 0xDB64u, 0x48000050u },
+    { 0xDB68u, 0x80E10038u }, { 0xDB6Cu, 0x39000000u }, { 0xDBB4u, 0x38210040u },
+    /* C1..C6 (site, resume word and failure exit of each) */
+    { 0x78B4u, 0x408200A4u }, { 0x78B8u, 0x80610078u }, { 0x78BCu, 0x48000555u }, { 0x79FCu, 0x80C10038u },
+    { 0x7780u, 0x408200ACu }, { 0x7784u, 0x80810058u }, { 0x7788u, 0x80A40000u }, { 0x782Cu, 0x80610058u },
+    { 0x7830u, 0x48007695u }, { 0x7840u, 0x38210040u },
+    { 0x65FCu, 0x4182000Cu }, { 0x6600u, 0x3860F958u }, { 0x6604u, 0x48000098u }, { 0x6608u, 0x80610078u },
+    { 0x660Cu, 0x480018A1u },
+    { 0x4EB8u, 0x4182000Cu }, { 0x4EBCu, 0x38600000u }, { 0x4EC0u, 0x48000160u }, { 0x4EC4u, 0x80610078u },
+    { 0x4EC8u, 0x8081007Cu },
+    { 0x5080u, 0x4182000Cu }, { 0x5084u, 0x38600000u }, { 0x5088u, 0x480000D4u }, { 0x508Cu, 0x80610068u },
+    { 0x5090u, 0x4800A0EDu },
+    { 0xBF98u, 0x9061003Cu }, { 0xBF9Cu, 0x8061006Cu }, { 0xBFA0u, 0x4800320Du }, { 0xC1CCu, 0x38210050u },
+    { 0x43ACu, 0x91410094u }, { 0x43B0u, 0x38600000u }, { 0x43B4u, 0x90610038u }, { 0x43B8u, 0x8081008Cu },
+    { 0x4764u, 0x38210060u }
+};
+
+/* The PEF TVector call of Kernel:CheckUserAccess (r3,r4,r5 already set): 7 words. */
+#define AEDM_CALL(slot_disp) \
+    (0x81820000u | ((slot_disp) & 0xFFFFu)), 0x90410014u, 0x800C0000u, 0x804C0004u, 0x7C0903A6u, \
+    0x4E800421u, 0x80410014u
+
+/* The six C stubs (words at s+AEDM_CSTUBS..): lwz r3,slot(r1); bl Valid; cmpwi r3,0; bne fail; the
+ * displaced word; b resume; then the failure exit. The shared three-word guard prefix is `guard`. */
+static unsigned aedm_guard(uint32_t s, uint32_t *w, unsigned k, uint32_t slot_word, uint32_t valid,
+                           uint32_t fail)
+{
+    const uint32_t a = s + 4u * k;
+    w[k] = slot_word;
+    w[k + 1] = ch_ppc_branch(a + 4u, valid, 1);
+    w[k + 2] = 0x2C030000u;
+    w[k + 3] = pef_ppc_bc(a + 12u, fail, 0x40820000u);
+    return k + 4u;
+}
+
+static void aedm_cstubs(uint32_t s, uint32_t *w)
+{
+    const uint32_t valid = s + 0x38u;
+    uint32_t a, fail;
+    unsigned k = AEDM_CSTUBS / 4u;
+
+    /* C1: fail = li r3,-1704; stw r3,0x38(r1); b tail */
+    a = s + 4u * k;
+    fail = a + 0x18u;
+    k = aedm_guard(s, w, k, 0x80610078u, valid, fail);
+    w[k++] = 0x80610078u;
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C1_RESUME, 0);
+    k++;
+    w[k++] = AEDM_ERR_NOT_AE_DESC;
+    w[k++] = 0x90610038u;
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C1_FAIL, 0);
+    k++;
+
+    /* C2: fail = AEClearDesc(desc); restore r2; li r3,-1704; b epilogue */
+    a = s + 4u * k;
+    fail = a + 0x18u;
+    k = aedm_guard(s, w, k, 0x80610058u, valid, fail);
+    w[k++] = 0x80810058u;
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C2_RESUME, 0);
+    k++;
+    w[k++] = 0x80610058u;
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C2_CLEAR, 1);
+    k++;
+    w[k++] = 0x80410014u;
+    w[k++] = AEDM_ERR_NOT_AE_DESC;
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C2_EXIT, 0);
+    k++;
+
+    /* C3, C4, C5: fail = a branch to the function's own exit */
+    {
+        static const struct { uint32_t slot, resume, fail; } c[3] = {
+            { 0x80610078u, AEDM_C3_RESUME, AEDM_C3_FAIL },
+            { 0x80610078u, AEDM_C4_RESUME, AEDM_C4_FAIL },
+            { 0x80610068u, AEDM_C5_RESUME, AEDM_C5_FAIL }
+        };
+        unsigned i;
+        for (i = 0; i < 3; i++) {
+            a = s + 4u * k;
+            fail = a + 0x18u;
+            k = aedm_guard(s, w, k, c[i].slot, valid, fail);
+            w[k++] = c[i].slot;
+            w[k] = ch_ppc_branch(s + 4u * k, c[i].resume, 0);
+            k++;
+            w[k] = ch_ppc_branch(s + 4u * k, c[i].fail, 0);
+            k++;
+        }
+    }
+
+    /* C6: a null dataHandle fails without a probe; fail = *stream = 0, li r3,-1704, epilogue */
+    a = s + 4u * k;
+    fail = a + 0x24u;
+    w[k++] = 0x80610068u;                                  /* lwz r3,0x68(r1)  the list descriptor */
+    w[k++] = 0x80830004u;                                  /* lwz r4,4(r3)     its dataHandle */
+    w[k++] = 0x28040000u;                                  /* cmplwi r4,0 */
+    w[k] = pef_ppc_bc(s + 4u * k, fail, 0x41820000u);      /* beq fail */
+    k++;
+    w[k] = ch_ppc_branch(s + 4u * k, valid, 1);
+    k++;
+    w[k++] = 0x2C030000u;
+    w[k] = pef_ppc_bc(s + 4u * k, fail, 0x40820000u);
+    k++;
+    w[k++] = 0x8061006Cu;                                  /* displaced lwz r3,0x6C(r1) */
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C6_RESUME, 0);
+    k++;
+    w[k++] = 0x80810070u;                                  /* lwz r4,0x70(r1)  the stream pointer */
+    w[k++] = 0x38A00000u;                                  /* li r5,0 */
+    w[k++] = 0x90A40000u;                                  /* stw r5,0(r4) */
+    w[k++] = AEDM_ERR_NOT_AE_DESC;
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C6_EXIT, 0);
+    k++;
+
+    /* C7: top of AEConvertDescToAppleEvent; null dataHandle fails without a probe */
+    a = s + 4u * k;
+    fail = a + 0x24u;
+    w[k++] = 0x80610080u;                                  /* lwz r3,0x80(r1)  the target descriptor */
+    w[k++] = 0x80830004u;                                  /* lwz r4,4(r3)     its dataHandle */
+    w[k++] = 0x28040000u;                                  /* cmplwi r4,0 */
+    w[k] = pef_ppc_bc(s + 4u * k, fail, 0x41820000u);      /* beq fail */
+    k++;
+    w[k] = ch_ppc_branch(s + 4u * k, valid, 1);
+    k++;
+    w[k++] = 0x2C030000u;
+    w[k] = pef_ppc_bc(s + 4u * k, fail, 0x40820000u);
+    k++;
+    w[k++] = 0x38600000u;                                  /* displaced li r3,0 */
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C7_RESUME, 0);
+    k++;
+    w[k++] = AEDM_ERR_NOT_AE_DESC;
+    w[k] = ch_ppc_branch(s + 4u * k, AEDM_C7_EXIT, 0);
+}
+
+static void aedm_stub(uint32_t s, uint32_t slot_disp, ch_buf *out)
+{
+    const uint32_t valid = s + 0x38u, fail_a = s + 0x30u, bad = valid + 0xACu, good = valid + 0xA4u,
+                   outl = valid + 0xB0u;
+    uint32_t w[AEDM_STUB_WORDS] = {  /* words past Valid (+0xF8) stay 0: padding, then C1..C6 */
+        /* A: s+0x00 */
+        0x80610058u,                                               /* lwz r3,88(r1)  the descriptor */
+        0, 0x2C030000u, 0,                                         /* bl Valid; cmpwi r3,0; bne fail_a */
+        0x80810038u, 0,                                            /* displaced lwz r4,56(r1); b resume */
+        /* B: s+0x18 */
+        0x80610058u, 0, 0x2C030000u, 0,                            /* ... bne AEDM_FAIL_B */
+        0x80E10038u, 0,                                            /* displaced lwz r7,56(r1); b resume */
+        /* fail_a: s+0x30 */
+        AEDM_ERR_NOT_AE_DESC, 0,                                   /* li r3,-1704; b exit */
+        /* Valid: s+0x38 */
+        0x7C0802A6u, 0x90010008u, 0x9421FFC0u,                     /* mflr r0; stw r0,8(r1); stwu r1,-64(r1) */
+        0x80830004u,                                               /* lwz r4,4(r3)   D */
+        0x70850003u, 0,                                            /* andi. r5,r4,3; bne bad */
+        0x90810038u, 0x7C832378u, 0x38800018u, 0x38A00001u,        /* save D; r3=D r4=0x18 r5=1 */
+        AEDM_CALL(slot_disp),
+        0x2C030000u, 0,                                            /* cmpwi r3,0; bne bad */
+        0x80810038u, 0x80A40000u, 0x3CC06165u, 0x60C67674u,        /* r4=D; r5=*D; r6='aevt' */
+        0x7C053040u, 0,                                            /* cmplw r5,r6; bne bad */
+        0x80640008u, 0x28030000u, 0,                               /* lwz r3,8(r4); cmplwi r3,0; beq good */
+        0x70650003u, 0,                                            /* andi. r5,r3,3; bne bad */
+        0x38800004u, 0x38A00001u,
+        AEDM_CALL(slot_disp),
+        0x2C030000u, 0,                                            /* cmpwi r3,0; bne bad */
+        0x38600000u, 0,                                            /* good: li r3,0; b out */
+        0x38600001u,                                               /* bad: li r3,1 */
+        0x38210040u, 0x80010008u, 0x7C0803A6u, 0x4E800020u         /* out: epilogue, blr */
+    };
+    unsigned k;
+
+    w[1] = ch_ppc_branch(s + 0x04u, valid, 1);
+    w[3] = pef_ppc_bc(s + 0x0Cu, fail_a, 0x40820000u);
+    w[5] = ch_ppc_branch(s + 0x14u, AEDM_RESUME_A, 0);
+    w[7] = ch_ppc_branch(s + 0x1Cu, valid, 1);
+    w[9] = pef_ppc_bc(s + 0x24u, AEDM_FAIL_B, 0x40820000u);
+    w[11] = ch_ppc_branch(s + 0x2Cu, AEDM_RESUME_B, 0);
+    w[13] = ch_ppc_branch(s + 0x34u, AEDM_EXIT_A, 0);
+    w[valid / 4u - s / 4u + 5u] = pef_ppc_bc(valid + 0x14u, bad, 0x40820000u);
+    w[(valid + 0x48u - s) / 4u] = pef_ppc_bc(valid + 0x48u, bad, 0x40820000u);
+    w[(valid + 0x60u - s) / 4u] = pef_ppc_bc(valid + 0x60u, bad, 0x40820000u);
+    w[(valid + 0x6Cu - s) / 4u] = pef_ppc_bc(valid + 0x6Cu, good, 0x41820000u);
+    w[(valid + 0x74u - s) / 4u] = pef_ppc_bc(valid + 0x74u, bad, 0x40820000u);
+    w[(valid + 0xA0u - s) / 4u] = pef_ppc_bc(valid + 0xA0u, bad, 0x40820000u);
+    w[(valid + 0xA8u - s) / 4u] = ch_ppc_branch(valid + 0xA8u, outl, 0);
+    aedm_cstubs(s, w);
+    ch_buf_init(out);
+    for (k = 0; k < AEDM_STUB_WORDS; k++)
+        ch_buf_u32(out, w[k]);
+}
+
+/* The whole transform on one AEDataModel fork. expect_sha256 pins the input; max_len is the file's
+ * physical length. Dies on a wrong hash, unexpected bytes, a TOC displacement out of reach or a
+ * grown fork longer than max_len. */
+static void aedm_desc_check_pef(const uint8_t *old, size_t old_len, const char *expect_sha256,
+                                size_t max_len, ch_buf *out)
+{
+    ch_pef p;
+    ch_buf relaid, with_import, extra, stub;
+    uint32_t toc, slot = 0, grew_at, code_off, code_len, disp;
+    char sha[65];
+    size_t k;
+
+    ch_sha256_hex(old, old_len, sha);
+    if (strcmp(sha, expect_sha256) != 0)
+        ch_die("AEDataModel is not the known D11E4 original; refusing the F-32 patch");
+    if (old_len < 40 + 28 * 3u || ch_rd16(old + 32) < 1 || old[40 + 24] != 0)
+        ch_die("unexpected AEDataModel section layout");
+    code_off = ch_rd32(old + 40 + 20);
+    code_len = ch_rd32(old + 40 + 16);
+    if (code_len != AEDM_CODE_LEN || (size_t)code_off + code_len > old_len)
+        ch_die("unexpected AEDataModel code section length");
+    for (k = 0; k < sizeof aedm_expect / sizeof aedm_expect[0]; k++)
+        if (ch_rd32(old + code_off + aedm_expect[k].off) != aedm_expect[k].w)
+            ch_die("unexpected AEDataModel bytes at code+0x%x", aedm_expect[k].off);
+    ch_pef_open(old, old_len, 0, &p);
+    toc = ch_pef_fragment_toc(&p);
+    ch_pef_close(&p);
+    ch_pef_loader_last(old, old_len, &relaid);
+    ch_pef_append_import(relaid.p, relaid.len, "Kernel", "CheckUserAccess", CH_PEF_TVECT_SYMBOL, 0,
+                         &with_import, &slot, NULL);
+    ch_buf_free(&relaid);
+    disp = slot - toc;
+    if (slot < toc || disp > 0x7FFFu)
+        ch_die("CheckUserAccess TOC slot is out of reach of the TOC base");
+    aedm_stub(code_len, disp, &stub);
+    ch_buf_init(&extra);
+    ch_buf_put(&extra, stub.p, stub.len);
+    ch_buf_zero(&extra, AEDM_STUB_PAD - stub.len);
+    ch_buf_free(&stub);
+    ch_pef_grow_code_section(with_import.p, with_import.len, extra.p, extra.len, out, &grew_at);
+    ch_buf_free(&extra);
+    ch_buf_free(&with_import);
+    if (grew_at != code_len)
+        ch_die("code growth offset mismatch");
+    if (out->len > max_len)
+        ch_die("AEDataModel grows to %lu B, beyond its %lu B allocation", (unsigned long)out->len,
+               (unsigned long)max_len);
+    code_off = ch_rd32(out->p + 40 + 20);
+    ch_wr32(out->p + code_off + AEDM_SITE_A, ch_ppc_branch(AEDM_SITE_A, code_len, 0));
+    ch_wr32(out->p + code_off + AEDM_SITE_B, ch_ppc_branch(AEDM_SITE_B, code_len + 0x18u, 0));
+    ch_wr32(out->p + code_off + AEDM_C1_SITE, ch_ppc_branch(AEDM_C1_SITE, code_len + AEDM_CSTUBS, 0));
+    ch_wr32(out->p + code_off + AEDM_C2_SITE, ch_ppc_branch(AEDM_C2_SITE, code_len + AEDM_CSTUBS + 0x24u, 0));
+    ch_wr32(out->p + code_off + AEDM_C3_SITE, ch_ppc_branch(AEDM_C3_SITE, code_len + AEDM_CSTUBS + 0x50u, 0));
+    ch_wr32(out->p + code_off + AEDM_C4_SITE, ch_ppc_branch(AEDM_C4_SITE, code_len + AEDM_CSTUBS + 0x6Cu, 0));
+    ch_wr32(out->p + code_off + AEDM_C5_SITE, ch_ppc_branch(AEDM_C5_SITE, code_len + AEDM_CSTUBS + 0x88u, 0));
+    ch_wr32(out->p + code_off + AEDM_C6_SITE, ch_ppc_branch(AEDM_C6_SITE, code_len + AEDM_CSTUBS + 0xA4u, 0));
+    ch_wr32(out->p + code_off + AEDM_C7_SITE, ch_ppc_branch(AEDM_C7_SITE, code_len + AEDM_C7_STUB, 0));
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* F-32 hook: the AEDataModel transform on a synthetic fork. sha_override NULL = the real D11E4
+ * hash; max_len is the physical length the grown fork must fit in. */
+void ch_stage4b_test_aedatamodel_patch(const ch_buf *fork, const char *sha_override, size_t max_len,
+                                       ch_buf *out)
+{
+    aedm_desc_check_pef(fork->p, fork->len, sha_override ? sha_override : AEDM_SHA256, max_len, out);
+}
+#endif
+
+static void apply_aedatamodel_desc_check(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, AEDM_PATH);
+    ch_buf old, new_pef;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    aedm_desc_check_pef(old.p, old.len, AEDM_SHA256, ent->d_py_len, &new_pef);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "AEDataModel", &new_pef, ct);
+    ch_buf_free(&new_pef);
+}
+
+/* op finder_about_enable (B4 A+, owner 2026-12-20, option A+ "About This Macintosh"). The Finder's
+ * Apple menu is built by TAppleMenu::AddAppleMenuItems; its call SetMenuItemEnableState(menu, 1, x)
+ * for item 1 ("About This Macintosh...") passes x = 0. Copland's Menus stores that argument raw as
+ * the item's state byte, and CoreMenu's DrawItem reads the byte as a mask (0x02 = the item text,
+ * 0x04 = the mark, 0x10 = the command key), so the item is enabled for MenuSelect (non-zero) yet its
+ * text is drawn dimmed. Every other Finder call that enables an item passes 0xFF.
+ * One byte, at Finder data-fork file offset 0x15058B (code+0x14AB6B): `li r5,0` (38 A0 00 00)
+ * becomes `li r5,0xFF` (38 A0 00 FF). The words around the site (the load of the item index and the
+ * following `bl` to the SetMenuItemEnableState glue) are checked too.
+ * DEVIATION from D11E4: the About item is drawn enabled. */
+#define FINDER_ABOUT_SHA256 "96ec7d7b9afd09b445031920ab91eb77779bcbe5fc466067dbd5859aaaf35fef"
+#define FINDER_ABOUT_SHA_MSG "Finder is not the known golden-path Finder; refusing the About-enable patch"
+#define FINDER_ABOUT_SITE_MSG "unexpected Finder bytes at code+0x%x (AddAppleMenuItems)"
+static const uint8_t finder_about_ctx1[8] = { 0x80, 0x7F, 0x00, 0x0C, 0x7F, 0xA4, 0xEB, 0x78 };
+static const uint8_t finder_about_old[4] = { 0x38, 0xA0, 0x00, 0x00 };
+static const uint8_t finder_about_new[4] = { 0x38, 0xA0, 0x00, 0xFF };
+static const uint8_t finder_about_ctx2[8] = { 0x48, 0x02, 0x95, 0x2D, 0x80, 0x41, 0x00, 0x14 };
+/* the data-fork file offset 0x150588 is code+0x14AB68 (the code section starts at file 0x5A20) */
+static const ch_site_patch finder_about_ps[3] = { { 0x14AB60u, finder_about_ctx1, finder_about_ctx1, 8 },
+                                                  { 0x14AB68u, finder_about_old, finder_about_new, 4 },
+                                                  { 0x14AB6Cu, finder_about_ctx2, finder_about_ctx2, 8 } };
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* finder_about_enable hook: the site patch on a synthetic fork (sha_override as the F-30 hook). */
+void ch_stage4b_test_finder_about_patch(ch_buf *fork, const char *sha_override)
+{
+    patch_sites_in_fork(fork, sha_override ? sha_override : FINDER_ABOUT_SHA256, FINDER_ABOUT_SHA_MSG,
+                        FINDER_ABOUT_SITE_MSG, finder_about_ps, 3);
+}
+#endif
+
+static void apply_finder_about_enable(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    install_site_patches(work, v, files, n_files, FINDER_PATH_SUFFIX, FINDER_ABOUT_SHA256,
+                         FINDER_ABOUT_SHA_MSG, FINDER_ABOUT_SITE_MSG, finder_about_ps, 3);
+}
+
+/* op coremenu_nilport_wmgr (B4 HyperCard difference B, owner 2026-12-20). CoreMenu's
+ * GetItemTextWidth measures an item's text in GetPort(); HyperCard leaves the port nil while it
+ * builds menus, so ComputeTextObjectWidth fails (BAD_GRAF_PORT, CoreMenu.c:614) and the function
+ * returns the width of an uninitialised local. 7.5.5 measures in the Window Manager port instead.
+ * At code+0x494 (`lwz r6,0x3C(r1)`, the port just returned through the out slot) a branch goes to an
+ * appended stub: it reloads the port; a non-nil port continues at +0x498 unchanged; a nil port calls
+ * LowMem:LMGetWMgrPort (one new import) and continues with that port in r6. The only registers the
+ * following code needs are r6 (the port) and r3 (the item's text object), so the stub saves r3 in
+ * the frame's unused word at 72(r1) around the call; the call saves/restores the TOC in 20(r1) as
+ * the F-32 stub does. Appended code is 15 words padded to 64 B.
+ * DEVIATION from D11E4: a nil port measures in WMgrPort instead of failing. */
+#define COREMENU_PATH ":System Libraries:CoreMenusAndControls:CoreMenu"
+#define COREMENU_SHA256 "e63e960fefc48fad1aa002a7628fb712f90075e99152fdebe5ff2081b7e00c20"
+#define COREMENU_CODE_LEN 0x7324u
+#define COREMENU_SITE 0x494u    /* lwz r6,0x3C(r1) */
+#define COREMENU_RESUME 0x498u  /* li r8,0 */
+#define COREMENU_STUB_WORDS 15u
+#define COREMENU_STUB_PAD 64u
+static const struct { uint32_t off, w; } coremenu_expect[] = {
+    { 0x458u, 0x7C0802A6u }, { 0x460u, 0x9421FFB0u }, { 0x484u, 0x480066ADu }, { 0x488u, 0x80410014u },
+    { 0x490u, 0x38630114u }, { 0x494u, 0x80C1003Cu }, { 0x498u, 0x39000000u }, { 0x4ACu, 0x48006C85u },
+    { 0x4B0u, 0x80410014u }
+};
+
+static void coremenu_stub(uint32_t s, uint32_t slot_disp, ch_buf *out)
+{
+    uint32_t w[COREMENU_STUB_WORDS] = {
+        0x80C1003Cu,                             /* lwz r6,0x3C(r1)   the displaced instruction */
+        0x28060000u,                             /* cmplwi r6,0 */
+        0,                                       /* beq call */
+        0,                                       /* b resume (a port: unchanged path) */
+        0x90610048u,                             /* call: stw r3,72(r1) */
+        0x81820000u | (slot_disp & 0xFFFFu),     /* lwz r12,disp(r2)  LMGetWMgrPort's TVector */
+        0x90410014u, 0x800C0000u, 0x804C0004u,   /* stw r2,20(r1); lwz r0,0(r12); lwz r2,4(r12) */
+        0x7C0903A6u, 0x4E800421u,                /* mtctr r0; bctrl */
+        0x80410014u,                             /* lwz r2,20(r1) */
+        0x7C661B78u,                             /* mr r6,r3 */
+        0x80610048u,                             /* lwz r3,72(r1) */
+        0                                        /* b resume */
+    };
+    unsigned k;
+
+    w[2] = pef_ppc_bc(s + 0x08u, s + 0x10u, 0x41820000u);
+    w[3] = ch_ppc_branch(s + 0x0Cu, COREMENU_RESUME, 0);
+    w[14] = ch_ppc_branch(s + 0x38u, COREMENU_RESUME, 0);
+    ch_buf_init(out);
+    for (k = 0; k < COREMENU_STUB_WORDS; k++)
+        ch_buf_u32(out, w[k]);
+}
+
+/* CoreMenu exports only data, so the fragment's TOC comes from its init routine's transition vector
+ * (data section 1, word 1) instead of an exported one. */
+static uint32_t coremenu_toc(const ch_pef *p)
+{
+    ch_buf img;
+    uint32_t toc;
+    if (p->entry_sec[1] != 1)
+        ch_die("CoreMenu has no init transition vector in the data section");
+    ch_pef_section_image(p, 1, &img);
+    if ((size_t)p->entry_off[1] + 8 > img.len)
+        ch_die("CoreMenu init transition vector runs past the end of the data section");
+    toc = ch_rd32(img.p + p->entry_off[1] + 4);
+    ch_buf_free(&img);
+    return toc;
+}
+
+/* The whole transform on one CoreMenu fork; same contract as aedm_desc_check_pef. */
+static void coremenu_nilport_pef(const uint8_t *old, size_t old_len, const char *expect_sha256,
+                                 size_t max_len, ch_buf *out)
+{
+    ch_pef p;
+    ch_buf relaid, with_import, extra, stub;
+    uint32_t toc, slot = 0, grew_at, code_off, code_len;
+    int32_t disp;
+    char sha[65];
+    size_t k;
+
+    ch_sha256_hex(old, old_len, sha);
+    if (strcmp(sha, expect_sha256) != 0)
+        ch_die("CoreMenu is not the known D11E4 original; refusing the nil-port patch");
+    if (old_len < 40 + 28 * 3u || ch_rd16(old + 32) < 1 || old[40 + 24] != 0)
+        ch_die("unexpected CoreMenu section layout");
+    code_off = ch_rd32(old + 40 + 20);
+    code_len = ch_rd32(old + 40 + 16);
+    if (code_len != COREMENU_CODE_LEN || (size_t)code_off + code_len > old_len)
+        ch_die("unexpected CoreMenu code section length");
+    for (k = 0; k < sizeof coremenu_expect / sizeof coremenu_expect[0]; k++)
+        if (ch_rd32(old + code_off + coremenu_expect[k].off) != coremenu_expect[k].w)
+            ch_die("unexpected CoreMenu bytes at code+0x%x", coremenu_expect[k].off);
+    ch_pef_open(old, old_len, 0, &p);
+    toc = coremenu_toc(&p);
+    ch_pef_close(&p);
+    ch_pef_loader_last(old, old_len, &relaid);
+    ch_pef_append_import(relaid.p, relaid.len, "LowMem", "LMGetWMgrPort", CH_PEF_TVECT_SYMBOL, 0,
+                         &with_import, &slot, NULL);
+    ch_buf_free(&relaid);
+    disp = (int32_t)slot - (int32_t)toc;
+    if (disp < -0x8000 || disp > 0x7FFF)
+        ch_die("LMGetWMgrPort TOC slot is out of reach of the TOC base");
+    coremenu_stub(code_len, (uint32_t)disp, &stub);
+    ch_buf_init(&extra);
+    ch_buf_put(&extra, stub.p, stub.len);
+    ch_buf_zero(&extra, COREMENU_STUB_PAD - stub.len);
+    ch_buf_free(&stub);
+    ch_pef_grow_code_section(with_import.p, with_import.len, extra.p, extra.len, out, &grew_at);
+    ch_buf_free(&extra);
+    ch_buf_free(&with_import);
+    if (grew_at != code_len)
+        ch_die("code growth offset mismatch");
+    if (out->len > max_len)
+        ch_die("CoreMenu grows to %lu B, beyond its %lu B allocation", (unsigned long)out->len,
+               (unsigned long)max_len);
+    code_off = ch_rd32(out->p + 40 + 20);
+    ch_wr32(out->p + code_off + COREMENU_SITE, ch_ppc_branch(COREMENU_SITE, code_len, 0));
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* CoreMenu hook: the transform on a synthetic fork (sha_override as the F-32 hook). */
+void ch_stage4b_test_coremenu_patch(const ch_buf *fork, const char *sha_override, size_t max_len,
+                                    ch_buf *out)
+{
+    coremenu_nilport_pef(fork->p, fork->len, sha_override ? sha_override : COREMENU_SHA256, max_len, out);
+}
+#endif
+
+static void apply_coremenu_nilport_wmgr(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, COREMENU_PATH);
+    ch_buf old, new_pef;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    coremenu_nilport_pef(old.p, old.len, COREMENU_SHA256, ent->d_py_len, &new_pef);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "CoreMenu", &new_pef, ct);
+    ch_buf_free(&new_pef);
+}
+
+/* op system_menus_add (B4 HyperCard difference C, owner 2026-12-20: "add them, test first").
+ * Copland's System file has no MENU resources; 7.5.5's has the standard Apple, File and Edit menus,
+ * IDs -16473, -16472, -16471. HyperCard asks for -16471 at start-up (one Menus.c:481 assert per
+ * launch) and, when it opens a dialog of kind 5, swaps that Edit menu in so Cut/Copy/Paste work in the
+ * dialog's text fields. The three records are written here from the classic MENU layout (menu ID,
+ * width, height, a zero MDEF word pair, the enable-flag long, the title, then per item the text, an
+ * icon byte, a command-key byte, a mark byte and a style byte, ended by a zero byte); the menu-ID
+ * field is the positive number. They carry only the standard menu words, no bytes of any Apple file.
+ * The data section gains 160 B (4-byte length prefixes included) and the map 44 B (one type entry,
+ * three references); the fork's logical length does not change, the growth is taken from the zero
+ * slack after the map, and the op refuses when it does not fit.
+ * DEVIATION from D11E4: three more resources in System. */
+#define SYSTEM_PATH ":Mac OS Folder:System"
+#define SYSTEM_SHA256 "7d439b5a904dc07ceb821275567440ae7b3742febac640254f3e92bb389dc8a3"
+#define SYSMENU_APPLE_ID (-16473)
+#define SYSMENU_COUNT 3u
+
+typedef struct {
+    const char *text; /* Mac Roman bytes, no NUL inside */
+    uint8_t cmd;      /* command-key character, 0 = none */
+} sysmenu_item;
+
+static void sysmenu_record(ch_buf *b, int id, uint32_t enable_flags, const char *title,
+                           const sysmenu_item *items, size_t n_items)
+{
+    size_t i;
+    ch_buf_u16(b, (uint16_t)(-id)); /* the menu-ID field holds the positive number */
+    ch_buf_u16(b, 0);               /* menu width: computed when the menu is built */
+    ch_buf_u16(b, 0);               /* menu height: ditto */
+    ch_buf_u32(b, 0);               /* MDEF 0 + the unused word */
+    ch_buf_u32(b, enable_flags);
+    ch_buf_u8(b, (uint8_t)strlen(title));
+    ch_buf_put(b, title, strlen(title));
+    for (i = 0; i < n_items; i++) {
+        ch_buf_u8(b, (uint8_t)strlen(items[i].text));
+        ch_buf_put(b, items[i].text, strlen(items[i].text));
+        ch_buf_u8(b, 0);            /* icon */
+        ch_buf_u8(b, items[i].cmd); /* command key */
+        ch_buf_u8(b, 0);            /* mark */
+        ch_buf_u8(b, 0);            /* style */
+    }
+    ch_buf_u8(b, 0); /* end of items */
+}
+
+/* The three records in ID order (-16473, -16472, -16471); rec[k] receives record k. */
+static void sysmenu_records(ch_buf rec[SYSMENU_COUNT])
+{
+    static const sysmenu_item apple[] = { { "About ^0\xC9", 0 }, { "-", 0 } };
+    static const sysmenu_item file[] = { { "Close", 'W' }, { "Quit", 'Q' } };
+    static const sysmenu_item edit[] = { { "Undo", 'Z' }, { "-", 0 },  { "Cut", 'X' },
+                                         { "Copy", 'C' }, { "Paste", 'V' }, { "Clear", 0 } };
+    unsigned k;
+    for (k = 0; k < SYSMENU_COUNT; k++)
+        ch_buf_init(&rec[k]);
+    sysmenu_record(&rec[0], -16473, 0xFFFFFFFBu, "\x14", apple, 2);
+    sysmenu_record(&rec[1], -16472, 0xFFFFFFFFu, "File", file, 2);
+    sysmenu_record(&rec[2], -16471, 0x0000007Bu, "Edit", edit, 6);
+}
+
+/* The transform on one System resource fork: rsrc (rlen = the fork's logical length, which the
+ * output keeps) -> *out. Dies on a wrong hash, an unexpected layout, a MENU type already present or
+ * growth beyond the slack. */
+static void system_menus_fork(const uint8_t *rsrc, size_t rlen, const char *expect_sha256, ch_buf *out)
+{
+    ch_buf rec[SYSMENU_COUNT], nm, data_new;
+    rsrc_fork f;
+    uint32_t doff, moff, dlen, mlen, tlist_off, nlo, ntypes, max_end, type_end, i, add_data = 0,
+             add_map = 8u + 12u * SYSMENU_COUNT;
+    size_t k, new_len;
+    char sha[65];
+    uint8_t header[16];
+
+    ch_sha256_hex(rsrc, rlen, sha);
+    if (strcmp(sha, expect_sha256) != 0)
+        ch_die("System is not the known D11E4 original; refusing the system_menus_add patch");
+    rsrc_parse(rsrc, rlen, &f); /* bounds-checks the header, the type list and every reference */
+    doff = f.doff;
+    dlen = f.dlen;
+    mlen = f.mlen;
+    moff = f.moff;
+    tlist_off = ch_rd16(f.map_sec + 24);
+    nlo = ch_rd16(f.map_sec + 26);
+    ntypes = (uint32_t)ch_rd16(f.map_sec + tlist_off) + 1;
+    if (moff != doff + dlen || mlen < 28)
+        ch_die("unexpected System resource fork layout (the map does not follow the data)");
+    max_end = type_end = tlist_off + 2 + 8 * ntypes;
+    for (i = 0; i < ntypes; i++) {
+        uint32_t to = tlist_off + 2 + 8 * i, cnt = (uint32_t)ch_rd16(f.map_sec + to + 4) + 1,
+                 end = tlist_off + ch_rd16(f.map_sec + to + 6) + 12 * cnt;
+        if (memcmp(f.map_sec + to, "MENU", 4) == 0)
+            ch_die("System already has MENU resources; refusing the system_menus_add patch");
+        if (ch_rd16(f.map_sec + to + 6) + tlist_off < type_end)
+            ch_die("unexpected System resource fork layout (a reference list inside the type list)");
+        if (end > max_end)
+            max_end = end;
+    }
+    if (nlo < max_end || nlo > mlen)
+        ch_die("unexpected System resource fork layout (the name list overlaps the references)");
+    if (ntypes >= 0xFFFFu)
+        ch_die("System resource fork has too many types");
+
+    sysmenu_records(rec);
+    ch_buf_init(&data_new);
+    for (k = 0; k < SYSMENU_COUNT; k++) {
+        ch_buf_u32(&data_new, (uint32_t)rec[k].len);
+        ch_buf_put(&data_new, rec[k].p, rec[k].len);
+    }
+    add_data = (uint32_t)data_new.len;
+    new_len = (size_t)doff + dlen + add_data + mlen + add_map;
+    if (new_len > rlen)
+        ch_die("system_menus_add needs %lu more bytes than the System fork's logical length",
+               (unsigned long)(new_len - rlen));
+    for (k = (size_t)moff + mlen; k < rlen; k++)
+        if (rsrc[k] != 0)
+            ch_die("unexpected System resource fork layout (data after the map)");
+    if ((uint64_t)dlen + add_data >= 0x01000000u)
+        ch_die("System resource data section too large for 24-bit offsets");
+
+    /* the new map */
+    ch_buf_init(&nm);
+    ch_buf_put(&nm, f.map_sec, tlist_off);
+    ch_buf_u16(&nm, (uint16_t)ntypes); /* count - 1 of the type list: one more type */
+    for (i = 0; i < ntypes; i++) {
+        uint32_t to = tlist_off + 2 + 8 * i;
+        ch_buf_put(&nm, f.map_sec + to, 6);
+        ch_buf_u16(&nm, (uint16_t)(ch_rd16(f.map_sec + to + 6) + 8));
+    }
+    ch_buf_put(&nm, "MENU", 4);
+    ch_buf_u16(&nm, SYSMENU_COUNT - 1);
+    ch_buf_u16(&nm, (uint16_t)(max_end - tlist_off + 8));
+    ch_buf_put(&nm, f.map_sec + type_end, max_end - type_end);
+    {
+        uint32_t off = dlen;
+        for (k = 0; k < SYSMENU_COUNT; k++) {
+            ch_buf_u16(&nm, (uint16_t)(SYSMENU_APPLE_ID + (int)k));
+            ch_buf_u16(&nm, 0xFFFFu); /* no name */
+            ch_buf_u32(&nm, off);     /* attribute byte 0 + 24-bit offset */
+            ch_buf_zero(&nm, 4);      /* handle slot */
+            off += 4 + (uint32_t)rec[k].len;
+        }
+    }
+    ch_buf_put(&nm, f.map_sec + max_end, mlen - max_end);
+    ch_wr16(nm.p + 26, (uint16_t)(nlo + add_map));
+    ch_wr32(header + 0, doff);
+    ch_wr32(header + 4, doff + dlen + add_data);
+    ch_wr32(header + 8, dlen + add_data);
+    ch_wr32(header + 12, mlen + add_map);
+    memcpy(nm.p, header, 16); /* the map starts with a copy of the fork header */
+
+    ch_buf_init(out);
+    ch_buf_put(out, header, 16);
+    ch_buf_put(out, rsrc + 16, (size_t)doff + dlen - 16);
+    ch_buf_put(out, data_new.p, data_new.len);
+    ch_buf_put(out, nm.p, nm.len);
+    ch_buf_zero(out, rlen - out->len);
+    for (k = 0; k < SYSMENU_COUNT; k++)
+        ch_buf_free(&rec[k]);
+    ch_buf_free(&data_new);
+    ch_buf_free(&nm);
+    rsrc_free(&f);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* system_menus_add hook: the transform on a synthetic fork (sha_override as the F-32 hook). */
+void ch_stage4b_test_system_menus(const uint8_t *rsrc, size_t rlen, const char *sha_override,
+                                  ch_buf *out)
+{
+    system_menus_fork(rsrc, rlen, sha_override ? sha_override : SYSTEM_SHA256, out);
+}
+#endif
+
+static void apply_system_menus_add(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                   const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, SYSTEM_PATH);
+    ch_buf rsrc, out;
+
+    (void)in;
+    (void)ct; /* the fork's logical length does not change: no catalog edit */
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    system_menus_fork(rsrc.p, rsrc.len, SYSTEM_SHA256, &out);
+    ch_hfs_write_fork(v, work, ent->r_exts, out.p, out.len);
+    ch_buf_free(&out);
+    ch_buf_free(&rsrc);
 }
 
 /* op 44 kernelcore_evnt_max (F-29, owner 2026-12-07): the 'EVNT' ID category maximum rises from
@@ -4068,6 +4835,16 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "devices_dctl_range", 0, apply_devices_dctl_range },
     { "coreresources_lang_check", 0, apply_coreresources_lang_check },
     { "fontobjects_fond_style_check", 0, apply_fontobjects_fond_style_check },
+    { "chooser_no_appletalk", 0, apply_chooser_no_appletalk },
+    { "aedatamodel_desc_check", 0, apply_aedatamodel_desc_check },
+    { "finder_about_enable", 0, apply_finder_about_enable },
+    { "coremenu_nilport_wmgr", 0, apply_coremenu_nilport_wmgr },
+    /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
+     * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
+     * build does not run it. The function apply_system_menus_add and its unit-test hook
+     * ch_stage4b_test_system_menus stay built; re-enable by restoring the line
+     *   { "system_menus_add", 0, apply_system_menus_add },
+     * between coremenu_nilport_wmgr and kernelcore_evnt_max. */
     { "kernelcore_evnt_max", 0, apply_kernelcore_evnt_max },
     { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
     { "gestalt_hardware_hook", 0, apply_gestalt_hardware_hook },
@@ -4088,6 +4865,7 @@ static int stage4b_run(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, int
 {
     size_t i;
     char sha[65];
+    (void)apply_system_menus_add; /* deferred op (see the table): kept referenced, not run */
     for (i = 0; i < ch_stage4b_ops_n; i++) {
         const ch_stage4b_op *o = &ch_stage4b_ops[i];
         ch_buf ct;

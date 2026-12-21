@@ -47,7 +47,9 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-27](failures/F-27_pm7100-get-info-refnum-0.md) | `pm7100` | Get Info on a disk (refNum 0) | Cleared |
 | [F-28](failures/F-28_pci-boot-above-340mb.md) | PCI Power Macs | Boot above ~340 MB | Cleared |
 | [F-29](failures/F-29_pci-high-ram-lock-ids.md) | PCI Power Macs | High-RAM failure | Cleared |
+| [F-30](failures/F-30_chooser-quits-without-appletalk.md) | `pm7500`, `pmg3dt` | Chooser quits at start without AppleTalk (a B4 failure) | Cleared, promoted 2026-12-20 |
 | [F-31](failures/F-31_pm7100-disk-copy-dctl-range.md) | `pm7100` | Disk Copy 6: `GetDCtlEntry(0)` reads before the unit table (a B4 failure) | Cleared, promoted 2026-12-19 |
+| [F-32](failures/F-32_aedatamodel-descriptor-check.md) | All current builds | VISE installers and the Finder's alias crash: `AEDataModel` takes a descriptor that is not its own (a B4 failure) | Cleared, promoted 2026-12-20 |
 | [F-33](failures/F-33_printer-utility-lang-resource.md) | All current builds | Apple Printer Utility: a program's own `'lang'` resource stops the resource server (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [F-34](failures/F-34_macbench-fond-registration.md) | All current builds | MacBench: font registration follows a private `FOND` offset and the Finder dies; D11E4 also frees the record's copy too early (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
@@ -62,6 +64,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-10](failures/FBB-10_disinfectant-shadow-map.md) | `pm7500` | Disinfectant scan (`Resources` shadow map) | Cleared, promoted 2026-12-08 |
 | [FBB-11](failures/FBB-11_macdraw-cancel-stack.md) | 68K runtime | MacDraw Cancel (released stack) | Cleared, promoted 2026-12-08 |
 | [FBB-12](failures/FBB-12_exception-exit-cleanup.md) | 68K runtime | Exception-exit cleanup ran once per boot (a B4 failure) | Fixed, promoted 2026-12-16 |
+| [FBB-13](failures/FBB-13_dead-stack-window-stays-drawn.md) | 68K runtime | A crashed program's stack-resident window stays drawn (a B4 failure) | Cleared, promoted 2026-12-20 |
 
 ## Testing
 
