@@ -1432,6 +1432,475 @@ static void case_sysmenu_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ soundbundle_queue_full_interrupts
+ * (FBB-16). A synthetic SoundBundle data fork: section 0 (code) at container offset 0x2110 (as in the
+ * real file), 0x7400 B long, a word pattern that differs everywhere, with the two 8-byte windows at
+ * code+0x72CC (the queue-full path's bl SetStatusRegister; nop) and code+0x7368 (the normal path's bl
+ * to the glue and its TOC reload). The real SHA-256 cannot be matched, so the cases substitute the
+ * fork's own hash (input) and the hash of an independently built expected fork (output). */
+#define SB_CODE_OFF 0x2110u
+#define SB_CODE_LEN 0x7400u
+#define SB_SITE 0x72CCu
+#define SB_REF 0x7368u
+
+static const uint32_t sb_before[2] = { 0x480050DDu, 0x60000000u };
+static const uint32_t sb_after[2] = { 0x48015EBDu, 0x80410014u };
+static const uint32_t sb_ref[2] = { 0x48015E21u, 0x80410014u };
+
+static void sb_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, SB_CODE_OFF + SB_CODE_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, SB_CODE_LEN, SB_CODE_LEN, SB_CODE_LEN, SB_CODE_OFF, 0);
+    for (i = 0; i < SB_CODE_LEN; i += 4)
+        put32(p + SB_CODE_OFF + i, 0x60000000u + (uint32_t)i);
+    put32(p + SB_CODE_OFF + SB_SITE, sb_before[0]);
+    put32(p + SB_CODE_OFF + SB_SITE + 4, sb_before[1]);
+    put32(p + SB_CODE_OFF + SB_REF, sb_ref[0]);
+    put32(p + SB_CODE_OFF + SB_REF + 4, sb_ref[1]);
+    if (corrupt == 1)
+        p[SB_CODE_OFF + SB_SITE + 7] ^= 0x01; /* the nop word */
+    if (corrupt == 2)
+        p[SB_CODE_OFF + SB_REF + 3] ^= 0x04; /* the reference bl no longer reaches the same glue */
+}
+
+/* hash of the fork as the op must leave it, built independently (copy + the two after words) */
+static void sb_expected_sha(const ch_buf *b, char sha[65])
+{
+    ch_buf e;
+    ch_buf_init(&e);
+    ch_buf_put(&e, b->p, b->len);
+    put32(e.p + SB_CODE_OFF + SB_SITE, sb_after[0]);
+    put32(e.p + SB_CODE_OFF + SB_SITE + 4, sb_after[1]);
+    ch_sha256_hex(e.p, e.len, sha);
+    ch_buf_free(&e);
+}
+
+static void case_soundbundle_wrong_hash(void)
+{
+    ch_buf b;
+    sb_fork(&b, 0);
+    ch_stage4b_test_soundbundle_queue_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_soundbundle_wrong_bytes(void)
+{
+    ch_buf b;
+    char sha[65];
+    sb_fork(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_soundbundle_queue_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+static void case_soundbundle_wrong_ref(void)
+{
+    ch_buf b;
+    char sha[65];
+    sb_fork(&b, 2);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_soundbundle_queue_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+/* right bytes, but the result is pinned to another hash (the unpatched fork's): refused */
+static void case_soundbundle_wrong_result(void)
+{
+    ch_buf b;
+    char sha[65];
+    sb_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_soundbundle_queue_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+/* Success: in place, exactly the 8 bytes at code+0x72CC change, to the expected words. */
+static void case_soundbundle_patch_ok(void)
+{
+    ch_buf b, orig;
+    char sha_in[65], sha_out[65];
+    size_t i, s = SB_CODE_OFF + SB_SITE;
+    sb_fork(&b, 0);
+    ch_buf_init(&orig);
+    ch_buf_put(&orig, b.p, b.len);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    sb_expected_sha(&b, sha_out);
+    ch_stage4b_test_soundbundle_queue_patch(&b, sha_in, sha_out);
+    if (b.len != orig.len) {
+        fprintf(stderr, "soundbundle_patch_ok: length changed\n");
+        return;
+    }
+    for (i = 0; i < b.len; i++)
+        if ((i < s || i >= s + 8) && b.p[i] != orig.p[i]) {
+            fprintf(stderr, "soundbundle_patch_ok: byte 0x%lx outside the window changed\n", (unsigned long)i);
+            return;
+        }
+    if (get32(b.p + s) != sb_after[0] || get32(b.p + s + 4) != sb_after[1]) {
+        fprintf(stderr, "soundbundle_patch_ok: the window holds %08x %08x\n", (unsigned)get32(b.p + s),
+                (unsigned)get32(b.p + s + 4));
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ menus_showmenu_once
+ * (FBB-17). A synthetic MenusBundle data fork: 0x40 bytes in front of the Menus member, a PEF header
+ * whose section 0 is a 0xE900 B code section at container offset 0x80, a word pattern that differs
+ * everywhere, and the 17 "before" words at code+0xE7C0. The expected "after" words are written out
+ * here independently of stage4b.c. */
+#define MS_M_OFF 0x40u
+#define MS_CODE_OFF 0x80u
+#define MS_CODE_LEN 0xE900u
+#define MS_M_LEN (MS_CODE_OFF + MS_CODE_LEN)
+#define MS_SITE 0xE7C0u
+
+static const uint32_t ms_before[17] = {
+    0xB0610038u, 0xA0810038u, 0x2C040000u, 0x40810038u, 0x80A2FFFCu, 0x38A50054u, 0xA0C10038u, 0x54C63032u,
+    0x7CA53214u, 0x38A5FFC0u, 0x90A1003Cu, 0x80E1003Cu, 0x81070004u, 0x91010040u, 0x80610040u, 0x48009C11u,
+    0x80410014u
+};
+static const uint32_t ms_after[17] = {
+    0x5464043Fu, 0x41820040u, 0x38A25354u, 0x80C50020u, 0x80E10068u, 0x7C073040u, 0x40820018u, 0x88C50005u,
+    0x2C060000u, 0x40820020u, 0x38C00001u, 0x98C50005u, 0x54863032u, 0x7CC53214u, 0x80660018u, 0x48009C11u,
+    0x80410014u
+};
+
+static void ms_fork(ch_buf *b, int corrupt_word, uint32_t code_len)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, MS_M_OFF + MS_M_LEN);
+    p = b->p + MS_M_OFF;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, code_len, code_len, code_len, MS_CODE_OFF, 0);
+    for (i = 0; i < MS_CODE_LEN; i += 4)
+        put32(p + MS_CODE_OFF + i, 0x60000000u + (uint32_t)i);
+    for (i = 0; i < 17; i++)
+        put32(p + MS_CODE_OFF + MS_SITE + 4 * i, ms_before[i]);
+    if (corrupt_word >= 0)
+        p[MS_CODE_OFF + MS_SITE + 4 * (size_t)corrupt_word + 3] ^= 0x01;
+}
+
+static void ms_expected_sha(const ch_buf *b, char sha[65])
+{
+    ch_buf e;
+    size_t i;
+    ch_buf_init(&e);
+    ch_buf_put(&e, b->p, b->len);
+    for (i = 0; i < 17; i++)
+        put32(e.p + MS_M_OFF + MS_CODE_OFF + MS_SITE + 4 * i, ms_after[i]);
+    ch_sha256_hex(e.p, e.len, sha);
+    ch_buf_free(&e);
+}
+
+static void case_menusshow_wrong_hash(void)
+{
+    ch_buf b, out;
+    ms_fork(&b, -1, MS_CODE_LEN);
+    ch_stage4b_test_menus_showmenu_patch(&b, MS_M_OFF, MS_M_LEN, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* a word in the middle of the window differs: refused, nothing written */
+static void case_menusshow_wrong_bytes(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    ms_fork(&b, 5, MS_CODE_LEN);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_showmenu_patch(&b, MS_M_OFF, MS_M_LEN, sha, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* the very last of the 17 words (the TOC reload) differs: also refused */
+static void case_menusshow_wrong_last(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    ms_fork(&b, 16, MS_CODE_LEN);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_showmenu_patch(&b, MS_M_OFF, MS_M_LEN, sha, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* the code section ends before the window does */
+static void case_menusshow_short_code(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    ms_fork(&b, -1, MS_SITE + 8);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_showmenu_patch(&b, MS_M_OFF, MS_M_LEN, sha, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* right bytes, but the result is pinned to another hash (the unpatched fork's): refused */
+static void case_menusshow_wrong_result(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    ms_fork(&b, -1, MS_CODE_LEN);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_showmenu_patch(&b, MS_M_OFF, MS_M_LEN, sha, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* Success: same length, exactly the 17 words change, to the expected words; the input is untouched. */
+static void case_menusshow_patch_ok(void)
+{
+    ch_buf b, out;
+    char sha_in[65], sha_out[65];
+    size_t i, s = MS_M_OFF + MS_CODE_OFF + MS_SITE;
+    ms_fork(&b, -1, MS_CODE_LEN);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ms_expected_sha(&b, sha_out);
+    ch_stage4b_test_menus_showmenu_patch(&b, MS_M_OFF, MS_M_LEN, sha_in, sha_out, &out);
+    if (out.len != b.len) {
+        fprintf(stderr, "menusshow_patch_ok: length changed\n");
+        return;
+    }
+    for (i = 0; i < b.len; i++)
+        if ((i < s || i >= s + 68) && out.p[i] != b.p[i]) {
+            fprintf(stderr, "menusshow_patch_ok: byte 0x%lx outside the window changed\n", (unsigned long)i);
+            return;
+        }
+    for (i = 0; i < 17; i++) {
+        if (get32(out.p + s + 4 * i) != ms_after[i]) {
+            fprintf(stderr, "menusshow_patch_ok: word %lu holds %08x\n", (unsigned long)i,
+                    (unsigned)get32(out.p + s + 4 * i));
+            return;
+        }
+        if (get32(b.p + s + 4 * i) != ms_before[i]) {
+            fprintf(stderr, "menusshow_patch_ok: the input was modified\n");
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ commtoolbox_c_order_glue
+ * (FBB-15). The recipe on a synthetic 0x204-byte "old" image (a byte pattern that differs
+ * everywhere; the real glue is Apple's and is not in the repository) and, through a synthetic PEF
+ * (code, loader and a pattern-initialized data section, the last in the file), the whole PEF path.
+ * The expected image is built here independently of stage4b.c: five (new, old, length) segments, the
+ * thirteen displacement writes and the 70-byte call section, all typed out below. */
+#define CT_IMG_LEN 0x204u
+#define CT_NEW_LEN 0x200u
+
+static const struct { uint32_t n, o, len; } ct_seg[5] = {
+    { 0x000u, 0x000u, 0x02Cu }, { 0x02Cu, 0x038u, 0x052u }, { 0x07Eu, 0x08Eu, 0x04Cu },
+    { 0x0CAu, 0x0DEu, 0x024u }, { 0x134u, 0x134u, 0x0CCu },
+};
+static const struct { uint32_t at, w, v; } ct_fix[13] = {
+    { 0x036u, 2, 0x0110u }, { 0x040u, 2, 0x0148u }, { 0x04Au, 2, 0x011Eu }, { 0x054u, 2, 0x017Cu },
+    { 0x05Eu, 2, 0x014Eu }, { 0x080u, 2, 0x00A8u }, { 0x090u, 2, 0x00C2u }, { 0x09Au, 2, 0x00FCu },
+    { 0x0A4u, 2, 0x00CEu }, { 0x0AEu, 2, 0x0130u }, { 0x0B8u, 2, 0x0102u }, { 0x0CBu, 1, 0x5Cu },
+    { 0x0E7u, 1, 0x40u },
+};
+static const uint8_t ct_tail[70] = {
+    0xD1, 0xD9, 0x26, 0x29, 0x00, 0x0C, 0xEC, 0x8B, 0x74, 0xCC, 0xDE, 0xC2, 0x70, 0x00, 0x30, 0x20, 0x72, 0x03,
+    0xC2, 0x83, 0x55, 0x01, 0x67, 0x0C, 0x65, 0x08, 0x48, 0x40, 0x30, 0x20, 0x48, 0x40, 0x60, 0x02, 0xE0, 0x48,
+    0x2F, 0x80, 0x20, 0x34, 0x58, 0x42, 0xE4, 0x8B, 0x66, 0xDE, 0x4E, 0x91, 0x4C, 0xEE, 0x00, 0xFC, 0xFD, 0xE8,
+    0x4E, 0x5E, 0x4E, 0x75, 0x48, 0x7A, 0x00, 0x0A, 0xAB, 0xFF, 0x60, 0xEE, 0x4E, 0x71, 0x4E, 0x71,
+};
+
+static void ct_old(uint8_t *img)
+{
+    size_t i;
+    for (i = 0; i < CT_NEW_LEN; i++)
+        img[i] = (uint8_t)(i * 37u + 11u + (i >> 8)); /* never repeats within 0x200 */
+    memset(img + CT_NEW_LEN, 0, CT_IMG_LEN - CT_NEW_LEN); /* the zero-filled total-length tail */
+}
+
+static void ct_expected(const uint8_t *old, uint8_t *e)
+{
+    size_t k, w;
+    memset(e, 0xEE, CT_NEW_LEN);
+    for (k = 0; k < 5; k++)
+        memcpy(e + ct_seg[k].n, old + ct_seg[k].o, ct_seg[k].len);
+    for (k = 0; k < 13; k++)
+        for (w = 0; w < ct_fix[k].w; w++)
+            e[ct_fix[k].at + w] = (uint8_t)(ct_fix[k].v >> (8 * (ct_fix[k].w - 1 - w)));
+    memcpy(e + 0xEE, ct_tail, 70);
+}
+
+static void case_ctb_image_wrong_hash(void)
+{
+    uint8_t old[CT_IMG_LEN];
+    ch_buf out;
+    ct_old(old);
+    ch_stage4b_test_commtoolbox_image(old, sizeof old, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+static void case_ctb_image_short(void)
+{
+    uint8_t old[CT_IMG_LEN];
+    ch_buf out;
+    char sha[65];
+    ct_old(old);
+    ch_sha256_hex(old, CT_NEW_LEN - 1, sha);
+    ch_stage4b_test_commtoolbox_image(old, CT_NEW_LEN - 1, sha, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* the input hash matches, the result is pinned to another hash (the old image's): refused */
+static void case_ctb_image_wrong_result(void)
+{
+    uint8_t old[CT_IMG_LEN];
+    ch_buf out;
+    char sha[65];
+    ct_old(old);
+    ch_sha256_hex(old, sizeof old, sha);
+    ch_stage4b_test_commtoolbox_image(old, sizeof old, sha, sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_ctb_image_ok(void)
+{
+    uint8_t old[CT_IMG_LEN], keep[CT_IMG_LEN], e[CT_NEW_LEN];
+    ch_buf out;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    ct_old(old);
+    memcpy(keep, old, sizeof old);
+    ct_expected(old, e);
+    ch_sha256_hex(old, sizeof old, sha_in);
+    ch_sha256_hex(e, sizeof e, sha_out);
+    ch_stage4b_test_commtoolbox_image(old, sizeof old, sha_in, sha_out, &out);
+    if (out.len != CT_NEW_LEN) {
+        fprintf(stderr, "ctb_image_ok: the new image is %lu B, not 0x200\n", (unsigned long)out.len);
+        return;
+    }
+    for (i = 0; i < CT_NEW_LEN; i++)
+        if (out.p[i] != e[i]) {
+            fprintf(stderr, "ctb_image_ok: byte 0x%lx is %02x, expected %02x\n", (unsigned long)i, out.p[i], e[i]);
+            return;
+        }
+    if (memcmp(old, keep, sizeof old) != 0) {
+        fprintf(stderr, "ctb_image_ok: the input was modified\n");
+        return;
+    }
+    /* spot checks of the map itself: the three deletions and the moved tail */
+    if (out.p[0x2C] != old[0x38] || out.p[0x7E] != old[0x8E] || out.p[0xCA] != old[0xDE] ||
+        out.p[0x134] != old[0x134] || out.p[0x1FF] != old[0x1FF]) {
+        fprintf(stderr, "ctb_image_ok: the copy map is wrong\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* A synthetic PEF: 40-byte header, sections code (4 B at 0x80), pidata (the old image, 0x200 B
+ * unpacked, 0x204 B total) and loader (0x40 zero bytes at 0x90), the pidata at 0xD0, last. */
+#define CT_PEF_DATA_OFF 0xD0u
+
+static void ct_pef(ch_buf *pef, const uint8_t *old, int data_kind)
+{
+    ch_buf enc;
+    uint8_t *p;
+    ch_pef_pidata_encode(old, CT_NEW_LEN, &enc);
+    ch_buf_init(pef);
+    ch_buf_zero(pef, CT_PEF_DATA_OFF);
+    ch_buf_put(pef, enc.p, enc.len);
+    p = pef->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 3);
+    put16(p + 34, 3);
+    ae_sechdr(p + 40, 4, 4, 4, 0x80, 0);
+    ae_sechdr(p + 68, CT_IMG_LEN, CT_NEW_LEN, (uint32_t)enc.len, CT_PEF_DATA_OFF, (uint8_t)data_kind);
+    ae_sechdr(p + 96, 0x40, 0x40, 0x40, 0x90, 4);
+    ch_buf_free(&enc);
+}
+
+static void case_ctb_pef_wrong_hash(void)
+{
+    uint8_t old[CT_IMG_LEN];
+    ch_buf pef, out;
+    ct_old(old);
+    ct_pef(&pef, old, 2);
+    ch_stage4b_test_commtoolbox_pef(pef.p, pef.len, NULL, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* section 1 is plain data (kind 1), not pattern-initialized */
+static void case_ctb_pef_not_pidata(void)
+{
+    uint8_t old[CT_IMG_LEN];
+    ch_buf pef, out;
+    char sha[65];
+    ct_old(old);
+    ct_pef(&pef, old, 1);
+    ch_sha256_hex(pef.p, pef.len, sha);
+    ch_stage4b_test_commtoolbox_pef(pef.p, pef.len, sha, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* the PEF is right but its unpacked image is not the pinned one */
+static void case_ctb_pef_wrong_image(void)
+{
+    uint8_t old[CT_IMG_LEN];
+    ch_buf pef, out;
+    char sha[65];
+    ct_old(old);
+    ct_pef(&pef, old, 2);
+    ch_sha256_hex(pef.p, pef.len, sha);
+    ch_stage4b_test_commtoolbox_pef(pef.p, pef.len, sha, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+static void case_ctb_pef_ok(void)
+{
+    uint8_t old[CT_IMG_LEN], e[CT_NEW_LEN];
+    ch_buf pef, out, img;
+    ch_pef p;
+    char sha_pef[65], sha_in[65], sha_out[65];
+    size_t i;
+    ct_old(old);
+    ct_pef(&pef, old, 2);
+    ct_expected(old, e);
+    ch_sha256_hex(pef.p, pef.len, sha_pef);
+    ch_sha256_hex(old, sizeof old, sha_in);
+    ch_sha256_hex(e, sizeof e, sha_out);
+    ch_stage4b_test_commtoolbox_pef(pef.p, pef.len, sha_pef, sha_in, sha_out, &out);
+    if (out.len < CT_PEF_DATA_OFF || memcmp(out.p, pef.p, 0x54) != 0 ||
+        memcmp(out.p + 0x58, pef.p + 0x58, CT_PEF_DATA_OFF - 0x58) != 0) {
+        fprintf(stderr, "ctb_pef_ok: the container in front of the data section changed\n");
+        return;
+    }
+    if (get32(out.p + 0x54) != out.len - CT_PEF_DATA_OFF) {
+        fprintf(stderr, "ctb_pef_ok: the packed length is not the new section's length\n");
+        return;
+    }
+    ch_pef_open(out.p, out.len, 0, &p);
+    ch_pef_section_image(&p, 1, &img);
+    ch_pef_close(&p);
+    if (img.len != CT_IMG_LEN) {
+        fprintf(stderr, "ctb_pef_ok: the unpacked section is %lu B\n", (unsigned long)img.len);
+        return;
+    }
+    for (i = 0; i < CT_NEW_LEN; i++)
+        if (img.p[i] != e[i]) {
+            fprintf(stderr, "ctb_pef_ok: unpacked byte 0x%lx is wrong\n", (unsigned long)i);
+            return;
+        }
+    for (i = CT_NEW_LEN; i < CT_IMG_LEN; i++)
+        if (img.p[i] != 0) {
+            fprintf(stderr, "ctb_pef_ok: the zero-filled tail is not zero\n");
+            return;
+        }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ case table */
 typedef struct {
     const char *name;
@@ -1471,6 +1940,25 @@ static const tc_case g_cases[] = {
     { "menusdiv_wrong_bytes", 1, "unexpected Menus bytes at code+0x6578", case_menusdiv_wrong_bytes },
     { "menusdiv_wrong_first", 1, "unexpected Menus bytes at code+0x1ad0", case_menusdiv_wrong_first },
     { "menusdiv_patch_ok", 0, NULL, case_menusdiv_patch_ok },
+    { "soundbundle_wrong_hash", 1, "refusing the FBB-16 patch", case_soundbundle_wrong_hash },
+    { "soundbundle_wrong_bytes", 1, "unexpected SoundBundle bytes at code+0x72cc", case_soundbundle_wrong_bytes },
+    { "soundbundle_wrong_ref", 1, "unexpected SoundBundle bytes at code+0x7368", case_soundbundle_wrong_ref },
+    { "soundbundle_wrong_result", 1, "FBB-16 SoundBundle result is not the expected bytes", case_soundbundle_wrong_result },
+    { "soundbundle_patch_ok", 0, NULL, case_soundbundle_patch_ok },
+    { "menusshow_wrong_hash", 1, "refusing the FBB-17 ShowMenu patch", case_menusshow_wrong_hash },
+    { "menusshow_wrong_bytes", 1, "unexpected Menus bytes at code+0xe7d4", case_menusshow_wrong_bytes },
+    { "menusshow_wrong_last", 1, "unexpected Menus bytes at code+0xe800", case_menusshow_wrong_last },
+    { "menusshow_short_code", 1, "unexpected Menus bytes at code+0xe7c0 (past the code section)", case_menusshow_short_code },
+    { "menusshow_wrong_result", 1, "FBB-17 MenusBundle result is not the expected bytes", case_menusshow_wrong_result },
+    { "menusshow_patch_ok", 0, NULL, case_menusshow_patch_ok },
+    { "ctb_image_wrong_hash", 1, "not the known D11E4 original; refusing the FBB-15 patch", case_ctb_image_wrong_hash },
+    { "ctb_image_short", 1, "glue image is shorter than 512 B", case_ctb_image_short },
+    { "ctb_image_wrong_result", 1, "FBB-15 CommToolbox glue image is not the expected bytes", case_ctb_image_wrong_result },
+    { "ctb_image_ok", 0, NULL, case_ctb_image_ok },
+    { "ctb_pef_wrong_hash", 1, "CommToolbox is not the known D11E4 original; refusing the FBB-15 patch", case_ctb_pef_wrong_hash },
+    { "ctb_pef_not_pidata", 1, "section 1 is not a 0x200 B pattern-initialized data section", case_ctb_pef_not_pidata },
+    { "ctb_pef_wrong_image", 1, "glue image is not the known D11E4 original", case_ctb_pef_wrong_image },
+    { "ctb_pef_ok", 0, NULL, case_ctb_pef_ok },
     { "interfacelib_wrong_hash", 1, "InterfaceLib is not the known D11E4 original", case_interfacelib_wrong_hash },
     { "interfacelib_wrong_bytes", 1, "unexpected InterfaceLib imports/exports", case_interfacelib_wrong_bytes },
     { "interfacelib_too_big", 1, "InterfaceLib grows to", case_interfacelib_too_big },

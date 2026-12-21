@@ -14,16 +14,16 @@
 
 ## Golden images
 
-Promoted 2026-12-21 (B4 batch 3: FBB-18, the BlockStorageServer review sites, `NewGestaltValue` and `TEGetHiliteRgn`; batch 2 on 2026-12-20 brought F-30, F-32, FBB-13, About This Macintosh, HyperCard's nil-port menus, the "Appalachia" menu title and the catalog clean-up step). Local only, never committed (`assets/disk-images/`).
+Promoted 2026-12-21 (B4 batch 4: FBB-15, FBB-16 and FBB-17, three 68K programs' launch crashes; batch 3 earlier the same day brought FBB-18, the BlockStorageServer review sites, `NewGestaltValue` and `TEGetHiliteRgn`; batch 2 on 2026-12-20 brought F-30, F-32, FBB-13, About This Macintosh, HyperCard's nil-port menus, the "Appalachia" menu title and the catalog clean-up step). Local only, never committed (`assets/disk-images/`).
 
 | Machine | Image | SHA-256 |
 | --- | --- | --- |
-| Power Mac 7500 (`pm7500`) | `copland_b3_piedmont_256mb_pm7500.img` | `78069901…` |
-| Beige Power Mac G3 (`pmg3dt`) | `copland_b3_piedmont_256mb_gossamer.img` | `e46e7b24…` |
-| Power Mac 7100/80 (`pm7100`) | `copland_b3_piedmont_256mb_pm7100.img`, built from the `pm7500` image by the local 7100 builder | `ecbb7cc2…` |
+| Power Mac 7500 (`pm7500`) | `copland_b3_piedmont_256mb_pm7500.img` | `460e1f16…` |
+| Beige Power Mac G3 (`pmg3dt`) | `copland_b3_piedmont_256mb_gossamer.img` | `77dc4083…` |
+| Power Mac 7100/80 (`pm7100`) | `copland_b3_piedmont_256mb_pm7100.img`, built from the `pm7500` image by the local 7100 builder | `940607f8…` |
 
 - **Reproducible:** the C99 `goldenpatch` rebuilds the `pm7500` and Gossamer images byte for byte from the tracked [canonical PEFs](../../config/pef/canonical/README.md), and `make check` checks the `pm7500` result on every run. The 7100 builder is not bit-reproducible: 6 date bytes differ.
-- **Latest gate:** full CST PASS on all current builds, 0 unexpected (runs `20261220_231209`, `20261220_231401`, `20261220_231551`), and WS-R on all three with no new or changed failure (runs `20261220_231650`, `20261220_231750`, `20261220_231848`; the known failures are F-35 to F-38). The previous goldens are kept as `*.pre_b4b3.img` (batch 2), `*.pre_b4b2.img` (batch 2a), `*.pre_b4b2a.img` (batch 1) and `*.pre_b4b1.img`.
+- **Latest gate:** full CST PASS on all current builds, 0 unexpected (runs `20261221_155536`, `20261221_155731`, `20261221_155921`), and WS-R on all three with no new or changed failure (runs `20261221_160020`, `20261221_160120`, `20261221_160218`; the known failures are F-35 to F-38). The previous goldens are kept as `*.pre_b4b4.img` (batch 3), `*.pre_b4b3.img` (batch 2), `*.pre_b4b2.img` (batch 2a), `*.pre_b4b2a.img` (batch 1) and `*.pre_b4b1.img`.
 - **Disk check:** `fsck.hfs` finds the `pm7500` and Gossamer goldens' volumes OK since the catalog clean-up step (2026-12-20); it called the earlier goldens corrupt because of the start-block fields hfsutils leaves.
 
 ## What works (`VERIFIED`)
@@ -33,7 +33,7 @@ Promoted 2026-12-21 (B4 batch 3: FBB-18, the BlockStorageServer review sites, `N
   - **Boards** (A-01 PASS, 2026-12-11): Performa 6110CD, 8100/80, 7200/75, 8500/120 and 9500/120.
   - **RAM:** 32 MB minimum (F-03). The 7500 boots at 32–1024 MB and the 9500 at 1280 MB, the measured ceiling (F-28/F-29). All 14 model setups (6100, Performa 611x, 7100, 8100, 7200, 7500, 8500, 9500) boot at their smallest and largest memory and report it exactly; 1536 MB on the 9500 does not boot, as F-28 found ([record](../testing/Model_RAM_Limits_2026-12-19.md), 2026-12-19).
 - **68K programs (Blue Box):** the owner's System 7.5.5 programs pass the native side-by-side comparison A-01…A-10 on the B3 final images. The programs are TattleTech, HyperCard, ClarisWorks, MacDraw Pro, ResEdit, Lemmings and Disinfectant. An unhandled 68K exception ends only the faulting program, with the native "unexpectedly quit" alert. The cleanup now runs on every crash, not only the first of a boot (FBB-12). A crashed program's window no longer stays drawn (FBB-13). A-01 on all three builds passes on the batch-2 goldens (2026-12-20). HyperCard's nil-port menu asserts are gone; its System menus are built but deferred by the owner, and its menus draw dividers as grey "-1/-2/-3" text, which predates batch 2 (to be looked at next).
-- **Failures:** every numbered failure through F-34 and FBB-13 is cleared (F-31, F-33 and F-34 on 2026-12-19; F-30, F-32 and FBB-13 on 2026-12-20), and so is FBB-18 (HyperCard's dividers, 2026-12-21), except **F-03**, which stays isolated: 16 MB of RAM halts with a Sad Mac, and 32 MB is the documented floor. F-07 was never assigned. Open: FBB-14 to FBB-17 (numbered by the owner on 2026-12-19), F-35 to F-38 (WS-R, 2026-12-20) and FBB-19 (2026-12-21): MacDraw Pro on `pm7100` sometimes quits after its Save dialog (a trap at `0xC010C304` in the Memory Manager; also on the batch-2 golden, 3 of 8 runs, against 3 of 9 on the batch-3 images) ([failure ledger](../failures/LEDGER.md)).
+- **Failures:** every numbered failure through F-34 and FBB-13 is cleared (F-31, F-33 and F-34 on 2026-12-19; F-30, F-32 and FBB-13 on 2026-12-20), and so are FBB-18 (HyperCard's dividers) and FBB-15 to FBB-17 (the launch crashes of GraphicConverter, Speedometer and SimpleText), all on 2026-12-21, except **F-03**, which stays isolated: 16 MB of RAM halts with a Sad Mac, and 32 MB is the documented floor. F-07 was never assigned. Open: FBB-14 (numbered by the owner on 2026-12-19), F-35 to F-38 (WS-R, 2026-12-20) and FBB-19 to FBB-21 (2026-12-21). FBB-19: MacDraw Pro on `pm7100` sometimes quits after its Save dialog (a `Debugger()` trap at `0xC010C304` in the Memory Manager; 3 of 8 runs on the batch-2 golden, 3 of 9 on batch 3, 1 of 2 on batch 4; the owner's fix is planned for batch 5, and end-user disks never stop there). FBB-20: D11E4 lengthens launched programs' resource forks on disk, so Speedometer's self-check warns. FBB-21: SimpleText launches but then hangs ([failure ledger](../failures/LEDGER.md)).
 - **Host tools (C99):**
   - `elf2pef`, `mkcfmapp` and `pefdump` replace their Python references (ADR-0009 Phase 2);
   - `goldenpatch` and `hfsinject` build the images (Phase 3, complete 2026-12-16);

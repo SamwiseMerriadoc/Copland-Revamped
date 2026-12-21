@@ -65,10 +65,11 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-11](failures/FBB-11_macdraw-cancel-stack.md) | 68K runtime | MacDraw Cancel (released stack) | Cleared, promoted 2026-12-08 |
 | [FBB-12](failures/FBB-12_exception-exit-cleanup.md) | 68K runtime | Exception-exit cleanup ran once per boot (a B4 failure) | Fixed, promoted 2026-12-16 |
 | [FBB-13](failures/FBB-13_dead-stack-window-stays-drawn.md) | 68K runtime | A crashed program's stack-resident window stays drawn (a B4 failure) | Cleared, promoted 2026-12-20 |
-| [FBB-15](failures/FBB-15_ctb-argument-order.md) | 68K runtime | GraphicConverter crashes at launch: Communications Toolbox arguments reach the Toolbox in the wrong order (a B4 failure) | Dissected; fix B chosen, being built |
-| [FBB-16](failures/FBB-16_sound-queue-full-status-register.md) | 68K runtime | Speedometer crashes: the Sound Manager's queue-full path sets SR to 0; resource forks lengthened on disk (a B4 failure) | Dissected; fix A chosen, being built; FBB-20 split off |
-| [FBB-17](failures/FBB-17_drawmenubar-showwindow-recursion.md) | 68K runtime | SimpleText crashes at launch: DrawMenuBar and its add-on's ShowWindow patch call each other (a B4 failure) | Dissected; fix A chosen, being built |
+| [FBB-15](failures/FBB-15_ctb-argument-order.md) | 68K runtime | GraphicConverter crashes at launch: Communications Toolbox arguments reach the Toolbox in the wrong order (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4) |
+| [FBB-16](failures/FBB-16_sound-queue-full-status-register.md) | 68K runtime | Speedometer crashes: the Sound Manager's queue-full path sets SR to 0; resource forks lengthened on disk (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); FBB-20 split off |
+| [FBB-17](failures/FBB-17_drawmenubar-showwindow-recursion.md) | 68K runtime | SimpleText crashes at launch: DrawMenuBar and its add-on's ShowWindow patch call each other (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); next: FBB-21 |
 | [FBB-18](failures/FBB-18_hypercard-menu-dividers.md) | 68K runtime | HyperCard's menu dividers drawn as grey "-1", "-2", "-3" (a B4 failure) | Cleared, promoted 2026-12-21 |
+| [FBB-19](failures/FBB-19_memory-purge-debugger-break.md) | 68K runtime | MacDraw Pro sometimes quits after Save: a Memory Manager `Debugger()` diagnostic that nothing continues (a B4 failure) | Dissected; fix options sent |
 
 ## Testing
 

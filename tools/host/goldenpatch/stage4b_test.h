@@ -78,6 +78,30 @@ void ch_stage4b_test_draglib_patch(const ch_buf *member, const char *sha_overrid
 void ch_stage4b_test_menus_divider_patch(const ch_buf *fork, size_t m_off, size_t m_len,
                                          const char *sha_override, ch_buf *out);
 
+/* soundbundle_queue_full_interrupts (FBB-16): the transform on a synthetic SoundBundle data fork (a PEF
+ * whose section 0 holds the two 8-byte windows at code+0x72CC and code+0x7368), patched IN PLACE.
+ * The overrides replace the pinned input and output SHA-256 (NULL = the real ones). ch_die on a wrong
+ * input hash, wrong bytes at either window, or a result whose hash is not the expected one. */
+void ch_stage4b_test_soundbundle_queue_patch(ch_buf *fork, const char *sha_in_override,
+                                             const char *sha_out_override);
+
+/* menus_showmenu_once (FBB-17): the transform on a synthetic fork holding a Menus-like PEF member at
+ * [m_off, m_off+m_len); same shape as ch_stage4b_test_menus_divider_patch, with the input and output
+ * hashes overridable (NULL = the real ones). *out holds the patched fork (same length, exactly the
+ * 17 words at code+0xE7C0 changed). */
+void ch_stage4b_test_menus_showmenu_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                          const char *sha_in_override, const char *sha_out_override,
+                                          ch_buf *out);
+
+/* commtoolbox_c_order_glue (FBB-15): (1) the recipe on an unpacked section image (old_len >= 0x200
+ * bytes; *out receives the 0x200-byte new image); (2) the same through a synthetic PEF (section 1 =
+ * last, pattern-initialized, unpacked 0x200 B): *out receives the re-packed PEF. sha_*_override
+ * NULL = the real pinned hashes. ch_die on a wrong hash or a short image. */
+void ch_stage4b_test_commtoolbox_image(const uint8_t *old, size_t old_len, const char *sha_in_override,
+                                       const char *sha_out_override, ch_buf *out);
+void ch_stage4b_test_commtoolbox_pef(const uint8_t *pef, size_t len, const char *sha_pef_in,
+                                     const char *sha_img_in, const char *sha_img_out, ch_buf *out);
+
 /* system_menus_add: add MENU -16473/-16472/-16471 to a synthetic System resource fork of logical
  * length rlen (the output has the same length). sha_override NULL uses the real System fork SHA-256.
  * ch_die on a wrong hash, an unexpected layout, existing MENU resources or growth beyond the slack. */

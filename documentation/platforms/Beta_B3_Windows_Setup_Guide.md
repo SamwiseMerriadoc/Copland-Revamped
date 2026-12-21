@@ -388,7 +388,7 @@ sha256sum assets/disk-images/*.img
 If both match, your disk images are **byte-for-byte identical** to the project's Beta B3 images of 2026-12-16.
 If they do not match, see Part 13.
 
-> **Newer project images (2026-12-20).** The project's own images now carry more fixes: F-31 (Disk Copy 6), F-33 (Apple Printer Utility) and F-34 (MacBench) since 2026-12-19, F-30 (Chooser), F-32 (Apple Events), FBB-13, About This Macintosh and the "Appalachia" menu since 2026-12-20, and FBB-18 (HyperCard's dividers), the BlockStorageServer fixes, `NewGestaltValue` and `TEGetHiliteRgn` since 2026-12-21. Only the project's C tool `goldenpatch` applies them; the Python command above stops at the 2026-12-16 images. Those are complete for everything this guide does. The newer images start with `78069901cd2a3448` (Power Mac 7500) and `e46e7b24aedd35c2` (Beige G3).
+> **Newer project images (2026-12-21).** The project's own images now carry more fixes: F-31 (Disk Copy 6), F-33 (Apple Printer Utility) and F-34 (MacBench) since 2026-12-19, F-30 (Chooser), F-32 (Apple Events), FBB-13, About This Macintosh and the "Appalachia" menu since 2026-12-20, and FBB-18 (HyperCard's dividers), the BlockStorageServer fixes, `NewGestaltValue` and `TEGetHiliteRgn`, and FBB-15 to FBB-17 (GraphicConverter, Speedometer and SimpleText) since 2026-12-21. Only the project's C tool `goldenpatch` applies them; the Python command above stops at the 2026-12-16 images. Those are complete for everything this guide does. The newer images start with `460e1f162ef2ea73` (Power Mac 7500) and `77dc4083b8f7ecbd` (Beige G3).
 
 ---
 

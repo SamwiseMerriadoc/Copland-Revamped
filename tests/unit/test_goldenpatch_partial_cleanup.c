@@ -68,9 +68,12 @@
  * 2026-12-20: FBB-18 menus_divider_leading_hyphen (owner fix A; Menus item text beginning with a hyphen is a divider,
  * 61 numbered ops): FINAL hash from c0bba668… to the value below; promotion pending the full CST x3.
  * 2026-12-21 03:23: PROMOTED after full CST x3 and WS-R x3; the golden on disk is now this value (the
- * previous golden 76b242e7… is kept as *.pre_b4b3.img). */
-#define PM7500_GOLDEN_SHA256 "78069901cd2a34488bb3e0a9912ac45e11ea1378c2a4a5bbb9478a5f24a27587"
-#define PM7500_OPS 61
+ * previous golden 76b242e7… is kept as *.pre_b4b3.img).
+ * 2026-12-21: FBB-16/17/15 (soundbundle_queue_full_interrupts, menus_showmenu_once, commtoolbox_c_order_glue; 64 numbered
+ * ops): FINAL hash from 78069901… to the value below (as the test run produced it on the scratch image); the golden
+ * was promoted to this value on 2026-12-21 (B4 batch 4) after CST x3 + WS-R x3. */
+#define PM7500_GOLDEN_SHA256 "460e1f162ef2ea733ff82fdd6d068eedc99becfe3543bd99f4139a7d237083e6"
+#define PM7500_OPS 64
 
 static int file_exists(const char *path)
 {

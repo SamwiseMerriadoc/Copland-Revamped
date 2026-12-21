@@ -231,9 +231,10 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (78069901… = sha256sum,
-    # the B4 batch-3 promoted pm7500 golden of 2026-12-21: FBB-18, the BlockStorageServer review sites,
-    # NewGestaltValue and TEGetHiliteRgn; the previous pins are 76b242e7…, batch 2 of 2026-12-20, kept
+    # at configure time; on this machine it runs against the tracked golden (460e1f16… = sha256sum,
+    # the B4 batch 4, 2026-12-21 promoted pm7500 golden: FBB-16/17/15; the previous pins are 78069901…, the
+    # B4 batch-3 golden of 2026-12-21 (FBB-18, the BlockStorageServer review sites, NewGestaltValue and
+    # TEGetHiliteRgn), kept as *.pre_b4b4.img, 76b242e7…, batch 2 of 2026-12-20, kept
     # as *.pre_b4b3.img, 86635e03…, batch 2a of 2026-12-19, kept as *.pre_b4b2.img, 96f4614d…,
     # batch 1, kept as *.pre_b4b2a.img, and 02ecfbb1…, the FBB-12 golden of 2026-12-16, kept as
     # *.pre_b4b1.img).
@@ -244,7 +245,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         78069901cd2a34488bb3e0a9912ac45e11ea1378c2a4a5bbb9478a5f24a27587)
+                         460e1f162ef2ea733ff82fdd6d068eedc99becfe3543bd99f4139a7d237083e6)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -298,6 +299,21 @@ if(COPLAND_BUILD_TESTS)
         menusdiv_wrong_hash
         menusdiv_wrong_bytes
         menusdiv_wrong_first
+        soundbundle_wrong_hash
+        soundbundle_wrong_bytes
+        soundbundle_wrong_ref
+        soundbundle_wrong_result
+        menusshow_wrong_hash
+        menusshow_wrong_bytes
+        menusshow_wrong_last
+        menusshow_short_code
+        menusshow_wrong_result
+        ctb_image_wrong_hash
+        ctb_image_short
+        ctb_image_wrong_result
+        ctb_pef_wrong_hash
+        ctb_pef_not_pidata
+        ctb_pef_wrong_image
         interfacelib_wrong_hash
         interfacelib_wrong_bytes
         interfacelib_too_big
@@ -319,7 +335,7 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
              COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
-    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok)
+    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok)
         add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
     endforeach()

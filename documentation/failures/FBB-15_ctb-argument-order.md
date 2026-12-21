@@ -4,7 +4,7 @@
 **Date:** 2026-12-21  
 **Target Platform:** All three current builds crash the same way (12-18 runs, §4). Dissected on `pm7500` Power Mac 7500 (Open Firmware 1.0.5, PowerPC 601), 128 MB, under DingusPPC. The defect is in machine-independent code: D11E4's Communications Toolbox glue (`System Libraries:CommToolbox`) and its five routine-descriptor tables (`CTBUtilities`, `Connections`, `Terminals`, `FileTransfers`, `CommResources`).  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"), Blue Box running GraphicConverter 2.0.6 (68K). Evidence images: scratch copies of the `pm7500` golden of 2026-12-21 (`78069901…`) with the test programs installed (`ia_b4b3_pm7500.img`, `ccab15d4…`) and one experiment image (`67d4d216…`). The golden was only read.  
-**Status:** **FAILURE FBB-15 DISSECTED (`VERIFIED`); the owner chose fix B on 2026-12-21, being built** — GraphicConverter calls `AppendDITL` through the old Communications Toolbox glue. D11E4's CommToolbox glue copies the program's parameters in Pascal order, but every CTB routine descriptor declares C order, so `AppendDITL` receives `0x000203F1` as its dialog and faults reading it. Changing that one descriptor to Pascal order on a scratch image lets GraphicConverter launch (§4). The same mismatch covers all 166 CTB descriptors (105 with more than one parameter).
+**Status:** **FAILURE FBB-15 DISSECTED, FIXED AND CLEARED; PROMOTED 2026-12-21 in B4 batch 4 (fix B, `stage4b` op `commtoolbox_c_order_glue`; `VERIFIED`)** — GraphicConverter calls `AppendDITL` through the old Communications Toolbox glue. D11E4's CommToolbox glue copies the program's parameters in Pascal order, but every CTB routine descriptor declares C order, so `AppendDITL` receives `0x000203F1` as its dialog and faults reading it. Changing that one descriptor to Pascal order on a scratch image lets GraphicConverter launch (§4). The same mismatch covers all 166 CTB descriptors (105 with more than one parameter).
 
 **Failure-series note:** FBB-15 belongs to the FBB sub-series (68K-runtime failures). It was first seen in the PPC Testers sweep of 2026-12-18 ([findings §5](../research/findings/PPC_Testers_2026-12-18.md#5-programs-from-the-internet-archive)); the owner numbered it on 2026-12-19 and set the B4 order on 2026-12-21 ("5, 2, 4, 1, 6, 3"; group 2 is the open failures).
 
@@ -139,17 +139,19 @@ The switch code near the call site (`68kEnv:MixedMode`, code `+0x1B5C`) chooses 
 | `20261221_074852_pm7500_fbb_r2` | `pm7500` | same | 128 MB | capture + low-memory reads + PC window | `… at 0x7479C3DC …`; `r4 = 0x000203F1`; chain `AppendDialogItemsCommon+32` ← `_eAppendDITL+56` | `screenshots/2026-12-21/20261221_074852_cmp_20261221_074852_pm7500_fbb_r2/cmp_graphicconverter206_2_plus10s.png` | **FAIL** (dissection) |
 | `20261221_081547_pm7500_fbb15_exp1` | `pm7500` | experiment `67d4d216…` (`CTBUtilities` `$0402` → Pascal) | 128 MB | capture armed, none needed | no `0x044d`, no `0x0451`; GraphicConverter in front | `screenshots/2026-12-21/20261221_081547_cmp_20261221_081547_pm7500_fbb15_exp1/cmp_graphicconverter206_2_plus10s.png` | **PASS** (launch; experiment only) |
 
+| `20261221_112532_pm7500_fbb15_fixB` | `pm7500` | `ia_fbb15_fixB_pm7500.img` (fix B on the batch-3 golden) | 128 MB | `run_ia.py` | no `0x044d`, no `0x0451`; the registration dialog stays up | `screenshots/2026-12-21/20261221_112532_cmp_20261221_112532_pm7500_fbb15_fixB/` | **PASS** (fix) |
+| `20261221_115134_pm7500_b4b4_ia` | `pm7500` | batch-4 staged image + IA programs (`ia_staged_pm7500.img` `61557658…`) | 128 MB | `run_ia.py` (gate) | no `0x044d`, no `0x0451`; the registration dialog | `screenshots/2026-12-21/20261221_115134_cmp_20261221_115134_pm7500_b4b4_ia/` | **PASS** (gate) |
+| `20261221_155536_cst_pm7500_all`, `20261221_155731_cst_pmg3dt_all`, `20261221_155921_cst_pm7100_all` | all three | batch-4 staged `460e1f16…` / `77dc4083…` / `940607f8…` | 128 MB (`pm7100` 136) | `run_cst.py --image` | `VERDICT PASS`, 0 unexpected | — | **PASS** (gate) |
+| `20261221_160020`, `20261221_160120`, `20261221_160218` (WS-R) | all three | same | same | `wssrsrc` 124 cases | 94 of 124 pass on each, every case's verdict as batch 3 (F-35 to F-38 known) | — | **PASS** (no new or changed failure) |
+| Promotion, 2026-12-21 16:37 | all three | goldens now `pm7500` `460e1f162ef2…`, Gossamer `77dc4083b8f7…`, `pm7100` `940607f8d24b…`; `hfscheck` 0 problems on each; previous goldens kept as `*.pre_b4b4.img` | — | — | — | — | **PROMOTED** |
 | `20261221_085929_X-RL_refppc` | 7.5.5 PowerPC reference | scratch copy of `s755_reference_programs_v1.img` | — | scratch driver `X-RL` | no alert; the registration dialog | `build/compare/runs/20261221_085929_X-RL_refppc/screenshots/gc206_plus10.png` | **PASS** (reference) |
 
 The experiment run's "alive False" in `results.json` means only that the Finder was no longer in front: GraphicConverter's registration dialog stayed up.
 
 ## 5. Synchronized Documentation & Next Failure Isolation
 
-- **Records.** The ledger row is updated (dissected, fix to choose), with one CHANGELOG line and the failures-index link. Neither the chronology nor the status page changes.
-- **Next steps.**
-  - The owner chooses A, B or C.
-  - For B, first measure how the C handler reads 2-byte arguments and whether it pops them.
-  - Any fix is checked with GraphicConverter (`AppendDITL`) and with a call that returns a value (`CountDITL`).
+- **Records (2026-12-21, promotion).** The ledger row, the failures index, the status page, the chronology (B4 batch 4) and the CHANGELOG are updated.
+- **Done.** The owner chose fix B. It was checked with GraphicConverter's `AppendDITL` (runs above). A CTB call that returns a value (`CountDITL`) has not been exercised by a program yet (`UNKNOWN`); a probe for it is a candidate for the WS suite.
 - **FBB-16 and FBB-17** (Speedometer 3.06 and SimpleText 1.3) are unrelated to the CTB.
   - Both are stack overflows: native code calls back into 68K code, which calls the Toolbox again.
   - SimpleText's 32 KB stack capture (`20261221_080441`) shows the same cycle about 80 times. Each cycle runs through `_eDrawMenuBar+24` (`Menus_pm7500golden.pef` code `+0xED7C`).

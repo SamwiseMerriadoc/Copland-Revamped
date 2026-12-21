@@ -3,7 +3,7 @@
 # Local copies: MacBinary II files under assets/corpus/ (git-ignored); a "main" starting with ':' is an
 # HFS path on the golden image (programs bundled with D11E4). Check: wsscorpus check THIS_FILE --golden IMG
 # expect = what a correct system does at P0; known = open ledger entries that stop it today.
-# The bundled programs hash the same on all three goldens promoted 2026-12-21 (pm7500 78069901..., G3 e46e7b24..., 7100 ecbb7cc2...).
+# The bundled programs hash the same on all three goldens promoted 2026-12-21, B4 batch 4 (pm7500 460e1f16..., G3 77dc4083..., 7100 940607f8...).
 #
 # id	kind	source	name	version	main	data_sha256	rsrc_sha256	expect	known	evidence
 #

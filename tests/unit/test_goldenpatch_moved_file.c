@@ -65,7 +65,7 @@
 #include "../../tools/host/goldenpatch/golden_prepatches.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 
-/* The 34 distinct target files the stage-4b+ ops patch (33 shared + PSMotherboard). These
+/* The 35 distinct target files the stage-4b+ ops patch (34 shared + PSMotherboard). These
  * are the exact path suffixes the ops resolve targets with (stage4b.c path macros and literals), so
  * ch_hfs_find resolves each uniquely. PSMotherboard is patched only by gossamer_identity
  * (gossamer-gated), so it is a no-op comparison on the pm7500 pass and load-bearing on the gossamer
@@ -109,6 +109,7 @@ static const char *const moved_targets[] = {
     ":System Libraries:CoreMenusAndControls:CoreMenu",
     ":System Libraries:RuntimeBundle:InterfaceLib",
     ":System Libraries:Drag",
+    ":System Libraries:CommToolbox",
 };
 static const size_t n_moved_targets = sizeof moved_targets / sizeof moved_targets[0];
 
@@ -577,8 +578,8 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
      * install through op 53 add_keepsake), gossamer = 66 numbered ops (same installs plus
      * gossamer_identity; expand is numbered there). The hook must run the whole list, not
      * silently apply nothing. (50/63 until 2026-12-19, when B4 batch 1 added two library
-     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20; 59/72 with the batch-3 interfacelib_newgestaltvalue and draglib_tegethiliteregion ops; 60/73 with menus_divider_leading_hyphen, FBB-18.) */
-    const int expect_ops = gossamer ? 73 : 60;
+     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20; 59/72 with the batch-3 interfacelib_newgestaltvalue and draglib_tegethiliteregion ops; 60/73 with menus_divider_leading_hyphen, FBB-18; 63/76 with soundbundle_queue_full_interrupts, menus_showmenu_once and commtoolbox_c_order_glue, FBB-16/17/15.) */
+    const int expect_ops = gossamer ? 76 : 63;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);

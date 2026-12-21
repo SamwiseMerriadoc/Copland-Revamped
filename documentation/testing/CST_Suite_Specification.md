@@ -219,7 +219,7 @@ The 2026-12-11 evening batch (`20261211_171922`, `20261211_172118`, `20261211_17
 first run under the run-retention policy ([test strategy](test-strategy.md) item 7): each `cst_report.json`
 records the source-image SHA-256 under `provenance` (matching the on-disk goldens at that time —
 `aa291f15…` / `055017bc…` / `c617c994…`; the goldens after the 2026-12-16 FBB-12 promotion were
-`02ecfbb1…` / `fae4d579…` / `db42664a…`, after the 2026-12-19 B4 batch-1 promotion `96f4614d…` / `b9917d6f…` / `1126d895…`, after batch 2a the same evening `86635e03…` / `1b058230…` / `20ca8604…`, after batch 2 on 2026-12-20 `76b242e7…` / `6b13605c…` / `805e84e0…`, and after batch 3 on 2026-12-21 `78069901…` / `e46e7b24…` / `ecbb7cc2…`) and the post-run disk SHA-256 with `deleted: true`; the run folders
+`02ecfbb1…` / `fae4d579…` / `db42664a…`, after the 2026-12-19 B4 batch-1 promotion `96f4614d…` / `b9917d6f…` / `1126d895…`, after batch 2a the same evening `86635e03…` / `1b058230…` / `20ca8604…`, after batch 2 on 2026-12-20 `76b242e7…` / `6b13605c…` / `805e84e0…`, and after batch 3 on 2026-12-21 `78069901…` / `e46e7b24…` / `ecbb7cc2…`, and after batch 4 the same day `460e1f16…` / `77dc4083…` / `940607f8…`) and the post-run disk SHA-256 with `deleted: true`; the run folders
 keep no disk images. `pm7500`
 and `pmg3dt` PASS CST-01..15; `pm7100` PASSes CST-03..15 (CST-01/02 N/A, the PDM ROM has no Open Firmware).
 All three: 72/72 propagated nub halts, 0 unexpected, CST-15 alert check PASS, `suite_end_seen`.

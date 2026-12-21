@@ -4,7 +4,7 @@
 **Date:** 2026-12-21  
 **Target Platform:** All three current builds failed the same way on 2026-12-18. Dissected on `pm7500` (Power Mac 7500, Open Firmware 1.0.5, PowerPC 601), 128 MB, under DingusPPC. Both defects are in machine-independent code.  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"). Blue Box running Speedometer 3.06 (68K; MacBinary `c4cb72bb…`). Evidence images: scratch copies of the `pm7500` golden of 2026-12-21 (`78069901…`) with the test programs installed (`ia_b4b3_pm7500.img`, `ccab15d4…`), and two experiment images (§3). The reference is System 7.5.5 on the PowerPC reference machine. The golden was only read.  
-**Status:** **FAILURE FBB-16 DISSECTED (`VERIFIED`; the exact step that lengthens the fork is a `HYPOTHESIS`); the owner chose fix A on 2026-12-21, being built.** Two D11E4 defects meet here:
+**Status:** **FAILURE FBB-16 DISSECTED, FIXED AND CLEARED; PROMOTED 2026-12-21 in B4 batch 4 (fix A, `stage4b` op `soundbundle_queue_full_interrupts`; `VERIFIED`). The lengthened resource fork behind Speedometer's warning is FBB-20 (traced, open).** Two D11E4 defects meet here:
 1. **Sound Manager crash.** When a sound channel's command queue is full, D11E4's Sound Manager (`SoundBundle`) "restores" the 68K status register to `$0000`. That clears the supervisor bit, the 68K stack pointer becomes 0 and the program dies. A two-word fix on a scratch system removes the crash.
 2. **Resource forks lengthened on disk (numbered FBB-20 by the owner, 2026-12-21).** D11E4 lengthens a launched program's resource fork to the next 4 KB boundary and writes that to the catalog. Speedometer measures its own resource fork, finds it changed, and raises its warning dialog, whose alarm sound fills the queue. On System 7.5.5 the check passes and Speedometer opens its about box.
 
@@ -110,13 +110,45 @@ CODE 3 +45DC  link   a6,#-28 ; movem.l d4-d7/a4,-(sp)
 
 Files the programs did not open (Speedometer's "Machine Records") keep their length. So on D11E4 Speedometer's resource fork really is 348,160 bytes long when it measures it, and its warning is accurate: the system changed it.
 
-**Where it happens (`VERIFIED` code paths; the faulting step is a `HYPOTHESIS`).**
-- **On open.** CoreResources (`94f44b03…`) opens a resource fork as a container (`TModernContainer::InitContainerCommon`, code `+0x18DA4`). It reads the fork's logical length with `RMCGetForkLengthFromRef` (a stream `GetEOF`) and keeps it at `+0x60`. It opens the fork as a mapped file (`CreateBackingObject`, `FSMappedFileOpenWithConstraints`) and maps a view of length + 8 KB, writable unless opened read-only.
-- **On close.** The destructor (`+0x191AC`) calls `FSMappedFileSetAbsoluteEOF(file, +0x60)` and ignores the result.
-- **In HFSFileSystem.** `InitForkCB` and `FlushForkFileCB` read and write `filRLgLen`/`filRPyLen` at the right offsets (`af786f54…`, code `+0x1E098`, `+0x1D6F0`). The classic `GetEOFComn` in `Files` passes the stream EOF through unchanged.
-- **The likely step (`HYPOTHESIS`).** `StreamOrMappedFileSetEOF` refuses to make a fork shorter than its current EOF unless the path holds permission bit `0x1000` (error `-0x0AFF0036`). If the fork's EOF grows to the end of its block while the writable view is in use, the destructor's trim back to the recorded length is refused without notice, and the flush writes the longer length to the catalog. Where the EOF grows was not traced.
+**What the added bytes are (`VERIFIED`).** In the 348,160-byte copy, the first 345,667 bytes are identical to the original. The 2,493 added bytes are all zero. The new length, `0x55000`, is the end of the 4 KB page that holds the end of the resource map (map `0x53675`–`0x54643`).
 
-**Scope.** Every 68K program launched on D11E4 gets its resource fork lengthened on the user's disk. This matters beyond Speedometer: self-checking programs, checksum and virus checkers, and anyone comparing files. The bytes added are not inspected here.
+**When the length comes back (`VERIFIED`, run `20261221_111601_cmp_20261221_111314_pm7500_fbb1617_fixA`).** On a disk where the programs quit normally (Speedometer with fix A, BBEdit, SoundApp, Navigator), every resource fork is back at its true length after the run. Speedometer is 345,667 again. Only the modification dates changed. The padded lengths above were left by programs that crashed (FBB-16, FBB-17) or never closed their resource file. So:
+- while a program runs, its resource fork reads as page-rounded, and that is what Speedometer measures;
+- a normal close trims the fork back;
+- a crash leaves the padding on disk;
+- the modification date changes on every open. The Finder opening a program's resource fork to draw its icon is enough; in that run the dates changed for programs that had not been launched yet.
+
+**Not caused by our HFS patch (`VERIFIED`, run `20261221_113520_cmp_20261221_113520_pm7500_fbb20_ctl`).** Our op `hfsfs_mapped_append` changes HFSFileSystem's mapped-file paths. With D11E4's original HFSFileSystem (`dae63d58…`) on an otherwise identical image, Speedometer shows the same warning; the frame is pixel-identical to the fix-A run's (`20261221_113115`).
+
+**When it happens (`VERIFIED`, probe EOFProbe, runs `20261221_114651_X-EOF_copland_pm7500` and `20261221_114927_X-EOF_refppc`).** The probe creates files with a 2,982-byte resource fork and logs `_GetEOF` and `_GetFileInfo` after each step:
+
+| Step | D11E4 | System 7.5.5 |
+|---|---|---|
+| After `OpenRFPerm`, read/write (perm 3) | **4,096** (catalog too) | 2,982 |
+| After `OpenRFPerm`, read-only (perm 1) | **4,096** (catalog too) | 2,982 |
+| After `Get1Resource` | 4,096 | 2,982 |
+| After `CloseResFile` | 2,982 | (not logged) |
+| Plain `_OpenRF`, no Resource Manager | 2,982 | 2,982 |
+| A fork of exactly 4,096 bytes, perm 3 | 4,096 | 4,096 |
+
+So the length grows the moment the Resource Manager opens the file, read-only or not, and only through the Resource Manager.
+
+**Where it happens (`VERIFIED`, read from the binaries).**
+- **The Resource Manager maps the fork.** CoreResources (`94f44b03…`) opens a resource file as a container (`TModernContainer::InitContainerCommon`, code `+0x18DA4`):
+  - it reads the fork's length with a stream `GetEOF` and keeps it at `+0x60`;
+  - it opens the fork as a mapped file (`FSMappedFileOpenWithConstraints`, a request to the file system server) and maps it as a kernel area of length + 8 KB;
+  - it reads the map, at the end of the fork, through that mapping;
+  - its destructor (`+0x191AC`) deletes the area and sets the exact length back with `FSMappedFileSetAbsoluteEOF(file, +0x60)`; that is its only call that sets a length on a mapped file.
+- **Reading a mapped page grows the fork.** FSCommon (`d77e5afe…`) `DoBackingRead` (code `+0xA124`) serves page-ins of mapped files. After it reads a page, if the mapping has write or extend permission (backing object flags `& 0xC00`) and the page ends past the fork's logical EOF, it sets the logical EOF (fork control block `+0x4C`) to the page's end and marks the fork dirty (code `+0xA600`–`+0xA68C`). Reading the map pulls in the last page, so the fork grows to the page boundary at open. The Resource Manager's mappings carry those permissions even for a read-only open.
+- **The date.** Setting a length marks the fork dirty even when the length does not change (`StreamOrMappedFileSetEOF`, HFSFileSystem `+0xBC30`), and `FlushForkFileCB` then stamps the modification date (`GetDateTime`). The destructor's trim therefore changes the date on every Resource Manager open and close.
+- **Why removing the growth loses no data (`VERIFIED` code paths).** Past the logical EOF, the cache still reads and writes whole allocated blocks:
+  - `ReadInvalidBlocks` and the write-back path (`DoBackingWrite`, `WriteDirtyBuffer`) never test the logical EOF;
+  - `ForkMapPosition` (HFSFileSystem) refuses only positions past the physical length;
+  - when a page lies past the physical length, `DoBackingRead` still grows the allocation.
+  CoreResources reads through the stream path only in `GetForkVersion`, at open, and writes through it only when it creates a new resource file. Everything else goes through the mapping, and the destructor sets the final length.
+- Our HFS op is not involved (control run above).
+
+**Scope.** Every 68K program launched on D11E4 has its resource fork's length reported page-rounded while it is open. Any open-close cycle, the Finder's included, changes its modification date, and a crash leaves the padding on disk. This matters beyond Speedometer: self-checking programs, checksum and virus checkers, backup programs that go by dates, and anyone comparing files. The owner numbered this FBB-20 (2026-12-21).
 
 ### 2.6 After the Sound Manager fix (`VERIFIED`, run `build/fbb16_probe/runs/20261221_101538_sp306_pm7500`)
 
@@ -164,11 +196,16 @@ Run `20261221_085929_X-RL_refppc`: the unmodified Speedometer 3.06, installed on
 | `20261221_101249_X-RN_copland_pm7500`, `20261221_102333_X-RN_copland_pm7500` | `pm7500` | scratch copies of the `pm7500` golden + RefNumProbe | 128 MB | scratch driver `X-RN` | `_GetEOF` on own resource fork = 4,096; catalog `ioFlRLgLen` 4,096 (written 2,982) | `build/compare/runs/20261221_102333_X-RN_copland_pm7500/` | **FAIL** (wrong length) |
 | `20261221_101910_X-RN_refppc` | 7.5.5 PowerPC reference | scratch copy of the reference disk + RefNumProbe | — | scratch driver `X-RN` | `_GetEOF` = 2,418 (true length) | `build/compare/runs/20261221_101910_X-RN_refppc/` | **PASS** (reference) |
 | `build/fbb16_probe/runs/20261221_101538_sp306_pm7500` | `pm7500` | copy of experiment 2 | 128 MB | scratch driver, clicks Go Ahead | warning dialog, then about box; no `0x0451`/`0x044d` | `build/fbb16_probe/runs/20261221_101538_sp306_pm7500/` | **PASS** (experiment only) |
+| `20261221_111314_pm7500_fbb1617_fixA` | `pm7500` | `ia_fbb1617_fixA_pm7500.img` (FBB-16 A + FBB-17 A on the batch-3 golden; its `SoundBundle` `0d58394c…` is byte-identical to the promoted golden's) | 128 MB | `run_ia.py` | no `0x044d`, no `0x0451` | `screenshots/2026-12-21/20261221_111314_cmp_20261221_111314_pm7500_fbb1617_fixA/` | **PASS** (fix) |
+| `20261221_115134_pm7500_b4b4_ia` | `pm7500` | batch-4 staged image + IA programs (`61557658…`) | 128 MB | `run_ia.py` (gate) | no `0x044d`, no `0x0451`; the warning dialog (FBB-20) | `screenshots/2026-12-21/20261221_115134_cmp_20261221_115134_pm7500_b4b4_ia/` | **PASS** (gate) |
+| `20261221_155536_cst_pm7500_all`, `20261221_155731_cst_pmg3dt_all`, `20261221_155921_cst_pm7100_all` | all three | batch-4 staged `460e1f16…` / `77dc4083…` / `940607f8…` | 128 MB (`pm7100` 136) | `run_cst.py --image` | `VERDICT PASS`, 0 unexpected | — | **PASS** (gate) |
+| `20261221_160020`, `20261221_160120`, `20261221_160218` (WS-R) | all three | same | same | `wssrsrc` 124 cases | 94 of 124 pass on each, every case's verdict as batch 3 (F-35 to F-38 known) | — | **PASS** (no new or changed failure) |
+| Promotion, 2026-12-21 16:37 | all three | goldens now `pm7500` `460e1f162ef2…`, Gossamer `77dc4083b8f7…`, `pm7100` `940607f8d24b…`; `hfscheck` 0 problems on each; previous goldens kept as `*.pre_b4b4.img` | — | — | — | — | **PROMOTED** |
 | `20261221_085929_X-RL_refppc` | 7.5.5 PowerPC reference | scratch copy of `s755_reference_programs_v1.img` | — | scratch driver `X-RL` | about box, no alert | `build/compare/runs/20261221_085929_X-RL_refppc/screenshots/sp306_plus10.png` | **PASS** (reference) |
 
 ## 5. Synchronized Documentation & Next Failure Isolation
 
-- **Records.** The ledger row is updated (dissected, fixes to choose), with one CHANGELOG line and the failures-index link. Neither the chronology nor the status page changes.
+- **Records (2026-12-21, promotion).** The ledger row, the failures index, the status page, the chronology (B4 batch 4) and the CHANGELOG are updated. The fork lengthening is FBB-20 (its own ledger row; part 1 of a fix is built and waits for its probe runs).
 - **Related findings.**
   - D11E4 leaves `HWCfgFlags` at `$FFFF` (every hardware bit set, FPU and A/UX included) and the Line-F vector at `$FFFFFFFF` (`VERIFIED`, run `20261221_093355`). Both come from `LowMem`'s `$FF` fill (F-24). Neither is part of this failure, but a program that reads `HWCfgFlags` directly would take wrong paths. They are listed for the owner, not numbered.
   - The project's R1 library installs handlers for vectors 2–9 only.

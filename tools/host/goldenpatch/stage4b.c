@@ -13,7 +13,9 @@
  * then chooser_no_appletalk (F-30, 2026-12-20); then aedatamodel_desc_check (F-32, 2026-12-20);
  * then finder_about_enable (About item) and coremenu_nilport_wmgr (HyperCard nil port), both
  * 2026-12-20; then interfacelib_newgestaltvalue and draglib_tegethiliteregion (B4 batch 3 Part A,
- * 2026-12-20/21). system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * 2026-12-20/21); menus_divider_leading_hyphen (FBB-18) is in the middle of the table; then
+ * soundbundle_queue_full_interrupts (FBB-16), menus_showmenu_once (FBB-17) and commtoolbox_c_order_glue
+ * (FBB-15), 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -4404,6 +4406,379 @@ static void apply_draglib_tegethiliteregion(ch_buf *work, ch_hfs *v, const ch_st
     free(members);
 }
 
+/* ------------------------------------------------------------------ soundbundle_queue_full_interrupts
+ * (FBB-16, owner decision 2026-12-21 "go with your recommendations", fix A; see
+ * documentation/failures/FBB-16_sound-queue-full-status-register.md). InsertInQueue starts with
+ * BlockAllInterrupts (DisableCooperativeInterrupts) and its normal path ends with
+ * EnableCooperativeInterrupts. The queue-full path instead calls SetStatusRegister(0), which runs a
+ * 68K routine that loads SR with 0: that clears the supervisor bit, the 68K stack pointer becomes 0
+ * and the program dies (Speedometer 3.06). This op points that call at the same
+ * EnableCooperativeInterrupts glue the normal path uses (code+0x1D188) and reloads the TOC, as the
+ * normal path does: the queue-full path now ends with cooperative interrupts enabled again. Two
+ * words change, 8 bytes in all, at code+0x72CC; the resource fork is untouched.
+ *   before  48 00 50 DD  60 00 00 00   bl SetStatusRegister ; nop
+ *   after   48 01 5E BD  80 41 00 14   bl glue(+0x1D188)    ; lwz r2,20(r1)
+ * code+0x7368 (the normal path's bl to the same glue plus its TOC reload, 48 01 5E 21 80 41 00 14)
+ * is checked and left alone: it proves the call target. Runs after interrupt_wrappers_full_context
+ * (FBB-8), which patches the same file; the op pins the data fork exactly as that op leaves it and
+ * the exact result. DEVIATION from D11E4. */
+#define SOUNDBUNDLE_PATH ":System Libraries:SoundBundle"
+#define SOUNDBUNDLE_QF_SHA256 "e4bea6d5b69a744d216090288e655dd77e6e76e2bc6446474fee43c71a4a6f4b"     /* D11E4 + FBB-8 (data fork) */
+#define SOUNDBUNDLE_QF_OUT_SHA256 "0d58394c43bb44198c07714e7954ab13246814136c70861e902f7f0a4f8e1477" /* the exact result */
+
+static const uint8_t soundbundle_qf_old[8] = { 0x48, 0x00, 0x50, 0xDD, 0x60, 0x00, 0x00, 0x00 };
+static const uint8_t soundbundle_qf_new[8] = { 0x48, 0x01, 0x5E, 0xBD, 0x80, 0x41, 0x00, 0x14 };
+static const uint8_t soundbundle_qf_ref[8] = { 0x48, 0x01, 0x5E, 0x21, 0x80, 0x41, 0x00, 0x14 };
+
+/* Patch the SoundBundle data fork *fork in place; dies on any other bytes. The checked results hash
+ * is skipped when sha_out is NULL (never in production). */
+static void soundbundle_queue_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const ch_site_patch ps[2] = { { 0x72CCu, soundbundle_qf_old, soundbundle_qf_new, 8 },
+                                         { 0x7368u, soundbundle_qf_ref, soundbundle_qf_ref, 8 } };
+    char sha[65];
+
+    if (fork->len < 44)
+        ch_die("SoundBundle is not D11E4 + the FBB-8 patch; refusing the FBB-16 patch");
+    patch_sites_in_fork(fork, sha_in, "SoundBundle is not D11E4 + the FBB-8 patch; refusing the FBB-16 patch",
+                        "unexpected SoundBundle bytes at code+0x%x", ps, 2);
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the FBB-16 SoundBundle result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_soundbundle_queue_patch(ch_buf *fork, const char *sha_in_override,
+                                             const char *sha_out_override)
+{
+    soundbundle_queue_fork(fork, sha_in_override ? sha_in_override : SOUNDBUNDLE_QF_SHA256,
+                           sha_out_override ? sha_out_override : SOUNDBUNDLE_QF_OUT_SHA256);
+}
+#endif
+
+static void apply_soundbundle_queue_full_interrupts(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                    const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, SOUNDBUNDLE_PATH);
+    ch_buf old;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    soundbundle_queue_fork(&old, SOUNDBUNDLE_QF_SHA256, SOUNDBUNDLE_QF_OUT_SHA256);
+    install_d_fork(work, v, ent, "SoundBundle", &old, ct);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ menus_showmenu_once
+ * (FBB-17, owner decision 2026-12-21 "go with your recommendations", fix A; see
+ * documentation/failures/FBB-17_drawmenubar-showwindow-recursion.md). D11E4's DrawMenuBar re-shows
+ * the menu-bar window with ShowWindow every time (_eDrawMenuBar -> _eDrawMenu -> _eShowMenu(menuBar)
+ * -> ShowWindow). A 68K program that patches ShowWindow to call DrawMenuBar afterwards (SimpleText's
+ * Color Menu add-on) then recurses until the stack ends. In _eShowMenu, when the menu is the root
+ * menu (the menu bar) and the Menu Manager's "menu bar shown" byte (globals r2+21332, byte +5) is
+ * already set, the new code skips ShowWindow; otherwise it sets that byte BEFORE it calls
+ * ShowWindow, so a nested DrawMenuBar from the program's ShowWindow patch finds it set and stops.
+ * Seventeen words at Menus code+0xE7C0 are rewritten in place (the last two, the call and the TOC
+ * reload, are unchanged); the member keeps its size and the resource fork is untouched. Runs after
+ * menus_divider_leading_hyphen and pins its output exactly (both forks) and the exact result.
+ * DEVIATION from D11E4. */
+#define MENUSBUNDLE_SM_SHA256 "521345afbfcefb74a20ac4f042acb1d6cac5b1e38354fcd8697e263301727c51"      /* D11E4 + ops 29-30 + FBB-18 (data fork) */
+#define MENUSBUNDLE_SM_RSRC_SHA256 "60e2bdbd7d0f1f501e60b8a0e06526d05df4824898b2ff9974b71794b1076958" /* unchanged since ops 29-30 */
+#define MENUSBUNDLE_SM_OUT_SHA256 "5751846152b064f4419179e9b770beb719a60b2baff715d094684c235fe41403"  /* the exact result */
+#define MENUS_SHOWMENU_SITE 0xE7C0u
+#define MENUS_SHOWMENU_WORDS 17u
+
+static const uint32_t menus_showmenu_before[MENUS_SHOWMENU_WORDS] = {
+    0xB0610038u, 0xA0810038u, 0x2C040000u, 0x40810038u, 0x80A2FFFCu, 0x38A50054u, 0xA0C10038u, 0x54C63032u,
+    0x7CA53214u, 0x38A5FFC0u, 0x90A1003Cu, 0x80E1003Cu, 0x81070004u, 0x91010040u, 0x80610040u, 0x48009C11u,
+    0x80410014u
+};
+static const uint32_t menus_showmenu_after[MENUS_SHOWMENU_WORDS] = {
+    0x5464043Fu, 0x41820040u, 0x38A25354u, 0x80C50020u, 0x80E10068u, 0x7C073040u, 0x40820018u, 0x88C50005u,
+    0x2C060000u, 0x40820020u, 0x38C00001u, 0x98C50005u, 0x54863032u, 0x7CC53214u, 0x80660018u, 0x48009C11u,
+    0x80410014u
+};
+
+/* Patch the Menus member [m_off, m_off+m_len) of `old` into *out (same length). */
+static void menus_showmenu_fork(const ch_buf *old, size_t m_off, size_t m_len, const char *sha_in,
+                                const char *sha_out, ch_buf *out)
+{
+    char sha[65];
+    uint32_t code_off, code_len;
+    size_t k, at;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("MenusBundle is not D11E4 + the D4 guard + the FBB-5 menuProc fix + the FBB-18 divider fix; "
+               "refusing the FBB-17 ShowMenu patch");
+    if (m_off + m_len > old->len || m_len < 68)
+        ch_die("Menus member runs past the end of the data fork");
+    code_off = ch_rd32(old->p + m_off + 40 + 20); /* section-0 container offset */
+    code_len = ch_rd32(old->p + m_off + 40 + 16); /* section-0 container length */
+    if ((size_t)code_off + MENUS_SHOWMENU_SITE + 4 * MENUS_SHOWMENU_WORDS > m_len ||
+        MENUS_SHOWMENU_SITE + 4 * MENUS_SHOWMENU_WORDS > code_len)
+        ch_die("unexpected Menus bytes at code+0x%x (past the code section)", (unsigned)MENUS_SHOWMENU_SITE);
+    at = m_off + code_off + MENUS_SHOWMENU_SITE;
+    for (k = 0; k < MENUS_SHOWMENU_WORDS; k++)
+        if (ch_rd32(old->p + at + 4 * k) != menus_showmenu_before[k])
+            ch_die("unexpected Menus bytes at code+0x%x", (unsigned)(MENUS_SHOWMENU_SITE + 4 * k));
+    ch_buf_init(out);
+    ch_buf_put(out, old->p, old->len);
+    for (k = 0; k < MENUS_SHOWMENU_WORDS; k++)
+        ch_wr32(out->p + at + 4 * k, menus_showmenu_after[k]);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the FBB-17 MenusBundle result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_menus_showmenu_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                          const char *sha_in_override, const char *sha_out_override,
+                                          ch_buf *out)
+{
+    menus_showmenu_fork(fork, m_off, m_len, sha_in_override ? sha_in_override : MENUSBUNDLE_SM_SHA256,
+                        sha_out_override ? sha_out_override : MENUSBUNDLE_SM_OUT_SHA256, out);
+}
+#endif
+
+static void apply_menus_showmenu_once(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MENUSBUNDLE_PATH);
+    ch_buf old, rsrc, new;
+    ch_menus_member *members;
+    size_t n_members;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (strcmp(sha, MENUSBUNDLE_SM_RSRC_SHA256) != 0)
+        ch_die("MenusBundle's resource fork is not D11E4 + ops 29-30; refusing the FBB-17 ShowMenu patch");
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= MENUS_MEMBER)
+        ch_die("MenusBundle has no Menus cfrg member");
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    menus_showmenu_fork(&old, members[MENUS_MEMBER].off, members[MENUS_MEMBER].ln, MENUSBUNDLE_SM_SHA256,
+                        MENUSBUNDLE_SM_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    ch_buf_free(&rsrc);
+    install_d_fork(work, v, ent, "MenusBundle", &new, ct);
+    ch_buf_free(&new);
+    free(members);
+}
+
+/* ------------------------------------------------------------------ commtoolbox_c_order_glue
+ * (FBB-15, owner decision 2026-12-21 "go with your recommendations", fix B; see
+ * documentation/failures/FBB-15_ctb-argument-order.md). The 68K Communications Toolbox glue in
+ * :System Libraries:CommToolbox (reached through _CommToolboxDispatch) copies the caller's parameter
+ * bytes unchanged onto the stack (Pascal order) and then JSRs to a routine descriptor from one of five
+ * tables (CTBUtilities, Connections, Terminals, FileTransfers, CommResources); all 166 descriptors
+ * declare C order, so the callee reads its arguments reversed (GraphicConverter's AppendDITL gets
+ * 0x000203F1 as its dialog and faults). The glue is the pattern-initialized data section (section 1,
+ * the last section in the file; unpacked 0x200 B, total 0x204 B). Fix B replaces the glue's call
+ * section so it pushes the parameter bytes in C order, as the descriptors declare, and removes the
+ * stack clean-up that did nothing.
+ *
+ * The new image is built at apply time FROM the original image, by a recipe, so this source carries
+ * no bytes of Apple's glue (AGENTS.md rule 3): the new call section is our own code (assembly in the
+ * comments of commtoolbox_new_tail). The recipe, as offsets in the unpacked section image:
+ *   - four copy ranges of the old image (commtoolbox_copy) make new[0x00..0xEE); the old ranges
+ *     [0x2C,0x38) (three `clr.l -4/-8/-12(a6)`), [0x8A,0x8E) and [0xDA,0xDE) (two `cmp.w #0,d0`)
+ *     are left out;
+ *   - the displacements that changed distance are re-encoded (commtoolbox_fix): the ten
+ *     `pea d16(pc)` to the message strings (the strings do not move) and the three exits that went
+ *     to the old error path at 0x126, which now go to the new error label at 0x128;
+ *   - new[0xEE..0x134) is the 70-byte new call section (our code);
+ *   - new[0x134..0x200) = old[0x134..0x200), the strings.
+ * The data fork, the old image, the new image and the new PEF are pinned by SHA-256. The resource
+ * fork is untouched. DEVIATION from D11E4. */
+#define COMMTOOLBOX_PATH ":System Libraries:CommToolbox"
+#define COMMTOOLBOX_SHA256 "71aa7e42fd4c699a2cdab5a19acc986888e377e4513b3a7cd082b72aa2512bd1"        /* D11E4 original (data fork) */
+#define COMMTOOLBOX_IMG_SHA256 "9825bc0ed849142db0503548ee573eeadff932b44b52ebbe71132fabc7dad18e"    /* section 1 unpacked, 0x204 B */
+#define COMMTOOLBOX_NEW_IMG_SHA256 "ad70d3d247082ad55ab9f9cc69c7affd132620310366fdd3f3d6043578da8fe2" /* the new image, 0x200 B */
+#define COMMTOOLBOX_NEW_SHA256 "521af687aa5b14050dcff2456825dafc89845e46bf90cd50d6fd986ac7d7713b"     /* the exact new data fork */
+#define COMMTOOLBOX_DATA_SECTION 1u
+#define COMMTOOLBOX_IMG_LEN 0x200u
+
+/* old[from, to) lands at new[0x..] consecutively, in this order (the head 0x00..0x1A is the 68K
+ * code fragment's own entry stub and is copied with the rest of the first range) */
+static const struct {
+    uint32_t from, to;
+} commtoolbox_copy[4] = {
+    { 0x000u, 0x02Cu }, /* head, entry, link/movem/move.w/move.l/and.l */
+    { 0x038u, 0x08Au }, /* from the first selector test to the first CodeFragmentDispatch result */
+    { 0x08Eu, 0x0DAu }, /* from the first exit branch to the second result */
+    { 0x0DEu, 0x102u }, /* from the second exit branch to the end of the old call section's lookup loop */
+};
+#define COMMTOOLBOX_NEW_TAIL_AT 0x0EEu /* where the new call section starts (copied ranges end here) */
+#define COMMTOOLBOX_NEW_TAIL_LEN 70u
+#define COMMTOOLBOX_STRINGS_AT 0x134u  /* old[0x134..0x200) = new[0x134..0x200) */
+
+/* displacement fixes, as (offset in the NEW image, width in bytes, new big-endian value): ten
+ * `pea d16(pc)` strings (their targets do not move), the first exit `bne.w`, the other two exits. */
+static const struct {
+    uint32_t at;
+    uint32_t width;
+    uint32_t value;
+} commtoolbox_fix[13] = {
+    { 0x036u, 2, 0x0110u }, { 0x040u, 2, 0x0148u }, { 0x04Au, 2, 0x011Eu }, { 0x054u, 2, 0x017Cu },
+    { 0x05Eu, 2, 0x014Eu }, /* pea: the five connection-call strings */
+    { 0x080u, 2, 0x00A8u }, /* bne.w error (new 0x128) */
+    { 0x090u, 2, 0x00C2u }, { 0x09Au, 2, 0x00FCu }, { 0x0A4u, 2, 0x00CEu }, { 0x0AEu, 2, 0x0130u },
+    { 0x0B8u, 2, 0x0102u }, /* pea: the five resource-lookup strings */
+    { 0x0CBu, 1, 0x5Cu },   /* bne.s error */
+    { 0x0E7u, 1, 0x40u },   /* beq.s error */
+};
+
+/* The new call section, new[0xEE..0x134), our own code (m68k, assembled with `as -m68020`); the
+ * CodeFragmentDispatch calls and everything before are the copied-and-fixed ranges above. */
+static const uint8_t commtoolbox_new_tail[COMMTOOLBOX_NEW_TAIL_LEN] = {
+    0xD1, 0xD9,                         /* 0xEE  match:  adda.l (%a1)+,%a0                          */
+    0x26, 0x29, 0x00, 0x0C,             /* 0xF0          move.l 12(%a1),%d3                          */
+    0xEC, 0x8B,                         /* 0xF4          lsr.l  #6,%d3                               */
+    0x74, 0xCC,                         /* 0xF6          moveq  #-52,%d2                             */
+    0xDE, 0xC2,                         /* 0xF8          adda.w %d2,%sp                              */
+    0x70, 0x00,                         /* 0xFA  fill:   moveq  #0,%d0                               */
+    0x30, 0x20,                         /* 0xFC          move.w -(%a0),%d0                           */
+    0x72, 0x03,                         /* 0xFE          moveq  #3,%d1                               */
+    0xC2, 0x83,                         /* 0x100         and.l  %d3,%d1                              */
+    0x55, 0x01,                         /* 0x102         subq.b #2,%d1                               */
+    0x67, 0x0C,                         /* 0x104         beq.s  store                                */
+    0x65, 0x08,                         /* 0x106         bcs.s  byte                                 */
+    0x48, 0x40,                         /* 0x108         swap   %d0                                  */
+    0x30, 0x20,                         /* 0x10A         move.w -(%a0),%d0                           */
+    0x48, 0x40,                         /* 0x10C         swap   %d0                                  */
+    0x60, 0x02,                         /* 0x10E         bra.s  store                                */
+    0xE0, 0x48,                         /* 0x110 byte:   lsr.w  #8,%d0                               */
+    0x2F, 0x80, 0x20, 0x34,             /* 0x112 store:  move.l %d0,52(%sp,%d2.w)                    */
+    0x58, 0x42,                         /* 0x116         addq.w #4,%d2                               */
+    0xE4, 0x8B,                         /* 0x118         lsr.l  #2,%d3                               */
+    0x66, 0xDE,                         /* 0x11A         bne.s  fill                                 */
+    0x4E, 0x91,                         /* 0x11C         jsr    (%a1)                                */
+    0x4C, 0xEE, 0x00, 0xFC, 0xFD, 0xE8, /* 0x11E done:   movem.l -536(%fp),%d2-%d7                   */
+    0x4E, 0x5E,                         /* 0x124         unlk   %fp                                  */
+    0x4E, 0x75,                         /* 0x126         rts                                         */
+    0x48, 0x7A, 0x00, 0x0A,             /* 0x128 error:  pea    msg(%pc)                             */
+    0xAB, 0xFF,                         /* 0x12C         trap $ABFF                                  */
+    0x60, 0xEE,                         /* 0x12E         bra.s  done                                 */
+    0x4E, 0x71,                         /* 0x130         nop                                         */
+    0x4E, 0x71,                         /* 0x132         nop                                         */
+};
+
+/* Build the new unpacked image (exactly COMMTOOLBOX_IMG_LEN B) from the old one into *out. old_len
+ * must be at least that; the hashes are the old image's (all old_len bytes) and the new image's. */
+static void commtoolbox_image(const uint8_t *old, size_t old_len, const char *sha_in, const char *sha_out,
+                              ch_buf *out)
+{
+    char sha[65];
+    size_t k, w;
+
+    if (old_len < COMMTOOLBOX_IMG_LEN)
+        ch_die("CommToolbox's glue image is shorter than %u B; refusing the FBB-15 patch",
+               (unsigned)COMMTOOLBOX_IMG_LEN);
+    ch_sha256_hex(old, old_len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("CommToolbox's glue image is not the known D11E4 original; refusing the FBB-15 patch");
+    ch_buf_init(out);
+    for (k = 0; k < sizeof commtoolbox_copy / sizeof commtoolbox_copy[0]; k++)
+        ch_buf_put(out, old + commtoolbox_copy[k].from, commtoolbox_copy[k].to - commtoolbox_copy[k].from);
+    if (out->len != COMMTOOLBOX_NEW_TAIL_AT)
+        ch_die("FBB-15 recipe error: copied ranges end at 0x%x, not 0x%x", (unsigned)out->len,
+               (unsigned)COMMTOOLBOX_NEW_TAIL_AT);
+    for (k = 0; k < sizeof commtoolbox_fix / sizeof commtoolbox_fix[0]; k++) {
+        if (commtoolbox_fix[k].at + commtoolbox_fix[k].width > out->len)
+            ch_die("FBB-15 recipe error: fix at 0x%x is outside the copied ranges", (unsigned)commtoolbox_fix[k].at);
+        for (w = 0; w < commtoolbox_fix[k].width; w++)
+            out->p[commtoolbox_fix[k].at + w] =
+                (uint8_t)(commtoolbox_fix[k].value >> (8 * (commtoolbox_fix[k].width - 1 - w)));
+    }
+    ch_buf_put(out, commtoolbox_new_tail, COMMTOOLBOX_NEW_TAIL_LEN);
+    if (out->len != COMMTOOLBOX_STRINGS_AT)
+        ch_die("FBB-15 recipe error: the new call section ends at 0x%x, not 0x%x", (unsigned)out->len,
+               (unsigned)COMMTOOLBOX_STRINGS_AT);
+    ch_buf_put(out, old + COMMTOOLBOX_STRINGS_AT, COMMTOOLBOX_IMG_LEN - COMMTOOLBOX_STRINGS_AT);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the FBB-15 CommToolbox glue image is not the expected bytes");
+}
+
+/* Rebuild the CommToolbox PEF *pef (the whole data fork): unpack section 1, run the recipe, re-pack
+ * with ch_pef_replace_last_pidata. The three hashes pin the old image, the new image and the new PEF
+ * (sha_pef_out may be NULL only in tests). */
+static void commtoolbox_pef(const uint8_t *pef, size_t len, const char *sha_pef_in, const char *sha_img_in,
+                            const char *sha_img_out, const char *sha_pef_out, ch_buf *out)
+{
+    char sha[65];
+    ch_pef p;
+    ch_buf img, new_img, packed, verify;
+
+    ch_sha256_hex(pef, len, sha);
+    if (strcmp(sha, sha_pef_in) != 0)
+        ch_die("CommToolbox is not the known D11E4 original; refusing the FBB-15 patch");
+    ch_pef_open(pef, len, 0, &p);
+    if (p.nsec <= COMMTOOLBOX_DATA_SECTION || p.sec[COMMTOOLBOX_DATA_SECTION].kind != 2 ||
+        p.sec[COMMTOOLBOX_DATA_SECTION].unpacked_len != COMMTOOLBOX_IMG_LEN)
+        ch_die("CommToolbox section 1 is not a 0x%x B pattern-initialized data section",
+               (unsigned)COMMTOOLBOX_IMG_LEN);
+    ch_pef_section_image(&p, COMMTOOLBOX_DATA_SECTION, &img);
+    ch_buf_init(&new_img);
+    commtoolbox_image(img.p, img.len, sha_img_in, sha_img_out, &new_img);
+    ch_buf_free(&img);
+    ch_pef_replace_last_pidata(pef, len, new_img.p, new_img.len, &packed);
+    ch_pef_close(&p);
+    ch_pef_open(packed.p, packed.len, 0, &p);
+    ch_pef_section_image(&p, COMMTOOLBOX_DATA_SECTION, &verify);
+    ch_pef_close(&p);
+    if (verify.len < new_img.len || memcmp(verify.p, new_img.p, new_img.len) != 0)
+        ch_die("re-encoded CommToolbox data does not unpack to the new glue image");
+    ch_buf_free(&verify);
+    ch_buf_free(&new_img);
+    if (sha_pef_out) {
+        ch_sha256_hex(packed.p, packed.len, sha);
+        if (strcmp(sha, sha_pef_out) != 0)
+            ch_die("the FBB-15 CommToolbox result is not the expected bytes");
+    }
+    ch_buf_free(out);
+    *out = packed;
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_commtoolbox_image(const uint8_t *old, size_t old_len, const char *sha_in_override,
+                                       const char *sha_out_override, ch_buf *out)
+{
+    commtoolbox_image(old, old_len, sha_in_override ? sha_in_override : COMMTOOLBOX_IMG_SHA256,
+                      sha_out_override ? sha_out_override : COMMTOOLBOX_NEW_IMG_SHA256, out);
+}
+
+void ch_stage4b_test_commtoolbox_pef(const uint8_t *pef, size_t len, const char *sha_pef_in,
+                                     const char *sha_img_in, const char *sha_img_out, ch_buf *out)
+{
+    ch_buf_init(out);
+    commtoolbox_pef(pef, len, sha_pef_in ? sha_pef_in : COMMTOOLBOX_SHA256,
+                    sha_img_in ? sha_img_in : COMMTOOLBOX_IMG_SHA256,
+                    sha_img_out ? sha_img_out : COMMTOOLBOX_NEW_IMG_SHA256, NULL, out);
+}
+#endif
+
+static void apply_commtoolbox_c_order_glue(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, COMMTOOLBOX_PATH);
+    ch_buf old, new_pef;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_buf_init(&new_pef);
+    commtoolbox_pef(old.p, old.len, COMMTOOLBOX_SHA256, COMMTOOLBOX_IMG_SHA256, COMMTOOLBOX_NEW_IMG_SHA256,
+                    COMMTOOLBOX_NEW_SHA256, &new_pef);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "CommToolbox", &new_pef, ct);
+    ch_buf_free(&new_pef);
+}
+
 /* op system_menus_add (B4 HyperCard difference C, owner 2026-12-20: "add them, test first").
  * Copland's System file has no MENU resources; 7.5.5's has the standard Apple, File and Edit menus,
  * IDs -16473, -16472, -16471. HyperCard asks for -16471 at start-up (one Menus.c:481 assert per
@@ -5143,6 +5518,9 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "coremenu_nilport_wmgr", 0, apply_coremenu_nilport_wmgr },
     { "interfacelib_newgestaltvalue", 0, apply_interfacelib_newgestaltvalue },
     { "draglib_tegethiliteregion", 0, apply_draglib_tegethiliteregion },
+    { "soundbundle_queue_full_interrupts", 0, apply_soundbundle_queue_full_interrupts },
+    { "menus_showmenu_once", 0, apply_menus_showmenu_once },
+    { "commtoolbox_c_order_glue", 0, apply_commtoolbox_c_order_glue },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook
