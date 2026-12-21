@@ -55,8 +55,8 @@ jobs:
               *)     pin=$(tar -xzOf "$2" --wildcards "$3" | grep -a -o 'GP_PATCH_COMMIT=[0-9a-f]\{40\}' | sort -u) ;;
             esac
             case "$2" in
-              *.zip) src=$(unzip -p "$2" "$4" | sed -n 's/^  .*, commit \([0-9a-f]\{40\}\)$/\1/p') ;;
-              *)     src=$(tar -xzOf "$2" --wildcards "$4" | sed -n 's/^  .*, commit \([0-9a-f]\{40\}\)$/\1/p') ;;
+              *.zip) src=$(unzip -p "$2" "$4" | tr -d '\r' | sed -n 's/^  .*, commit \([0-9a-f]\{40\}\)$/\1/p') ;;
+              *)     src=$(tar -xzOf "$2" --wildcards "$4" | tr -d '\r' | sed -n 's/^  .*, commit \([0-9a-f]\{40\}\)$/\1/p') ;;
             esac
             pin=${pin#GP_PATCH_COMMIT=}
             echo "$1: program pinned to ${pin:-NOTHING}, helpers built from ${src:-UNKNOWN}, this run $GITHUB_SHA"
