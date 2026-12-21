@@ -35,7 +35,7 @@ EOF
 
 # write_sources_head FILE: the part of SOURCES.txt every system shares
 write_sources_head() {
-    commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+    commit=$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-unknown}")
     cat > "$1" <<EOF
 Where the source of this download is
 ====================================
