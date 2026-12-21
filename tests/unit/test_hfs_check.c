@@ -283,7 +283,7 @@ static void synthetic(void)
     free(v.img);
 
     build(&v);
-    v.img[v.bm] &= (uint8_t)~(0x80u >> 5); /* block 5 claimed but marked free */
+    v.img[v.bm] &= (uint8_t)(0xFFu & ~(0x80u >> 5)); /* block 5 claimed but marked free */
     expect("bitmap: claimed block marked free", &v, "bitmap-free");
     free(v.img);
 
