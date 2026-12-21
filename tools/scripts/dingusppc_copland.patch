@@ -7,24 +7,28 @@
 # B3 (2026-12-07): CPU clock-speed emulation (--cpu-mhz, --cpu-ns-per-mhz): virtual time per instruction in 16.16 fixed point; without the options timing is unchanged (16 ns per instruction)
 # B3 (2026-12-07): Power Mac 6100/8100 - PDM RAM layout per model (7100/8100 32 MB slot windows, 6100 upstream banks; COPLAND_PDM_LAYOUT=slots|banks overrides) and the 8100 internal Fast SCSI chip at AMIC +0x11000 (bus ScsiFast, interrupt on pseudo-VIA2 bit 6)
 # B3 (2026-12-07): diagnostics are opt-in: COPLAND_PC_SAMPLE=1 ([PC]/[SLEEP] samples on stderr), COPLAND_SERIAL_LOG=<dir> (serial byte logs), COPLAND_SERIAL_B=1|both (serial backend on ESCC channel B); unset = no extra output or files
+# B4 (2026-12-21): "log and keep running" breakpoints: --log-break ADDR[,..], --log-break-file, --log-break-dump ADDR:LEN[,..], --log-break-max N; own loop instantiation, the normal loop is unchanged and off by default
 # Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
 diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
-index af75394e..446d0475 100644
+index af75394e..4f76ff1f 100644
 --- a/cpu/ppc/ppcemu.h
 +++ b/cpu/ppc/ppcemu.h
-@@ -724,6 +724,9 @@ void set_reg(std::string reg_name, uint64_t val); /* set reg_name to val */
+@@ -724,6 +724,12 @@ void set_reg(std::string reg_name, uint64_t val); /* set reg_name to val */
  extern int increment_icnt_factor();
  extern int decrement_icnt_factor();
  extern int get_icnt_factor();
 +/* Copland: CPU clock-speed emulation (see ppcexec.cpp) */
 +extern void ppc_set_cpu_mhz(double mhz, double ns_per_mhz);
 +extern double ppc_get_cpu_mhz();
++/* Copland: "log and keep running" breakpoints (see ppcexec.cpp) */
++extern std::string ppc_logbreak_configure(const std::string& addrs, const std::string& dumps,
++                                          uint32_t max_hits, const std::string& path);
  
  /* toggle_g_realtime */
  extern bool toggle_g_realtime();
 diff --git a/cpu/ppc/ppcexec.cpp b/cpu/ppc/ppcexec.cpp
-index e089312d..692a24c8 100644
+index e089312d..2616472c 100644
 --- a/cpu/ppc/ppcexec.cpp
 +++ b/cpu/ppc/ppcexec.cpp
 @@ -19,6 +19,7 @@ You should have received a copy of the GNU General Public License
@@ -35,7 +39,15 @@ index e089312d..692a24c8 100644
  #include <core/timermanager.h>
  #include <loguru.hpp>
  #include "ppcemu.h"
-@@ -351,12 +352,34 @@ static long long cpu_now_ns() {
+@@ -34,6 +35,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <stdexcept>
+ #include <stdio.h>
+ #include <string>
++#include <vector>
+ 
+ #ifdef __APPLE__
+ #include <mach/mach_time.h>
+@@ -351,12 +353,34 @@ static long long cpu_now_ns() {
  #endif
  }
  
@@ -71,7 +83,7 @@ index e089312d..692a24c8 100644
      }
  }
  
-@@ -365,7 +388,7 @@ void set_virt_time_ns(uint64_t time_now)
+@@ -365,7 +389,7 @@ void set_virt_time_ns(uint64_t time_now)
      if (g_realtime) {
          g_nanoseconds_base = cpu_now_ns() - time_now - 5000;
      } else {
@@ -80,7 +92,7 @@ index e089312d..692a24c8 100644
      }
      uint64_t time_new = get_virt_time_ns();
      if (g_realtime && time_new > time_now) {
-@@ -384,7 +407,7 @@ static uint64_t process_events()
+@@ -384,7 +408,7 @@ static uint64_t process_events()
          // if there are no pending timers
          return g_icycles + 25000;
      }
@@ -89,7 +101,7 @@ index e089312d..692a24c8 100644
  }
  
  static void force_cycle_counter_reload()
-@@ -397,6 +420,7 @@ int increment_icnt_factor()
+@@ -397,6 +421,7 @@ int increment_icnt_factor()
  {
      uint64_t time_now = get_virt_time_ns();
      icnt_factor += 1;
@@ -97,7 +109,7 @@ index e089312d..692a24c8 100644
      set_virt_time_ns(time_now);
      force_cycle_counter_reload();
      return icnt_factor;
-@@ -404,9 +428,10 @@ int increment_icnt_factor()
+@@ -404,9 +429,10 @@ int increment_icnt_factor()
  
  int decrement_icnt_factor()
  {
@@ -109,7 +121,7 @@ index e089312d..692a24c8 100644
          set_virt_time_ns(time_now);
          force_cycle_counter_reload();
      }
-@@ -418,6 +443,31 @@ int get_icnt_factor()
+@@ -418,6 +444,31 @@ int get_icnt_factor()
      return icnt_factor;
  }
  
@@ -141,7 +153,229 @@ index e089312d..692a24c8 100644
  bool toggle_g_realtime()
  {
      uint64_t time_now = get_virt_time_ns();
-@@ -462,9 +512,10 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
+@@ -427,10 +478,210 @@ bool toggle_g_realtime()
+     return g_realtime;
+ }
+ 
++// Copland: "log and keep running" breakpoints (--log-break, see ppcemu.h).
++// Matching is on the effective PC (ppc_state.pc) of the instruction about to
++// execute. It lives in its own ppc_exec_inner instantiation (logbrk), which
++// ppc_exec() selects only when addresses were configured; the normal `main`
++// instantiation contains no trace of it.
++namespace {
++
++struct LogBreakAddr {
++    uint32_t addr;
++    uint32_t hits;
++};
++struct LogBreakDump {
++    uint32_t addr;
++    uint32_t len;
++};
++
++std::vector<LogBreakAddr> g_lb_addrs;
++std::vector<LogBreakDump> g_lb_dumps;
++uint32_t g_lb_max_hits = 16;
++uint32_t g_lb_records  = 0;
++std::string g_lb_path  = "dingusppc_logbreak.log";
++FILE* g_lb_file        = nullptr;
++uint8_t g_lb_filter[256]; // 1 if some address has (addr >> 2) & 0xFF == index
++
++void lb_rebuild_filter()
++{
++    memset(g_lb_filter, 0, sizeof(g_lb_filter));
++    for (const auto& a : g_lb_addrs)
++        g_lb_filter[(a.addr >> 2) & 0xFF] = 1;
++}
++
++bool lb_parse_hex(const std::string& s, uint32_t& out)
++{
++    if (s.empty())
++        return false;
++    char* end = nullptr;
++    unsigned long long v = strtoull(s.c_str(), &end, 16); // accepts an optional 0x
++    if (*end != '\0' || v > 0xFFFFFFFFull)
++        return false;
++    out = (uint32_t)v;
++    return true;
++}
++
++std::vector<std::string> lb_split(const std::string& s, char sep)
++{
++    std::vector<std::string> v;
++    size_t pos = 0;
++    while (pos <= s.size()) {
++        size_t e = s.find(sep, pos);
++        if (e == std::string::npos)
++            e = s.size();
++        if (e > pos)
++            v.push_back(s.substr(pos, e - pos));
++        pos = e + 1;
++    }
++    return v;
++}
++
++// Read guest bytes without side effects and without raising a guest
++// exception. Only RAM/ROM is read (never MMIO); at most up to the end of the
++// page of `va`. n is clipped to what was attempted. Returns false if unreadable.
++bool lb_read_page(uint32_t va, uint8_t* dst, uint32_t& n)
++{
++    uint32_t pa;
++    uint32_t in_page = PPC_PAGE_SIZE - (va & (PPC_PAGE_SIZE - 1));
++    if (n > in_page)
++        n = in_page;
++    if (!mmu_translate_dbg(va, pa))
++        return false;
++    MapDmaResult r = mmu_map_dma_mem(pa, n, false, true);
++    if (!(r.type & (RT_RAM | RT_ROM)) || !r.host_va)
++        return false;
++    memcpy(dst, r.host_va, n); // guest RAM is kept in guest (big-endian) byte order
++    return true;
++}
++
++bool lb_read_u32(uint32_t va, uint32_t& v)
++{
++    uint8_t b[4];
++    uint32_t n = 4;
++    if (!lb_read_page(va, b, n) || n != 4)
++        return false;
++    v = (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
++    return true;
++}
++
++void lb_record(LogBreakAddr& a)
++{
++    if (!g_lb_file)
++        return;
++    FILE* f = g_lb_file;
++    uint32_t rec = ++g_lb_records;
++    fprintf(f, "LB rec=%u hit=%u addr=%08x icycles=%llu\n", rec, a.hits, a.addr,
++            (unsigned long long)g_icycles);
++    for (int i = 0; i < 32; i += 8) {
++        fprintf(f, "LB rec=%u GPR", rec);
++        for (int j = i; j < i + 8; j++)
++            fprintf(f, " r%d=%08x", j, ppc_state.gpr[j]);
++        fprintf(f, "\n");
++    }
++    fprintf(f, "LB rec=%u SPR lr=%08x ctr=%08x cr=%08x xer=%08x msr=%08x srr0=%08x srr1=%08x\n",
++            rec, ppc_state.spr[SPR::LR], ppc_state.spr[SPR::CTR], ppc_state.cr,
++            ppc_state.spr[SPR::XER], ppc_state.msr, ppc_state.spr[SPR::SRR0],
++            ppc_state.spr[SPR::SRR1]);
++    // Back chain: 0(sp) = caller's sp, 8(sp) = saved LR (PowerPC/Mac ABI).
++    uint32_t sp = ppc_state.gpr[1];
++    for (int k = 0; k < 8; k++) {
++        uint32_t back, lr;
++        if (sp == 0 || (sp & 3) || !lb_read_u32(sp, back) || !lb_read_u32(sp + 8, lr)) {
++            if (sp != 0)
++                fprintf(f, "LB rec=%u BC n=%d sp=%08x unreadable\n", rec, k, sp);
++            break;
++        }
++        fprintf(f, "LB rec=%u BC n=%d sp=%08x back=%08x lr=%08x\n", rec, k, sp, back, lr);
++        if (back <= sp)
++            break;
++        sp = back;
++    }
++    for (const auto& d : g_lb_dumps) {
++        uint8_t buf[256];
++        char hex[256 * 2 + 1];
++        for (uint32_t off = 0; off < d.len;) {
++            uint32_t n = d.len - off;
++            bool ok = lb_read_page(d.addr + off, buf, n);
++            for (uint32_t i = 0; i < n; i++) {
++                if (ok)
++                    snprintf(&hex[(off + i) * 2], 3, "%02x", buf[i]);
++                else
++                    memcpy(&hex[(off + i) * 2], "??", 2);
++            }
++            off += n;
++        }
++        hex[d.len * 2] = '\0';
++        fprintf(f, "LB rec=%u MEM addr=%08x len=%u hex=%s\n", rec, d.addr, d.len, hex);
++    }
++    if (g_lb_max_hits && a.hits == g_lb_max_hits)
++        fprintf(f, "LB rec=%u LIMIT addr=%08x reached %u hits, no more records for it\n", rec,
++                a.addr, g_lb_max_hits);
++    fprintf(f, "LB rec=%u END\n", rec);
++    fflush(f);
++}
++
++// Called only from the logbrk loop when the filter matched.
++void lb_check(uint32_t pc)
++{
++    for (size_t i = 0; i < g_lb_addrs.size(); i++) {
++        if (g_lb_addrs[i].addr != pc)
++            continue;
++        g_lb_addrs[i].hits++;
++        lb_record(g_lb_addrs[i]);
++        if (g_lb_max_hits && g_lb_addrs[i].hits >= g_lb_max_hits) {
++            g_lb_addrs.erase(g_lb_addrs.begin() + i); // exhausted: stop matching it
++            lb_rebuild_filter();
++        }
++        return;
++    }
++}
++
++} // namespace
++
++bool g_logbreak_active = false;
++
++// Returns an empty string on success, otherwise an error message.
++std::string ppc_logbreak_configure(const std::string& addrs, const std::string& dumps,
++                                   uint32_t max_hits, const std::string& path)
++{
++    g_lb_addrs.clear();
++    g_lb_dumps.clear();
++    for (const auto& t : lb_split(addrs, ',')) {
++        uint32_t a;
++        if (!lb_parse_hex(t, a))
++            return "--log-break: bad hex address '" + t + "'";
++        g_lb_addrs.push_back({a, 0});
++    }
++    for (const auto& t : lb_split(dumps, ',')) {
++        size_t c = t.find(':');
++        uint32_t a, len;
++        if (c == std::string::npos || !lb_parse_hex(t.substr(0, c), a) ||
++            !lb_parse_hex(t.substr(c + 1), len) || len == 0 || len > 256)
++            return "--log-break-dump: expected ADDR:LEN (hex, LEN 1..0x100), got '" + t + "'";
++        g_lb_dumps.push_back({a, len});
++    }
++    g_lb_max_hits = max_hits;
++    if (!path.empty())
++        g_lb_path = path;
++    if (g_lb_addrs.empty()) {
++        g_logbreak_active = false;
++        return "";
++    }
++    g_lb_file = fopen(g_lb_path.c_str(), "a");
++    if (!g_lb_file)
++        return "--log-break-file: cannot open '" + g_lb_path + "'";
++    lb_rebuild_filter();
++    g_logbreak_active = true;
++    LOG_F(INFO, "log-break: %zu address(es), %zu dump(s), max %u hits each, file %s",
++          g_lb_addrs.size(), g_lb_dumps.size(), max_hits, g_lb_path.c_str());
++    return "";
++}
++
+ typedef enum {
+     main,
+     until,
+     debug,
++    logbrk,
+ } ppc_exec_type_t;
+ 
+ // inner interpreter loop
+@@ -448,6 +699,10 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
+             if (ppc_state.pc >= start_addr && ppc_state.pc < start_addr + size)
+                 break;
+ 
++        if (exec_type == logbrk) [[unlikely]]
++            if (g_lb_filter[(ppc_state.pc >> 2) & 0xFF]) [[unlikely]]
++                lb_check(ppc_state.pc);
++
+         if (ppc_state.pc >= eb_end) {
+             // define boundaries of the next execution block
+             // max execution block length = one memory page
+@@ -462,9 +717,10 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
          ppc_main_opcode(opcode_grabber, opcode);
          if (g_icycles++ >= max_cycles || exec_timer) [[unlikely]]
              max_cycles = process_events();
@@ -153,7 +387,50 @@ index e089312d..692a24c8 100644
                  while (power_on && (exec_flags & EXEF_SLEEP)) {
                      max_cycles = process_events();
                      if (!(exec_flags & EXEF_SLEEP)) {
-@@ -1048,6 +1099,7 @@ void ppc_cpu_init(MemCtrlBase* mem_ctrl, uint32_t cpu_version, bool do_include_6
+@@ -508,11 +764,30 @@ static void ppc_exec_inner(uint32_t start_addr, uint32_t size)
+     }
+ }
+ 
++// Copland: --log-break loop. Kept out of line so that ppc_exec() (the normal
++// loop) is compiled exactly as before plus one flag test on entry.
++__attribute__((noinline)) static void ppc_exec_logbreak()
++{
++    while (power_on) {
++#if SUPPORTS_PPC_LITTLE_ENDIAN_MODE
++        if (ppc_state.is_LE)
++            ppc_exec_inner<logbrk, little_end>(0, 0);
++        else
++#endif
++        ppc_exec_inner<logbrk, big_end>(0, 0);
++        if (!power_on && power_off_reason == po_endian_switch) [[unlikely]] {
++            power_on = true;
++        }
++    }
++}
++
+ /** Execute PPC code as long as power is on. */
+ 
+ // inner interpreter loop
+ template void ppc_exec_inner<main, big_end>(uint32_t start_addr, uint32_t size);
+ template void ppc_exec_inner<main, little_end>(uint32_t start_addr, uint32_t size);
++template void ppc_exec_inner<logbrk, big_end>(uint32_t start_addr, uint32_t size);
++template void ppc_exec_inner<logbrk, little_end>(uint32_t start_addr, uint32_t size);
+ 
+ // outer interpreter loop
+ void ppc_exec()
+@@ -523,6 +798,11 @@ void ppc_exec()
+         ppc_state.pc = ppc_next_instruction_address;
+     }
+ 
++    if (g_logbreak_active) [[unlikely]] {
++        ppc_exec_logbreak(); // Copland: --log-break; separate loop, see above
++        return;
++    }
++
+     while (power_on) {
+ #if SUPPORTS_PPC_LITTLE_ENDIAN_MODE
+         if (ppc_state.is_LE)
+@@ -1048,6 +1328,7 @@ void ppc_cpu_init(MemCtrlBase* mem_ctrl, uint32_t cpu_version, bool do_include_6
  //  icnt_factor =  6; // 1 instruction =   64 ns =   15.625 MHz // 00D3E6F5 =    13.887221 MHz =   72.008 ns // (10..60] = 50, (60..73] = 66, (73..100] = 80 MHz
  //  icnt_factor =  5; // 1 instruction =   32 ns =   31.250 MHz // 01A7B672 =    27.768434 MHz =   36.012 ns //
      icnt_factor =  4; // 1 instruction =   16 ns =   62.500 MHz // 034F0F0F =    55.512847 MHz =   18.013 ns // 6100/60 in Apple System Profiler
@@ -1454,16 +1731,21 @@ index 443a7752..a92f9947 100644
  
  REGISTER_DEVICE(MachinePdm6100, MachinePdm6100_descriptor);
 diff --git a/main.cpp b/main.cpp
-index 1d2752e0..f1211a42 100644
+index 1d2752e0..4a374593 100644
 --- a/main.cpp
 +++ b/main.cpp
-@@ -50,6 +50,20 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+@@ -50,6 +50,25 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  #endif
  using namespace std;
  
 +// Copland: CPU clock-speed emulation options (--cpu-mhz, --cpu-ns-per-mhz)
 +static double g_opt_cpu_mhz = 0.0;
 +static double g_opt_cpu_ns_per_mhz = 0.0;
++// Copland: "log and keep running" breakpoints (--log-break, ...)
++static std::string g_opt_log_break;
++static std::string g_opt_log_break_dump;
++static std::string g_opt_log_break_file = "dingusppc_logbreak.log";
++static uint32_t g_opt_log_break_max = 16;
 +
 +// Instruction time (ns) that makes each firmware's clock measurement read 1 MHz.
 +// Calibrated on DingusPPC, see copland-os documentation (machine profiles).
@@ -1478,7 +1760,7 @@ index 1d2752e0..f1211a42 100644
  extern bool g_auto_grab_mouse;
  extern bool g_swap_command_option;
  
-@@ -185,6 +199,10 @@ int main(int argc, char** argv) {
+@@ -185,6 +204,18 @@ int main(int argc, char** argv) {
      CLI::Option* machine_opt = emu->add_option("-m,--machine",
          machine_str, "Specify machine ID");
  
@@ -1486,13 +1768,30 @@ index 1d2752e0..f1211a42 100644
 +        "Copland: emulate this CPU clock in MHz (default: upstream 16 ns per instruction)");
 +    emu->add_option("--cpu-ns-per-mhz", g_opt_cpu_ns_per_mhz,
 +        "Copland: override the per-machine clock calibration (ns per instruction at 1 MHz)");
++    emu->add_option("--log-break", g_opt_log_break,
++        "Copland: comma-separated hex guest PCs; log registers/back chain at each and keep running");
++    emu->add_option("--log-break-file", g_opt_log_break_file,
++        "Copland: file for --log-break records (appended; default dingusppc_logbreak.log)");
++    emu->add_option("--log-break-dump", g_opt_log_break_dump,
++        "Copland: comma-separated ADDR:LEN (hex, LEN<=0x100) memory dumps added to each record");
++    emu->add_option("--log-break-max", g_opt_log_break_max,
++        "Copland: records per --log-break address (default 16, 0 = unlimited)");
      emu->add_flag("--auto-grab-mouse", g_auto_grab_mouse,
          "The guest cursor causes mouse to be grabbed");
      emu->add_flag("--swap-command-option", g_swap_command_option,
-@@ -386,6 +404,12 @@ void run_machine(std::string machine_str, char* rom_data,
+@@ -386,6 +417,21 @@ void run_machine(std::string machine_str, char* rom_data,
          return;
      }
  
++    if (!g_opt_log_break.empty()) {
++        std::string err = ppc_logbreak_configure(g_opt_log_break, g_opt_log_break_dump,
++                                                 g_opt_log_break_max, g_opt_log_break_file);
++        if (!err.empty()) {
++            cerr << err << endl;
++            return;
++        }
++    }
++
 +    if (g_opt_cpu_mhz > 0.0) {
 +        double cal = g_opt_cpu_ns_per_mhz > 0.0 ? g_opt_cpu_ns_per_mhz
 +                                                : default_cpu_ns_per_mhz(machine_str);

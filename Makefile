@@ -56,6 +56,9 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/LocalDiagnostics.pef \
 	$(PEF_DIR)/B2S_Drivers.pef \
 	$(PEF_DIR)/BSUSBMassStorage.pef \
+	$(PEF_DIR)/NameRegistryServer.pef \
+	$(PEF_DIR)/HFSFileSystem.pef \
+	$(PEF_DIR)/CodeFragmentServer.pef \
 	$(PEF_DIR)/GestaltHardware.pef \
 	$(PEF_DIR)/DebuggerSwitch.pef \
 	$(PEF_DIR)/PowerDebugger.pef \
@@ -252,6 +255,24 @@ $(PEF_DIR)/bs_usb_mass_storage.ppc.o: source/copland/drivers/bs_usb_mass_storage
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/BSUSBMassStorage.pef: $(PEF_DIR)/bs_usb_mass_storage.ppc.o config/pef/bs_usb_mass_storage.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_usb_mass_storage.json
+
+# Built but not shipped (review item B7 / A1-06, owner decision 2026-12-19): reconstructed skeletons of
+# three D11E4 System Libraries. They are compiled with the same flags and manifests as the others, but
+# no image builder or goldenpatch installs them.
+$(PEF_DIR)/name_registry_server.ppc.o: source/copland/system/name_registry_server.c include/copland/name_registry_server.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/NameRegistryServer.pef: $(PEF_DIR)/name_registry_server.ppc.o config/pef/name_registry_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/name_registry_server.json
+
+$(PEF_DIR)/hfs_filesystem.ppc.o: source/copland/system/hfs_filesystem.c include/copland/hfs_filesystem.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/HFSFileSystem.pef: $(PEF_DIR)/hfs_filesystem.ppc.o config/pef/hfs_filesystem.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/hfs_filesystem.json
+
+$(PEF_DIR)/code_fragment_server.ppc.o: source/copland/system/code_fragment_server.c include/copland/code_fragment_server.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/CodeFragmentServer.pef: $(PEF_DIR)/code_fragment_server.ppc.o config/pef/code_fragment_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/code_fragment_server.json
 
 # The C99 host tools. Built with CMake directly, not through `build`: `build` runs `pef`, which needs these,
 # so going through it recursed without end under `make -B`.

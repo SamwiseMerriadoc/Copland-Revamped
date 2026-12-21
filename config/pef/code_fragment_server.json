@@ -1,0 +1,12 @@
+{
+  "elf": "build/pef/code_fragment_server.ppc.o",
+  "out_pef": "build/pef/CodeFragmentServer.pef",
+  "imports": {
+    "CreatePort": "Kernel",
+    "CreateObject": "Kernel"
+  },
+  "exports": [
+    "CFragPrimaryInitialization",
+    "CFragSecondaryInitialization"
+  ]
+}

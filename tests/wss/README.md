@@ -58,6 +58,7 @@ make wss-corpus      # check every row: local copies, and the bundled programs o
 build/Release/tools/host/wsscorpus info FILE.bin...          # fork hashes, type/creator, 'vers', cfrg and CODE counts
 build/Release/tools/host/wsscorpus check tests/wss/corpus/manifest.tsv [--root DIR] [--golden IMAGE]
 build/Release/tools/host/wsscorpus lint tests/wss/corpus/manifest.tsv
+build/Release/tools/host/wsscorpus scan (--golden IMAGE | --system DIR) [--verbose] TARGET...   # imports Copland lacks, any program (see WS-L)
 ```
 
 `check` prints `OK`, `MISMATCH` (a fork hash differs, or a bundled program is missing from the image), `BAD` (not MacBinary II) or `SKIP (asset missing)` for each row, then a loud count of the skips. It exits 0 when every present copy matches, 1 on a mismatch or a bad copy, 2 on a format or usage error. On 2026-12-20 all 38 rows were OK, and the five bundled programs hash the same on all three goldens.
@@ -95,6 +96,16 @@ For each program with a PowerPC application fragment, `links` follows the import
 A copy whose hashes differ from the manifest is refused. Exit status: 0 = no difference, 1 = a difference, 2 = usage or I/O error. `--verbose` lists every missing library and symbol, weak ones included; `--fragments` lists the system's fragments. `--system DIR` takes the system's fragments from a host folder of MacBinary files instead of an image (the unit test uses it).
 
 On 2026-12-20, on all three goldens: 34 rows agree, 4 are `INFO`, none differs. The predictions match all seven loader stops seen in earlier runs (two of them word for word), and the system's 658 importable fragments export 27,153 symbols, of which the corpus imports 2,483 (M3 = 9.1 %).
+
+### `wsscorpus scan`: the import-compatibility scanner (plan item C1)
+
+```bash
+build/Release/tools/host/wsscorpus scan (--golden IMAGE | --system DIR) [--verbose] TARGET...
+```
+
+`links` needs a manifest row; `scan` takes any PowerPC program and lists what Copland's libraries do not provide, using the same closure (`links.c`: the program's own folder, then the golden's `:Mac OS Folder:` or `--system DIR`, depth first, weak imports tolerated). `TARGET` is a MacBinary II file, a host folder (every MacBinary II file in it, recursively; a file in the folder that is not MacBinary II is skipped and counted), or an HFS path on the golden (`":Folder:File"`, read-only; its HFS folder is its own folder). For each program it prints each `cfrg` member, then, under a heading for the fragment concerned and per import library, the missing symbols (`STRONG` ones apart from `weak` ones, which the loader tolerates) and the libraries that were not found, then the loader result as `links` predicts it: `-2804` / `-2807` with the first fatal name, or `loads`. A program with no PowerPC code is `68K only (no 'cfrg'), nothing to link`. A library scanned on its own cannot import from the application that hosts it, so scanning a folder reports such a library as not loading. `--verbose` also lists the symbols of a library that is not found. Exit status: 0 = every program would load, 1 = at least one would not, 2 = usage or I/O error.
+
+On 2026-12-21, on the pm7500 golden, `scan` agrees with `links` on all 38 manifest rows (the same loads / stops, the same message), apart from Netscape 4's count of resolved imports (19,498 against 19,479: `scan` also walks a second PowerPC member of the file that nothing imports). Internet Explorer 5.1.7 stops at the strong import `OTExitPatchPriv` from `OTClientUtilLib` (the message is the first fatal one, `-2804 Can't load OTInetClientLib, from RadioStream, from MacIE (Release)`, as `links` has it); SoundApp PPC 2.6.1 loads. Tests: `unit_wslinks` (section F, asset-free) and `unit_wsscan_golden` (the two programs on the golden; registered only when the golden and `assets/corpus/` exist).
 
 ## WS-R: resource fuzzing on file open
 

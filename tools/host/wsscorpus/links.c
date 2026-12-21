@@ -22,6 +22,9 @@
  * have none. A difference is a finding (exit 1). "unknown" rows are reported for information.
  * Version numbers (oldImpVersion / currentVersion against the 'cfrg' versions) are not checked.
  *
+ * wsscorpus scan (bottom of this file) reuses the same closure (walk, visit) for programs without a
+ * manifest row and lists every missing import instead of only the first fatal one.
+ *
  * It also gives metric M3 (design §6): how many of the system fragments' exports the corpus imports.
  */
 #include "corpus.h"
@@ -286,6 +289,9 @@ static long host_folder_fragments(const char *dir, fragset *s)
 typedef struct {
     fragset *ctx, *local, *sys; /* ctx: the application itself, already loaded when its libraries are */
     int verbose;
+    int scan;  /* wsscorpus scan: print every missing import as it is found */
+    int vlist; /* scan --verbose: also list the symbols of a missing library */
+    const char *hdr_for; /* scan: the fragment whose heading was printed last */
     unsigned gen;
     const char *chain[MAX_DEPTH]; /* importer names, outermost first */
     int depth;
@@ -314,6 +320,54 @@ static frag *lookup(walk *w, const char *name, int *is_sys)
     return f;
 }
 
+/* scan output: a heading whenever the fragment being reported changes. */
+static void scan_hdr(walk *w, const char *name)
+{
+    if (w->hdr_for == name)
+        return;
+    w->hdr_for = name;
+    if (w->depth > 1) {
+        printf("    in ");
+        out_name(name);
+        printf(" (imported by ");
+        out_name(w->chain[w->depth - 2]);
+        printf("):\n");
+    } else {
+        printf("    imports of ");
+        out_name(name);
+        printf(":\n");
+    }
+}
+
+static void scan_missing_lib(walk *w, const char *name, const ch_pef_linkage *lk, const ch_pef_implib *L)
+{
+    scan_hdr(w, name);
+    printf("      library not found (%s): ", L->weak ? "weak" : "strong");
+    out_name(L->name);
+    printf(", %u imports\n", (unsigned)L->count);
+    if (w->vlist)
+        for (uint32_t k = L->first; k < L->first + L->count; k++) {
+            printf("        ");
+            out_name(lk->imps[k].name);
+            printf("\n");
+        }
+}
+
+static void scan_missing_sym(walk *w, const char *name, const ch_pef_implib *L, const ch_pef_imp *s, int weak,
+                             int *lib_shown)
+{
+    scan_hdr(w, name);
+    if (!*lib_shown) {
+        printf("      from ");
+        out_name(L->name);
+        printf(":\n");
+        *lib_shown = 1;
+    }
+    printf("        %s ", weak ? "weak  " : "STRONG");
+    out_name(s->name);
+    printf("\n");
+}
+
 /* Visit fragment lk (named name; corpus = it belongs to the program, not the system). */
 static void visit(walk *w, const char *name, const ch_pef_linkage *lk, int corpus)
 {
@@ -332,6 +386,8 @@ static void visit(walk *w, const char *name, const ch_pef_linkage *lk, int corpu
         if (!f) {
             if (L->weak) {
                 w->libs_weak_missing++;
+                if (w->scan)
+                    scan_missing_lib(w, name, lk, L);
                 if (w->verbose) {
                     printf("           weak library missing: ");
                     out_name(L->name);
@@ -339,6 +395,8 @@ static void visit(walk *w, const char *name, const ch_pef_linkage *lk, int corpu
                 }
             } else {
                 w->libs_missing++;
+                if (w->scan)
+                    scan_missing_lib(w, name, lk, L);
                 if (!w->loader_msg[0]) {
                     size_t o = 0;
                     o += (size_t)snprintf(w->loader_msg + o, sizeof w->loader_msg - o, "-2804 Can't load %s", L->name);
@@ -374,6 +432,7 @@ static void visit(walk *w, const char *name, const ch_pef_linkage *lk, int corpu
     for (uint32_t i = 0; i < lk->n_libs; i++) {
         const ch_pef_implib *L = &lk->libs[i];
         frag *f = found[i];
+        int lib_shown = 0;
         for (uint32_t k = L->first; k < L->first + L->count; k++) {
             const ch_pef_imp *s = &lk->imps[k];
             w->imps++;
@@ -396,6 +455,8 @@ static void visit(walk *w, const char *name, const ch_pef_linkage *lk, int corpu
             }
             if (s->weak || L->weak) {
                 w->imps_weak_missing++;
+                if (w->scan)
+                    scan_missing_sym(w, name, L, s, 1, &lib_shown);
                 if (w->verbose) {
                     printf("           weak symbol missing: ");
                     out_name(s->name);
@@ -405,6 +466,8 @@ static void visit(walk *w, const char *name, const ch_pef_linkage *lk, int corpu
                 }
             } else {
                 w->imps_missing++;
+                if (w->scan)
+                    scan_missing_sym(w, name, L, s, 0, &lib_shown);
                 if (!w->symbol_msg[0])
                     snprintf(w->symbol_msg, sizeof w->symbol_msg, "-2807 Can't resolve %s from %s", s->name, L->name);
                 if (w->verbose) {
@@ -453,6 +516,46 @@ static int hfs_dir_of(const char *path, char *out, size_t n)
     return 0;
 }
 
+/* The golden's system fragments: every file under ":Mac OS Folder:". Returns the number of files with a
+ * 'cfrg' 0; *bad_rsrc counts resource forks that could not be read. */
+static unsigned long golden_system_fragments(golden *g, fragset *sys, unsigned *bad_rsrc, int list_unread)
+{
+    unsigned long files = 0;
+    golden_load(g);
+    g_list_unread = list_unread;
+    for (size_t i = 0; i < g->n; i++) {
+        const char *c = strchr(g->files[i].path, ':');
+        if (c && strncmp(c, ":Mac OS Folder:", 15) == 0)
+            files += (unsigned long)golden_file_fragments(g, &g->files[i], sys, bad_rsrc);
+    }
+    g_list_unread = 0;
+    return files;
+}
+
+/* The fragments of a golden file's own HFS folder (the files directly in it, the file itself included). */
+static void golden_own_folder_fragments(golden *g, const ch_hfs_file *hf, fragset *local)
+{
+    char dir[1024];
+    unsigned local_bad = 0; /* the system count covers the same files when the folder is in Mac OS Folder */
+    if (hfs_dir_of(hf->path, dir, sizeof dir) != 0)
+        return;
+    size_t dl = strlen(dir);
+    for (size_t i = 0; i < g->n; i++)
+        if (strncmp(g->files[i].path, dir, dl) == 0 && !strchr(g->files[i].path + dl, ':'))
+            golden_file_fragments(g, &g->files[i], local, &local_bad);
+}
+
+/* Set up a walk over one program: ctx = the program's own fragments, local = its folder, sys = the system. */
+static void walk_init(walk *w, fragset *ctx, fragset *local, fragset *sys)
+{
+    static unsigned gen;
+    memset(w, 0, sizeof *w);
+    w->ctx = ctx;
+    w->local = local;
+    w->sys = sys;
+    w->gen = ++gen;
+}
+
 int cmd_links(int argc, char **argv)
 {
     if (argc < 1)
@@ -497,14 +600,7 @@ int cmd_links(int argc, char **argv)
     unsigned long sys_files = 0;
     unsigned bad_rsrc = 0;
     if (golden_path) {
-        golden_load(&g);
-        g_list_unread = list_frags;
-        for (size_t i = 0; i < g.n; i++) {
-            const char *c = strchr(g.files[i].path, ':');
-            if (c && strncmp(c, ":Mac OS Folder:", 15) == 0)
-                sys_files += (unsigned long)golden_file_fragments(&g, &g.files[i], &sys, &bad_rsrc);
-        }
-        g_list_unread = 0;
+        sys_files = golden_system_fragments(&g, &sys, &bad_rsrc, list_frags);
     } else {
         long k = host_folder_fragments(sys_dir, &sys);
         if (k < 0) {
@@ -578,14 +674,7 @@ int cmd_links(int argc, char **argv)
             dlen = d.len;
             rsrc = rs.p;
             rlen = rs.len;
-            char dir[1024];
-            unsigned local_bad = 0; /* the system count covers the same files when the folder is in Mac OS Folder */
-            if (hfs_dir_of(hf->path, dir, sizeof dir) == 0) {
-                size_t dl = strlen(dir);
-                for (size_t i = 0; i < g.n; i++)
-                    if (strncmp(g.files[i].path, dir, dl) == 0 && !strchr(g.files[i].path + dl, ':'))
-                        golden_file_fragments(&g, &g.files[i], &local, &local_bad);
-            }
+            golden_own_folder_fragments(&g, hf, &local);
         } else {
             char *path = ch_path_join(root, m);
             mb_file mb;
@@ -657,13 +746,8 @@ int cmd_links(int argc, char **argv)
                 frag *af = frag_add(&ctx, app, m);
                 frag_set_linkage(af, &lk); /* ctx owns lk from here */
                 walk w;
-                memset(&w, 0, sizeof w);
-                w.ctx = &ctx;
-                w.local = &local;
-                w.sys = &sys;
+                walk_init(&w, &ctx, &local, &sys);
                 w.verbose = verbose;
-                static unsigned gen;
-                w.gen = ++gen;
                 if (verbose)
                     printf("--       %s\n", id);
                 af->mark = w.gen;
@@ -729,4 +813,313 @@ int cmd_links(int argc, char **argv)
     golden_close(&g);
     free_rows(rows, nrows);
     return differs ? 1 : 0;
+}
+
+/* ---------- wsscorpus scan: the import-compatibility scanner (plan item C1) ---------- */
+
+typedef struct {
+    golden *g;
+    fragset *sys;
+    int vlist;
+    unsigned programs, loads, stops, only68k, skipped, io_errors;
+    unsigned long strong, weak; /* missing imports, over every program (a missing library counts its imports) */
+} scanctx;
+
+static const char *member_usage(uint8_t u)
+{
+    switch (u) {
+    case 0: return "import library";
+    case 1: return "application";
+    case 2: return "drop-in addition";
+    case 3: return "stub library";
+    case 4: return "weak stub library";
+    default: return "other usage";
+    }
+}
+
+/* One program: its name for the heading, its forks and the fragments of its own folder. */
+static void scan_program(scanctx *sc, const char *shown_path, const uint8_t *name, size_t name_len, const uint8_t *data,
+                         size_t dlen, const uint8_t *rsrc, size_t rlen, fragset *local)
+{
+    ch_cfrg_member *mem = NULL;
+    size_t nmem = 0;
+    int got = ch_cfrg_read(rsrc, rlen, &mem, &nmem);
+    sc->programs++;
+    printf("%s  ", shown_path);
+    if (name && name_len)
+        put_escaped(name, name_len);
+    printf("\n");
+    if (got < 0) {
+        printf("  its resource fork or 'cfrg' 0 is malformed: cannot tell\n  result: NOT LOADED (unreadable)\n");
+        sc->stops++;
+        free(mem);
+        return;
+    }
+    size_t npwpc = 0;
+    for (size_t i = 0; i < nmem; i++)
+        if (memcmp(mem[i].arch, "pwpc", 4) == 0)
+            npwpc++;
+    if (got == 0 || npwpc == 0) {
+        printf("  68K only (%s), nothing to link\n  result: loads (no PowerPC code)\n",
+               got == 0 ? "no 'cfrg'" : "'cfrg' without a PowerPC member");
+        sc->loads++;
+        sc->only68k++;
+        free(mem);
+        return;
+    }
+
+    fragset ctx; /* the program's own PowerPC members: a library of the program can import from another */
+    memset(&ctx, 0, sizeof ctx);
+    size_t *root = (size_t *)ch_xmalloc_array(nmem, sizeof *root); /* ctx index per member, or (size_t)-1 */
+    unsigned unreadable = 0;
+    for (size_t i = 0; i < nmem; i++) {
+        root[i] = (size_t)-1;
+        if (memcmp(mem[i].arch, "pwpc", 4) != 0)
+            continue;
+        ch_pef_linkage lk;
+        char why[256];
+        frag *f = frag_add(&ctx, &mem[i], shown_path);
+        if (member_linkage(&mem[i], data, dlen, &lk, why, sizeof why) != 0) {
+            frag_unreadable(f, why);
+            unreadable++;
+        } else {
+            frag_set_linkage(f, &lk);
+        }
+        root[i] = ctx.n - 1;
+    }
+    walk w;
+    walk_init(&w, &ctx, local, sc->sys);
+    w.scan = 1;
+    w.vlist = sc->vlist;
+    for (size_t i = 0; i < nmem; i++) {
+        printf("  member ");
+        out_name((const char *)mem[i].name);
+        printf(" (%s, %s)", memcmp(mem[i].arch, "pwpc", 4) == 0 ? "PowerPC" : "not PowerPC",
+               member_usage(mem[i].usage));
+        if (root[i] == (size_t)-1)
+            printf(": not linked\n");
+        else if (!ctx.v[root[i]].readable)
+            printf(": cannot be read: %s\n", ctx.v[root[i]].why);
+        else
+            printf(": %u import libraries, %u imports\n", (unsigned)ctx.v[root[i]].lk.n_libs,
+                   (unsigned)ctx.v[root[i]].lk.n_imps);
+    }
+    /* The applications are the roots, as `links` does; a library of the program is reached through their imports
+     * (its importers show in the heading), and one nobody imports is walked on its own afterwards. */
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < ctx.n; i++) {
+            frag *f = &ctx.v[i];
+            if (!f->readable || (pass == 0) != (f->usage == 1) || (pass == 1 && f->mark == w.gen))
+                continue;
+            f->mark = w.gen;
+            visit(&w, f->name, &f->lk, 1);
+        }
+    int stops = w.loader_msg[0] || w.symbol_msg[0] || unreadable;
+    printf("  missing: %lu strong, %lu weak (the loader tolerates the weak ones)\n", w.imps_missing, w.imps_weak_missing);
+    if (w.libs_missing || w.libs_weak_missing)
+        printf("  libraries not found: %u strong, %u weak\n", w.libs_missing, w.libs_weak_missing);
+    if (w.libs_unreadable)
+        printf("  %u libraries could not be read, %lu imports unverified\n", w.libs_unreadable, w.imps_unverifiable);
+    if (w.too_deep)
+        printf("  %u libraries deeper than %d levels not followed\n", w.too_deep, MAX_DEPTH);
+    if (w.loader_msg[0] || w.symbol_msg[0]) {
+        printf("  result: NOT LOADED  ");
+        out_name(w.loader_msg[0] ? w.loader_msg : w.symbol_msg);
+        printf("\n");
+    } else if (unreadable) {
+        printf("  result: NOT LOADED  a PowerPC member cannot be read\n");
+    } else {
+        printf("  result: loads (%u libraries, %lu imports resolved)\n", w.libs,
+               w.imps - w.imps_weak_missing - w.imps_unverifiable);
+    }
+    sc->strong += w.imps_missing;
+    sc->weak += w.imps_weak_missing;
+    if (stops)
+        sc->stops++;
+    else
+        sc->loads++;
+    fragset_free(&ctx);
+    free(root);
+    free(mem);
+}
+
+/* One host file. explicit = named on the command line (a file that is not MacBinary II is an error;
+ * inside a folder it is skipped). local = the fragments of its folder. */
+static void scan_host_file(scanctx *sc, const char *path, fragset *local, int explicit_target)
+{
+    mb_file mb;
+    char err[160];
+    int rc = mb_read(path, MB_KEEP_RSRC | MB_KEEP_DATA, &mb, err, sizeof err);
+    if (rc != 0) {
+        if (explicit_target) {
+            fprintf(stderr, "wsscorpus: %s: %s\n", path, rc == 1 ? "cannot open" : err);
+            sc->io_errors++;
+        } else {
+            sc->skipped++;
+        }
+        return;
+    }
+    scan_program(sc, path, mb.name, mb.name_len, mb.data, mb.dlen, mb.rsrc, mb.rlen, local);
+    free(mb.data);
+    free(mb.rsrc);
+}
+
+static void scan_host_folder(scanctx *sc, const char *dir)
+{
+    char **names;
+    long n = ch_list_dir(dir, &names);
+    if (n < 0) {
+        fprintf(stderr, "wsscorpus: cannot list %s\n", dir);
+        sc->io_errors++;
+        return;
+    }
+    fragset local; /* the other files of the folder are the program's own folder */
+    memset(&local, 0, sizeof local);
+    host_folder_fragments(dir, &local);
+    for (long i = 0; i < n; i++) {
+        char *p = ch_path_join(dir, names[i]);
+        char **sub;
+        long ns = ch_list_dir(p, &sub);
+        if (ns >= 0) {
+            ch_free_names(sub, ns);
+        } else {
+            scan_host_file(sc, p, &local, 0);
+        }
+        free(p);
+    }
+    fragset_free(&local);
+    for (long i = 0; i < n; i++) { /* subfolders after the files, each with its own folder's fragments */
+        char *p = ch_path_join(dir, names[i]);
+        char **sub;
+        long ns = ch_list_dir(p, &sub);
+        if (ns >= 0) {
+            ch_free_names(sub, ns);
+            scan_host_folder(sc, p);
+        }
+        free(p);
+    }
+    ch_free_names(names, n);
+}
+
+static void scan_golden_file(scanctx *sc, const char *hfs_path)
+{
+    const ch_hfs_file *hf = golden_find(sc->g, hfs_path);
+    if (!hf) {
+        fprintf(stderr, "wsscorpus: %s is not on %s\n", hfs_path, sc->g->path);
+        sc->io_errors++;
+        return;
+    }
+    if (!golden_fork_inline(sc->g, hf->d_exts, hf->d_lg_len) || !golden_fork_inline(sc->g, hf->r_exts, hf->r_lg_len)) {
+        fprintf(stderr, "wsscorpus: %s: a fork extends past its three inline extents (not read)\n", hfs_path);
+        sc->io_errors++;
+        return;
+    }
+    ch_buf d, rs;
+    ch_hfs_read_fork(&sc->g->v, hf->d_exts, hf->d_lg_len, &d);
+    ch_hfs_read_fork(&sc->g->v, hf->r_exts, hf->r_lg_len, &rs);
+    fragset local;
+    memset(&local, 0, sizeof local);
+    golden_own_folder_fragments(sc->g, hf, &local);
+    scan_program(sc, hf->path, NULL, 0, d.p, d.len, rs.p, rs.len, &local);
+    fragset_free(&local);
+    ch_buf_free(&d);
+    ch_buf_free(&rs);
+}
+
+static int usage_scan(void)
+{
+    fputs("usage: wsscorpus scan (--golden IMAGE | --system DIR) [--verbose] TARGET...\n"
+          "  TARGET: a MacBinary II file, a host folder (every MacBinary II file in it, recursively),\n"
+          "          or an HFS path on the golden image (\":Folder:File\", read-only)\n",
+          stderr);
+    return 2;
+}
+
+int cmd_scan(int argc, char **argv)
+{
+    const char *golden_path = NULL, *sys_dir = NULL;
+    const char **targets = (const char **)ch_xmalloc_array((size_t)argc + 1, sizeof *targets);
+    int ntargets = 0, verbose = 0;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--golden") == 0 && i + 1 < argc)
+            golden_path = argv[++i];
+        else if (strcmp(argv[i], "--system") == 0 && i + 1 < argc)
+            sys_dir = argv[++i];
+        else if (strcmp(argv[i], "--verbose") == 0)
+            verbose = 1;
+        else if (argv[i][0] == '-' && argv[i][1] == '-')
+            goto usage;
+        else
+            targets[ntargets++] = argv[i];
+    }
+    if ((golden_path == NULL) == (sys_dir == NULL) || ntargets == 0)
+        goto usage;
+    if (golden_path) {
+        FILE *gf = fopen(golden_path, "rb");
+        if (!gf) {
+            fprintf(stderr, "wsscorpus: cannot open %s\n", golden_path);
+            free(targets);
+            return 2;
+        }
+        fclose(gf);
+    }
+    golden g;
+    memset(&g, 0, sizeof g);
+    g.path = golden_path;
+    fragset sys;
+    memset(&sys, 0, sizeof sys);
+    if (golden_path) {
+        unsigned bad = 0;
+        golden_system_fragments(&g, &sys, &bad, 0);
+    } else if (host_folder_fragments(sys_dir, &sys) < 0) {
+        fprintf(stderr, "wsscorpus: cannot list %s\n", sys_dir);
+        free(targets);
+        return 2;
+    }
+    scanctx sc;
+    memset(&sc, 0, sizeof sc);
+    sc.g = &g;
+    sc.sys = &sys;
+    sc.vlist = verbose;
+    for (int i = 0; i < ntargets; i++) {
+        const char *t = targets[i];
+        if (t[0] == ':') {
+            if (!golden_path) {
+                fprintf(stderr, "wsscorpus: %s is an HFS path; give --golden IMAGE\n", t);
+                sc.io_errors++;
+            } else {
+                scan_golden_file(&sc, t);
+            }
+            continue;
+        }
+        char **names;
+        long n = ch_list_dir(t, &names);
+        if (n >= 0) {
+            ch_free_names(names, n);
+            scan_host_folder(&sc, t);
+        } else {
+            fragset local;
+            memset(&local, 0, sizeof local);
+            char *dir = ch_dirname(t);
+            host_folder_fragments(dir, &local);
+            free(dir);
+            scan_host_file(&sc, t, &local, 1);
+            fragset_free(&local);
+        }
+    }
+    printf("wsscorpus scan: %u programs: %u would load (%u of them 68K only), %u would not; %lu strong and %lu weak "
+           "imports missing",
+           sc.programs, sc.loads, sc.only68k, sc.stops, sc.strong, sc.weak);
+    if (sc.skipped)
+        printf("; %u files in folders skipped (not MacBinary II)", sc.skipped);
+    if (sc.io_errors)
+        printf("; %u targets could not be read", sc.io_errors);
+    printf("\n");
+    fragset_free(&sys);
+    golden_close(&g);
+    free(targets);
+    return sc.io_errors ? 2 : sc.stops ? 1 : 0;
+usage:
+    free(targets);
+    return usage_scan();
 }

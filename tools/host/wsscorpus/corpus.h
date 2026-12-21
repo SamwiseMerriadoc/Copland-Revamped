@@ -65,5 +65,6 @@ void golden_close(golden *g);
 int golden_fork_inline(const golden *g, const uint16_t exts[6], uint32_t length);
 
 int cmd_links(int argc, char **argv);
+int cmd_scan(int argc, char **argv);
 
 #endif

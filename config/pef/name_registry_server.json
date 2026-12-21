@@ -1,0 +1,25 @@
+{
+  "elf": "build/pef/name_registry_server.ppc.o",
+  "out_pef": "build/pef/NameRegistryServer.pef",
+  "imports": {
+    "CreateLock": "Kernel",
+    "BeginLockedSection": "Kernel",
+    "EndLockedSection": "Kernel",
+    "CreatePort": "Kernel",
+    "CreateObject": "Kernel",
+    "gRegistryID": "NameRegistryGlobals",
+    "gEntryNodeIDCounter": "NameRegistryGlobals",
+    "gTransactionRefCounter": "NameRegistryGlobals"
+  },
+  "exports": [
+    "InstallNameRegistry",
+    "s_RegBeginTransaction",
+    "s_RegCommitTransaction",
+    "s_RegAbortTransaction"
+  ],
+  "data_imports": [
+    "gRegistryID",
+    "gEntryNodeIDCounter",
+    "gTransactionRefCounter"
+  ]
+}

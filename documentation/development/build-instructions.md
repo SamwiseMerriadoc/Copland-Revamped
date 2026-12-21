@@ -14,7 +14,7 @@ make clean    # Remove build/ artifacts safely
 - `windows-msvc-x64`: `cmake --preset windows-msvc-x64 && cmake --build --preset windows-msvc-x64`
 
 ## PowerPC 601 PEF Cross-Build
-`make pef` compiles all 12 freestanding C99 Copland modules with `powerpc-linux-gnu-gcc` (`-mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror`) and links them into Apple PEF containers via the C99 `tools/host/elf2pef` (ADR-0009 Phase 2; the frozen Python reference stays the equivalence gate via `make toolchain-eq`).
+`make pef` compiles all the freestanding C99 Copland modules with `powerpc-linux-gnu-gcc` (`-mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror`) and links them into Apple PEF containers via the C99 `tools/host/elf2pef` (ADR-0009 Phase 2; the frozen Python reference stays the equivalence gate via `make toolchain-eq`). `NameRegistryServer`, `HFSFileSystem` and `CodeFragmentServer` are built here but not shipped: no image contains them (see `source/copland/README.md`).
 
 ## Developer Play Mode (interim)
 
@@ -46,6 +46,13 @@ DISPLAY=:0 ./build/tools/host/copland_play --machine pm7500   # or pmg3dt / pm71
   log. NVRAM/PRAM are seeded from the stress env's golden seeds on first use (only when missing
   or zero-length) and then persist as the guest modifies them; `--fresh` removes image, NVRAM and
   PRAM (re-copy + re-seed), `--ram MB` overrides the RAM bank size.
+- **Disk check (2026-12-21):** Copland never checks a volume after a hard stop, so before every boot
+  `copland_play` runs a read-only classic-HFS consistency check (`libcoplandhost` `hfs_check.c`, the
+  same engine as the developer tool `hfscheck <image>`: exit 0 clean, 1 problems, 2 unreadable) on the
+  persistent image. Clean: one log line. Problems: they are listed in plain words, nothing boots and
+  the exit status is 1; `--skip-disk-check` boots anyway, `--fresh` starts over from the golden copy
+  (discarding the disk changes and NVRAM/PRAM). File records with a nonzero start-block field (what
+  `fsck.hfs` used to flag) are only a note.
 - **Stopping:** Ctrl-C or closing the emulator window ends the session cleanly. Exit status is 0
   for normal endings and 1 for tool-detected failures (Open Firmware prompt timeout, serial
   error), so scripts can tell them apart.

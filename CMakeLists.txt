@@ -103,6 +103,13 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_hfs_clear_start_blocks ${CMAKE_CURRENT_BINARY_DIR}/hfs_clear_start_blocks
                      $<TARGET_FILE:goldenpatch>)
 
+    # Read-only HFS consistency check (play-mode disk check, 2026-12-21): synthetic volume, clean and
+    # one test per damage (asset-free, Rule 17); the golden part is registered below when the local
+    # images exist.
+    add_executable(test_hfs_check tests/unit/test_hfs_check.c)
+    target_link_libraries(test_hfs_check PRIVATE coplandhost)
+    add_test(NAME unit_hfs_check COMMAND test_hfs_check)
+
     # HFS volume expansion (port of expand_hfs_volume, ADR-0009 Phase 3 G1): synthetic 64 KiB
     # fixture expanded to 1 MiB with 4096 B blocks; geometry, VBM, MDB/AltMDB and fork round trip.
     add_executable(test_hfs_expand tests/unit/test_hfs_expand.c)
@@ -146,6 +153,15 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_wslinks PRIVATE coplandhost)
     add_test(NAME unit_wslinks
              COMMAND test_wslinks $<TARGET_FILE:wsscorpus> ${CMAKE_CURRENT_BINARY_DIR}/wslinks_test)
+    # wsscorpus scan on the golden (plan item C1): registered only when the pm7500 golden and the corpus
+    # copies exist (assets/ is .gitignore'd); Internet Explorer stops at OTExitPatchPriv, SoundApp loads.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img AND
+       IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/assets/corpus)
+        add_test(NAME unit_wsscan_golden
+                 COMMAND test_wslinks $<TARGET_FILE:wsscorpus> ${CMAKE_CURRENT_BINARY_DIR}/wsscan_golden_test
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/corpus)
+    endif()
     # WS-R (2026-12-20): asset-free; the generated case files (hashes, where each case's damage sits,
     # the F-33 check boundary, determinism, --exclude, the guest list) and the verdict on synthetic
     # cst_report.json files.
@@ -197,6 +213,19 @@ if(COPLAND_BUILD_TESTS)
                  COMMAND test_enduserpatch $<TARGET_FILE:enduserpatch>
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
                          ${CMAKE_CURRENT_BINARY_DIR}/enduserpatch_test)
+    endif()
+
+    # hfscheck on the three local goldens (read only): each must be clean.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img AND
+       EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_gossamer.img AND
+       EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7100.img)
+        add_test(NAME unit_hfs_check_goldens
+                 COMMAND test_hfs_check
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_gossamer.img
+                         ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7100.img)
+    else()
+        list(APPEND COPLAND_HFSCHECK_SKIPPED unit_hfs_check_goldens)
     endif()
 
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
@@ -382,6 +411,7 @@ if(COPLAND_BUILD_TESTS)
             list(APPEND COPLAND_ASSET_GATED_SKIPPED unit_goldenpatch_finder_title_reject)
         endif()
     endif()
+    list(APPEND COPLAND_ASSET_GATED_SKIPPED ${COPLAND_HFSCHECK_SKIPPED})
     if(COPLAND_ASSET_GATED_SKIPPED)
         list(JOIN COPLAND_ASSET_GATED_SKIPPED ", " _copland_skipped)
         message(STATUS "Tests not registered (their local images in assets/disk-images/ are missing): ${_copland_skipped}")

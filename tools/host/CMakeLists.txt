@@ -11,6 +11,7 @@ set(COPLANDHOST_SOURCES
     libcoplandhost/src/hfs.c
     libcoplandhost/src/hfs_write.c
     libcoplandhost/src/hfs_expand.c
+    libcoplandhost/src/hfs_check.c
     libcoplandhost/src/sha256.c
     # TLLNub wire protocol (ADR-0009 Phase 3, B4 step 3 interim play mode):
     # port of copland_stress_env's llnub_frame/parse/responder. Pure protocol logic — portable.
@@ -45,6 +46,10 @@ add_executable(stub2h ../mac68k/stub2h.c)
 if(MSVC)
     target_compile_definitions(stub2h PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
+
+# hfscheck: read-only HFS consistency check (play-mode disk check, 2026-12-21).
+add_executable(hfscheck hfscheck/hfscheck.c)
+target_link_libraries(hfscheck PRIVATE coplandhost)
 
 add_executable(pefdump pefdump/pefdump.c)
 target_link_libraries(pefdump PRIVATE coplandhost)

@@ -24,6 +24,12 @@ screenshots/
   in sync if a new proof-shot name appears.
 * Keep the harness's own file names; do not re-encode images.
 
+## Archived dates (2026-11-21 to 2026-12-07)
+
+By the owner's decision of 2026-12-19 ("archive older dates off-tree, keep index + hashes"; cut-off: the dates before B4 opened on 2026-12-08), the folders `2026-11-21` to `2026-12-07` (7,569 files, 175 MB) left the tree on 2026-12-21. Their rows stay in `index.csv`, with each file's SHA-256, so every reference in the documentation can still be checked. The one file of that period without a row is `2026-12-07/pm9500_standin_mach64_v7_desktop.png` (`7c42c27b13e93a6811666c9413b4005f5480d2979839d450c312add4030ca14f`).
+
+To get the files back: they are in the repository's history up to commit `9b13919` (`git checkout 9b13919 -- screenshots/2026-12-05`, for example). The maintainer also keeps a verified off-tree copy (`Screenshots_2026-11-21_to_2026-12-07.tar.zst` with its file list and SHA-256 list), unpacked and checked against `index.csv` on 2026-12-21.
+
 ## Index
 
 `index.csv` lists every screenshot: date, run folder, machine, CPU, RAM, the run's verdict, the

@@ -56,6 +56,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "coplandhost/hfs_check.h"
+
 /* --------------------------------------------------------------- machine table */
 
 enum { M_PM7500, M_PM7100, M_PMG3DT };
@@ -1034,11 +1036,20 @@ static void usage(FILE *out)
 "(ADR-0009 Phase 3, B4 step 3; not a product)\n"
 "\n"
 "Usage: copland_play --machine pm7500|pmg3dt|pm7100 [--ram MB] [--fresh]\n"
+"                   [--skip-disk-check]\n"
 "\n"
 "  --machine <m>  target machine (required)\n"
 "  --ram <MB>     total RAM (default 128; validated per machine's bank map)\n"
 "  --fresh        re-copy the golden image and wipe nvram.bin/pram.bin\n"
+"  --skip-disk-check  boot even if the disk check below finds problems\n"
 "  --help         this text\n"
+"\n"
+"Before every boot the persistent image gets a read-only HFS check (a fraction of\n"
+"a second). Copland never checks a volume itself after a hard stop. If the\n"
+"check finds problems they are listed, nothing boots and the exit status is\n"
+"1: run again with --skip-disk-check to boot anyway, or with --fresh to\n"
+"start over from the golden copy (this discards the changes you made on the\n"
+"disk, and the emulator's nvram.bin/pram.bin).\n"
 "\n"
 "Boots the current Copland golden for the machine in a visible DingusPPC\n"
 "window, types the Open Firmware boot words (pm7500), the Gossamer shim\n"
@@ -1064,7 +1075,7 @@ static void usage(FILE *out)
 int main(int argc, char **argv)
 {
     const char *machine_name = NULL;
-    int ram = 128, fresh = 0, i;
+    int ram = 128, fresh = 0, skip_check = 0, i;
     const machine_t *m = NULL;
     char iso[64], sha_hex[65];
     const char *err;
@@ -1086,6 +1097,8 @@ int main(int argc, char **argv)
             ram = (int)v;
         } else if (strcmp(argv[i], "--fresh") == 0)
             fresh = 1;
+        else if (strcmp(argv[i], "--skip-disk-check") == 0)
+            skip_check = 1;
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             usage(stdout);
             return 0;
@@ -1228,6 +1241,45 @@ int main(int argc, char **argv)
             log_line("--fresh: removed %s", pr);
         free(nv);
         free(pr);
+    }
+    /* Disk check (owner decision 2026-12-19): Copland never checks a volume after a hard stop,
+     * so look at the persistent image before booting it. Read-only; problems stop the boot. */
+    if (skip_check) {
+        log_line("disk check skipped (--skip-disk-check)");
+    } else {
+        ch_hfs_check hc;
+        if (ch_hfs_check_image(g_img, &hc) != 0) {
+            fprintf(stderr, "copland_play: the disk check could not read %s: %s\n", g_img, hc.error);
+            fprintf(stderr, "Run again with --skip-disk-check to boot anyway%s.\n",
+                    fresh ? "" : ", or with --fresh to start over from the golden copy");
+            return 1;
+        }
+        if (ch_hfs_check_total(&hc) == 0) {
+            log_line("disk check: %s is clean (%lu files, %lu folders)", g_img, (unsigned long)hc.n_files,
+                     (unsigned long)hc.n_folders);
+            ch_hfs_check_free(&hc);
+        } else {
+            size_t k;
+            fprintf(stderr, "\ncopland_play: the disk check found %lu problem(s) on %s:\n",
+                    (unsigned long)ch_hfs_check_total(&hc), g_img);
+            for (k = 0; k < hc.n_problems; k++)
+                fprintf(stderr, "  - %s\n", hc.problems[k].text);
+            if (hc.n_dropped)
+                fprintf(stderr, "  - ... and %lu more\n", (unsigned long)hc.n_dropped);
+            fprintf(stderr,
+                    "\nNothing was booted. Copland does not repair a disk after a hard stop, so booting this\n"
+                    "image may make the damage worse. To continue:\n"
+                    "  * boot anyway:             run the same command again with --skip-disk-check\n");
+            if (fresh)
+                fprintf(stderr, "  * the golden copy itself failed the check: report it, it should be clean.\n");
+            else
+                fprintf(stderr,
+                        "  * start over from the golden copy:  run again with --fresh\n"
+                        "    (this throws away everything you changed on the disk, and nvram.bin/pram.bin)\n");
+            log_line("disk check: %lu problem(s); not booting", (unsigned long)ch_hfs_check_total(&hc));
+            ch_hfs_check_free(&hc);
+            return 1;
+        }
     }
     /* Harness parity (copland_stress_env.py _seed_nvram_files): the seeds are
      * pm7500 Open Firmware NVRAM/PRAM files, and PDM boards have no OF to

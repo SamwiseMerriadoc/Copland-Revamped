@@ -1,0 +1,9 @@
+{
+  "elf": "build/pef/hfs_filesystem.ppc.o",
+  "out_pef": "build/pef/HFSFileSystem.pef",
+  "imports": {},
+  "exports": [
+    "InitHFSAgent",
+    "FSHFSAgentEntry"
+  ]
+}

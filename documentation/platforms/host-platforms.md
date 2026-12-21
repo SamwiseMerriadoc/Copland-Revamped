@@ -53,3 +53,31 @@ make debug
 ## The emulator, on every host
 
 DingusPPC is built from mist64's `copland-boot` fork at `8dcac6f` with `tools/scripts/dingusppc_copland.patch` applied, using CMake (`-DCMAKE_BUILD_TYPE=Release`). The fork needs its `capstone` and `cubeb` submodules. Put the ROMs in `assets/rom/` and the disk images in `assets/disk-images/`; neither is ever committed. The 7500 ROM is `1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM` (SHA-256 `098b588dbe12…`). The other machines' ROMs are listed in the [hardware model](../architecture/hardware-model.md).
+
+### Log-and-continue breakpoints (`--log-break`)
+
+The patch adds breakpoints that record the CPU state and keep running. They are off by default and cost nothing when off: `ppc_exec()` tests one flag on entry and otherwise runs the same loop as before. Setting `--log-break` makes it run a separate copy of the loop that checks the PC before each instruction (a 256-byte table first, then the address list). Use it for a live look at a hot code path without stopping the guest.
+
+| Option | Meaning |
+| --- | --- |
+| `--log-break ADDR[,ADDR...]` | Hex guest addresses (`0x` optional). Matching is on the effective PC, the address the CPU sees, before the instruction at it runs. A per-process or per-fragment address therefore matches in every process that executes it. |
+| `--log-break-file PATH` | Where records go. Default `dingusppc_logbreak.log` in the working directory, next to `dingusppc.log`. The file is opened for append and flushed after each record. |
+| `--log-break-dump ADDR:LEN[,...]` | Memory to add to every record. ADDR and LEN are hex, LEN is 1 to 0x100. An effective address; bytes that cannot be read are written as `??`. |
+| `--log-break-max N` | Records per address (default 16, 0 = no limit). When an address reaches N it writes a `LIMIT` line and is no longer checked. |
+
+It works in the normal run mode (`-r`); the built-in debugger's own stepping paths ignore it. Reads go through the debugger's safe path and never fault the guest. Only RAM and ROM are read, never device registers.
+
+Each record is a block of lines that start with `LB rec=<n>`, so `grep 'rec=7 '` pulls out one record:
+
+```
+LB rec=<n> hit=<k> addr=<pc> icycles=<count>
+LB rec=<n> GPR r0=... r1=... (four lines of eight)
+LB rec=<n> SPR lr= ctr= cr= xer= msr= srr0= srr1=
+LB rec=<n> BC n=<0..7> sp= back= lr=      (back chain from r1; lr = saved LR at 8(sp))
+LB rec=<n> MEM addr= len= hex=            (one line per --log-break-dump entry)
+LB rec=<n> END
+```
+
+The back chain stops at 8 frames, at a back pointer that does not grow, or at an unreadable frame (`BC n=<k> sp=... unreadable`).
+
+Memory is read with the CPU's translation state at the moment of the hit. At an exception vector (MSR IR/DR off) the kernel stack's effective address is therefore not translated, and the back chain shows `unreadable`; set the breakpoint on the handler's later, translated code for a back chain. Checked on a live boot on 2026-12-21 (`pm7500` golden `78069901…`, run `20261221_073540_cmp_20261221_073540_vec`): `--log-break 900,500 --log-break-max 3 --log-break-dump 900:10` wrote six records with the kernel's `SRR0`/`SRR1` and the vector's code (`7c7343a6`, `mtspr SPRG3,r3`), and the boot reached the desktop in the same time as without the option (57.4 s against 57.3 s).

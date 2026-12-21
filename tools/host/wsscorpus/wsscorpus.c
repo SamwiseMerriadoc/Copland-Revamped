@@ -21,6 +21,16 @@
  *   wsscorpus links MANIFEST (--golden IMAGE | --system DIR) [--root DIR] [--verbose] [--fragments]
  *       WS-L link closure (step 0c; links.c): every PowerPC program's imports against the fragments
  *       its own folder and the system provide, the loader message predicted, compared with expect.
+ *   wsscorpus scan (--golden IMAGE | --system DIR) [--verbose] TARGET...
+ *       Import-compatibility scanner (plan item C1; links.c): for any PowerPC program, the imports
+ *       Copland's libraries do not provide, without a manifest row. TARGET is a MacBinary II file, a
+ *       host folder (every MacBinary II file in it, recursively; its other files are the program's
+ *       own folder) or an HFS path on IMAGE (":Folder:File", read-only; its HFS folder is its own
+ *       folder). Per program: each 'cfrg' member and, per import library, the missing symbols,
+ *       STRONG ones apart from weak ones (the loader tolerates those), then the loader result as
+ *       `links` predicts it (-2804 / -2807 / loads); a program without PowerPC code is "68K only".
+ *       --verbose also lists the symbols of a library that is not found. Exit 0 = every program
+ *       would load, 1 = at least one would not, 2 = usage or I/O error.
  *
  * Manifest: UTF-8 text, '#' comments, one program per line, 11 tab-separated fields:
  *   id kind source name version main data_sha256 rsrc_sha256 expect known evidence
@@ -548,7 +558,8 @@ static int usage(void)
     fputs("usage: wsscorpus info FILE.bin...\n"
           "       wsscorpus check MANIFEST [--root DIR] [--golden IMAGE]\n"
           "       wsscorpus lint MANIFEST\n"
-          "       wsscorpus links MANIFEST (--golden IMAGE | --system DIR) [--root DIR] [--verbose] [--fragments]\n",
+          "       wsscorpus links MANIFEST (--golden IMAGE | --system DIR) [--root DIR] [--verbose] [--fragments]\n"
+          "       wsscorpus scan (--golden IMAGE | --system DIR) [--verbose] TARGET...\n",
           stderr);
     return 2;
 }
@@ -562,6 +573,8 @@ int main(int argc, char **argv)
         return cmd_info(argc - 2, argv + 2);
     if (strcmp(argv[1], "links") == 0)
         return cmd_links(argc - 2, argv + 2);
+    if (strcmp(argv[1], "scan") == 0)
+        return cmd_scan(argc - 2, argv + 2);
     if (strcmp(argv[1], "lint") == 0)
         return argc == 3 ? cmd_lint(argv[2]) : usage();
     if (strcmp(argv[1], "check") == 0) {

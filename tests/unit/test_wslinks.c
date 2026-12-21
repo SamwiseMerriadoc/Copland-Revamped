@@ -15,8 +15,12 @@
  *      corpus's own imports -> exit 0.
  *   E. links: a prediction against expect (DIFFERS), a 68K file the manifest calls ppc, a copy whose
  *      hash differs, a missing copy (SKIP) and an HFS row without --golden -> exit 1; usage errors -> 2.
+ *   F. scan: a program with a present, a missing and a weak missing import (strong apart from weak,
+ *      exit 1); loads / weak-only / 68K only (exit 0); the -2804 chain through a program's own library;
+ *      a folder (recursive, non-MacBinary files skipped); usage and I/O errors -> 2.
  *
- * usage: test_wslinks <wsscorpus binary> <scratch dir>
+ * With the last two arguments (CTest registers unit_wsscan_golden when both exist): G, scan on the golden.
+ * usage: test_wslinks <wsscorpus binary> <scratch dir> [<golden image> <corpus root>]
  */
 #include "coplandhost/buf.h"
 #include "coplandhost/pef.h"
@@ -488,10 +492,115 @@ static void test_links(void)
     CHECK(run(args) == 2 && log_has("cannot list"));
 }
 
+/* ---------- F: scan ---------- */
+
+static void test_scan(void)
+{
+    char args[4096], sys[1024], f[1024], dir[1024];
+    path_in(sys, sizeof sys, "sys");
+    ch_buf pef;
+
+    /* one import the system has (Foo), one it lacks (Missing), a weak one it lacks (Gone), and a weak library */
+    lib_spec s1[2] = { { "InterfaceLib", 0, { "Foo", "Missing", "?Gone", NULL } }, { "WeakLib", 1, { "W1", "W2", NULL } } };
+    build_pef(s1, 2, NULL, &pef);
+    write_frag("scan/s1/Prog.bin", "Scan One", 1, 0, &pef, -1);
+    ch_buf_free(&pef);
+    path_in(f, sizeof f, "scan/s1/Prog.bin");
+
+    g_case = "F scan file";
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s\"", sys, f);
+    CHECK(run(args) == 1);
+    CHECK(log_has("member Scan One (PowerPC, application): 2 import libraries, 5 imports"));
+    CHECK(log_has("from InterfaceLib:"));
+    CHECK(log_has("STRONG Missing") && log_has("weak   Gone"));
+    CHECK(!log_has("STRONG Foo") && !log_has("STRONG Gone") && !log_has("weak   Foo"));
+    CHECK(log_has("library not found (weak): WeakLib, 2 imports"));
+    CHECK(!log_has("        W1")); /* the symbols of a missing library only with --verbose */
+    CHECK(log_has("missing: 1 strong, 3 weak"));
+    CHECK(log_has("result: NOT LOADED  -2807 Can't resolve Missing from InterfaceLib"));
+    CHECK(log_has("wsscorpus scan: 1 programs: 0 would load (0 of them 68K only), 1 would not; 1 strong and 3 weak imports missing"));
+    snprintf(args, sizeof args, "scan --system \"%s\" --verbose \"%s\"", sys, f);
+    CHECK(run(args) == 1 && log_has("        W1") && log_has("        W2"));
+
+    g_case = "F scan loads / weak only / 68K / loader chain";
+    path_in(f, sizeof f, "corp/a1/App.bin");
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s\"", sys, f);
+    CHECK(run(args) == 0 && log_has("result: loads (2 libraries, 4 imports resolved)") && log_has("missing: 0 strong, 0 weak"));
+    path_in(f, sizeof f, "corp/a4/App.bin");
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s\"", sys, f);
+    CHECK(run(args) == 0 && log_has("weak   Gone") && log_has("result: loads"));
+    path_in(f, sizeof f, "corp/a8/Tool.bin");
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s\"", sys, f);
+    CHECK(run(args) == 0 && log_has("68K only (no 'cfrg'), nothing to link") && log_has("1 programs: 1 would load (1 of them 68K only)"));
+    path_in(f, sizeof f, "corp/a3/App.bin");
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s\"", sys, f);
+    CHECK(run(args) == 1);
+    CHECK(log_has("in LocalLib (imported by App Three):") && log_has("library not found (strong): NoSuchLib, 1 imports"));
+    CHECK(log_has("result: NOT LOADED  -2804 Can't load NoSuchLib, from LocalLib, from App Three"));
+
+    g_case = "F scan folder";
+    path_in(dir, sizeof dir, "corp");
+    path_in(f, sizeof f, "corp/zz-note.txt"); /* not MacBinary II: skipped inside a folder */
+    CHECK(ch_write_file(f, "just text", 9) == 0);
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s\"", sys, dir);
+    CHECK(run(args) == 1);
+    CHECK(log_has("wsscorpus scan: 10 programs: 6 would load (1 of them 68K only), 4 would not"));
+    CHECK(log_has("1 files in folders skipped (not MacBinary II)"));
+    /* a library scanned alone cannot import from the application that hosts it */
+    CHECK(log_has("result: NOT LOADED  -2804 Can't load App Five, from PlugLib"));
+
+    g_case = "F scan errors";
+    snprintf(args, sizeof args, "scan --system \"%s\"", sys);
+    CHECK(run(args) == 2); /* no target */
+    snprintf(args, sizeof args, "scan \"%s\"", dir);
+    CHECK(run(args) == 2); /* neither --golden nor --system */
+    snprintf(args, sizeof args, "scan --system \"%s\" --golden x.img \"%s\"", sys, dir);
+    CHECK(run(args) == 2);
+    snprintf(args, sizeof args, "scan --system \"%s\" --bogus \"%s\"", sys, dir);
+    CHECK(run(args) == 2);
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s/no-such.bin\"", sys, dir);
+    CHECK(run(args) == 2 && log_has("cannot open"));
+    snprintf(args, sizeof args, "scan --system \"%s\" \"%s/zz-note.txt\"", sys, dir);
+    CHECK(run(args) == 2); /* named but not MacBinary II */
+    snprintf(args, sizeof args, "scan --system \"%s\" \":Mac OS Folder:Chooser\"", sys);
+    CHECK(run(args) == 2 && log_has("give --golden"));
+}
+
+/* ---------- G: scan on the golden (asset-gated; the optional arguments) ---------- */
+
+static int file_exists(const char *p)
+{
+    FILE *f = fopen(p, "rb");
+    if (f)
+        fclose(f);
+    return f != NULL;
+}
+
+static void test_scan_assets(const char *golden, const char *corpus)
+{
+    char args[4096], ie[1024], sa[1024];
+    snprintf(ie, sizeof ie, "%s/ie517/PPC Testers/Internet Explorer 5.1/Internet Explorer.bin", corpus);
+    snprintf(sa, sizeof sa, "%s/soundappppc261/IA Testers/SoundApp PPC/SoundApp PPC.bin", corpus);
+    if (!file_exists(golden) || !file_exists(ie) || !file_exists(sa)) {
+        printf("test_wslinks: SKIP scan on the golden (asset missing)\n");
+        return;
+    }
+    g_case = "G scan golden";
+    snprintf(args, sizeof args, "scan --golden \"%s\" \"%s\"", golden, sa);
+    CHECK(run(args) == 0 && log_has("result: loads") && log_has("missing: 0 strong"));
+    snprintf(args, sizeof args, "scan --golden \"%s\" \"%s\"", golden, ie);
+    CHECK(run(args) == 1);
+    CHECK(log_has("from OTClientUtilLib:\n        STRONG OTExitPatchPriv")); /* the run's stop */
+    CHECK(!log_has("NewGestaltValue")); /* resolved */
+    CHECK(log_has("result: NOT LOADED  -2804 Can't load OTInetClientLib, from RadioStream, from MacIE (Release)"));
+    snprintf(args, sizeof args, "scan --golden \"%s\" \"%s\" \"%s\" \":Mac OS Folder:Finder\"", golden, ie, sa);
+    CHECK(run(args) == 1 && log_has("wsscorpus scan: 3 programs: 2 would load")); /* the HFS path is read from the image */
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
-        fprintf(stderr, "usage: test_wslinks <wsscorpus binary> <scratch dir>\n");
+    if (argc != 3 && argc != 5) {
+        fprintf(stderr, "usage: test_wslinks <wsscorpus binary> <scratch dir> [<golden image> <corpus root>]\n");
         return 2;
     }
     g_tool = argv[1];
@@ -506,6 +615,9 @@ int main(int argc, char **argv)
     test_list_dir();
     make_world();
     test_links();
+    test_scan();
+    if (argc == 5)
+        test_scan_assets(argv[3], argv[4]);
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;
