@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-21** — Roadmap: an HFS+ system volume and read-only support for modern disk formats (FAT, exFAT, NTFS, ext2/3/4; MBR and GPT) are added to Gamma Dev GD1 (owner). Plan: HFS+ inside a small classic HFS wrapper, with a project file-system plug-in in front of Apple's HFS plug-in; nothing built into the images or run in the emulator yet. See the [roadmap](documentation/mvp/roadmap.md#gamma-dev-stage).
 - **2026-12-21** — AGENTS.md rule 9 (owner): the README is brought up to date every night by the scheduled task `copland-readme-nightly` (23:15), from published files only; README.md committed alone, pushed only when no other local commits are waiting · [AGENTS.md](AGENTS.md)
 - **2026-12-21** — Roadmap: Gamma Dev's final closing gate is a full-scale code cleanup by Fable to shrink the footprint (target: each machine at its minimum RAM, 32 MB today, and a hard disk of at most 500 MB; as close as possible where not reachable; baseline about 120 MB used on the goldens) · [roadmap](documentation/mvp/roadmap.md#gamma-dev-closing-gate-footprint-cleanup)
 - **2026-12-21** — README: an "Emulator compatibility" section (DingusPPC with the project patch is the only supported emulator; the three fully tested machines, the other models, every other emulator tried and how far it got, real hardware untested) and a "Roadmap" section (every stage with its status, what B4 still holds, Gamma Dev and the Golden Master gates) · [README](README.md)
