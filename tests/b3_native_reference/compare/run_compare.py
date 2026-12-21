@@ -8,7 +8,8 @@
 A-01 (first launch + basic action + quit) and A-02 (second launch) run in the same boot, one fresh boot per
 program, so a program that hangs cannot affect the next one. Results go to
 build/compare/runs/<timestamp>_<scenario>_<machine>/ (screenshots/, result.json). Use montage_compare.py to
-put the machines side by side. Run one machine at a time (all share Xvfb :45).
+put the machines side by side. Run one machine at a time (all share Xvfb :45), except Copland machines inside an
+emu_slot.sh slot (rule 10): up to three at once, each on its own display; run dirs get a _slotK suffix.
 
 Verdict (since 2026-12-10 review §3.3): each program gets PASS, FAIL or INVALID and the run the worst of them
 (FAIL > INVALID > PASS); the exit code is 0 / 1 / 2. INVALID = the test did not happen as scripted (harness
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import traceback
@@ -313,7 +315,10 @@ def main(argv: list[str] | None = None) -> int:
     elif a.programs == ",".join(ORDER):
         programs = []          # all recipe entries of the scenario
     sid = "A-01_02" if a.scenario in ("A-01", "A-02") else a.scenario
-    run_dir = M.REPO / "build/compare/runs" / f"{time.strftime('%Y%m%d_%H%M%S')}_{sid}_{a.machine}"
+    # AGENTS.md rule 10: in an emulator slot the run directory name carries the slot, so two parallel runs of the
+    # same scenario and machine started in the same second cannot collide (mkdir without exist_ok).
+    slot = os.environ.get("COPLAND_EMU_SLOT", "").strip()
+    run_dir = M.REPO / "build/compare/runs" / (f"{time.strftime('%Y%m%d_%H%M%S')}_{sid}_{a.machine}" + (f"_slot{slot}" if slot else ""))
     run_dir.mkdir(parents=True)
     m = M.make(a.machine, run_dir, a.copland_image, ram_mb=a.ram_mb, cpu=cpu, cpu_mhz=cpu_mhz)
     if a.copland_overrides:

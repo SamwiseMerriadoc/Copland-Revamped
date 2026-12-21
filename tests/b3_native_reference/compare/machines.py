@@ -10,7 +10,9 @@ Every machine offers the same verbs, so a scenario recipe is written once:
 
 Paths use placeholders: "<HD>" = boot volume, "<SYS>" = System Folder / Mac OS Folder.
 Key names: cmd+<k>, cmd+opt+<k>, ret, esc, tab, period, space, digits and letters.
-The reference machines share Xvfb :45 with Copland: run one machine at a time.
+The reference machines share Xvfb :45 with Copland: run one machine at a time (outside a slot).
+Inside an emu_slot.sh slot (AGENTS.md rule 10) Copland machines use the slot's display and may run in parallel;
+the 7.5.5 reference machines stay exclusive.
 """
 from __future__ import annotations
 
@@ -48,6 +50,12 @@ def _ensure_display() -> None:
         E.ensure_xvfb(":45")
 
 
+def _in_slot() -> bool:
+    """True inside an emulator slot (tools/scripts/emu_slot.sh sets COPLAND_EMU_SLOT): the slot tool already
+    admitted this emulator (AGENTS.md rule 10), so the Copland machines skip the exclusive check."""
+    return bool(os.environ.get("COPLAND_EMU_SLOT", "").strip())
+
+
 def _emulator_running(wait: float = 30.0) -> bool:
     """True if an emulator is still running after `wait` seconds (a previous session may still be exiting)."""
     deadline = time.time() + wait
@@ -78,11 +86,12 @@ def asset(name: str) -> Path:
         out = ASSETS / "System_755.bin"
         if not out.exists():
             ASSETS.mkdir(parents=True, exist_ok=True)
-            src = ASSETS / "_ppcref_copy.img"
+            src = ASSETS / f"_ppcref_copy_{os.getpid()}.img"      # per process: parallel slots (rule 10)
             subprocess.run(["cp", "--reflink=auto", str(RefPPC.WORK / "s755_reference_programs_v1.img"), str(src)],
                            check=True)
             with HFSImage(src) as h:
-                h("hcopy", "-m", ":System Folder:System", out)
+                h("hcopy", "-m", ":System Folder:System", out.with_name(f"System_755.{os.getpid()}.tmp"))
+            os.replace(out.with_name(f"System_755.{os.getpid()}.tmp"), out)   # atomic: no half-written asset seen by another slot
             src.unlink()
         return out
     raise ValueError(name)
@@ -221,6 +230,9 @@ class Ref68K(Machine):
         return _run(TOOLS / "m68k" / script, *args, env=dict(os.environ, S755_68K_WORK=str(self.WORK)))
 
     def boot(self) -> None:
+        # AGENTS.md rule 10: the 7.5.5 reference machines stay exclusive even inside a slot: their scripts use the
+        # fixed display :45, the shared WORK files (nvram.bin, pram.bin, cmp_run.img), `pgrep -nx dingusppc` and
+        # `pkill -9 -x qemu-system-m68`, which would hit another slot's emulator.
         if _emulator_running():
             raise RuntimeError("an emulator is already running")
         _ensure_display()
@@ -307,6 +319,9 @@ class RefPPC(Machine):
         return _run(*cmd, *args, env=self._env())
 
     def boot(self) -> None:
+        # AGENTS.md rule 10: the 7.5.5 reference machines stay exclusive even inside a slot: their scripts use the
+        # fixed display :45, the shared WORK files (nvram.bin, pram.bin, cmp_run.img), `pgrep -nx dingusppc` and
+        # `pkill -9 -x qemu-system-m68`, which would hit another slot's emulator.
         if _emulator_running():
             raise RuntimeError("an emulator is already running")
         _ensure_display()
@@ -410,9 +425,13 @@ class Copland(Machine):
     def boot(self) -> None:
         import copland_stress_env as E
         from copland_stress_env import CoplandStressSession, StressEnvConfig
-        if _emulator_running():
-            raise RuntimeError("an emulator is already running")
-        _ensure_display()
+        # AGENTS.md rule 10: inside a slot (emu_slot.sh) the exclusive check is skipped, the slot tool admitted this
+        # emulator; the session starts its own Xvfb on COPLAND_EMU_DISPLAY (:5K), never the shared :45.
+        # Outside a slot: exactly as before (exclusive check, shared :45).
+        if not _in_slot():
+            if _emulator_running():
+                raise RuntimeError("an emulator is already running")
+            _ensure_display()
         E.RUNTIME_OVERRIDES.clear()
         E.RUNTIME_OVERRIDES.update({"machine": self.machine, "auto_continue_llnub": True,
                                     "decline_task_exceptions": True, "task_exception_reply": "propagate",
