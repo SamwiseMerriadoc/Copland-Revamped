@@ -72,6 +72,21 @@ class ArchiveTests(unittest.TestCase):
         self.assertIsNone(sa.archive_screenshot(self.run / "nope.png"))
         self.assertFalse((self.root / "index.csv").exists())
 
+    def test_concurrent_writers_one_header_every_row(self):
+        """Eight processes archive different shots at once: one header, eight whole rows, eight files."""
+        import subprocess
+        files = [self.shot(f"p{i}.png", PNG + bytes([i])) for i in range(8)]
+        code = ("import sys; sys.path.insert(0, %r); import screenshot_archive as sa; "
+                "sa.archive_screenshot(sys.argv[1], machine=sys.argv[2])" % str(REPO / "tools" / "screenshots"))
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(f), ("pm7500", "pmg3dt", "pm7100")[i % 3]],
+                                  env=dict(os.environ)) for i, f in enumerate(files)]
+        for p in procs:
+            self.assertEqual(p.wait(), 0)
+        text = (self.root / "index.csv").read_text().splitlines()
+        self.assertEqual(text.count(",".join(sa.FIELDS)), 1)
+        self.assertEqual(len(self.rows()), 8)
+        self.assertEqual(len({r["sha256"] for r in self.rows()}), 8)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

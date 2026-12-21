@@ -40,7 +40,8 @@ def _ensure_display() -> None:
     # A running but unresponsive Xvfb (seen 2026-12-02 after runners were killed) makes every emulator hang in
     # XOpenDisplay: restart it if it does not answer.
     if subprocess.run(["xdpyinfo", "-display", ":45"], capture_output=True, timeout=10).returncode != 0:
-        subprocess.run(["pkill", "-x", "Xvfb"], capture_output=True)
+        for pid in E._xvfb_pids(":45"):      # only the :45 server (never another slot's display)
+            subprocess.run(["kill", str(pid)], capture_output=True)
         time.sleep(2)
         for f in ("/tmp/.X45-lock", "/tmp/.X11-unix/X45"):
             Path(f).unlink(missing_ok=True)

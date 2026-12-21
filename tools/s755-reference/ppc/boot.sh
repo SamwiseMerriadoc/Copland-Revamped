@@ -6,3 +6,4 @@ rm -f dingusppc.log
 DISPLAY=:45 SDL_VIDEODRIVER=x11 WAYLAND_DISPLAY= nohup ${EMU:-$REPO/third_party/dingusppc/build/bin/dingusppc} -m pm7500 \
   -b "$REPO/assets/rom/1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM" -w . \
   --rambank1_size 128 --mon_id HiRes12-14in --swap-command-option -r "$@" > emu_stdout.log 2>&1 &
+echo $! > emu.pid   # stop.sh stops exactly this process (nohup exec()s the emulator: same PID)

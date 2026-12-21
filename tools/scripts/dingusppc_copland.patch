@@ -8,6 +8,7 @@
 # B3 (2026-12-07): Power Mac 6100/8100 - PDM RAM layout per model (7100/8100 32 MB slot windows, 6100 upstream banks; COPLAND_PDM_LAYOUT=slots|banks overrides) and the 8100 internal Fast SCSI chip at AMIC +0x11000 (bus ScsiFast, interrupt on pseudo-VIA2 bit 6)
 # B3 (2026-12-07): diagnostics are opt-in: COPLAND_PC_SAMPLE=1 ([PC]/[SLEEP] samples on stderr), COPLAND_SERIAL_LOG=<dir> (serial byte logs), COPLAND_SERIAL_B=1|both (serial backend on ESCC channel B); unset = no extra output or files
 # B4 (2026-12-21): "log and keep running" breakpoints: --log-break ADDR[,..], --log-break-file, --log-break-dump ADDR:LEN[,..], --log-break-max N; own loop instantiation, the normal loop is unchanged and off by default
+# B4 (2026-12-21): parallel emulators: the fallback frame screenshot goes to $COPLAND_FRAME_BMP when set and non-empty (default /tmp/frame.bmp, unchanged), so several emulators do not overwrite one file
 # Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
 diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
@@ -1654,10 +1655,18 @@ index 3bccaaff..b025afb8 100644
          new_value = value;
          if (bit_changed(old_value, new_value, ATI_GEN_CUR_ENABLE)) {
 diff --git a/devices/video/display_sdl.cpp b/devices/video/display_sdl.cpp
-index e983a864..a7be824b 100644
+index e983a864..1d6d905e 100644
 --- a/devices/video/display_sdl.cpp
 +++ b/devices/video/display_sdl.cpp
-@@ -482,6 +482,14 @@ void Display::update(std::function<void(uint8_t *dst_buf, int dst_pitch)> conver
+@@ -24,6 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <SDL.h>
+ #include <loguru.hpp>
+ #include <cmath>
++#include <cstdlib>
+ #include <string>
+ 
+ bool g_auto_grab_mouse = false;
+@@ -482,6 +483,17 @@ void Display::update(std::function<void(uint8_t *dst_buf, int dst_pitch)> conver
      if (cursor_ovl_cb != nullptr)
          cursor_ovl_cb(dst_buf, dst_pitch);
  
@@ -1665,7 +1674,10 @@ index e983a864..a7be824b 100644
 +        static int fcnt = 0;
 +        if ((fcnt++ % 60) == 0 && impl->display_w > 0 && impl->display_h > 0) {
 +            SDL_Surface *surf = SDL_CreateRGBSurfaceFrom(dst_buf, impl->display_w, impl->display_h, 32, dst_pitch, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
-+            if (surf) { SDL_SaveBMP(surf, "/tmp/frame.bmp"); SDL_FreeSurface(surf); }
++            // COPLAND_FRAME_BMP (when set and non-empty) names the file, so concurrent emulators do not share one
++            static const char *frame_env = std::getenv("COPLAND_FRAME_BMP");
++            const char *frame_path = (frame_env != nullptr && frame_env[0] != '\0') ? frame_env : "/tmp/frame.bmp";
++            if (surf) { SDL_SaveBMP(surf, frame_path); SDL_FreeSurface(surf); }
 +        }
 +    }
 +

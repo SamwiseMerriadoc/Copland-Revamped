@@ -8,15 +8,19 @@
 #    WSR_IMAGE=build/b4b2_staged/pm7500.img tests/wss/wsr/run_wsr.sh pm7500
 #
 #  1. wssrsrc gen: the synthetic case files (build/wss_r/<machine>/cases/), fixed seed.
-#  2. build_wsr.sh: the in-guest runner (build/wss_r/WSRRunner.bin).
+#  2. build_wsr.sh: the in-guest runner (build/wss_r/WSRRunner.bin), copied to build/wss_r/<machine>/.
+#     The shared steps (cmake, build_wsr.sh, the copy) run under one flock on build/wss_r/.build.lock,
+#     so several machines can be started together. WSR_SKIP_BUILD=1 skips cmake and build_wsr.sh and uses
+#     the existing build/wss_r/WSRRunner.bin and host tools (build them once beforehand).
 #  3. A copy of the machine's golden (Rule 15: the golden is only read) gets a root folder
-#     ":WSR Cases:" holding the case files and the list (hfsutils, HOME in build/wss_r/).
-#  4. The runner takes the CST runner's place for one run_cst.py session on that copy (the real runner
-#     is always restored), as tests/mt_probe does. run_cst.py ends "VERDICT FAIL" because the CST's own
-#     IDs are absent; that line is expected and ignored.
+#     ":WSR Cases:" holding the case files and the list (hfsutils, HOME in build/wss_r/<machine>/).
+#  4. run_cst.py --runner build/wss_r/<machine>/WSRRunner.bin installs that runner on the copy in place
+#     of the CST runner (build/cst/CSTRunner.bin is neither read nor written). run_cst.py ends
+#     "VERDICT FAIL" because the CST's own IDs are absent; that line is expected and ignored.
 #  5. wssrsrc verdict judges the run's cst_report.json: the WS-R verdict is the last line.
-# Exit status: 0 PASS, 1 FAIL, 2 usage or setup error. One emulator at a time; the memory gate
-# (free -m >= 3 GB, MemoryMax scope) is the caller's, as for any run_cst.py run.
+# Exit status: 0 PASS, 1 FAIL, 2 usage or setup error. The memory gate (free -m >= 3 GB, MemoryMax
+# scope) is the caller's, as for any run_cst.py run; concurrent runs need their own emulator slots
+# (tools/scripts/emu_slot.sh).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 machine="${1:-}"
@@ -39,13 +43,26 @@ fi
 [ -f "$golden" ] || { echo "$0: $golden is missing" >&2; exit 2; }
 
 WSRSRC=build/Release/tools/host/wssrsrc
-cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build build/Release --target wssrsrc elf2pef mkcfmapp >/dev/null
 work=build/wss_r/$machine
-rm -rf "$work"
-mkdir -p "$work/hh"
+mkdir -p build/wss_r
+(
+  # the shared build outputs (build/Release, build/wss_r/*.ppc.o, WSRRunner.pef/.bin) are written by
+  # one run at a time; each machine then works from its own copy of the runner
+  exec 9>build/wss_r/.build.lock
+  flock 9
+  if [ "${WSR_SKIP_BUILD:-}" = 1 ]; then
+    [ -x "$WSRSRC" ] && [ -f build/wss_r/WSRRunner.bin ] || {
+      echo "$0: WSR_SKIP_BUILD=1 but $WSRSRC or build/wss_r/WSRRunner.bin is missing" >&2; exit 2; }
+  else
+    cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build build/Release --target wssrsrc elf2pef mkcfmapp >/dev/null
+    bash tests/wss/wsr/build_wsr.sh
+  fi
+  rm -rf "$work"
+  mkdir -p "$work/hh"
+  cp -p build/wss_r/WSRRunner.bin "$work/WSRRunner.bin"
+) || exit 2
 "$WSRSRC" gen "$work/cases" "${excludes[@]}"
-bash tests/wss/wsr/build_wsr.sh
 
 src=$work/source.img
 cp --reflink=auto "$golden" "$src"
@@ -59,17 +76,11 @@ chmod u+w "$src"
   echo "WS-R: $(hls ":WSR Cases" | wc -l) files in :WSR Cases: on a copy of $(basename "$golden")"
 )
 
-runner=build/cst/CSTRunner.bin
-[ -f "$runner" ] || bash tests/b3_stress_suite/build_guest.sh
-backup="$(mktemp "${TMPDIR:-/tmp}/CSTRunner.real.XXXXXX")"
-cp -p "$runner" "$backup"
-restore() { cp -p "$backup" "$runner"; cmp -s "$backup" "$runner" && rm -f "$backup"; rm -f "$src"; echo "real CST runner restored"; }
-trap restore EXIT
-cp -p build/wss_r/WSRRunner.bin "$runner"
+trap 'rm -f "$src"' EXIT
 stamp=$(date +%s)
 # --only 1 2 3: a "CST Plan" naming WSR-01..03 (the runtime reads the two digits of each ID). It also
 # keeps out the CST Fault Helper, whose deliberate 68K crash (CST-15) would count as unexpected here.
-python3 tests/b3_stress_suite/run_cst.py --machine "$machine" --image "$src" --no-build --no-firmware \
+python3 tests/b3_stress_suite/run_cst.py --machine "$machine" --image "$src" --runner "$work/WSRRunner.bin" --no-firmware \
   --only 1 2 3 --timeout 900 "$@" 2>&1 | tee "$work/run_cst.log" || true
 run_dir=$(sed -n 's/^.*run dir \(.*\)$/\1/p' "$work/run_cst.log" | tail -1)
 [ -n "$run_dir" ] && [ -f "$run_dir/cst_report.json" ] || { echo "$0: no cst_report.json from this run" >&2; exit 2; }

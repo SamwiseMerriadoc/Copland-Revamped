@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the WS-R in-guest runner (WSS, ADR-0012, 2026-12-20): the CST in-guest runtime with
 # wsr_runner.c in place of cst_suite.c -> PEF -> CFM program. Output: build/wss_r/WSRRunner.bin.
-# To run it use tests/wss/wsr/run_wsr.sh <machine> (swaps it in for one run_cst.py session).
+# To run it use tests/wss/wsr/run_wsr.sh <machine> (run_cst.py --runner installs it for one session).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 OUT=build/wss_r

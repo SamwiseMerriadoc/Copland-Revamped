@@ -393,6 +393,14 @@ if(COPLAND_BUILD_TESTS)
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
     endif()
 
+    # Emulator slot wrapper (tools/scripts/emu_slot.sh, parallel emulators 2026-12-21): slots, display
+    # names, the memory gate and the systemd-run refusal, tested with a fake systemd-run and a fake
+    # meminfo (no emulator); the real MemoryMax scope part skips itself, loudly, where systemd-run
+    # --user --scope is unusable. POSIX sh, so Linux only; scratch files go to the source tree's build/.
+    if(NOT WIN32)
+        add_test(NAME unit_emu_slot COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_emu_slot.sh)
+    endif()
+
     # .partial-survival CTest (Claude 2026-12-15 08:50 item 4): goldenpatch stages its geometry
     # copy as <dst>.partial next to the output image and must remove it on every exit path. Two
     # cases since every op is ported (2026-12-15): (1) success on the real B2 asset (pm mode):

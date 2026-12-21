@@ -9,6 +9,7 @@ or legacy harness fixtures.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -177,30 +178,74 @@ def decode_044d_exception(pay: bytes) -> dict[str, Any]:
     return info
 
 
-def ensure_xvfb(display: str = ":45") -> subprocess.Popen | None:
-    """Ensure Xvfb is listening on display; clean stale lock files if not running."""
+def default_display() -> str:
+    """X display for new sessions: $COPLAND_EMU_DISPLAY (set per slot by tools/scripts/emu_slot.sh) or ":45"."""
+    return os.environ.get("COPLAND_EMU_DISPLAY", "").strip() or ":45"
+
+
+def _xvfb_pids(display: str) -> list[int]:
+    """PIDs of Xvfb processes whose first argument is exactly `display` (":5" never matches ":50")."""
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            argv = (entry / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if len(argv) >= 2 and os.path.basename(argv[0].decode("latin1")) == "Xvfb" and argv[1].decode("latin1") == display:
+            pids.append(int(entry.name))
+    return pids
+
+
+def _x_lock_is_live(lock_file: Path) -> bool:
+    """True when the X lock file names a live X server process (so the lock is not stale)."""
+    try:
+        pid = int(lock_file.read_text().strip())
+        comm = Path(f"/proc/{pid}/comm").read_text().strip()
+    except (OSError, ValueError):
+        return False
+    return comm.startswith("X")   # Xvfb, Xorg, Xwayland, Xvnc
+
+
+def ensure_xvfb(display: str | None = None) -> subprocess.Popen | None:
+    """Ensure Xvfb is listening on display (default: default_display()); clean stale lock files if not running.
+
+    The display is matched exactly. Only this display's own lock and socket are ever removed, and only when
+    no X server is alive for it. A per-display guard file serializes harnesses that start the same display at
+    the same moment; harnesses starting different displays use different guards and never wait on each other."""
+    display = display or default_display()
     disp_num = display.lstrip(":")
+    if not disp_num.isdigit():
+        raise ValueError(f"bad X display {display!r}")
     sock_file = Path(f"/tmp/.X11-unix/X{disp_num}")
     lock_file = Path(f"/tmp/.X{disp_num}-lock")
-    r = subprocess.run(["pgrep", "-f", f"Xvfb {display}"], capture_output=True)
-    if r.returncode == 0 and sock_file.exists():
-        return None
-    if r.returncode != 0:
+    guard = Path(f"/tmp/.copland-xvfb-{disp_num}.guard")
+    with open(guard, "a+") as g:
+        fcntl.flock(g, fcntl.LOCK_EX)
+        if _xvfb_pids(display):
+            for _ in range(30):     # another harness may have just started it: wait for its socket
+                if sock_file.exists():
+                    break
+                time.sleep(0.1)
+            return None
+        if _x_lock_is_live(lock_file):
+            return None             # some other live X server owns this display: leave its files alone
         if lock_file.exists():
             lock_file.unlink()
         if sock_file.exists():
             sock_file.unlink()
-    xproc = subprocess.Popen(
-        ["Xvfb", display, "-screen", "0", "1024x768x24"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    for _ in range(30):
-        if sock_file.exists():
-            break
-        time.sleep(0.1)
-    return xproc
+        xproc = subprocess.Popen(
+            ["Xvfb", display, "-screen", "0", "1024x768x24"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for _ in range(30):
+            if sock_file.exists():
+                break
+            time.sleep(0.1)
+        return xproc
 
 
 def xdo(display: str, *args: str) -> subprocess.CompletedProcess:
@@ -646,6 +691,15 @@ def retain_disk(path: Path, keep: bool) -> dict | None:
     return rec
 
 
+def emulator_supports_frame_env(binary: Path | str) -> bool:
+    """True when the emulator binary honours COPLAND_FRAME_BMP (the name is a string literal in the binary)."""
+    try:
+        with open(binary, "rb") as f:
+            return b"COPLAND_FRAME_BMP" in f.read()
+    except OSError:
+        return False
+
+
 def copy_with_sha256(src: Path, dst: Path, chunk: int = 8 << 20) -> str:
     """Copy src to dst and return the SHA-256 of the bytes copied (one read of the source)."""
     h = hashlib.sha256()
@@ -758,7 +812,7 @@ class StressEnvConfig:
     ram_mb: int = 128
     cpu: str = "601"
     machine: str = "pm7500"
-    display: str = ":45"
+    display: str = field(default_factory=default_display)   # $COPLAND_EMU_DISPLAY, else ":45"
     desktop_wait_sec: float = 45.0
     env_root: Path = field(default_factory=lambda: DEFAULT_ENV_ROOT)
     golden_img: Path = field(default_factory=lambda: DEFAULT_GOLDEN_IMG)
@@ -839,11 +893,25 @@ class CoplandStressSession:
     def __init__(self, cfg: StressEnvConfig):
         self.cfg = cfg
         ts = time.strftime("%Y%m%d_%H%M%S")
-        self.run_dir = cfg.env_root / "runs" / f"{ts}_{cfg.run_name}"
+        # The run directory is created here, atomically (mkdir without exist_ok): two sessions started in the
+        # same second with the same run name get "<name>" and "<name>_2" instead of sharing one directory.
+        runs_dir = cfg.env_root / "runs"
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while True:
+            cand = runs_dir / (f"{ts}_{cfg.run_name}" if n == 1 else f"{ts}_{cfg.run_name}_{n}")
+            try:
+                cand.mkdir()
+                break
+            except FileExistsError:
+                n += 1
+        self.run_dir = cand
         self.shots_dir = self.run_dir / "screenshots"
         self.scratch_img = self.run_dir / "scratch.img"
         self.sock_path = self.run_dir / "dingussocket"
-        self.bmp_path = Path("/tmp/frame.bmp")
+        # Fallback screenshot file. An emulator that knows COPLAND_FRAME_BMP writes it into the run directory
+        # (several emulators at once); an old binary only knows the fixed /tmp/frame.bmp (decided at boot).
+        self.bmp_path = self.run_dir / "frame.bmp"
         self.native_g3_root: bool = False   # pmg3dt: image accepts the native root "compatible" (G3 option B)
 
         self.xproc: subprocess.Popen | None = None
@@ -908,12 +976,17 @@ class CoplandStressSession:
         self._seed_nvram_files()
         if self.sock_path.exists():
             self.sock_path.unlink()
+        if emulator_supports_frame_env(self.cfg.dingus_bin):
+            self.bmp_path = self.run_dir / "frame.bmp"
+        else:
+            self.bmp_path = Path("/tmp/frame.bmp")   # legacy emulator: the fixed path, as before
         if self.bmp_path.exists():
             self.bmp_path.unlink()
 
         self.xproc = ensure_xvfb(self.cfg.display)
         env = os.environ.copy()
         env["DISPLAY"] = self.cfg.display
+        env["COPLAND_FRAME_BMP"] = str(self.run_dir / "frame.bmp")   # ignored by an old emulator
         env.setdefault("SDL_AUDIODRIVER", "dummy")
         # Keep DingusPPC on the private Xvfb display. When launched from a Wayland desktop session,
         # SDL (sdl2-compat on Fedora 42+) prefers WAYLAND_DISPLAY, so the window opened on the host

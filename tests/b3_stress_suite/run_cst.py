@@ -158,9 +158,14 @@ def build_helper() -> None:
         subprocess.run(["bash", str(src / "build.sh")], check=True)
 
 
-def prepare_image(golden: Path, out: Path, plan: list[int] | None) -> None:
+DEFAULT_RUNNER = REPO / "build/cst/CSTRunner.bin"
+
+
+def prepare_image(golden: Path, out: Path, plan: list[int] | None, runner: Path | None = None) -> None:
+    """Copy the golden to OUT and install the in-guest runner (MacBinary; hfsutils takes the name on the
+    disk from its header, "CST Runner", not from the host file name), the plan and the helper."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    files = [REPO / "build/cst/CSTRunner.bin"]
+    files = [runner or DEFAULT_RUNNER]
     if plan:
         text = (" ".join(str(n) for n in plan) + "\r").encode("ascii")
         plan_bin = out.parent / "CST_Plan.bin"
@@ -303,6 +308,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", type=int, nargs="*", help="in-guest test numbers to run (3..15); writes a CST Plan")
     ap.add_argument("--no-firmware", action="store_true", help="skip CST-01/02 (Open Firmware layer)")
     ap.add_argument("--no-build", action="store_true", help="use the existing build/cst/CSTRunner.bin")
+    ap.add_argument("--runner", type=Path, default=None, metavar="PATH",
+                    help="in-guest runner (MacBinary from mkcfmapp) to install on the test disk instead of "
+                         "build/cst/CSTRunner.bin (WS-R uses this); implies --no-build; its SHA-256 goes in the report")
     ap.add_argument("--keep-source-image", action="store_true",
                     help="keep the run's cst_source.img (golden + CST runner, 256 MB); by default it is deleted at the "
                          "end, its SHA-256 being in the provenance block (image_sha256) and it being rebuildable")
@@ -326,6 +334,12 @@ def main(argv: list[str] | None = None) -> int:
     golden = (args.image or DEFAULT_IMAGES[args.machine]).resolve()
     if not golden.exists():
         ap.error(f"golden image not found: {golden}")
+    runner = None
+    if args.runner is not None:
+        runner = args.runner.resolve()
+        if not runner.is_file():
+            ap.error(f"--runner file not found: {runner}")
+        args.no_build = True
     if not args.no_build:
         build_guest()
     if not args.only or 15 in args.only:
@@ -348,7 +362,10 @@ def main(argv: list[str] | None = None) -> int:
     prepared = s.run_dir / "cst_source.img"
     source_sha256 = E.sha256_file(golden)
     log(f"source image sha256 {source_sha256}")
-    prepare_image(golden, prepared, args.only)
+    runner_sha256 = E.sha256_file(runner) if runner else None
+    if runner:
+        log(f"runner {runner} sha256 {runner_sha256}")
+    prepare_image(golden, prepared, args.only, runner)
     s.cfg.golden_img = prepared
     log(f"run dir {s.run_dir}")
     log(f"machine {args.machine}, {args.ram_mb} MiB, source {golden.name} -> {prepared.name}")
@@ -387,7 +404,8 @@ def main(argv: list[str] | None = None) -> int:
         s.save_report({"probe": "cst"})
         s.close()
     # provenance.image is the prepared copy (CST Runner installed); source_image is the image under test.
-    report["provenance"] = {**s.provenance, "source_image": str(golden), "source_image_sha256": source_sha256}
+    report["provenance"] = {**s.provenance, "source_image": str(golden), "source_image_sha256": source_sha256,
+                              **({"runner": str(runner), "runner_sha256": runner_sha256} if runner else {})}
     report["firmware_lines"] = fw.lines
     report["firmware_transcript"] = fw.transcript
     cls = classify(s.events)

@@ -72,32 +72,38 @@ def archive_screenshot(png: Path | str, run_id: str | None = None, machine: str 
         dest_dir = root / f"{y}-{mo}-{d}" / folder
         dest_dir.mkdir(parents=True, exist_ok=True)
         digest = _sha256(src)
-        dest = dest_dir / src.name
-        n = 2
-        while dest.exists() and _sha256(dest) != digest:
-            dest = dest_dir / f"{src.stem}_{n}{src.suffix}"
-            n += 1
-        if dest.exists():          # identical file already archived under this name
-            return dest
-        shutil.copy2(src, dest)
-        try:
-            source = str(src.relative_to(REPO_ROOT.parent))
-        except ValueError:
-            source = str(src)
-        row = {"date": f"{y}-{mo}-{d}", "run": folder, "machine": machine,
-               "cpu": meta.get("cpu", ""), "ram_mb": meta.get("ram_mb", ""),
-               "verdict": meta.get("verdict", ""), "file": str(dest.relative_to(root)),
-               "source": source, "sha256": digest}
         index = root / "index.csv"
+        # One advisory lock (on index.csv itself) covers choosing the destination name, copying the file and
+        # appending the row, so concurrent harnesses (one per emulator) neither pick the same name nor write
+        # the header twice nor interleave rows. The row is flushed before the lock is released.
         with open(index, "a+", newline="") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
-            f.seek(0)
-            empty = f.read(1) == ""
-            w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
-            if empty:
-                w.writeheader()
-            w.writerow(row)
-            fcntl.flock(f, fcntl.LOCK_UN)
+            try:
+                dest = dest_dir / src.name
+                n = 2
+                while dest.exists() and _sha256(dest) != digest:
+                    dest = dest_dir / f"{src.stem}_{n}{src.suffix}"
+                    n += 1
+                if dest.exists():          # identical file already archived under this name
+                    return dest
+                shutil.copy2(src, dest)
+                try:
+                    source = str(src.relative_to(REPO_ROOT.parent))
+                except ValueError:
+                    source = str(src)
+                row = {"date": f"{y}-{mo}-{d}", "run": folder, "machine": machine,
+                       "cpu": meta.get("cpu", ""), "ram_mb": meta.get("ram_mb", ""),
+                       "verdict": meta.get("verdict", ""), "file": str(dest.relative_to(root)),
+                       "source": source, "sha256": digest}
+                f.seek(0)
+                empty = f.read(1) == ""
+                w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
+                if empty:
+                    w.writeheader()
+                w.writerow(row)
+                f.flush()
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
         return dest
     except Exception as exc:  # never break a test run over archiving
         print(f"[screenshot_archive] WARNING: could not archive {png}: {exc}", file=sys.stderr)

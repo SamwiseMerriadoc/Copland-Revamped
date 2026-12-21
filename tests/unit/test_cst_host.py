@@ -246,6 +246,101 @@ class RunRetentionTests(unittest.TestCase):
         self.assertTrue((sr / "scratch.img").exists())
         self.assertIsNone(self.E.retain_disk(sr / "missing.img", True))
 
+class ParallelEmulatorTests(unittest.TestCase):
+    """Parallel emulators (2026-12-21): display from COPLAND_EMU_DISPLAY, unique run directories, exact Xvfb match."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+        import copland_stress_env
+        cls.E = copland_stress_env
+
+    def setUp(self):
+        import os
+        self.saved = os.environ.pop("COPLAND_EMU_DISPLAY", None)
+        self.E.RUNTIME_OVERRIDES.clear()
+
+    def tearDown(self):
+        import os
+        os.environ.pop("COPLAND_EMU_DISPLAY", None)
+        if self.saved is not None:
+            os.environ["COPLAND_EMU_DISPLAY"] = self.saved
+
+    def test_display_default_env_and_explicit(self):
+        import os
+        self.assertEqual(self.E.StressEnvConfig(run_name="t").display, ":45")
+        os.environ["COPLAND_EMU_DISPLAY"] = ":52"
+        self.assertEqual(self.E.StressEnvConfig(run_name="t").display, ":52")
+        self.assertEqual(self.E.StressEnvConfig(run_name="t", display=":47").display, ":47")
+        cfg = self.E.StressEnvConfig(run_name="t")
+        cfg.display = ":46"          # a runner that sets it afterwards wins over the environment
+        self.assertEqual(cfg.display, ":46")
+        os.environ["COPLAND_EMU_DISPLAY"] = ""
+        self.assertEqual(self.E.StressEnvConfig(run_name="t").display, ":45")
+
+    def test_run_dirs_unique_in_the_same_second(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            cfg = self.E.StressEnvConfig(run_name="same", env_root=Path(td))
+            a, b, c = (self.E.CoplandStressSession(cfg) for _ in range(3))
+            self.assertEqual(len({a.run_dir, b.run_dir, c.run_dir}), 3)
+            self.assertTrue(all(x.run_dir.is_dir() for x in (a, b, c)))
+            self.assertEqual(a.bmp_path, a.run_dir / "frame.bmp")
+
+    def test_emulator_frame_env_detection(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            new, old = Path(td) / "new", Path(td) / "old"
+            new.write_bytes(b"\x7fELF....COPLAND_FRAME_BMP\0....")
+            old.write_bytes(b"\x7fELF....nothing here....")
+            self.assertTrue(self.E.emulator_supports_frame_env(new))
+            self.assertFalse(self.E.emulator_supports_frame_env(old))
+            self.assertFalse(self.E.emulator_supports_frame_env(Path(td) / "missing"))
+
+    def test_xvfb_lookup_is_exact(self):
+        # no Xvfb runs for these display numbers; ":5" must never be answered by a ":50" process
+        self.assertEqual(self.E._xvfb_pids(":59"), [])
+        with self.assertRaises(ValueError):
+            self.E.ensure_xvfb("not-a-display")
+
+
+class RunnerOptionTests(unittest.TestCase):
+    """--runner (2026-12-21): the in-guest runner to install; default build/cst/CSTRunner.bin; no boot here."""
+
+    def _prepare(self, runner):
+        from unittest import mock
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(run_cst, "hfs_install") as hi:
+                if runner is None:
+                    run_cst.prepare_image(Path(td) / "g.img", Path(td) / "o" / "o.img", None)
+                else:
+                    run_cst.prepare_image(Path(td) / "g.img", Path(td) / "o" / "o.img", None, runner)
+            return hi.call_args[0][3]
+
+    def test_default_runner_path_unchanged(self):
+        self.assertEqual(run_cst.DEFAULT_RUNNER, REPO / "build/cst/CSTRunner.bin")
+        self.assertEqual(self._prepare(None)[0], REPO / "build/cst/CSTRunner.bin")
+
+    def test_runner_option_is_installed(self):
+        r = Path("/x/WSRRunner.bin")
+        files = self._prepare(r)
+        self.assertEqual(files[0], r)
+        self.assertNotIn(REPO / "build/cst/CSTRunner.bin", files)
+
+    def test_missing_runner_refused_before_anything_runs(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            img = Path(td) / "g.img"
+            img.write_bytes(b"x")
+            with mock.patch.object(run_cst, "build_guest") as bg, mock.patch.object(run_cst, "CoplandStressSession") as cs:
+                with self.assertRaises(SystemExit) as cm:
+                    run_cst.main(["--image", str(img), "--runner", str(Path(td) / "nope.bin")])
+                self.assertEqual(cm.exception.code, 2)
+                bg.assert_not_called()
+                cs.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
