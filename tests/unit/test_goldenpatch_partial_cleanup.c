@@ -59,9 +59,18 @@
  * eb1181b7… to 1e6d1424…; promotion pending the full CST x3.
  * 2026-12-20 (owner "Defer, keep it built"): system_menus_add left out of the golden build (58 ops); FINAL hash 1e6d1424… to the value below; promotion pending the full CST x3.
  * 2026-12-20 19:57: PROMOTED after full CST x3 and WS-R x3; the golden on disk is now this value (the
- * previous golden 86635e03… is kept as *.pre_b4b2.img). */
-#define PM7500_GOLDEN_SHA256 "76b242e75fc9381b88b178980ea34459586f00123c9122edb6abd7379c1e2ff4"
-#define PM7500_OPS 58
+ * previous golden 86635e03… is kept as *.pre_b4b2.img).
+ * 2026-12-20: batch 3 Part A (interfacelib_newgestaltvalue, draglib_tegethiliteregion; 60 numbered ops) moves the
+ * FINAL hash from 76b242e7… to the value below; promotion pending the full CST x3 (the golden on disk is still
+ * 76b242e7…).
+ * 2026-12-20: batch 3 Part B, BlockStorageServer 12 site fixes (canonical 6432923d…, 37,280 B): FINAL hash from
+ * a3c94db3… to c0bba668….
+ * 2026-12-20: FBB-18 menus_divider_leading_hyphen (owner fix A; Menus item text beginning with a hyphen is a divider,
+ * 61 numbered ops): FINAL hash from c0bba668… to the value below; promotion pending the full CST x3.
+ * 2026-12-21 03:23: PROMOTED after full CST x3 and WS-R x3; the golden on disk is now this value (the
+ * previous golden 76b242e7… is kept as *.pre_b4b3.img). */
+#define PM7500_GOLDEN_SHA256 "78069901cd2a34488bb3e0a9912ac45e11ea1378c2a4a5bbb9478a5f24a27587"
+#define PM7500_OPS 61
 
 static int file_exists(const char *path)
 {

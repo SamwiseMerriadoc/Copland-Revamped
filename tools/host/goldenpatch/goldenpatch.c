@@ -234,7 +234,7 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
 #define CANONICAL_GESTALT_HW_SHA256 \
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \
-    "7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88"
+    "6432923d6dec8ae44ee3430b4d6ff2bd2b0a1af33ce2ca2fdd5ceaf31ae88bc6"
 
 /* Rule 15 for end-user builds: their output must never land among the goldens (as enduserpatch). */
 static void refuse_golden_dir(const char *dst)

@@ -2820,7 +2820,7 @@ def install_gestalt_hardware_hook(img: bytearray) -> dict:
 BLOCK_STORAGE_SERVER_PATH = ":Hardware Support:BlockStorageServer"
 BLOCK_STORAGE_SERVER_D11E4_SHA256 = "2fceaa2201d1f366c66fe924fca52f52f5cf6ce2404e774463919d931dc46248"   # D11E4 original
 CANONICAL_BSS_PEF = REPO_ROOT / "config/pef/canonical/BlockStorageServer.pef"
-CANONICAL_BSS_SHA256 = "7e58519f82715d8e72131d52b53b9eabc5a7937070affce5045f581f4fc18b88"   # tracked build input
+CANONICAL_BSS_SHA256 = "6432923d6dec8ae44ee3430b4d6ff2bd2b0a1af33ce2ca2fdd5ceaf31ae88bc6"   # tracked build input
 
 
 def block_storage_server_replacement(old: bytes, new: bytes) -> bytes:

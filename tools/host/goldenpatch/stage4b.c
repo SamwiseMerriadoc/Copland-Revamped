@@ -12,7 +12,8 @@
  * devices_refnum0_badunit; then fontobjects_fond_style_check (F-34, batch 2a, the same evening);
  * then chooser_no_appletalk (F-30, 2026-12-20); then aedatamodel_desc_check (F-32, 2026-12-20);
  * then finder_about_enable (About item) and coremenu_nilport_wmgr (HyperCard nil port), both
- * 2026-12-20. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * 2026-12-20; then interfacelib_newgestaltvalue and draglib_tegethiliteregion (B4 batch 3 Part A,
+ * 2026-12-20/21). system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -1926,6 +1927,109 @@ static void apply_menus_mdef0_menuproc(ch_buf *work, ch_hfs *v, const ch_stage4b
     ch_buf_free(&old);
     ch_buf_free(&new_frag);
     install_menus_growth(work, v, ent, members, n_members, (uint32_t)m_off, (uint32_t)grow, &new, &rsrc, ct);
+    free(members);
+}
+
+/* ------------------------------------------------------------------ menus_divider_leading_hyphen
+ * (FBB-18, owner decision 2026-12-20, fix A; see documentation/research/findings/
+ * HyperCard_Menu_Dividers_2026-12-20.md). D11E4's Menu Manager treats a classic menu item as a
+ * divider only when its Pascal string is exactly "-": every test loads the length byte and the first
+ * character as one halfword (lhz) and compares it with 0x012D. HyperCard 2.3 names its dividers
+ * "-1", "-2", ..., so they have length 2, are typed as ordinary text and draw as grey "-1" rows,
+ * where System 7.5.5 draws divider lines. This op makes the four tests look at the first character
+ * only (lbz rX,1(rY) / cmpwi rX,0x2d), so any item whose text begins with a hyphen is a divider, as
+ * on 7.5.5. Each site stays two words and the member keeps its size: eight words in place, no stub.
+ * The sites, as Menus code-section offsets (D11E4 has the same bytes there, VERIFIED):
+ *   +0x1AD0  GetClassicMenuStandardCollectionItems  (the item's kind becomes 'dvdr')
+ *   +0x3E9C  _eSetMenuItemText                      (the item is disabled)
+ *   +0x55EC  _eGetMenuItemType (MenuAccessors.c)    (returns 'dvdr', so CoreMenu draws a line)
+ *   +0x6578  InsertMenuItemInternal                 (the new item is disabled; 20(r6) -> 21(r6))
+ * _eSetMenuItemType (+0x5390, li r5,0x12d, which writes "-" into an item set to 'dvdr') is left
+ * alone. Known edge case: an empty item text with icon number 45 now also counts as a divider,
+ * because the byte after an empty string is the icon field (whether 7.5.5 checks the length is
+ * UNKNOWN). DEVIATION from D11E4. Runs after ops 29-30 (the same member, same size); it pins the
+ * data fork and the resource fork exactly as op 30 leaves them and refuses any other bytes. */
+#define MENUSBUNDLE_D5_SHA256 "e728f5afe390aa396d985561aa3e8bd66c6d98a6f4ea90d101de5c3d97a4c432"      /* D11E4 + ops 29-30 (data fork) */
+#define MENUSBUNDLE_D5_RSRC_SHA256 "60e2bdbd7d0f1f501e60b8a0e06526d05df4824898b2ff9974b71794b1076958" /* D11E4 + ops 29-30 (resource fork, cfrg edited) */
+#define MENUS_DIVIDER_SITES 4u
+
+static const struct {
+    uint32_t off;
+    uint32_t before[2];
+    uint32_t after[2];
+} menus_divider_sites[MENUS_DIVIDER_SITES] = {
+    { 0x1AD0u, { 0xA0830000u, 0x2C04012Du }, { 0x88830001u, 0x2C04002Du } },
+    { 0x3E9Cu, { 0xA0830000u, 0x2C04012Du }, { 0x88830001u, 0x2C04002Du } },
+    { 0x55ECu, { 0xA0A40000u, 0x2C05012Du }, { 0x88A40001u, 0x2C05002Du } },
+    { 0x6578u, { 0xA1060014u, 0x2C88012Du }, { 0x89060015u, 0x2C88002Du } },
+};
+
+/* Patch the Menus member [m_off, m_off+m_len) of `old` into *out (same length). */
+static void menus_divider_fork(const ch_buf *old, size_t m_off, size_t m_len, const char *expect_sha256,
+                               ch_buf *out)
+{
+    char sha[65];
+    uint32_t code_off, code_len;
+    size_t k;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, expect_sha256) != 0)
+        ch_die("MenusBundle is not D11E4 + the D4 guard + the FBB-5 menuProc fix; refusing the FBB-18 "
+               "divider patch");
+    if (m_off + m_len > old->len || m_len < 68)
+        ch_die("Menus member runs past the end of the data fork");
+    code_off = ch_rd32(old->p + m_off + 40 + 20); /* section-0 container offset */
+    code_len = ch_rd32(old->p + m_off + 40 + 16); /* section-0 container length */
+    for (k = 0; k < MENUS_DIVIDER_SITES; k++) {
+        const uint8_t *s;
+        if ((size_t)code_off + menus_divider_sites[k].off + 8 > m_len ||
+            menus_divider_sites[k].off + 8 > code_len)
+            ch_die("unexpected Menus bytes at code+0x%x (past the code section)",
+                   (unsigned)menus_divider_sites[k].off);
+        s = old->p + m_off + code_off + menus_divider_sites[k].off;
+        if (ch_rd32(s) != menus_divider_sites[k].before[0] || ch_rd32(s + 4) != menus_divider_sites[k].before[1])
+            ch_die("unexpected Menus bytes at code+0x%x", (unsigned)menus_divider_sites[k].off);
+    }
+    ch_buf_init(out);
+    ch_buf_put(out, old->p, old->len);
+    for (k = 0; k < MENUS_DIVIDER_SITES; k++) {
+        uint8_t *s = out->p + m_off + code_off + menus_divider_sites[k].off;
+        ch_wr32(s, menus_divider_sites[k].after[0]);
+        ch_wr32(s + 4, menus_divider_sites[k].after[1]);
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_menus_divider_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                         const char *sha_override, ch_buf *out)
+{
+    menus_divider_fork(fork, m_off, m_len, sha_override ? sha_override : MENUSBUNDLE_D5_SHA256, out);
+}
+#endif
+
+static void apply_menus_divider_leading_hyphen(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                               const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MENUSBUNDLE_PATH);
+    ch_buf old, rsrc, new;
+    ch_menus_member *members;
+    size_t n_members;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (strcmp(sha, MENUSBUNDLE_D5_RSRC_SHA256) != 0)
+        ch_die("MenusBundle's resource fork is not D11E4 + ops 29-30; refusing the FBB-18 divider patch");
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= MENUS_MEMBER)
+        ch_die("MenusBundle has no Menus cfrg member");
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    menus_divider_fork(&old, members[MENUS_MEMBER].off, members[MENUS_MEMBER].ln, MENUSBUNDLE_D5_SHA256, &new);
+    ch_buf_free(&old);
+    ch_buf_free(&rsrc);
+    install_d_fork(work, v, ent, "MenusBundle", &new, ct);
+    ch_buf_free(&new);
     free(members);
 }
 
@@ -4103,6 +4207,203 @@ static void apply_coremenu_nilport_wmgr(ch_buf *work, ch_hfs *v, const ch_stage4
     ch_buf_free(&new_pef);
 }
 
+/* op interfacelib_newgestaltvalue and op draglib_tegethiliteregion (B4 batch 3 Part A, owner
+ * 2026-12-19: "add the two missing calls in our own layer"). Two programs fail to load because a
+ * library D11E4 ships as a loader-only "public name" lacks a symbol its real provider has:
+ * InterfaceLib has no NewGestaltValue (Gestalt exports it, class tvect), and DragLib has no
+ * TEGetHiliteRgn (TextEdit exports it; the Drag member re-exports it, DragLib does not). Both
+ * fragments are one loader section that re-exports other libraries' imports (section -3), so each op
+ * only adds one import-library entry, one imported symbol and one re-export through
+ * ch_pef_add_reexport (the export hash tables are re-laid, the existing exports are unchanged).
+ *  - InterfaceLib (`:System Libraries:RuntimeBundle:InterfaceLib`, cfrg length 0 = the whole fork)
+ *    gets a SECOND import-library entry `Gestalt` with the one symbol NewGestaltValue instead of
+ *    the existing entry growing to 5: the symbols of a library entry are contiguous, so extending
+ *    it would renumber every later import and every export that refers to one, while a second
+ *    entry of the same name is the layout the F-32 op already boot-tests (AEDataModel's second
+ *    `Kernel` entry). The new entry copies the existing Gestalt entry's version words (0/0 in
+ *    D11E4, like every library here). Installed with install_d_fork; the fork grows from 81,440 to
+ *    81,504 B inside its 81,920 B allocation and cfrg keeps length 0.
+ *  - DragLib (cfrg member 1 of `:System Libraries:Drag`, 1,520 B at offset 58,784) imports
+ *    TEGetHiliteRgn DIRECTLY from `TextEdit` (a new entry; DragLib has only a `Drag` entry) rather
+ *    than through Drag's re-export, so no second hop through another loader-only re-export is needed.
+ *    The member grows to 1,584 B; DragClassicAESupport (member 2) shifts by 64 (install_member_growth).
+ * DEVIATION from D11E4: two more exported names. Each op pins the SHA-256 of the data fork (and
+ * the resource fork) it expects, so it refuses any other bytes. */
+#define INTERFACELIB_PATH ":System Libraries:RuntimeBundle:InterfaceLib"
+#define INTERFACELIB_SHA256 "03e378694be005b7e612d4917612025329564992881f75ebc1a8a60196ecf1e6"
+#define INTERFACELIB_RSRC_SHA256 "2923a6cdce069be3e5cb8bf04e57729cf03da0dbc922f24ed416ac46873fd96e"
+#define DRAG_PATH ":System Libraries:Drag"
+#define DRAG_SHA256 "06c827303b11ebd9e57ca5ff4b66ce2b012a0915ea8e099674167bfb592c6b2b"
+#define DRAG_RSRC_SHA256 "943317b5af5f8452cfd8dab63da404e6cd29a36003ca387155541c01bf22e148"
+#define DRAGLIB_MEMBER_SHA256 "1248b0f9bff2e1de2efb0784233d2901467e98070ee665df6713982046982509"
+#define DRAGLIB_MEMBER 1u
+#define DRAG_N_MEMBERS 3u
+static const uint32_t draglib_members_off[DRAG_N_MEMBERS] = { 0u, 58784u, 60304u };
+static const uint32_t draglib_members_len[DRAG_N_MEMBERS] = { 58784u, 1520u, 1952u };
+
+static int linkage_has_lib(const ch_pef_linkage *l, const char *name, uint32_t *count)
+{
+    uint32_t i;
+    for (i = 0; i < l->n_libs; i++)
+        if (strcmp(l->libs[i].name, name) == 0) {
+            if (count)
+                *count = l->libs[i].count;
+            return 1;
+        }
+    return 0;
+}
+
+static int linkage_has_export(const ch_pef_linkage *l, const char *name)
+{
+    uint32_t i;
+    for (i = 0; i < l->n_exps; i++)
+        if (strcmp(l->exps[i].name, name) == 0)
+            return 1;
+    return 0;
+}
+
+static int linkage_has_import(const ch_pef_linkage *l, const char *name)
+{
+    uint32_t i;
+    for (i = 0; i < l->n_imps; i++)
+        if (strcmp(l->imps[i].name, name) == 0)
+            return 1;
+    return 0;
+}
+
+/* The InterfaceLib transform; same contract as aedm_desc_check_pef (max_len = physical length). */
+static void interfacelib_newgestalt_pef(const uint8_t *old, size_t old_len, const char *expect_sha256,
+                                        size_t max_len, ch_buf *out)
+{
+    ch_pef_linkage l;
+    char sha[65], err[160];
+    uint32_t gcount = 0;
+
+    ch_sha256_hex(old, old_len, sha);
+    if (strcmp(sha, expect_sha256) != 0)
+        ch_die("InterfaceLib is not the known D11E4 original; refusing the NewGestaltValue patch");
+    if (ch_pef_linkage_read(old, old_len, &l, err, sizeof err) != 0)
+        ch_die("unexpected InterfaceLib layout: %s", err);
+    if (!linkage_has_lib(&l, "Gestalt", &gcount) || gcount != 4 || linkage_has_export(&l, "NewGestaltValue") ||
+        linkage_has_import(&l, "NewGestaltValue"))
+        ch_die("unexpected InterfaceLib imports/exports (Gestalt entry or NewGestaltValue)");
+    ch_pef_linkage_free(&l);
+    ch_pef_add_reexport(old, old_len, "Gestalt", "NewGestaltValue", CH_PEF_TVECT_SYMBOL, out);
+    if (out->len > max_len)
+        ch_die("InterfaceLib grows to %lu B, beyond its %lu B allocation", (unsigned long)out->len,
+               (unsigned long)max_len);
+}
+
+/* The DragLib member transform: member = the 1,520 B member bytes; out is padded to 16. */
+static void draglib_tegethilite_pef(const uint8_t *old, size_t old_len, const char *expect_sha256,
+                                    size_t max_len, ch_buf *out)
+{
+    ch_pef_linkage l;
+    char sha[65], err[160];
+
+    ch_sha256_hex(old, old_len, sha);
+    if (strcmp(sha, expect_sha256) != 0)
+        ch_die("DragLib is not the known D11E4 original; refusing the TEGetHiliteRgn patch");
+    if (ch_pef_linkage_read(old, old_len, &l, err, sizeof err) != 0)
+        ch_die("unexpected DragLib layout: %s", err);
+    if (l.n_libs != 1 || strcmp(l.libs[0].name, "Drag") != 0 || linkage_has_lib(&l, "TextEdit", NULL) ||
+        linkage_has_export(&l, "TEGetHiliteRgn") || linkage_has_import(&l, "TEGetHiliteRgn"))
+        ch_die("unexpected DragLib imports/exports (library list or TEGetHiliteRgn)");
+    ch_pef_linkage_free(&l);
+    ch_pef_add_reexport(old, old_len, "TextEdit", "TEGetHiliteRgn", CH_PEF_TVECT_SYMBOL, out);
+    if (out->len > max_len)
+        ch_die("DragLib grows to %lu B, beyond its %lu B allocation", (unsigned long)out->len,
+               (unsigned long)max_len);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* Batch-3 hooks: the transforms on synthetic loader-only forks (sha_override as the F-32 hook). */
+void ch_stage4b_test_interfacelib_patch(const ch_buf *fork, const char *sha_override, size_t max_len,
+                                        ch_buf *out)
+{
+    interfacelib_newgestalt_pef(fork->p, fork->len, sha_override ? sha_override : INTERFACELIB_SHA256,
+                                max_len, out);
+}
+
+void ch_stage4b_test_draglib_patch(const ch_buf *member, const char *sha_override, size_t max_len,
+                                   ch_buf *out)
+{
+    draglib_tegethilite_pef(member->p, member->len, sha_override ? sha_override : DRAGLIB_MEMBER_SHA256,
+                            max_len, out);
+}
+#endif
+
+static void apply_interfacelib_newgestaltvalue(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                               const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, INTERFACELIB_PATH);
+    ch_buf old, rsrc, new_pef;
+    ch_menus_member *members;
+    size_t n_members;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (strcmp(sha, INTERFACELIB_RSRC_SHA256) != 0)
+        ch_die("InterfaceLib's resource fork is not the known D11E4 original; refusing the "
+               "NewGestaltValue patch");
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members != 1 || members[0].off != 0 || members[0].ln != 0)
+        ch_die("unexpected InterfaceLib cfrg (one member, offset 0, length 0 expected)");
+    free(members);
+    ch_buf_free(&rsrc);
+    interfacelib_newgestalt_pef(old.p, old.len, INTERFACELIB_SHA256, ent->d_py_len, &new_pef);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "InterfaceLib", &new_pef, ct);
+    ch_buf_free(&new_pef);
+}
+
+static void apply_draglib_tegethiliteregion(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                            const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, DRAG_PATH);
+    ch_buf old, rsrc, member, new_member, new_fork;
+    ch_menus_member *members;
+    size_t n_members, m_off, m_len, k;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    if (strcmp(sha, DRAG_SHA256) != 0)
+        ch_die("Drag is not the known D11E4 original; refusing the TEGetHiliteRgn patch");
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (strcmp(sha, DRAG_RSRC_SHA256) != 0)
+        ch_die("Drag's resource fork is not the known D11E4 original; refusing the TEGetHiliteRgn patch");
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members != DRAG_N_MEMBERS)
+        ch_die("unexpected Drag cfrg (three members expected)");
+    for (k = 0; k < DRAG_N_MEMBERS; k++)
+        if (members[k].off != draglib_members_off[k] || members[k].ln != draglib_members_len[k])
+            ch_die("unexpected Drag cfrg member %lu", (unsigned long)k);
+    m_off = members[DRAGLIB_MEMBER].off;
+    m_len = members[DRAGLIB_MEMBER].ln;
+    if (m_off + m_len > old.len)
+        ch_die("Drag cfrg member 1 runs past the end of the fork");
+    ch_buf_init(&member);
+    ch_buf_put(&member, old.p + m_off, m_len);
+    draglib_tegethilite_pef(member.p, member.len, DRAGLIB_MEMBER_SHA256,
+                            m_len + (ent->d_py_len - old.len), &new_member);
+    ch_buf_free(&member);
+    ch_buf_init(&new_fork);
+    ch_buf_put(&new_fork, old.p, m_off);
+    ch_buf_put(&new_fork, new_member.p, new_member.len);
+    ch_buf_put(&new_fork, old.p + m_off + m_len, old.len - m_off - m_len);
+    install_member_growth(work, v, ent, "Drag", members, n_members, DRAGLIB_MEMBER, (uint32_t)m_off,
+                          (uint32_t)(new_member.len - m_len), &new_fork, &rsrc, ct);
+    ch_buf_free(&new_member);
+    ch_buf_free(&old);
+    free(members);
+}
+
 /* op system_menus_add (B4 HyperCard difference C, owner 2026-12-20: "add them, test first").
  * Copland's System file has no MENU resources; 7.5.5's has the standard Apple, File and Edit menus,
  * IDs -16473, -16472, -16471. HyperCard asks for -16471 at start-up (one Menus.c:481 assert per
@@ -4819,6 +5120,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "textcommon_nil_out_guard", 0, apply_textcommon_nil_out_guard },
     { "menus_nil_out_guard", 0, apply_menus_nil_out_guard },
     { "menus_mdef0_menuproc", 0, apply_menus_mdef0_menuproc },
+    { "menus_divider_leading_hyphen", 0, apply_menus_divider_leading_hyphen },
     { "memory_handle_check", 0, apply_memory_handle_check },
     { "patchesserver_nil_guard", 0, apply_patchesserver_nil_guard },
     { "patches_trap_hook", 0, apply_patches_trap_hook },
@@ -4839,6 +5141,8 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "aedatamodel_desc_check", 0, apply_aedatamodel_desc_check },
     { "finder_about_enable", 0, apply_finder_about_enable },
     { "coremenu_nilport_wmgr", 0, apply_coremenu_nilport_wmgr },
+    { "interfacelib_newgestaltvalue", 0, apply_interfacelib_newgestaltvalue },
+    { "draglib_tegethiliteregion", 0, apply_draglib_tegethiliteregion },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

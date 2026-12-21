@@ -160,6 +160,21 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_pef_encoders PRIVATE coplandhost)
     add_test(NAME unit_pef_encoders COMMAND test_pef_encoders)
 
+    # ch_pef_add_reexport / ch_pef_loader_only_rebuild (B4 batch 3 Part A, 2026-12-20): asset-free,
+    # synthetic loader-only PEFs; positive run plus four refusals matched by their ch_die message.
+    add_executable(test_pef_reexport tests/unit/test_pef_reexport.c)
+    target_link_libraries(test_pef_reexport PRIVATE coplandhost)
+    add_test(NAME unit_pef_reexport COMMAND test_pef_reexport)
+    foreach(pr_case dup:already\ exported relocs:with\ relocations unordered:slot-grouped nonascii:must\ be\ ASCII)
+        string(REPLACE ":" ";" pr_parts "${pr_case}")
+        list(GET pr_parts 0 pr_name)
+        list(GET pr_parts 1 pr_msg)
+        add_test(NAME unit_pef_reexport_refuse_${pr_name}
+                 COMMAND test_pef_reexport --child ${pr_name})
+        set_tests_properties(unit_pef_reexport_refuse_${pr_name} PROPERTIES
+                             PASS_REGULAR_EXPRESSION "${pr_msg}")
+    endforeach()
+
     # stub2h (68K toolchain Phase 2, B4, 2026-12-19): asset-free; synthetic gPack7Stub words, the exact
     # header text, two-dimensional output and the refusals.
     add_executable(test_stub2h tests/unit/test_stub2h.c)
@@ -187,11 +202,12 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (76b242e7… = sha256sum,
-    # the B4 batch-2 promoted pm7500 golden of 2026-12-20: F-30, F-32, FBB-13, About This Macintosh,
-    # HyperCard nil-port menus, Appalachia, catalog clean-up; the previous pins are 86635e03…, batch
-    # 2a of 2026-12-19, kept as *.pre_b4b2.img, 96f4614d…, batch 1, kept as *.pre_b4b2a.img, and
-    # 02ecfbb1…, the FBB-12 golden of 2026-12-16, kept as *.pre_b4b1.img).
+    # at configure time; on this machine it runs against the tracked golden (78069901… = sha256sum,
+    # the B4 batch-3 promoted pm7500 golden of 2026-12-21: FBB-18, the BlockStorageServer review sites,
+    # NewGestaltValue and TEGetHiliteRgn; the previous pins are 76b242e7…, batch 2 of 2026-12-20, kept
+    # as *.pre_b4b3.img, 86635e03…, batch 2a of 2026-12-19, kept as *.pre_b4b2.img, 96f4614d…,
+    # batch 1, kept as *.pre_b4b2a.img, and 02ecfbb1…, the FBB-12 golden of 2026-12-16, kept as
+    # *.pre_b4b1.img).
     add_executable(test_sha256 tests/unit/test_sha256.c)
     target_link_libraries(test_sha256 PRIVATE coplandhost)
     add_test(NAME unit_sha256 COMMAND test_sha256)
@@ -199,7 +215,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         76b242e75fc9381b88b178980ea34459586f00123c9122edb6abd7379c1e2ff4)
+                         78069901cd2a34488bb3e0a9912ac45e11ea1378c2a4a5bbb9478a5f24a27587)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -250,6 +266,15 @@ if(COPLAND_BUILD_TESTS)
         coremenu_wrong_hash
         coremenu_wrong_bytes
         coremenu_too_big
+        menusdiv_wrong_hash
+        menusdiv_wrong_bytes
+        menusdiv_wrong_first
+        interfacelib_wrong_hash
+        interfacelib_wrong_bytes
+        interfacelib_too_big
+        draglib_wrong_hash
+        draglib_wrong_bytes
+        draglib_too_big
         sysmenu_wrong_hash
         sysmenu_has_menu
         sysmenu_too_big)
@@ -265,7 +290,7 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
              COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
-    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok sysmenu_ok)
+    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok)
         add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
     endforeach()

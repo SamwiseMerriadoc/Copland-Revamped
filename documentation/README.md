@@ -65,6 +65,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-11](failures/FBB-11_macdraw-cancel-stack.md) | 68K runtime | MacDraw Cancel (released stack) | Cleared, promoted 2026-12-08 |
 | [FBB-12](failures/FBB-12_exception-exit-cleanup.md) | 68K runtime | Exception-exit cleanup ran once per boot (a B4 failure) | Fixed, promoted 2026-12-16 |
 | [FBB-13](failures/FBB-13_dead-stack-window-stays-drawn.md) | 68K runtime | A crashed program's stack-resident window stays drawn (a B4 failure) | Cleared, promoted 2026-12-20 |
+| [FBB-18](failures/FBB-18_hypercard-menu-dividers.md) | 68K runtime | HyperCard's menu dividers drawn as grey "-1", "-2", "-3" (a B4 failure) | Cleared, promoted 2026-12-21 |
 
 ## Testing
 

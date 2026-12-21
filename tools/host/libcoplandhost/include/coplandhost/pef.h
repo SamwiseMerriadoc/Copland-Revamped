@@ -186,6 +186,31 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
  * container passes through unchanged. */
 void ch_pef_loader_last(const uint8_t *pef, size_t len, ch_buf *out);
 
+/* Loader-only PEF fragments (one section, the loader; no relocations): the "public name" libraries
+ * D11E4 uses to re-export other libraries' symbols (InterfaceLib, DragLib). Re-export = an export
+ * symbol of section -3 whose value is an imported-symbol index.
+ *
+ * ch_pef_loader_only_rebuild: re-lay the loader (header, library table, imported symbols, strings,
+ * export hash slots grouped by slot, keys, exported symbols) from its parsed tables, adding nothing.
+ * On a fragment whose export tables are already slot-ordered (D11E4's are) the output is
+ * byte-identical to the input; it dies on a container that is not loader-only or whose loader does
+ * not end exactly after the export tables. The output is zero-padded to a multiple of 16.
+ *
+ * ch_pef_add_reexport: adds one import-library entry for lib_name (reusing the name string and the
+ * version words of an existing entry of the same name; a new name is appended with versions 0/0),
+ * ONE imported symbol sym_name of class sym_class (CH_PEF_*_SYMBOL) as that entry's only symbol
+ * (index = the old import count), and ONE exported symbol sym_name (the same name string) with
+ * section -3 and value = that import index. The export hash table keeps its power, its slots are
+ * rebuilt and the keys/symbols regrouped by slot (the new export goes last in its chain); every
+ * existing export keeps its class, name, value and section. Loader header counts and offsets and the
+ * section header's three sizes are updated; the output is padded to 16. Before changing anything it
+ * checks that the unchanged rebuild reproduces the input byte for byte, and dies if it does not, if
+ * the input has relocations, if sym_name is already exported, or if a field cannot hold the new
+ * value. lib_name and sym_name must be ASCII. */
+void ch_pef_loader_only_rebuild(const uint8_t *pef, size_t len, ch_buf *out);
+void ch_pef_add_reexport(const uint8_t *pef, size_t len, const char *lib_name, const char *sym_name,
+                         uint32_t sym_class, ch_buf *out);
+
 #ifdef __cplusplus
 }
 #endif

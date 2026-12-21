@@ -25,7 +25,7 @@ Step 0 and step 1 (WS-R) are built. **WS-R does not pass on any build yet:** it 
 | PPC Testers §5, Internet Archive | 7 | The owner-approved Internet Archive downloads (as built into the 12-18 images) |
 | Bundled with D11E4 | 5 | The golden image itself |
 
-By kind: 9 68K, 18 PowerPC, 5 fat, 6 installers. By expected result: 24 run, 3 stop with their own alert, 7 are refused by the loader (a library D11E4 lacks), and 4 bundled programs are not established yet. Six carry an open ledger entry (or an unnumbered failure) in `known`.
+By kind: 9 68K, 18 PowerPC, 5 fat, 6 installers. By expected result: 25 run, 3 stop with their own alert, 6 are refused by the loader (a library D11E4 lacks), and 4 bundled programs are not established yet. Six carry an open ledger entry (or an unnumbered failure) in `known`.
 
 ### Fields
 

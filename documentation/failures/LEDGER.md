@@ -60,6 +60,7 @@
 | FBB-15 | GraphicConverter 2.0.6 crashes at launch | 68K runtime | B4 | Open: to dissect | [findings](../research/findings/PPC_Testers_2026-12-18.md#5-programs-from-the-internet-archive) |
 | FBB-16 | Speedometer 3.06 crashes at launch | 68K runtime | B4 | Open: to dissect | [findings](../research/findings/PPC_Testers_2026-12-18.md#5-programs-from-the-internet-archive) |
 | FBB-17 | SimpleText 1.3 crashes at launch | 68K runtime | B4 | Open: to dissect | [findings](../research/findings/PPC_Testers_2026-12-18.md#5-programs-from-the-internet-archive) |
+| FBB-18 | HyperCard 2.3's menu dividers ("-1", "-2", "-3") drawn as grey text: D11E4's Menus treats only a bare "-" as a divider | all current builds | B4 | Cleared, promoted 2026-12-21: op `menus_divider_leading_hyphen` (owner's fix A, 2026-12-20), a leading hyphen marks a divider at all four tests | [deep dive](FBB-18_hypercard-menu-dividers.md) |
 
 ## Other records in the archived ledger
 

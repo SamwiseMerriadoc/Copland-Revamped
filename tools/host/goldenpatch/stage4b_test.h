@@ -61,6 +61,23 @@ void ch_stage4b_test_finder_about_patch(ch_buf *fork, const char *sha_override);
 void ch_stage4b_test_coremenu_patch(const ch_buf *fork, const char *sha_override, size_t max_len,
                                     ch_buf *out);
 
+/* interfacelib_newgestaltvalue / draglib_tegethiliteregion (batch 3 Part A): the transforms on a
+ * synthetic loader-only fork (InterfaceLib: the whole fork; DragLib: the cfrg member's bytes).
+ * sha_override NULL uses the real D11E4 SHA-256; max_len is the physical length the grown fork or
+ * member must fit in. ch_die on a wrong hash, an unexpected layout or a result that does not fit;
+ * on success *out holds the new container. */
+void ch_stage4b_test_interfacelib_patch(const ch_buf *fork, const char *sha_override, size_t max_len,
+                                        ch_buf *out);
+void ch_stage4b_test_draglib_patch(const ch_buf *member, const char *sha_override, size_t max_len,
+                                   ch_buf *out);
+
+/* menus_divider_leading_hyphen (FBB-18): the transform on a synthetic fork holding a Menus-like PEF
+ * member at [m_off, m_off+m_len). sha_override NULL uses the real pinned SHA-256 (of the whole fork).
+ * ch_die on a wrong hash or when one of the four sites does not hold the expected words; on success
+ * *out holds the patched fork (same length, exactly the four 8-byte windows changed). */
+void ch_stage4b_test_menus_divider_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                         const char *sha_override, ch_buf *out);
+
 /* system_menus_add: add MENU -16473/-16472/-16471 to a synthetic System resource fork of logical
  * length rlen (the output has the same length). sha_override NULL uses the real System fork SHA-256.
  * ch_die on a wrong hash, an unexpected layout, existing MENU resources or growth beyond the slack. */

@@ -3,7 +3,7 @@
 # Local copies: MacBinary II files under assets/corpus/ (git-ignored); a "main" starting with ':' is an
 # HFS path on the golden image (programs bundled with D11E4). Check: wsscorpus check THIS_FILE --golden IMG
 # expect = what a correct system does at P0; known = open ledger entries that stop it today.
-# The bundled programs hash the same on all three goldens promoted 2026-12-20 (pm7500 76b242e7..., G3 6b13605c..., 7100 805e84e0...).
+# The bundled programs hash the same on all three goldens promoted 2026-12-21 (pm7500 78069901..., G3 e46e7b24..., 7100 ecbb7cc2...).
 #
 # id	kind	source	name	version	main	data_sha256	rsrc_sha256	expect	known	evidence
 #
@@ -42,7 +42,7 @@ netscape702-inst	installer	owner-archive	Netscape 7.02 installer	7.02	netscape70
 # PPC Testers §5: programs from the Internet Archive (owner-approved source, 2026-12-18)
 bbedit404	fat	internet-archive	BBEdit	4.0.4	bbedit404/IA Testers/BBEdit 4/BBEdit 4.0.4.bin	38c60598c0ea9252ec52dd4c1d4c4e99d2660459a23452b4db98eec7f0548599	9d36d61662fa053b018143716b889826b15041c2737cdc5918d301dd9f5b5813	runs	-	PPC-TESTERS §5
 navigator301	fat	internet-archive	Netscape Navigator	3.01	navigator301/IA Testers/Navigator 3/Netscape Navigator™ 3.01.bin	4ad888f48b29892f06181f68640bab3bf4fd6929d5012b1eecb3640205b48b4b	d072a79bce9523517db7259fea956d243e054c420a66f9cbdfa6b68c5ced69ac	runs	-	PPC-TESTERS §5 (fat by its resources; the findings table says PPC)
-soundappppc261	ppc	internet-archive	SoundApp PPC	2.6.1	soundappppc261/IA Testers/SoundApp PPC/SoundApp PPC.bin	220727d32809776387e3ac6372e4faa25e9dc1e04c721fe434185b0e2c055c43	bbed31b9067db6a9fe306f9eed79638014588cdeac0a15c5f7ad14bcb1bbb655	loader	-	PPC-TESTERS §5 (-2807, TEGetHiliteRgn from DragLib)
+soundappppc261	ppc	internet-archive	SoundApp PPC	2.6.1	soundappppc261/IA Testers/SoundApp PPC/SoundApp PPC.bin	220727d32809776387e3ac6372e4faa25e9dc1e04c721fe434185b0e2c055c43	bbed31b9067db6a9fe306f9eed79638014588cdeac0a15c5f7ad14bcb1bbb655	runs	-	PPC-TESTERS §5; runs since B4 batch 3 (TEGetHiliteRgn re-exported by DragLib; run 20261220_204039_pm7500_ia_after)
 graphicconverter206	68k	internet-archive	GraphicConverter	2.0.6	graphicconverter206/IA Testers/GraphicConverter 2/GraphicConverter.bin	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	fc3f5821013d549766dead38d4f7f6a1d2df252ef7b1c6e7fb06335020a49ab0	runs	FBB-15	PPC-TESTERS §5
 speedometer306	68k	internet-archive	Speedometer	3.06	speedometer306/IA Testers/Speedometer 3/Speedometer 3.06.bin	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	50f42ecd952a1497bacf5a2455b4ce8d60fee70ae034a5fd10d8768e77dc1e16	runs	FBB-16	PPC-TESTERS §5
 simpletext13	68k	internet-archive	SimpleText	1.3	simpletext13/IA Testers/SimpleText 13/SimpleText 1.3.bin	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	380417f71fcc35f203d77efed7529e1d785340a38a3b7954b7771465ab713e44	runs	FBB-17	PPC-TESTERS §5

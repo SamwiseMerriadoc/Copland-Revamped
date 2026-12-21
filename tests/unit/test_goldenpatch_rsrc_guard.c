@@ -52,6 +52,7 @@
 
 #include "coplandhost/sha256.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
+#include "lo_pef_fixture.h"
 
 /* ------------------------------------------------------------------ big-endian helpers
  * Resource forks are big-endian; ch_rd16/ch_rd32 in the tool read them the same way. */
@@ -1014,6 +1015,284 @@ static void case_coremenu_patch_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ menus_divider_leading_hyphen
+ * (FBB-18). A synthetic MenusBundle data fork: 0x40 bytes in front of the Menus member (as the
+ * cfrg member offset), then a PEF header whose section 0 is a 0x6600 B code section at container
+ * offset 0x80, filled with a word pattern that differs everywhere, with the four sites holding the
+ * D11E4 words. The real SHA-256 cannot be matched, so the success and wrong-site cases substitute
+ * the fork's own hash. The expected "after" words are written out here independently of stage4b.c. */
+#define MD_M_OFF 0x40u
+#define MD_CODE_OFF 0x80u
+#define MD_CODE_LEN 0x6600u
+#define MD_M_LEN (MD_CODE_OFF + MD_CODE_LEN)
+
+static const struct { uint32_t off, before[2], after[2]; } md_sites[4] = {
+    { 0x1AD0u, { 0xA0830000u, 0x2C04012Du }, { 0x88830001u, 0x2C04002Du } },
+    { 0x3E9Cu, { 0xA0830000u, 0x2C04012Du }, { 0x88830001u, 0x2C04002Du } },
+    { 0x55ECu, { 0xA0A40000u, 0x2C05012Du }, { 0x88A40001u, 0x2C05002Du } },
+    { 0x6578u, { 0xA1060014u, 0x2C88012Du }, { 0x89060015u, 0x2C88002Du } },
+};
+
+static void md_fork(ch_buf *b, int corrupt_site)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, MD_M_OFF + MD_M_LEN);
+    p = b->p + MD_M_OFF;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put32(p + 12, 1);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, MD_CODE_LEN, MD_CODE_LEN, MD_CODE_LEN, MD_CODE_OFF, 0);
+    for (i = 0; i < MD_CODE_LEN; i += 4)
+        put32(p + MD_CODE_OFF + i, 0x60000000u + (uint32_t)i);
+    for (i = 0; i < 4; i++) {
+        put32(p + MD_CODE_OFF + md_sites[i].off, md_sites[i].before[0]);
+        put32(p + MD_CODE_OFF + md_sites[i].off + 4, md_sites[i].before[1]);
+    }
+    if (corrupt_site >= 0)
+        p[MD_CODE_OFF + md_sites[corrupt_site].off + 7] ^= 0x01; /* cmpwi immediate 0x12d -> 0x12c */
+}
+
+static void case_menusdiv_wrong_hash(void)
+{
+    ch_buf b, out;
+    md_fork(&b, -1);
+    ch_stage4b_test_menus_divider_patch(&b, MD_M_OFF, MD_M_LEN, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* the last site (+0x6578) holds other bytes: the whole patch is refused, nothing is written */
+static void case_menusdiv_wrong_bytes(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    md_fork(&b, 3);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_divider_patch(&b, MD_M_OFF, MD_M_LEN, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* the first site is wrong: also refused (every site is checked before any is written) */
+static void case_menusdiv_wrong_first(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    md_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_divider_patch(&b, MD_M_OFF, MD_M_LEN, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* Success: same length, exactly the four 8-byte windows change, to the expected words. */
+static void case_menusdiv_patch_ok(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    size_t i, k;
+    md_fork(&b, -1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_divider_patch(&b, MD_M_OFF, MD_M_LEN, sha, &out);
+    if (out.len != b.len) {
+        fprintf(stderr, "menusdiv_patch_ok: length changed\n");
+        return;
+    }
+    for (i = 0; i < b.len; i++) {
+        int in_site = 0;
+        for (k = 0; k < 4; k++) {
+            size_t s = MD_M_OFF + MD_CODE_OFF + md_sites[k].off;
+            if (i >= s && i < s + 8)
+                in_site = 1;
+        }
+        if (!in_site && out.p[i] != b.p[i]) {
+            fprintf(stderr, "menusdiv_patch_ok: byte 0x%lx outside the four sites changed\n", (unsigned long)i);
+            return;
+        }
+    }
+    for (k = 0; k < 4; k++) {
+        size_t s = MD_M_OFF + MD_CODE_OFF + md_sites[k].off;
+        if (get32(out.p + s) != md_sites[k].after[0] || get32(out.p + s + 4) != md_sites[k].after[1]) {
+            fprintf(stderr, "menusdiv_patch_ok: site %lu holds %08x %08x\n", (unsigned long)k,
+                    (unsigned)get32(out.p + s), (unsigned)get32(out.p + s + 4));
+            return;
+        }
+        if (get32(b.p + s) != md_sites[k].before[0]) {
+            fprintf(stderr, "menusdiv_patch_ok: the input was modified\n");
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ interfacelib_newgestaltvalue /
+ * draglib_tegethiliteregion (B4 batch 3 Part A). Synthetic loader-only forks from lo_pef_fixture.h:
+ * InterfaceLib-shaped (several libraries, a Gestalt entry with 4 symbols, 100 exports) and
+ * DragLib-shaped (one `Drag` library, 39 imports, 39 exports). The real SHA-256 cannot be matched,
+ * so success and layout cases substitute the fork's own hash. */
+static const fx_lib il_libs[3] = { { "Alpha", 30, 0, 0 }, { "Gestalt", 4, 0, 0 }, { "Zeta", 20, 0, 0 } };
+static const fx_lib dl_libs[1] = { { "Drag", 39, 0, 0 } };
+
+static void il_fork(ch_buf *b, const char *extra)
+{
+    fx_build(b, il_libs, 3, 100, 4, extra, 0, 0);
+    while (b->len % 16)
+        ch_buf_u8(b, 0);
+}
+
+static void dl_fork(ch_buf *b, const char *extra)
+{
+    fx_build(b, dl_libs, 1, 39, 2, extra, 0, 0);
+    while (b->len % 16)
+        ch_buf_u8(b, 0);
+}
+
+static void case_interfacelib_wrong_hash(void)
+{
+    ch_buf b, out;
+    il_fork(&b, NULL);
+    ch_stage4b_test_interfacelib_patch(&b, NULL, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+/* the fork already exports NewGestaltValue */
+static void case_interfacelib_wrong_bytes(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    il_fork(&b, "NewGestaltValue");
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_interfacelib_patch(&b, sha, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+static void case_interfacelib_too_big(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    il_fork(&b, NULL);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_interfacelib_patch(&b, sha, b.len + 15, &out);
+    g_hook_returned = 1;
+}
+
+static void case_draglib_wrong_hash(void)
+{
+    ch_buf b, out;
+    dl_fork(&b, NULL);
+    ch_stage4b_test_draglib_patch(&b, NULL, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+/* the member already exports TEGetHiliteRgn */
+static void case_draglib_wrong_bytes(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    dl_fork(&b, "TEGetHiliteRgn");
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_draglib_patch(&b, sha, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+static void case_draglib_too_big(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    dl_fork(&b, NULL);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_draglib_patch(&b, sha, b.len + 15, &out);
+    g_hook_returned = 1;
+}
+
+/* Linkage of out, read with the library's tolerant reader: +1 library, +1 import, +1 export, the
+ * old entries untouched, and the new triple at the end. */
+static int reexport_ok(const char *tag, const ch_buf *in, const ch_buf *out, const char *lib,
+                       const char *sym)
+{
+    ch_pef_linkage a, b;
+    char err[160];
+    uint32_t i;
+
+    if (ch_pef_linkage_read(in->p, in->len, &a, err, sizeof err) != 0 ||
+        ch_pef_linkage_read(out->p, out->len, &b, err, sizeof err) != 0) {
+        fprintf(stderr, "%s: linkage read failed: %s\n", tag, err);
+        return 0;
+    }
+    if (b.n_libs != a.n_libs + 1 || b.n_imps != a.n_imps + 1 || b.n_exps != a.n_exps + 1) {
+        fprintf(stderr, "%s: counts are not +1\n", tag);
+        return 0;
+    }
+    for (i = 0; i < a.n_libs; i++)
+        if (strcmp(a.libs[i].name, b.libs[i].name) != 0 || a.libs[i].first != b.libs[i].first ||
+            a.libs[i].count != b.libs[i].count) {
+            fprintf(stderr, "%s: old library entry %u changed\n", tag, (unsigned)i);
+            return 0;
+        }
+    if (strcmp(b.libs[a.n_libs].name, lib) != 0 || b.libs[a.n_libs].first != a.n_imps ||
+        b.libs[a.n_libs].count != 1 || strcmp(b.imps[a.n_imps].name, sym) != 0 ||
+        b.imps[a.n_imps].cls != 2) {
+        fprintf(stderr, "%s: new library/import wrong\n", tag);
+        return 0;
+    }
+    for (i = 0; i < a.n_imps; i++)
+        if (strcmp(a.imps[i].name, b.imps[i].name) != 0 || a.imps[i].cls != b.imps[i].cls) {
+            fprintf(stderr, "%s: old import %u changed\n", tag, (unsigned)i);
+            return 0;
+        }
+    for (i = 0; i < a.n_exps; i++) {
+        uint32_t j, hit = 0;
+        for (j = 0; j < b.n_exps; j++)
+            if (strcmp(a.exps[i].name, b.exps[j].name) == 0 && a.exps[i].cls == b.exps[j].cls)
+                hit++;
+        if (hit != 1) {
+            fprintf(stderr, "%s: old export %s changed or lost\n", tag, a.exps[i].name);
+            return 0;
+        }
+    }
+    {
+        uint32_t j, hit = 0;
+        for (j = 0; j < b.n_exps; j++)
+            if (strcmp(sym, b.exps[j].name) == 0 && b.exps[j].cls == 2)
+                hit++;
+        if (hit != 1) {
+            fprintf(stderr, "%s: new export missing\n", tag);
+            return 0;
+        }
+    }
+    ch_pef_linkage_free(&a);
+    ch_pef_linkage_free(&b);
+    return 1;
+}
+
+static void case_interfacelib_patch_ok(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    il_fork(&b, NULL);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_interfacelib_patch(&b, sha, b.len + 4096, &out);
+    if (!reexport_ok("interfacelib_patch_ok", &b, &out, "Gestalt", "NewGestaltValue"))
+        return;
+    g_hook_returned = 1;
+}
+
+static void case_draglib_patch_ok(void)
+{
+    ch_buf b, out;
+    char sha[65];
+    dl_fork(&b, NULL);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_draglib_patch(&b, sha, b.len + 4096, &out);
+    if (!reexport_ok("draglib_patch_ok", &b, &out, "TextEdit", "TEGetHiliteRgn"))
+        return;
+    if (out.len % 16 != 0) {
+        fprintf(stderr, "draglib_patch_ok: member not 16-aligned\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ system_menus_add
  * A synthetic System resource fork (build_fork: three old resources of two types) gets MENU
  * -16473..-16471. The expected records are typed in here from the classic MENU layout. */
@@ -1188,6 +1467,18 @@ static const tc_case g_cases[] = {
     { "coremenu_wrong_bytes", 1, "unexpected CoreMenu bytes at code+0x494", case_coremenu_wrong_bytes },
     { "coremenu_too_big", 1, "CoreMenu grows to", case_coremenu_too_big },
     { "coremenu_patch_ok", 0, NULL, case_coremenu_patch_ok },
+    { "menusdiv_wrong_hash", 1, "refusing the FBB-18 divider patch", case_menusdiv_wrong_hash },
+    { "menusdiv_wrong_bytes", 1, "unexpected Menus bytes at code+0x6578", case_menusdiv_wrong_bytes },
+    { "menusdiv_wrong_first", 1, "unexpected Menus bytes at code+0x1ad0", case_menusdiv_wrong_first },
+    { "menusdiv_patch_ok", 0, NULL, case_menusdiv_patch_ok },
+    { "interfacelib_wrong_hash", 1, "InterfaceLib is not the known D11E4 original", case_interfacelib_wrong_hash },
+    { "interfacelib_wrong_bytes", 1, "unexpected InterfaceLib imports/exports", case_interfacelib_wrong_bytes },
+    { "interfacelib_too_big", 1, "InterfaceLib grows to", case_interfacelib_too_big },
+    { "interfacelib_patch_ok", 0, NULL, case_interfacelib_patch_ok },
+    { "draglib_wrong_hash", 1, "DragLib is not the known D11E4 original", case_draglib_wrong_hash },
+    { "draglib_wrong_bytes", 1, "unexpected DragLib imports/exports", case_draglib_wrong_bytes },
+    { "draglib_too_big", 1, "DragLib grows to", case_draglib_too_big },
+    { "draglib_patch_ok", 0, NULL, case_draglib_patch_ok },
     { "sysmenu_wrong_hash", 1, "System is not the known D11E4 original", case_sysmenu_wrong_hash },
     { "sysmenu_has_menu", 1, "System already has MENU resources", case_sysmenu_has_menu },
     { "sysmenu_too_big", 1, "more bytes than the System fork's logical length", case_sysmenu_too_big },

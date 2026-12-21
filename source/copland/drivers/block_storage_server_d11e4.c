@@ -469,8 +469,17 @@ static BSStore *GetReadyStoreForPartition(BSStore *parent, uint32_t entryNum)
         }
         store->adminObject = gBSNotificationObject;
     }
+    /* DEVIATION (site 9, owner decision 2026-12-19, B4 batch 3): D11E4 appends to components[16] and
+     * parents[16] with no bound and does not test the component allocation. We refuse a 17th
+     * component or parent and a failed allocation, returning 0 as the other failure paths do. */
+    if (store->numComponents >= 16U || store->numParents >= 16U) {
+        return 0;
+    }
     comp = store->numComponents;
     store->components[comp] = (BSStoreMPIComponent *)PoolAllocateResident(sizeof(BSStoreMPIComponent), 1);
+    if (store->components[comp] == 0) {
+        return 0;
+    }
     store->numComponents++;
     par = store->numParents;
     store->numParents++;
@@ -518,6 +527,11 @@ static BSOSStatus ExpertHandleInternalNode(BSRegEntryID *device, BSPlugInList *p
     err = SelectAndAttachPartitioningPlugIn(device, plugIns->partitioning);
     if (err != 0) {
         return err;
+    }
+    /* DEVIATION (site 10, owner decision 2026-12-19, B4 batch 3): D11E4 writes through FindStoreByID's
+     * result with no NIL test (only the assert above). We keep the assert and return when it is NIL. */
+    if (byID == 0) {
+        return kBSErrNoMemory;
     }
     byID->partitioned = 1;
     err = (BSOSStatus)BSCALL2(byID->partitioningOps.GetInfo, byID, &ppi);
@@ -1136,7 +1150,12 @@ static void BSReqFinished(BSIORequestBlock *req, BSOSStatus status, BSErrorList 
         }
     } else {
         req->prev->next = req->next;
-        req->next->prev = req->prev;   /* D11E4 dereferences next unconditionally here */
+        /* DEVIATION (site 1, owner decision 2026-12-19, B4 batch 3): D11E4 does
+         * req->next->prev = req->prev with no test of next (BSWaitForNotification, site 2, tests it).
+         * We test next first, as site 2 does. */
+        if (req->next != 0) {
+            req->next->prev = req->prev;
+        }
     }
     req->next = 0;
     if (q->doneTail == 0) {
@@ -1188,7 +1207,11 @@ static BSOSStatus BSWaitForNotification(BSNotifyQueue *q, int32_t timeout, BSIOR
             req->next->prev = 0;
         }
         req->next = 0;
-        *status = req->status;
+        /* DEVIATION (site 3, owner decision 2026-12-19, B4 batch 3): D11E4 writes *status here with no
+         * NIL test (the other branch tests it). We test it as the other branch does. */
+        if (status != 0) {
+            *status = req->status;
+        }
     }
     req->flags &= ~1U;
     req->parentRequest->outstanding--;
@@ -1198,12 +1221,24 @@ static BSOSStatus BSWaitForNotification(BSNotifyQueue *q, int32_t timeout, BSIOR
 
 static BSIORequestBlock *BSAllocateRequestBlock(void)
 {
-    gBSRequestBlockCount++;
-    return (BSIORequestBlock *)PoolAllocateResident(sizeof(BSIORequestBlock), 1);
+    BSIORequestBlock *b = (BSIORequestBlock *)PoolAllocateResident(sizeof(BSIORequestBlock), 1);
+
+    /* DEVIATION (site 7, owner decision 2026-12-19, B4 batch 3): D11E4 counts the block even when the
+     * allocation fails and its caller then calls BSDeallocateRequestBlock(0). We count only a block
+     * we got (see BSDeallocateRequestBlock, which now ignores NIL). */
+    if (b != 0) {
+        gBSRequestBlockCount++;
+    }
+    return b;
 }
 
 static void BSDeallocateRequestBlock(BSIORequestBlock *block)
 {
+    /* DEVIATION (site 7, owner decision 2026-12-19, B4 batch 3): D11E4 decrements the block count and
+     * passes NIL to PoolDeallocate. We ignore NIL. */
+    if (block == 0) {
+        return;
+    }
     gBSRequestBlockCount--;
     PoolDeallocate(block);
 }
@@ -1359,6 +1394,12 @@ static void DispatchFamilyMessage(BSMessageControlBlock *mcb)
         default: break;
         }
     }
+    /* DEVIATION (site 13, owner decision 2026-12-19, B4 batch 3): D11E4 replies with 20 bytes of the
+     * unset stack buffer when an iterator call failed, so stack bytes reach the client. We send the same
+     * 20 bytes, zeroed, so the reply length the client expects is unchanged. */
+    if (result != 0 && replySize == 0x14U) {
+        BlockZero(replyBuf, 0x14U);
+    }
     if (replySize == 0) {
         ReplyToMessage(mcb->message, result, 0, 0);
     } else {
@@ -1377,6 +1418,9 @@ static BSOSStatus DoFamilyServer(void *param)
         err = ReceiveMessageSync(gBSMasterPort, 0xFFFFFFFFU, &mcb, buffer, sizeof(buffer), 0, kBSForever);
         if (err != 0) {
             BSAssert(kBSNoErr, 0, kBSServerFile, 0x199);
+            /* DEVIATION (site 4, owner decision 2026-12-19, B4 batch 3): D11E4 dispatches the message
+             * after a failed receive. We skip it, as BSExpertTask does. */
+            continue;
         }
         DispatchFamilyMessage(&mcb);
     }
@@ -1597,7 +1641,9 @@ static BSOSStatus BSNameRegistryStoreRemove(BSStore *store)
         gBSStores.nrHead = store->nrNext;
     } else {
         BSStore *cur = gBSStores.nrHead;
-        while (cur->nrNext != 0) {
+        /* DEVIATION (site 11, owner decision 2026-12-19, B4 batch 3): D11E4 reads head->next with no test
+         * that the list is non-empty. We test it. */
+        while (cur != 0 && cur->nrNext != 0) {
             if (cur->nrNext == store) {
                 cur->nrNext = store->nrNext;
                 break;
@@ -1717,6 +1763,10 @@ static BSOSStatus ServerBSStoreConnRW(BSStore *store, void *blocks, void *memory
     if (req == 0) {
         BSAssert("theRequest != 0", 0, kBSConnRWFile, 0x66);
         BSAssert("theRequest != 0", "failed_allocate", kBSConnRWFile, 0x66);
+        /* DEVIATION (site 7, owner decision 2026-12-19, B4 batch 3): D11E4 falls through to
+         * BSDeallocateRequestBlock(0). We return here without calling it. */
+        BSCleanupNotifyQueue(&q);
+        return kBSErrNoMemory;
     } else {
         req->queue = &q;
         result = MemListPrepareDescriptorForIO(memory, 0U, 0x200U, (isWrite & 1U) ? 0x20U : 0x10U, &prepared,
@@ -1724,8 +1774,11 @@ static BSOSStatus ServerBSStoreConnRW(BSStore *store, void *blocks, void *memory
         if (result != 0) {
             BSAssert(kBSNoErr, 0, kBSConnRWFile, 0x73);
             BSAssert(kBSNoErr, "failed_MemListPrepareDescriptorForIO", kBSConnRWFile, 0x73);
+            /* DEVIATION (site 6, owner decision 2026-12-19, B4 batch 3): D11E4 jumps past
+             * BSDeallocateRequestBlock here and leaks the request block. We free it. */
+            BSDeallocateRequestBlock(req);
             BSCleanupNotifyQueue(&q);
-            return result;      /* D11E4 leaves the request block allocated on this path */
+            return result;
         }
         result = (BSOSStatus)BSStoreRW(store, blocks, prepared, req, 0, isWrite, &errors);
         if (result == kBSIOStatusDone || result == kBSIOStatusPending) {
@@ -1845,6 +1898,9 @@ static BSOSStatus BSProcessQueue(BSNotifyQueue *q)
             if (req->parentStore == 0) {                  /* top-level request: done */
                 if (errors != 0) {
                     err = errors->error;
+                    result = kBSIOStatusError;
+                } else if (req->status != 0) {   /* site 8: no error list could be allocated */
+                    err = req->status;
                     result = kBSIOStatusError;
                 }
                 DisposeErrorList(errors);
@@ -2204,6 +2260,14 @@ static BSIOStatus BSCompleteSync(BSIORequestBlock *req, BSIOStatus result, BSErr
         BSReqFinished(req, 0, 0);
     } else if (*errors == 0) {
         BSErrorList *e = (BSErrorList *)PoolAllocateResident(sizeof(BSErrorList), 1);
+        /* DEVIATION (site 8, owner decision 2026-12-19, B4 batch 3): D11E4 (BSStoreRW, inline) uses the
+         * PoolAllocateResident(0x20) result with no NIL test. We finish the request with kBSErrNoMemory
+         * (the code used elsewhere in this file for no memory) and no error list; BSProcessQueue reports
+         * that status for a top-level request. */
+        if (e == 0) {
+            BSReqFinished(req, kBSErrNoMemory, 0);
+            return kBSIOStatusPending;
+        }
         e->status = kBSIOStatusError;
         e->error = kBSErrIOFailed;
         BSReqFinished(req, kBSErrIOFailed, e);
@@ -2369,8 +2433,14 @@ static BSOSStatus DoStoreConnServer(void *param)
 {
     (void)param;
     for (;;) {
-        ReceiveMessageSync(gBSStorePort, 0xFFFFFFFFU, &gBSStoreConnMessage.mcb, gBSStoreConnMessage.body,
-                           sizeof(gBSStoreConnMessage.body), 0, kBSForever);
+        BSOSStatus err = ReceiveMessageSync(gBSStorePort, 0xFFFFFFFFU, &gBSStoreConnMessage.mcb,
+                                            gBSStoreConnMessage.body, sizeof(gBSStoreConnMessage.body), 0,
+                                            kBSForever);
+        /* DEVIATION (site 5, owner decision 2026-12-19, B4 batch 3): D11E4 ignores the receive result
+         * and dispatches. We skip the dispatch after a failed receive, as BSExpertTask does. */
+        if (err != 0) {
+            continue;
+        }
         DispatchStoreConnMessage(&gBSStoreConnMessage.mcb);
     }
     return 0;
@@ -2511,6 +2581,10 @@ BSOSStatus BSMPIRequestStoreStateChange(BSStore *changeStore, BSAccessibilitySta
     m.selector = 1U;
     m.state = requestedState;
     err = SendMessageSync(changeStore->adminObject, 0x04000001U, &m, sizeof(m), 0, 0, 0U, kBSForever);
-    *permission = 1;
+    /* DEVIATION (site 12, owner decision 2026-12-19, B4 batch 3): D11E4 writes through permission with
+     * no NIL test. We test it. */
+    if (permission != 0) {
+        *permission = 1;
+    }
     return err;
 }

@@ -107,6 +107,8 @@ static const char *const moved_targets[] = {
     ":Mac OS Folder:Apple Menu Items:Chooser",
     ":System Libraries:AEDataModel",
     ":System Libraries:CoreMenusAndControls:CoreMenu",
+    ":System Libraries:RuntimeBundle:InterfaceLib",
+    ":System Libraries:Drag",
 };
 static const size_t n_moved_targets = sizeof moved_targets / sizeof moved_targets[0];
 
@@ -575,8 +577,8 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
      * install through op 53 add_keepsake), gossamer = 66 numbered ops (same installs plus
      * gossamer_identity; expand is numbered there). The hook must run the whole list, not
      * silently apply nothing. (50/63 until 2026-12-19, when B4 batch 1 added two library
-     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20.) */
-    const int expect_ops = gossamer ? 70 : 57;
+     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20; 59/72 with the batch-3 interfacelib_newgestaltvalue and draglib_tegethiliteregion ops; 60/73 with menus_divider_leading_hyphen, FBB-18.) */
+    const int expect_ops = gossamer ? 73 : 60;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);

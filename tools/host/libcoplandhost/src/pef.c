@@ -904,3 +904,219 @@ void ch_pef_loader_last(const uint8_t *pef, size_t len, ch_buf *out)
     }
     free(order);
 }
+
+/* ---------------------------------------------------------------- loader-only re-export rebuild */
+
+static void lo_check_ascii(const char *s, const char *what)
+{
+    for (; *s; s++)
+        if ((unsigned char)*s > 0x7F)
+            ch_die("%s must be ASCII for the mac_roman loader string", what);
+}
+
+/* One pass over a loader-only container. lib == NULL: re-lay the tables unchanged. Otherwise add the
+ * import library entry + imported symbol + exported re-export described at ch_pef_add_reexport. */
+static void lo_build(const uint8_t *pef, size_t len, const char *lib, const char *sym, uint32_t cls,
+                     ch_buf *out)
+{
+    const uint8_t *sh, *ld;
+    size_t coff, packed, libs_end, imps_end, keys_off, syms_off, i, add = lib ? 1 : 0;
+    uint32_t nl, ni, nrel, rel_off, str_off, hash_off, pow, nexp, nslots, s;
+    size_t strs_len, new_strs_len, name_pad;
+    uint32_t lib_off = 0, lib_v0 = 0, lib_v1 = 0, sym_off = 0, new_key = 0, w;
+    int lib_found = 0;
+    uint32_t *slot_of, *cnt, *start, *order;
+    size_t n_all;
+    ch_buf strs;
+
+    if (len < 40 + 28 + 56 || memcmp(pef, "Joy!peffpwpc", 12) != 0)
+        ch_die("not a PowerPC PEF container");
+    if (ch_rd16(pef + 32) != 1)
+        ch_die("loader-only PEF expected (exactly one section)");
+    sh = pef + 40;
+    if (sh[24] != 4)
+        ch_die("the only section is not the loader section");
+    coff = ch_rd32(sh + 20);
+    packed = ch_rd32(sh + 16);
+    if (coff > len || packed > len - coff || packed < 56)
+        ch_die("loader section runs past the end of the PEF");
+    for (i = coff + packed; i < len; i++)
+        if (pef[i] != 0)
+            ch_die("non-zero bytes after the loader section of a loader-only PEF");
+    ld = pef + coff;
+    nl = ch_rd32(ld + 24);
+    ni = ch_rd32(ld + 28);
+    nrel = ch_rd32(ld + 32);
+    rel_off = ch_rd32(ld + 36);
+    str_off = ch_rd32(ld + 40);
+    hash_off = ch_rd32(ld + 44);
+    pow = ch_rd32(ld + 48);
+    nexp = ch_rd32(ld + 52);
+    if (nrel != 0)
+        ch_die("loader-only PEF with relocations is not supported");
+    if (pow > 16)
+        ch_die("export hash table power %u is implausible", (unsigned)pow);
+    nslots = 1u << pow;
+    if ((uint64_t)nl * 24 + (uint64_t)ni * 4 + 56 > packed)
+        ch_die("loader library/import tables run past the end of the loader section");
+    libs_end = 56 + 24 * (size_t)nl;
+    imps_end = libs_end + 4 * (size_t)ni;
+    if (rel_off != imps_end || str_off != imps_end || hash_off < str_off || hash_off > packed)
+        ch_die("loader-only PEF expected: string table must follow the imported symbols directly");
+    keys_off = (size_t)hash_off + 4 * (size_t)nslots;
+    syms_off = keys_off + 4 * (size_t)nexp;
+    if ((uint64_t)nexp * 14 + (uint64_t)nslots * 4 + hash_off != (uint64_t)packed ||
+        syms_off + 10 * (size_t)nexp != packed)
+        ch_die("loader must end exactly after the export tables");
+    strs_len = hash_off - str_off;
+
+    ch_buf_init(&strs);
+    ch_buf_put(&strs, ld + str_off, strs_len);
+    if (add) {
+        size_t slen = strlen(sym) + 1;
+        for (i = 0; i < nl; i++) {
+            uint32_t no = ch_rd32(ld + 56 + 24 * i);
+            if (no < strs_len && strlen(lib) + 1 <= strs_len - no &&
+                memcmp(ld + str_off + no, lib, strlen(lib) + 1) == 0) {
+                lib_found = 1;
+                lib_off = no;
+                lib_v0 = ch_rd32(ld + 56 + 24 * i + 4);
+                lib_v1 = ch_rd32(ld + 56 + 24 * i + 8);
+                break;
+            }
+        }
+        if (!lib_found) {
+            lib_off = (uint32_t)strs.len;
+            ch_buf_put(&strs, lib, strlen(lib) + 1);
+        }
+        sym_off = (uint32_t)strs.len;
+        ch_buf_put(&strs, sym, slen);
+        name_pad = (4 - (strs.len & 3)) & 3;
+        ch_buf_zero(&strs, name_pad);
+        new_key = ch_pef_hash_word((const uint8_t *)sym, strlen(sym));
+        /* the name must not be exported already */
+        for (i = 0; i < nexp; i++) {
+            if (ch_rd32(ld + keys_off + 4 * i) == new_key) {
+                uint32_t no = ch_rd32(ld + syms_off + 10 * i) & 0xFFFFFFu;
+                if (no < strs_len && strlen(sym) + 1 <= strs_len - no &&
+                    memcmp(ld + str_off + no, sym, strlen(sym) + 1) == 0)
+                    ch_die("%s is already exported", sym);
+            }
+        }
+    }
+    new_strs_len = strs.len;
+    if (new_strs_len > 0xFFFFFFu)
+        ch_die("loader string table too large for 24-bit name offsets");
+
+    /* group the exports (old, then the new one) by hash slot, stable inside a slot */
+    n_all = (size_t)nexp + add;
+    slot_of = (uint32_t *)ch_xmalloc_array(n_all ? n_all : 1, sizeof *slot_of);
+    order = (uint32_t *)ch_xmalloc_array(n_all ? n_all : 1, sizeof *order);
+    cnt = (uint32_t *)ch_xmalloc_array(nslots, sizeof *cnt);
+    start = (uint32_t *)ch_xmalloc_array(nslots, sizeof *start);
+    memset(cnt, 0, (size_t)nslots * sizeof *cnt);
+    for (i = 0; i < n_all; i++) {
+        uint32_t key = i < nexp ? ch_rd32(ld + keys_off + 4 * i) : new_key;
+        slot_of[i] = ch_pef_hash_index(key, pow);
+        cnt[slot_of[i]]++;
+    }
+    for (s = 0, w = 0; s < nslots; s++) {
+        start[s] = w;
+        w += cnt[s];
+    }
+    for (i = 0; i < n_all; i++)
+        order[start[slot_of[i]]++] = (uint32_t)i;
+    for (s = 0, w = 0; s < nslots; s++) {
+        start[s] = w;
+        w += cnt[s];
+    }
+
+    ch_buf_init(out);
+    ch_buf_put(out, pef, coff);
+    ch_buf_put(out, ld, 24); /* main, init, term entry words */
+    ch_buf_u32(out, nl + (uint32_t)add);
+    ch_buf_u32(out, ni + (uint32_t)add);
+    ch_buf_u32(out, 0);
+    {
+        uint32_t new_str_off = (uint32_t)(56 + 24 * (size_t)(nl + add) + 4 * (size_t)(ni + add));
+        ch_buf_u32(out, new_str_off);
+        ch_buf_u32(out, new_str_off);
+        ch_buf_u32(out, new_str_off + (uint32_t)new_strs_len);
+    }
+    ch_buf_u32(out, pow);
+    ch_buf_u32(out, nexp + (uint32_t)add);
+    ch_buf_put(out, ld + 56, libs_end - 56);
+    if (add) {
+        ch_buf_u32(out, lib_off);
+        ch_buf_u32(out, lib_v0);
+        ch_buf_u32(out, lib_v1);
+        ch_buf_u32(out, 1);   /* one imported symbol */
+        ch_buf_u32(out, ni);  /* first = the old import count */
+        ch_buf_u32(out, 0);   /* options 0, reserved */
+    }
+    ch_buf_put(out, ld + libs_end, imps_end - libs_end);
+    if (add) {
+        if (ch_pef_enc_symbol(cls, sym_off, &w) != 0)
+            ch_die("import symbol class or name offset does not fit its field");
+        ch_buf_u32(out, w);
+    }
+    ch_buf_put(out, strs.p, strs.len);
+    for (s = 0; s < nslots; s++) {
+        if (ch_pef_enc_hash_slot(cnt[s], start[s], &w) != 0)
+            ch_die("export hash slot %u: chain count or first index does not fit", (unsigned)s);
+        ch_buf_u32(out, w);
+    }
+    for (i = 0; i < n_all; i++) {
+        uint32_t o = order[i];
+        ch_buf_u32(out, o < nexp ? ch_rd32(ld + keys_off + 4 * (size_t)o) : new_key);
+    }
+    for (i = 0; i < n_all; i++) {
+        uint32_t o = order[i];
+        if (o < nexp)
+            ch_buf_put(out, ld + syms_off + 10 * (size_t)o, 10);
+        else {
+            if (ch_pef_enc_symbol(cls, sym_off, &w) != 0)
+                ch_die("export symbol class or name offset does not fit its field");
+            ch_buf_u32(out, w);
+            ch_buf_u32(out, ni);   /* value = the new import's index */
+            ch_buf_u16(out, 0xFFFDu); /* section -3: re-export of an import */
+        }
+    }
+    ch_buf_zero(out, (16 - (out->len & 15)) & 15);
+    {
+        uint32_t ll = (uint32_t)(56 + 24 * (size_t)(nl + add) + 4 * (size_t)(ni + add) + new_strs_len +
+                                 4 * (size_t)nslots + 14 * (size_t)(nexp + add));
+        /* packed length always; total/unpacked length follow it only when they equalled it (D11E4's
+         * InterfaceLib/DragLib loaders carry 0 there, and the unchanged rebuild must reproduce that) */
+        if (ch_rd32(pef + 40 + 8) == (uint32_t)packed)
+            ch_wr32(out->p + 40 + 8, ll);
+        if (ch_rd32(pef + 40 + 12) == (uint32_t)packed)
+            ch_wr32(out->p + 40 + 12, ll);
+        ch_wr32(out->p + 40 + 16, ll);
+    }
+    free(slot_of);
+    free(order);
+    free(cnt);
+    free(start);
+    ch_buf_free(&strs);
+}
+
+void ch_pef_loader_only_rebuild(const uint8_t *pef, size_t len, ch_buf *out)
+{
+    lo_build(pef, len, NULL, NULL, 0, out);
+}
+
+void ch_pef_add_reexport(const uint8_t *pef, size_t len, const char *lib_name, const char *sym_name,
+                         uint32_t sym_class, ch_buf *out)
+{
+    ch_buf ctl;
+
+    lo_check_ascii(lib_name, "library name");
+    lo_check_ascii(sym_name, "symbol name");
+    lo_build(pef, len, NULL, NULL, 0, &ctl);
+    if (ctl.len != len || memcmp(ctl.p, pef, len) != 0)
+        ch_die("loader-only PEF: the export tables are not in the slot-grouped order the rebuild "
+               "reproduces; refusing to change them");
+    ch_buf_free(&ctl);
+    lo_build(pef, len, lib_name, sym_name, sym_class, out);
+}

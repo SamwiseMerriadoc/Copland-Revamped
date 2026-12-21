@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | **Static check done.** BlockStorageServer: all 13 sites are faithful copies of D11E4 defects (§1). `Dec2Str` (A1-03): D11E4's MathLib bounds its own output, so our buffer is large enough (§3). No code changed. Fixes would change shipped code and the golden images, so each is the owner's call. |
+| Status | **Fixed (B4 batch 3), promoted 2026-12-21.** The owner chose to fix all 13 sites (2026-12-19). Site 2 was already guarded, so 12 sites changed in `source/copland/drivers/block_storage_server_d11e4.c`, each marked `DEVIATION` (§5). The canonical `BlockStorageServer.pef` is now `6432923d…` (37,280 B; was `7e58519f…`, 37,152 B). The static check below is unchanged: all 13 sites are faithful copies of D11E4 defects (§1). `Dec2Str` (A1-03): D11E4's MathLib bounds its own output, so our buffer is large enough (§3). |
 | Author | Claude |
 | Asked by | End-user stability plan (2026-12-16) §3.4; B4 list row 4.4 |
 | Findings checked | Code review 2026-12-15: A1-01, A1-02, A1-03, A1-04 (all six sites it names); internal review S10 (three points), which overlaps C3 |
@@ -59,3 +59,24 @@ So the longest output is 81 characters (sign, 72 digits, point, `e`, exponent si
 ## 4. Not covered here
 
 - The rest of `BlockStorageServer` was not compared; only the sites the reviews named.
+
+## 5. The fixes (B4 batch 3, owner decision 2026-12-19)
+
+Written by Sonnet, reviewed by Opus (AGENTS.md rule 8). Each site carries a `DEVIATION` comment naming the site.
+
+| Site | Change |
+| --- | --- |
+| 1 | `BSReqFinished` tests `next` before the unlink write, as site 2 does |
+| 2 | none: already guarded in D11E4 |
+| 3 | `BSWaitForNotification`: `*status` written only when `status` is not NIL, as in the other branch |
+| 4, 5 | `DoFamilyServer`, `DoStoreConnServer`: a failed receive is skipped (`continue`), as `BSExpertTask` does; the assert stays |
+| 6 | `ServerBSStoreConnRW`: the request block is freed when `MemListPrepareDescriptorForIO` fails |
+| 7 | `ServerBSStoreConnRW` returns `kBSErrNoMemory` when the request block cannot be allocated (D11E4 called `BSDeallocateRequestBlock(0)` and returned 0, success for an I/O that never ran); `BSDeallocateRequestBlock` ignores NIL; `BSAllocateRequestBlock` counts only a block it got |
+| 8 | `BSCompleteSync`: if the error list cannot be allocated, the request finishes with `kBSErrNoMemory` and no list; `BSProcessQueue` reports that status for a top-level request (this is the only path that finishes with a status and no list) |
+| 9 | `GetReadyStoreForPartition` refuses a 17th component or parent and a failed component allocation (returns 0, as its other failures do) |
+| 10 | `ExpertHandleInternalNode` returns `kBSErrNoMemory` when `FindStoreByID` finds nothing; the assert stays |
+| 11 | `BSNameRegistryStoreRemove`: the walk stops on an empty list |
+| 12 | `BSMPIRequestStoreStateChange`: `*permission` written only when `permission` is not NIL |
+| 13 | `DispatchFamilyMessage`: when an iterator call fails, the 20-byte reply is zeroed (same length, so the client protocol is unchanged; no server stack bytes leave). No iterator client is in the repository, so how clients read a failed reply is `UNKNOWN` |
+
+**Tests:** `make check`; full CST and WS-R on all three builds (CST `20261220_231209`, `20261220_231401`, `20261220_231551`; WS-R `20261220_231650`, `20261220_231750`, `20261220_231848`; no new or changed failure); USB storage open, copy and Put Away on the G3 and the 7500 (`20261220_205010_usb_b3drag_g3_pmg3dt`, `20261220_205529_usb_b3drag7500_pm7500`: the nub messages equal the 2026-12-19 runs, and the three copied programs are byte-identical, both forks, type and creator). Whether any site is reached at run time is still `UNKNOWN`: each needs a failure (an allocation, a receive) that these tests do not cause.
