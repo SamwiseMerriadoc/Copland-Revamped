@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_fetch.c — Golden Patcher PROTOTYPE: on-demand download of the patch files and the
+ * gp_fetch.c — Power Patcher PROTOTYPE: on-demand download of the patch files and the
  * documentation from the project's public GitHub repository (owner, 2026-12-18).
  *
  * What one gp_fetch() call does:
  *   1. GET api.github.com/repos/<owner>/<repo>/commits/HEAD        -> the commit (default branch)
  *   2. GET api.github.com/repos/<owner>/<repo>/git/commits/<sha>   -> its date
  *   3. GET api.github.com/repos/<owner>/<repo>/git/trees/<sha>?recursive=1 -> every file + blob id
+ *      Pinning: when the program was built with GP_PATCH_COMMIT (every release is), the patch
+ *      files are listed and downloaded at that commit instead, and only the documentation comes
+ *      from the newest one (the helpers beside the program compile in the SHA-256 of the patch
+ *      files of their own commit).
  *   4. GET raw.githubusercontent.com/<owner>/<repo>/<sha>/<path>   for each file that is not in
  *      the cache yet (files are cached by git blob id and checked against it)
  *   5. write <cache>/snapshot (the files a build needs, repo-relative) and
@@ -30,7 +34,7 @@
 
 #define API_HOST "api.github.com"
 #define RAW_HOST "raw.githubusercontent.com"
-#define USER_AGENT "copland-patcher"
+#define USER_AGENT "power-patcher"
 
 static const char *const ALLOWED_HOSTS[] = {API_HOST, RAW_HOST, "github.com", "codeload.github.com",
                                             "objects.githubusercontent.com"};
@@ -839,8 +843,10 @@ static GString *rewrite_links(const char *md_path, const char *text, gsize n, co
     return out;
 }
 
+const char gp_pin_marker[] = "GP_PATCH_COMMIT=" GP_PATCH_COMMIT;
+
 /* --------------------------------------------------------------------------------- cache layout */
-char *gp_default_cache_dir(void) { return g_build_filename(g_get_user_cache_dir(), "copland-patcher", NULL); }
+char *gp_default_cache_dir(void) { return g_build_filename(g_get_user_cache_dir(), "power-patcher", NULL); }
 
 static void rm_rf(const char *path)
 {
@@ -905,6 +911,8 @@ int gp_snapshot_load(const char *cache_dir, gp_snapshot *out)
         *v++ = 0;
         if (strcmp(*l, "commit") == 0)
             g_strlcpy(s.commit, v, sizeof s.commit);
+        else if (strcmp(*l, "patch_commit") == 0)
+            g_strlcpy(s.patch_commit, v, sizeof s.patch_commit);
         else if (strcmp(*l, "commit_date") == 0)
             g_strlcpy(s.commit_date, v, sizeof s.commit_date);
         else if (strcmp(*l, "fetched") == 0)
@@ -923,12 +931,16 @@ int gp_snapshot_load(const char *cache_dir, gp_snapshot *out)
     g_strlcpy(s.snapshot, snap, sizeof s.snapshot);
     if (zip)
         g_strlcpy(s.docs_zip, zip, sizeof s.docs_zip);
-    ok = hex40(s.commit) && strlen(s.commit) == 40 && g_file_test(snap, G_FILE_TEST_IS_DIR) && zip &&
+    if (!s.patch_commit[0]) /* a cache written before 0.3 took everything from the one commit */
+        g_strlcpy(s.patch_commit, s.commit, sizeof s.patch_commit);
+    ok = hex40(s.commit) && strlen(s.commit) == 40 && hex40(s.patch_commit) && strlen(s.patch_commit) == 40 && g_file_test(snap, G_FILE_TEST_IS_DIR) && zip &&
          g_file_test(zip, G_FILE_TEST_IS_REGULAR);
     g_free(snap);
     g_free(zip);
     if (!ok)
         return -1;
+    if (GP_PATCH_COMMIT[0] && strcmp(s.patch_commit, GP_PATCH_COMMIT) != 0)
+        return -1; /* patch files of another commit than this release's: fetch again */
     if (out)
         *out = s;
     return 0;
@@ -941,16 +953,24 @@ int gp_fetch(const char *cache_dir, gp_log_fn fn, gp_progress_fn prog, void *ud,
     http_t h = {0};
     http_resp r = {0};
     gp_snapshot s;
-    GArray *entries = NULL, *docs = NULL;
+    GArray *entries = NULL, *pentries = NULL, *docs = NULL;
     GHashTable *have = NULL;
     char *blobdir = NULL, *snap_new = NULL, *snap = NULL, *zip_path = NULL, *zip_name = NULL, *api = NULL,
          *base = NULL, *top = NULL;
     const char *d;
     zip_t z = {0};
-    guint i, total;
-    int rc = -1, year, mon, day, hh, mm, ss;
+    guint i, total, nth = 0;
+    int rc = -1, year, mon, day, hh, mm, ss, pinned = 0;
 
     memset(&s, 0, sizeof s);
+    if (GP_PATCH_COMMIT[0]) {
+        if (strlen(GP_PATCH_COMMIT) != 40 || !hex40(GP_PATCH_COMMIT)) {
+            say(&c, "ERROR: this program was built with a malformed release commit \"%s\" (it must be 40 hex digits)",
+                GP_PATCH_COMMIT);
+            return -1;
+        }
+        pinned = 1;
+    }
     if (!g_tls_backend_supports_tls(g_tls_backend_get_default())) {
         say(&c, "ERROR: this system has no TLS support for GLib (install the glib-networking package)");
         return -1;
@@ -997,7 +1017,16 @@ int gp_fetch(const char *cache_dir, gp_log_fn fn, gp_progress_fn prog, void *ud,
     {
         char day_local[16];
         gp_snapshot_local_day(&s, day_local, sizeof day_local);
-        say(&c, "  commit %.12s of %s", s.commit, day_local);
+        say(&c, "  documentation: commit %.12s of %s", s.commit, day_local);
+    }
+
+    if (pinned) {
+        memcpy(s.patch_commit, GP_PATCH_COMMIT, 41);
+        say(&c, "  patch files: commit %.12s (the commit this release was built from)", s.patch_commit);
+    } else {
+        memcpy(s.patch_commit, s.commit, 41);
+        say(&c, "  this build is not pinned to a release commit: the patch files come from commit %.12s, "
+                "the newest one", s.patch_commit);
     }
 
     progress(&c, 0.02, "Reading the file list");
@@ -1009,12 +1038,27 @@ int gp_fetch(const char *cache_dir, gp_log_fn fn, gp_progress_fn prog, void *ud,
     resp_clear(&r);
     if (!entries)
         goto done;
+    if (strcmp(s.patch_commit, s.commit) == 0) {
+        pentries = g_array_ref(entries); /* one commit: one tree */
+    } else {
+        g_free(api);
+        api = g_strdup_printf("/repos/%s/%s/git/trees/%s?recursive=1", GP_REPO_OWNER, GP_REPO_NAME, s.patch_commit);
+        if (api_get(&h, &c, api, "application/vnd.github+json", &r) != 0) {
+            say(&c, "ERROR: the release commit %.12s cannot be read from GitHub", s.patch_commit);
+            goto done;
+        }
+        pentries = parse_tree(&c, (const char *)r.body->data, r.body->len);
+        resp_clear(&r);
+        if (!pentries)
+            goto done;
+    }
     docs = g_array_new(FALSE, FALSE, sizeof(entry_t *));
     have = g_hash_table_new(g_str_hash, g_str_equal);
+    for (i = 0; i < pentries->len; i++)
+        if (g_array_index(pentries, entry_t, i).kind & 1)
+            s.patch_files++;
     for (i = 0; i < entries->len; i++) {
         entry_t *e = &g_array_index(entries, entry_t, i);
-        if (e->kind & 1)
-            s.patch_files++;
         if (e->kind & 2) {
             g_array_append_val(docs, e);
             g_hash_table_add(have, e->path);
@@ -1041,22 +1085,24 @@ int gp_fetch(const char *cache_dir, gp_log_fn fn, gp_progress_fn prog, void *ud,
     z.dos_date = (guint)(((year - 1980) << 9) | (mon << 5) | day);
     z.dos_time = (guint)((hh << 11) | (mm << 5) | (ss / 2));
 
-    total = entries->len;
-    for (i = 0; i < total; i++) { /* patch files first, in list order */
-        entry_t *e = &g_array_index(entries, entry_t, i);
+    total = (guint)(s.patch_files + s.doc_files);
+    for (i = 0; i < pentries->len; i++) { /* patch files first, in list order, from the patch commit */
+        entry_t *e = &g_array_index(pentries, entry_t, i);
         GBytes *b;
         gsize n;
         const guint8 *p;
+        if (!(e->kind & 1))
+            continue;
         if (g_cancellable_is_cancelled(c.cancel)) {
             say(&c, "Stopped.");
             goto done;
         }
-        progress(&c, 0.05 + 0.9 * i / total, e->path);
-        b = get_blob(&h, &c, s.commit, e, blobdir, &s.downloaded);
+        progress(&c, 0.05 + 0.9 * nth++ / total, e->path);
+        b = get_blob(&h, &c, s.patch_commit, e, blobdir, &s.downloaded);
         if (!b)
             goto done;
         p = g_bytes_get_data(b, &n);
-        if (e->kind & 1) {
+        {
             char *dst = g_build_filename(snap_new, e->path, NULL), *dir = g_path_get_dirname(dst);
             gboolean ok = g_mkdir_with_parents(dir, 0700) == 0 && write_atomic(dst, p, n);
             g_free(dir);
@@ -1069,13 +1115,20 @@ int gp_fetch(const char *cache_dir, gp_log_fn fn, gp_progress_fn prog, void *ud,
         }
         g_bytes_unref(b);
     }
-    progress(&c, 0.96, "Packing the documentation");
+    progress(&c, 0.05 + 0.9 * nth / total, "Packing the documentation");
     for (i = 0; i < docs->len; i++) { /* the ZIP, in path order (every blob is cached by now) */
         entry_t *e = g_array_index(docs, entry_t *, i);
         char *name = g_strconcat(top, "/", e->path, NULL);
-        GBytes *b = get_blob(&h, &c, s.commit, e, blobdir, &s.downloaded);
+        GBytes *b;
         gsize n;
         const guint8 *p;
+        if (g_cancellable_is_cancelled(c.cancel)) {
+            say(&c, "Stopped.");
+            g_free(name);
+            goto done;
+        }
+        progress(&c, 0.05 + 0.9 * nth++ / total, e->path);
+        b = get_blob(&h, &c, s.commit, e, blobdir, &s.downloaded);
         if (!b) {
             g_free(name);
             goto done;
@@ -1117,9 +1170,9 @@ int gp_fetch(const char *cache_dir, gp_log_fn fn, gp_progress_fn prog, void *ud,
         g_free(stamp);
         if (now)
             g_date_time_unref(now);
-        txt = g_strdup_printf("commit=%s\ncommit_date=%s\nfetched=%s\npatch_files=%d\ndoc_files=%d\n"
-                              "links_rewritten=%d\ndocs_zip=%s\n",
-                              s.commit, s.commit_date, s.fetched, s.patch_files, s.doc_files, s.links_rewritten,
+        txt = g_strdup_printf("commit=%s\npatch_commit=%s\ncommit_date=%s\nfetched=%s\npatch_files=%d\n"
+                              "doc_files=%d\nlinks_rewritten=%d\ndocs_zip=%s\n",
+                              s.commit, s.patch_commit, s.commit_date, s.fetched, s.patch_files, s.doc_files, s.links_rewritten,
                               zip_name);
         if (!write_atomic(sp, (const guint8 *)txt, strlen(txt))) {
             say(&c, "ERROR: cannot write to the cache folder");
@@ -1167,6 +1220,8 @@ done:
         g_array_unref(docs);
     if (entries)
         g_array_unref(entries);
+    if (pentries)
+        g_array_unref(pentries);
     g_free(blobdir);
     g_free(snap_new);
     g_free(snap);

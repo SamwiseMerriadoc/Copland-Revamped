@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * gp_core.c — Golden Patcher PROTOTYPE (proof of concept; not the shipped tool).
+ * gp_core.c — Power Patcher PROTOTYPE (proof of concept; not the shipped tool).
  *
  * Links GNU libhfs (hfsutils 3.2.6, GPL-2.0-or-later), so this prototype is GPL. The shipped
  * patcher will use the project's own MIT disk writer instead (owner decision, 2026-12-02).
@@ -95,7 +95,8 @@ extern char **environ;
 #endif
 time_t d_ltime(unsigned long); /* libhfs data.c (Mac time -> local time), used as hcopy does */
 
-#define GP_VERSION "0.2-proto"
+#define GP_VERSION "0.3-proto"
+const char *gp_version(void) { return GP_VERSION; }
 
 static const char SIT_SHA256[] = "db93f9bbdf4c68ca870244076cdb51f03d0d246545b7b5022dda4b5d35587ce3";
 /* the Debugger Switch (with the crash log) and Power Debugger builds that passed the tests on pm7500,
@@ -1583,7 +1584,7 @@ char *gp_default_repo_root(const char *argv0)
     (void)argv0;
     if (self_exe(exe, sizeof exe) != 0)
         return NULL;
-    d1 = dirname(exe); /* .../copland-os/tools/golden-patcher-proto */
+    d1 = dirname(exe); /* .../copland-os/tools/power-patcher */
     r = malloc(strlen(d1) + 8);
     if (r)
         sprintf(r, "%s/../..", d1);
@@ -2253,7 +2254,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     struct stat st;
     FILE *rf;
 
-    say(&L, "Golden Patcher prototype %s", GP_VERSION);
+    say(&L, "Power Patcher prototype %s", GP_VERSION);
     if (!M || !opt->out_dir || !opt->out_dir[0]) {
         say(&L, "ERROR: choose a machine and a folder to save to");
         return -1;
@@ -2541,7 +2542,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         char ts[64];
         strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S %Z", localtime(&now));
         fprintf(rf, "Copland D11E4 Beta B4 \"Appalachia\" END-USER build (not a golden image; not the Golden Master)\n");
-        fprintf(rf, "built:        %s by golden-patcher-proto %s\n", ts, GP_VERSION);
+        fprintf(rf, "built:        %s by power-patcher %s\n", ts, GP_VERSION);
         fprintf(rf, "machine:      %s\n", M->name);
         fprintf(rf, "memory:       %d MB (early kernel pool sized for at most %d MB)\n", opt->ram_mb, ceiling);
         fprintf(rf, "runs on:      %s\n", opt->target == GP_TARGET_BLUESCSI

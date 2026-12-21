@@ -1,4 +1,4 @@
-# Golden Patcher prototype: the downloads for Windows, Mac OS X and Linux.
+# Power Patcher prototype: the downloads for Windows, Mac OS X and Linux.
 #
 # Each job builds the programs, packs them with package/package_<system>.sh and then tries the
 # download the way a user would get it: unpacked into an empty folder, and on Windows and Mac OS X
@@ -24,9 +24,12 @@ jobs:
     name: Linux (built on Ubuntu 24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # the patch files the program downloads are those of this commit (see GP_PATCH_COMMIT in the Makefile)
+    env:
+      GP_PATCH_COMMIT: ${{ github.sha }}
     defaults:
       run:
-        working-directory: tools/golden-patcher-proto
+        working-directory: tools/power-patcher
     steps:
       - uses: actions/checkout@v4
 
@@ -46,7 +49,7 @@ jobs:
           cmake -S ../.. -B "$RUNNER_TEMP/cmake" -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/pkg/cmake.log" 2>&1
           cmake --build "$RUNNER_TEMP/cmake" --target goldenpatch enduserpatch mkcfmapp -j4 >> "$RUNNER_TEMP/pkg/cmake.log" 2>&1
           find "$RUNNER_TEMP/cmake" -type f \( -name goldenpatch -o -name enduserpatch -o -name mkcfmapp \) -exec cp -p {} . \;
-          ls -la golden-patcher golden-patcher-cli goldenpatch enduserpatch mkcfmapp
+          ls -la power-patcher power-patcher-cli goldenpatch enduserpatch mkcfmapp
 
       - name: Package
         run: sh package/package_linux.sh "$RUNNER_TEMP/pkg" | tee "$RUNNER_TEMP/pkg/package.log"
@@ -56,14 +59,14 @@ jobs:
         run: |
           P="$RUNNER_TEMP/pkg"
           mkdir try && cd try
-          tar -xzf "$P/Golden-Patcher-Linux-x86_64.tar.gz"
-          cd Golden-Patcher-Linux-x86_64
-          ./golden-patcher-cli --list-machines > "$P/try_list_machines.txt" 2>&1
+          tar -xzf "$P/Power-Patcher-Linux-x86_64.tar.gz"
+          cd Power-Patcher-Linux-x86_64
+          ./power-patcher-cli --list-machines > "$P/try_list_machines.txt" 2>&1
           head -4 "$P/try_list_machines.txt"
-          ./golden-patcher-cli --fetch > "$P/try_fetch.log" 2>&1 || echo "fetch exit $?" >> "$P/try_fetch.log"
+          ./power-patcher-cli --fetch > "$P/try_fetch.log" 2>&1 || echo "fetch exit $?" >> "$P/try_fetch.log"
           cat "$P/try_fetch.log"
           mkdir -p fake && : > "fake/Copland D11E4.sit"
-          ./golden-patcher-cli --source fake --out out --machine pm7500 > "$P/try_fake_release.log" 2>&1 ||
+          ./power-patcher-cli --source fake --out out --machine pm7500 > "$P/try_fake_release.log" 2>&1 ||
               echo "exit $?" >> "$P/try_fake_release.log"
           cat "$P/try_fake_release.log"
           fail=0
@@ -84,12 +87,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     env:
+      GP_PATCH_COMMIT: ${{ github.sha }}
       MSYSTEM: UCRT64
       CHERE_INVOKING: 1
     defaults:
       run:
         shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
-        working-directory: tools/golden-patcher-proto
+        working-directory: tools/power-patcher
     steps:
       - uses: actions/checkout@v4
 
@@ -116,7 +120,7 @@ jobs:
           cmake --build "$RUNNER_TEMP/cmake" --target goldenpatch enduserpatch mkcfmapp -j4 >> "$RUNNER_TEMP/pkg/cmake.log" 2>&1
           find "$RUNNER_TEMP/cmake" -type f \( -name goldenpatch.exe -o -name enduserpatch.exe -o -name mkcfmapp.exe \) \
               -exec cp -p {} . \;
-          ls -la golden-patcher.exe golden-patcher-cli.exe goldenpatch.exe enduserpatch.exe mkcfmapp.exe
+          ls -la power-patcher.exe power-patcher-cli.exe goldenpatch.exe enduserpatch.exe mkcfmapp.exe
 
       - name: Package
         run: sh package/package_windows.sh "$RUNNER_TEMP/pkg" 2>&1 | tee "$RUNNER_TEMP/pkg/package.log"
@@ -128,8 +132,8 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $pkg = Join-Path $env:RUNNER_TEMP 'pkg'   # not "P": PowerShell names ignore case, and $p is the process below
           $try = Join-Path $env:RUNNER_TEMP 'try'
-          Expand-Archive -Path (Join-Path $pkg 'Golden-Patcher-Windows-x64.zip') -DestinationPath $try
-          $d = Join-Path $try 'Golden-Patcher-Windows-x64'
+          Expand-Archive -Path (Join-Path $pkg 'Power-Patcher-Windows-x64.zip') -DestinationPath $try
+          $d = Join-Path $try 'Power-Patcher-Windows-x64'
           # MSYS2 away: stop what still runs from it, then rename its folder; only Windows' own PATH
           Get-Process | Where-Object { $_.Path -like 'C:\msys64\*' } | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
@@ -137,13 +141,13 @@ jobs:
           Write-Host "MSYS2 renamed: $(-not (Test-Path 'C:\msys64'))"
           $env:PATH = 'C:\Windows\system32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
           Set-Location $d
-          & .\golden-patcher-cli.exe --list-machines *> (Join-Path $pkg 'try_list_machines.txt'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_list_machines.txt')
+          & .\power-patcher-cli.exe --list-machines *> (Join-Path $pkg 'try_list_machines.txt'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_list_machines.txt')
           Get-Content (Join-Path $pkg 'try_list_machines.txt') -TotalCount 4
-          & .\golden-patcher-cli.exe --fetch *> (Join-Path $pkg 'try_fetch.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_fetch.log')
+          & .\power-patcher-cli.exe --fetch *> (Join-Path $pkg 'try_fetch.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_fetch.log')
           Get-Content (Join-Path $pkg 'try_fetch.log')
           New-Item -ItemType Directory -Force 'fake' | Out-Null
           New-Item -ItemType File -Force 'fake\Copland D11E4.sit' | Out-Null
-          & .\golden-patcher-cli.exe --source fake --out out --machine pm7500 *> (Join-Path $pkg 'try_fake_release.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_fake_release.log')
+          & .\power-patcher-cli.exe --source fake --out out --machine pm7500 *> (Join-Path $pkg 'try_fake_release.log'); "exit $LASTEXITCODE" | Add-Content (Join-Path $pkg 'try_fake_release.log')
           Get-Content (Join-Path $pkg 'try_fake_release.log')
 
           # the window, light and dark (the system's own setting)
@@ -168,7 +172,7 @@ jobs:
             Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $light -Type DWord
             Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value $light -Type DWord
             $se = Join-Path $pkg "$name.err.txt"
-            $p = Start-Process -FilePath (Join-Path $d 'golden-patcher.exe') -ArgumentList @('--machine', 'pm7500') -PassThru `
+            $p = Start-Process -FilePath (Join-Path $d 'power-patcher.exe') -ArgumentList @('--machine', 'pm7500') -PassThru `
                 -RedirectStandardOutput (Join-Path $pkg "$name.out.txt") -RedirectStandardError $se
             Start-Sleep -Seconds 12
             $p.Refresh()
@@ -210,9 +214,12 @@ jobs:
     name: Mac OS X (macOS 15, Apple silicon)
     runs-on: macos-15
     timeout-minutes: 40
+    # the patch files the program downloads are those of this commit (see GP_PATCH_COMMIT in the Makefile)
+    env:
+      GP_PATCH_COMMIT: ${{ github.sha }}
     defaults:
       run:
-        working-directory: tools/golden-patcher-proto
+        working-directory: tools/power-patcher
     steps:
       - uses: actions/checkout@v4
 
@@ -231,7 +238,7 @@ jobs:
           cmake -S ../.. -B "$RUNNER_TEMP/cmake" -DCMAKE_BUILD_TYPE=Release > "$RUNNER_TEMP/pkg/cmake.log" 2>&1
           cmake --build "$RUNNER_TEMP/cmake" --target goldenpatch enduserpatch mkcfmapp -j4 >> "$RUNNER_TEMP/pkg/cmake.log" 2>&1
           find "$RUNNER_TEMP/cmake" -type f \( -name goldenpatch -o -name enduserpatch -o -name mkcfmapp \) -exec cp -p {} . \;
-          ls -la golden-patcher golden-patcher-cli goldenpatch enduserpatch mkcfmapp
+          ls -la power-patcher power-patcher-cli goldenpatch enduserpatch mkcfmapp
 
       - name: Package
         run: sh package/package_macos.sh "$RUNNER_TEMP/pkg" 2>&1 | tee "$RUNNER_TEMP/pkg/package.log"
@@ -258,22 +265,22 @@ jobs:
           }
           EOF
           swiftc -O -o winid winid.swift
-          mkdir try && ditto -x -k "$P/Golden-Patcher-Mac-OS-X-arm64.zip" try
-          app="$PWD/try/Golden Patcher/Golden Patcher.app"
+          mkdir try && ditto -x -k "$P/Power-Patcher-Mac-OS-X-arm64.zip" try
+          app="$PWD/try/Power Patcher/Power Patcher.app"
           sudo mv /opt/homebrew /opt/homebrew.off
           echo "Homebrew moved: $(test -e /opt/homebrew && echo no || echo yes)"
-          "$app/Contents/MacOS/golden-patcher-cli" --list-machines > "$P/try_list_machines.txt" 2>&1 || echo "exit $?" >> "$P/try_list_machines.txt"
+          "$app/Contents/MacOS/power-patcher-cli" --list-machines > "$P/try_list_machines.txt" 2>&1 || echo "exit $?" >> "$P/try_list_machines.txt"
           head -4 "$P/try_list_machines.txt"
-          "$app/Contents/MacOS/golden-patcher-cli" --fetch > "$P/try_fetch.log" 2>&1 || echo "exit $?" >> "$P/try_fetch.log"
+          "$app/Contents/MacOS/power-patcher-cli" --fetch > "$P/try_fetch.log" 2>&1 || echo "exit $?" >> "$P/try_fetch.log"
           cat "$P/try_fetch.log"
           mkdir -p fake && : > "fake/Copland D11E4.sit"
-          "$app/Contents/MacOS/golden-patcher-cli" --source fake --out out --machine pm7500 > "$P/try_fake_release.log" 2>&1 ||
+          "$app/Contents/MacOS/power-patcher-cli" --source fake --out out --machine pm7500 > "$P/try_fake_release.log" 2>&1 ||
               echo "exit $?" >> "$P/try_fake_release.log"
           cat "$P/try_fake_release.log"
 
           defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -bool false || true
           shot() {  # shot <name>: the window 15 s after it opens
-            "$app/Contents/MacOS/golden-patcher" --machine pm7500 > "$P/$1.log" 2>&1 &
+            "$app/Contents/MacOS/power-patcher" --machine pm7500 > "$P/$1.log" 2>&1 &
             pid=$!
             sleep 15
             id=$(./winid "$pid" || true)

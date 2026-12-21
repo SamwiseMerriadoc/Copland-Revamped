@@ -1,4 +1,4 @@
-# Golden Patcher prototype (version 0.2)
+# Power Patcher prototype (version 0.3)
 
 **Licence: GPL-2.0-or-later.** The prototype links GNU libhfs (hfsutils 3.2.6), so this
 directory is GPL, unlike the rest of the repository (MIT). The licence text is in
@@ -53,13 +53,25 @@ afterwards. One connection:
 
 1. reads the newest commit of the repository's default branch (3 API calls, no account, no token);
 2. downloads the files a build needs (`config/pef/canonical/` and `config/pict/`; until 2026-12-19
-   also the Python patch scripts)
-   and every documentation file, each checked against its git blob id;
-3. builds `Copland_Documentation_<commit>.zip` from those files (links that leave the ZIP point to
-   GitHub at that commit), replacing the ZIP of the previous connection.
+   also the Python patch scripts) and every documentation file, each checked against its git blob
+   id. **The patch files come from the commit the program was built from**, not from the newest
+   one (since version 0.3): the three helper programs beside the program (`goldenpatch`,
+   `enduserpatch`, `mkcfmapp`) compile in the SHA-256 of those files, so files from a later commit
+   would make every released program refuse to build as soon as the repository changed one of
+   them (this stopped version 0.2 on 2026-12-20). The commit is the build-time macro
+   `GP_PATCH_COMMIT` (`make GP_PATCH_COMMIT=<40 hex digits>`; the release workflows pass
+   `github.sha`; `./power-patcher-cli --version` shows it). A local build leaves it empty and then
+   takes everything from the newest commit, and says so in the log. Only the documentation always
+   comes from the newest commit: the connection costs one more API call (the file list of the
+   release's commit) when the two differ;
+3. builds `Copland_Documentation_<commit>.zip` from the documentation files (links that leave the
+   ZIP point to GitHub at that commit), replacing the ZIP of the previous connection.
 
-Everything is kept in `$XDG_CACHE_HOME/copland-patcher` (usually `~/.cache/copland-patcher`, also
-on Mac OS X; on Windows `%LOCALAPPDATA%\Microsoft\Windows\INetCache\copland-patcher`: these are
+The snapshot (`gp_snapshot`) therefore holds two commits: `patch_commit` (the patch files; the
+build report names it) and `commit`, with `commit_date`, the documentation's.
+
+Everything is kept in `$XDG_CACHE_HOME/power-patcher` (usually `~/.cache/power-patcher`, also
+on Mac OS X; on Windows `%LOCALAPPDATA%\Microsoft\Windows\INetCache\power-patcher`: these are
 GLib's cache folders). A second connection downloads only files that changed. A build uses the files of the last connection
 and copies the documentation ZIP next to the disk image.
 
@@ -196,9 +208,9 @@ README for the user, the GPL (`COPYING`) and `SOURCES.txt`, which names the sour
 
 | Download | What it holds | Needs on the user's computer |
 |---|---|---|
-| `Golden-Patcher-Windows-x64.zip` | the programs and, from MSYS2's UCRT64 packages, the 81 DLLs they load (GTK 4, GLib, GnuTLS and their libraries; each package's licence files in `licenses\`), GLib's TLS module and settings schemas; 27 MB, 66 MB unpacked | nothing (Windows 10 or later, 64-bit); not signed, so Windows asks once ("More info", "Run anyway") |
-| `Golden-Patcher-Mac-OS-X-arm64.zip` | `Golden Patcher.app`: the programs, Homebrew's GTK 4 and 51 libraries (`Contents/Frameworks`, made to load from there by `dylibbundler`), GLib's TLS module, settings schemas and Mozilla's list of trusted certificates (`Contents/Resources`); signed ad hoc only; 13 MB, 37 MB unpacked | Mac OS X 15 or later on Apple silicon; not signed by Apple, so it opens only after "Open Anyway" in System Settings > Privacy & Security |
-| `Golden-Patcher-Linux-x86_64.tar.gz` | the programs only; 0.3 MB | GTK 4.10 or later and glib-networking (desktop Fedora and Ubuntu have them); glibc 2.34 or later |
+| `Power-Patcher-Windows-x64.zip` | the programs and, from MSYS2's UCRT64 packages, the 81 DLLs they load (GTK 4, GLib, GnuTLS and their libraries; each package's licence files in `licenses\`), GLib's TLS module and settings schemas; 27 MB, 66 MB unpacked | nothing (Windows 10 or later, 64-bit); not signed, so Windows asks once ("More info", "Run anyway") |
+| `Power-Patcher-Mac-OS-X-arm64.zip` | `Power Patcher.app`: the programs, Homebrew's GTK 4 and 51 libraries (`Contents/Frameworks`, made to load from there by `dylibbundler`), GLib's TLS module, settings schemas and Mozilla's list of trusted certificates (`Contents/Resources`); signed ad hoc only; 13 MB, 37 MB unpacked | Mac OS X 15 or later on Apple silicon; not signed by Apple, so it opens only after "Open Anyway" in System Settings > Privacy & Security |
+| `Power-Patcher-Linux-x86_64.tar.gz` | the programs only; 0.3 MB | GTK 4.10 or later and glib-networking (desktop Fedora and Ubuntu have them); glibc 2.34 or later |
 
 - **The Mac OS X app and GLib:** GLib looks for its TLS module and schemas where Homebrew built it, so
   the program, before GLib starts, points it at the copies inside the app (`gp_bundle_env()`,
@@ -216,19 +228,22 @@ README for the user, the GPL (`COPYING`) and `SOURCES.txt`, which names the sour
 - `.github/workflows/patcher-release.yml` publishes them: started by hand only (a release is public,
   so the owner approves it), it runs the jobs above, adds `hfsutils-3.2.6.tar.gz` (libhfs's source,
   which the GPL asks for beside the programs) and `SHA256SUMS.txt`, and creates the release at its
-  commit with `package/release_notes.md`. The landing page links to
+  commit with `package/release_notes.md`. Every build in it passes `GP_PATCH_COMMIT=${{ github.sha }}`,
+  and a step before publishing fails the release unless, in each download, the program's pinned
+  commit, the commit in `SOURCES.txt` (where the helpers were built) and the commit being
+  released are the same. The landing page links to
   `releases/latest/download/<file>`, so the file names stay the same from release to release, and
   a release must not be marked as a pre-release (GitHub's "latest" leaves those out).
 
 ## Use
 
 ```sh
-./golden-patcher                      # the window
-./golden-patcher-cli --fetch          # connect once; then:
-./golden-patcher-cli --source "Copland D11E4.sit" --out ~/Copland --machine pm7500 --ram 128
-./golden-patcher-cli --source "Copland D11E4.sit" --out ~/Copland --machine pm7100 --ram 136 \
+./power-patcher                      # the window
+./power-patcher-cli --fetch          # connect once; then:
+./power-patcher-cli --source "Copland D11E4.sit" --out ~/Copland --machine pm7500 --ram 128
+./power-patcher-cli --source "Copland D11E4.sit" --out ~/Copland --machine pm7100 --ram 136 \
     --target bluescsi --scsi-id 0 --system7 "System 7.5 HD.img"
-./golden-patcher-cli --list-machines
+./power-patcher-cli --list-machines
 ```
 
 For testers: `GP_COLOR_SCHEME=light|dark` overrides the system scheme; `GP_FILES_ROOT=<checkout>`

@@ -1,4 +1,4 @@
-# Golden Patcher: publish a release with the three downloads. Started by hand only (Actions > Run
+# Power Patcher: publish a release with the three downloads. Started by hand only (Actions > Run
 # workflow), with the owner's approval: a release is public.
 #
 # It builds and tests the downloads with patcher-packages.yml (the same jobs as on the work
@@ -12,12 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the release (patcher-v<version>, for example patcher-v0.2)
+        description: Tag of the release (patcher-v<version>, for example patcher-v0.3)
         required: true
       title:
         description: Title of the release
         required: true
-        default: Golden Patcher 0.2 (preview)
+        default: Power Patcher 0.3 (preview)
 
 permissions:
   contents: read
@@ -40,6 +40,33 @@ jobs:
           pattern: package-*
           path: dist
 
+      # The program downloads the patch files of the commit it was built from, and the helper
+      # programs beside it (goldenpatch, enduserpatch, mkcfmapp) compile in the SHA-256 of the
+      # patch files of the commit THEY were built from (the SOURCES.txt of each download). The two
+      # must be one commit, the one this run releases; otherwise a released program would refuse
+      # to build.
+      - name: The programs' pinned commit is the helpers' commit
+        run: |
+          set -eu
+          fail=0
+          check() {  # check <name> <zip or tar.gz> <program inside it> <SOURCES.txt inside it>
+            case "$2" in
+              *.zip) pin=$(unzip -p "$2" "$3" | grep -a -o 'GP_PATCH_COMMIT=[0-9a-f]\{40\}' | sort -u) ;;
+              *)     pin=$(tar -xzOf "$2" --wildcards "$3" | grep -a -o 'GP_PATCH_COMMIT=[0-9a-f]\{40\}' | sort -u) ;;
+            esac
+            case "$2" in
+              *.zip) src=$(unzip -p "$2" "$4" | sed -n 's/^  .*, commit \([0-9a-f]\{40\}\)$/\1/p') ;;
+              *)     src=$(tar -xzOf "$2" --wildcards "$4" | sed -n 's/^  .*, commit \([0-9a-f]\{40\}\)$/\1/p') ;;
+            esac
+            pin=${pin#GP_PATCH_COMMIT=}
+            echo "$1: program pinned to ${pin:-NOTHING}, helpers built from ${src:-UNKNOWN}, this run $GITHUB_SHA"
+            [ "$pin" = "$GITHUB_SHA" ] && [ "$src" = "$GITHUB_SHA" ] || { echo "FAIL: $1"; fail=1; }
+          }
+          check Windows dist/package-windows/Power-Patcher-Windows-x64.zip '*/power-patcher-cli.exe' '*/SOURCES.txt'
+          check "Mac OS X" dist/package-macos/Power-Patcher-Mac-OS-X-arm64.zip '*/power-patcher-cli' '*/SOURCES.txt'
+          check Linux dist/package-linux/Power-Patcher-Linux-x86_64.tar.gz '*/power-patcher-cli' '*/SOURCES.txt'
+          exit $fail
+
       - name: The source of libhfs
         run: |
           f=dist/hfsutils-3.2.6.tar.gz
@@ -54,15 +81,15 @@ jobs:
           TITLE: ${{ inputs.title }}
         run: |
           set -eu
-          case "$TAG" in patcher-v[0-9]*) ;; *) echo "the tag must look like patcher-v0.2"; exit 1 ;; esac
-          files="dist/package-windows/Golden-Patcher-Windows-x64.zip
-                 dist/package-macos/Golden-Patcher-Mac-OS-X-arm64.zip
-                 dist/package-linux/Golden-Patcher-Linux-x86_64.tar.gz
+          case "$TAG" in patcher-v[0-9]*) ;; *) echo "the tag must look like patcher-v0.3"; exit 1 ;; esac
+          files="dist/package-windows/Power-Patcher-Windows-x64.zip
+                 dist/package-macos/Power-Patcher-Mac-OS-X-arm64.zip
+                 dist/package-linux/Power-Patcher-Linux-x86_64.tar.gz
                  dist/hfsutils-3.2.6.tar.gz"
           for f in $files; do test -s "$f" || { echo "missing: $f"; exit 1; }; done
           sha256sum $files | sed 's#  .*/#  #' > dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
-          sed "s/@COMMIT@/$GITHUB_SHA/" tools/golden-patcher-proto/package/release_notes.md > notes.md
+          sed "s/@COMMIT@/$GITHUB_SHA/" tools/power-patcher/package/release_notes.md > notes.md
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md --latest \
               $files dist/SHA256SUMS.txt
           gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * sha256.c — small FIPS 180-4 SHA-256 for the Golden Patcher prototype. */
+ * sha256.c — small FIPS 180-4 SHA-256 for the Power Patcher prototype. */
 #include "sha256.h"
 
 #include <stdio.h>

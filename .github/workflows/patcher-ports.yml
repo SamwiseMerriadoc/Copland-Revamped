@@ -1,4 +1,4 @@
-# Golden Patcher prototype on Mac OS X and Windows.
+# Power Patcher prototype on Mac OS X and Windows.
 #
 # GitHub's machines build the two programs, run the download from GitHub and open the window in the
 # system's light and dark appearance. The screenshots and logs are kept as an artifact: this is how
@@ -22,9 +22,12 @@ jobs:
     name: Mac OS X (macOS 15, Apple silicon)
     runs-on: macos-15
     timeout-minutes: 30
+    # the patch files the program downloads are those of this commit (see GP_PATCH_COMMIT in the Makefile)
+    env:
+      GP_PATCH_COMMIT: ${{ github.sha }}
     defaults:
       run:
-        working-directory: tools/golden-patcher-proto
+        working-directory: tools/power-patcher
     steps:
       - uses: actions/checkout@v4
 
@@ -40,7 +43,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           make 2>&1 | tee "$RUNNER_TEMP/out/make_cli.log"
           make gui 2>&1 | tee "$RUNNER_TEMP/out/make_gui.log"
-          ls -la golden-patcher-cli golden-patcher
+          ls -la power-patcher-cli power-patcher
 
       - name: StuffIt reader test (an archive written in memory, no Copland files)
         run: make test 2>&1 | tee "$RUNNER_TEMP/out/sit_test.log"
@@ -57,15 +60,15 @@ jobs:
       - name: Command line (machine list, a build with no release)
         run: |
           OUT="$RUNNER_TEMP/out"
-          ./golden-patcher-cli --list-machines | tee "$OUT/list_machines.txt"
+          ./power-patcher-cli --list-machines | tee "$OUT/list_machines.txt"
           # no release on this machine: the program must stop with a plain message, not crash
-          ./golden-patcher-cli --files ../.. --source "$RUNNER_TEMP/no-such-folder" --out "$RUNNER_TEMP/img" \
+          ./power-patcher-cli --files ../.. --source "$RUNNER_TEMP/no-such-folder" --out "$RUNNER_TEMP/img" \
               --machine pm7500 > "$OUT/build_without_release.log" 2>&1 || echo "exit $?" >> "$OUT/build_without_release.log"
           cat "$OUT/build_without_release.log"
           # an empty file under the release's name: the helper programs are found, and the program
           # stops at the release check (it is not the original release)
           mkdir -p "$RUNNER_TEMP/fake" && : > "$RUNNER_TEMP/fake/Copland D11E4.sit"
-          ./golden-patcher-cli --files ../.. --source "$RUNNER_TEMP/fake" --out "$RUNNER_TEMP/img" \
+          ./power-patcher-cli --files ../.. --source "$RUNNER_TEMP/fake" --out "$RUNNER_TEMP/img" \
               --machine pm7500 > "$OUT/build_fake_release.log" 2>&1 || echo "exit $?" >> "$OUT/build_fake_release.log"
           cat "$OUT/build_fake_release.log"
 
@@ -73,7 +76,7 @@ jobs:
         continue-on-error: true   # GitHub limits anonymous API calls from its own machines' shared addresses
         run: |
           OUT="$RUNNER_TEMP/out"
-          ./golden-patcher-cli --fetch 2>&1 | tee "$OUT/fetch.log"
+          ./power-patcher-cli --fetch 2>&1 | tee "$OUT/fetch.log"
           ls -la "$HOME/.cache/copland-patcher" "$HOME/Library/Caches/copland-patcher" 2>&1 | tee "$OUT/cache_listing.txt" || true
 
       - name: The window in light and dark
@@ -130,7 +133,7 @@ jobs:
 
           # GTK's own choice of renderer, for the record: how long the window stays empty, and what
           # the program's main thread is doing meanwhile
-          GP_TEST_GTK_RENDERER=1 GSK_DEBUG=renderer ./golden-patcher > "$OUT/mac_gtk_renderer.log" 2>&1 &
+          GP_TEST_GTK_RENDERER=1 GSK_DEBUG=renderer ./power-patcher > "$OUT/mac_gtk_renderer.log" 2>&1 &
           pid=$!
           sleep 5
           sample "$pid" 4 -file "$OUT/mac_gtk_renderer_sample.txt" > /dev/null 2>&1 || echo "sample: not possible here"
@@ -143,7 +146,7 @@ jobs:
 
           shot() {   # shot <name> [program arguments]; CLICK="dx dy" presses there (window-relative) first
             name=$1; shift
-            ./golden-patcher "$@" > "$OUT/$name.log" 2>&1 &
+            ./power-patcher "$@" > "$OUT/$name.log" 2>&1 &
             pid=$!
             drawn "$OUT/$name.log"
             read -r id x y w h <<< "$("$RUNNER_TEMP/winid" "$pid" || true)"
@@ -193,7 +196,7 @@ jobs:
 
           # a change while the program runs (the program looks every two seconds)
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
-          ./golden-patcher > "$OUT/mac_live.log" 2>&1 &
+          ./power-patcher > "$OUT/mac_live.log" 2>&1 &
           pid=$!
           drawn "$OUT/mac_live.log"
           read -r id x y w h <<< "$("$RUNNER_TEMP/winid" "$pid" || true)"
@@ -217,13 +220,14 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     env:
+      GP_PATCH_COMMIT: ${{ github.sha }}
       MSYSTEM: UCRT64
       CHERE_INVOKING: 1     # MSYS2's shell stays in the step's folder
     defaults:
       run:
         # the MSYS2 that GitHub's Windows machines bring; no third-party action
         shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
-        working-directory: tools/golden-patcher-proto
+        working-directory: tools/power-patcher
     steps:
       - uses: actions/checkout@v4
 
@@ -246,7 +250,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           make CC=gcc 2>&1 | tee "$RUNNER_TEMP/out/make_cli.log"
           make CC=gcc gui 2>&1 | tee "$RUNNER_TEMP/out/make_gui.log"
-          ls -la golden-patcher-cli.exe golden-patcher.exe
+          ls -la power-patcher-cli.exe power-patcher.exe
 
       - name: StuffIt reader test (an archive written in memory, no Copland files)
         run: make CC=gcc test 2>&1 | tee "$RUNNER_TEMP/out/sit_test.log"
@@ -266,19 +270,19 @@ jobs:
       - name: Command line (machine list, a build with no release)
         run: |
           OUT="$RUNNER_TEMP/out"
-          ./golden-patcher-cli.exe --list-machines | tee "$OUT/list_machines.txt"
-          ./golden-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/no-such-folder" --out "$RUNNER_TEMP/img" \
+          ./power-patcher-cli.exe --list-machines | tee "$OUT/list_machines.txt"
+          ./power-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/no-such-folder" --out "$RUNNER_TEMP/img" \
               --machine pm7500 > "$OUT/build_without_release.log" 2>&1 || echo "exit $?" >> "$OUT/build_without_release.log"
           cat "$OUT/build_without_release.log"
           # an empty folder in place of the release: what the program says about the missing programs
           mkdir -p "$RUNNER_TEMP/empty"
-          ./golden-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/empty" --out "$RUNNER_TEMP/img" \
+          ./power-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/empty" --out "$RUNNER_TEMP/img" \
               --machine pm7500 > "$OUT/build_empty_folder.log" 2>&1 || echo "exit $?" >> "$OUT/build_empty_folder.log"
           cat "$OUT/build_empty_folder.log"
           # an empty file under the release's name: the helper programs are found, and the program
           # stops at the release check (it is not the original release); no unar is needed
           mkdir -p "$RUNNER_TEMP/fake" && : > "$RUNNER_TEMP/fake/Copland D11E4.sit"
-          ./golden-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/fake" --out "$RUNNER_TEMP/img" \
+          ./power-patcher-cli.exe --files ../.. --source "$RUNNER_TEMP/fake" --out "$RUNNER_TEMP/img" \
               --machine pm7500 > "$OUT/build_fake_release.log" 2>&1 || echo "exit $?" >> "$OUT/build_fake_release.log"
           cat "$OUT/build_fake_release.log"
 
@@ -286,7 +290,7 @@ jobs:
         continue-on-error: true   # GitHub limits anonymous API calls from its own machines' shared addresses
         run: |
           OUT="$RUNNER_TEMP/out"
-          ./golden-patcher-cli.exe --fetch 2>&1 | tee "$OUT/fetch.log"
+          ./power-patcher-cli.exe --fetch 2>&1 | tee "$OUT/fetch.log"
           # where GLib put the cache on Windows (folder names only below the user's folder)
           find "$LOCALAPPDATA" -maxdepth 6 -type d -name 'copland-patcher' 2>/dev/null |
               sed "s#^$LOCALAPPDATA#%LOCALAPPDATA%#" | tee "$OUT/cache_place.txt" || true
@@ -333,7 +337,7 @@ jobs:
             $g.Dispose(); $bmp.Dispose()
           }
           function Shot($name, $argList, $click, $hover) {
-            $exe = Join-Path (Get-Location) 'golden-patcher.exe'
+            $exe = Join-Path (Get-Location) 'power-patcher.exe'
             $so = Join-Path $out "$name.out.txt"; $se = Join-Path $out "$name.err.txt"
             if ($argList) { $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -RedirectStandardOutput $so -RedirectStandardError $se }
             else { $p = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $so -RedirectStandardError $se }
@@ -391,7 +395,7 @@ jobs:
 
           # a change while the program runs (the program looks every two seconds)
           Set-Scheme 1
-          $exe = Join-Path (Get-Location) 'golden-patcher.exe'
+          $exe = Join-Path (Get-Location) 'power-patcher.exe'
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 12
           Set-Scheme 0

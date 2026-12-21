@@ -160,7 +160,7 @@ log `build/logs/promotion_gate_20261216.log`). The C tools refuse a non-canonica
 before any work (fail-closed), so staged builds with modified PEFs stay the frozen Python's role;
 `b2s_golden_patcher.py` remains as that reference (owner decision b).
 2026-12-19 (owner decision "Native route"): `goldenpatch` has an end-user mode (`--end-user`), and the end-user
-patcher prototype (`tools/golden-patcher-proto`) uses it in place of `b2s_golden_patcher.py`, so the patcher runs no
+patcher prototype (`tools/power-patcher`) uses it in place of `b2s_golden_patcher.py`, so the patcher runs no
 Python. On the patcher's fresh volumes the two give byte-identical images at all 15 memory ceilings it offers (log
 `build/logs/goldenpatch_enduser_compare_20261219.log`); the golden path is unchanged (both goldens byte-identical,
 `build/logs/goldenpath_C_verify_20261219.log`).

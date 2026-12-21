@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# fetch_libhfs.sh — fetch and build GNU libhfs (hfsutils 3.2.6) for the Golden Patcher PROTOTYPE.
+# fetch_libhfs.sh — fetch and build GNU libhfs (hfsutils 3.2.6) for the Power Patcher PROTOTYPE.
 # On Linux the code comes from the distribution's own source package, with the distribution's fixes:
 #   Fedora, RHEL:    dnf download --source
 #   Ubuntu, Debian:  apt-get source

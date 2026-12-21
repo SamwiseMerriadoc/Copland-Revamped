@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_core.h — Golden Patcher PROTOTYPE pipeline (proof of concept, not the shipped tool).
+ * gp_core.h — Power Patcher PROTOTYPE pipeline (proof of concept, not the shipped tool).
  *
  * The user's Copland D11E4 release (archive or unpacked)  ->  a fresh B2 image (C99 + libhfs)  ->
  * one B3 end-user image for the machine, memory and target the user chose (the project's patch
@@ -105,5 +105,8 @@ const char *gp_bundle_ca_file(void);
  * machine name. Rewrites the home folder to "~" and any remaining user name / host name to
  * "<user>" / "<host>". Every log line goes through this; front ends use it for displayed paths. */
 void gp_redact(const char *in, char *out, size_t outn);
+
+/* The program's version, e.g. "0.3-proto". */
+const char *gp_version(void);
 
 #endif

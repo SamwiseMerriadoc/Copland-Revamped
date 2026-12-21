@@ -1,25 +1,25 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# package_macos.sh OUT_DIR — the Mac OS X download: "Golden Patcher.app" with the two programs, the
+# package_macos.sh OUT_DIR — the Mac OS X download: "Power Patcher.app" with the two programs, the
 # three helper programs, and GTK 4, GLib and what they use from Homebrew inside the app
 # (Contents/Frameworks), with GLib's TLS module and settings schemas (Contents/Resources; the
 # program points GLib at them, gp_bundle_env()). The app is signed ad hoc only, not by Apple.
 #
-# Run in tools/golden-patcher-proto after `make` and `make gui`, with the helper programs beside
-# them. Needs Homebrew's dylibbundler and jq. Writes OUT_DIR/Golden-Patcher-Mac-OS-X-arm64.zip.
+# Run in tools/power-patcher after `make` and `make gui`, with the helper programs beside
+# them. Needs Homebrew's dylibbundler and jq. Writes OUT_DIR/Power-Patcher-Mac-OS-X-arm64.zip.
 set -eu
 out=$1
 . ./package/common.sh
-name=Golden-Patcher-Mac-OS-X-arm64
-top="$out/Golden Patcher"
-app="$top/Golden Patcher.app"
+name=Power-Patcher-Mac-OS-X-arm64
+top="$out/Power Patcher"
+app="$top/Power Patcher.app"
 c="$app/Contents"
 brew=$(brew --prefix)
 rm -rf "$top" "$out/$name.zip"
 mkdir -p "$c/MacOS" "$c/Frameworks" "$c/Resources/lib/gio/modules" "$c/Resources/share/glib-2.0/schemas"
 
-for f in golden-patcher golden-patcher-cli goldenpatch enduserpatch mkcfmapp; do
+for f in power-patcher power-patcher-cli goldenpatch enduserpatch mkcfmapp; do
     cp -p "$f" "$c/MacOS/"
 done
 cp -p "$brew"/lib/gio/modules/*.so "$c/Resources/lib/gio/modules/"
@@ -52,10 +52,10 @@ cat > "$c/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Golden Patcher</string>
-  <key>CFBundleDisplayName</key><string>Golden Patcher</string>
+  <key>CFBundleName</key><string>Power Patcher</string>
+  <key>CFBundleDisplayName</key><string>Power Patcher</string>
   <key>CFBundleIdentifier</key><string>io.github.samwisemerriadoc.copland.goldenpatcher</string>
-  <key>CFBundleExecutable</key><string>golden-patcher</string>
+  <key>CFBundleExecutable</key><string>power-patcher</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(sed -n 's/^#define GP_VERSION "\(.*\)"$/\1/p' gp_core.c)</string>
   <key>LSMinimumSystemVersion</key><string>$minos</string>
@@ -73,7 +73,7 @@ codesign --verify --deep --strict "$app"
 # what each library is and where its source is: the Homebrew formula it came from
 write_sources_head "$top/SOURCES.txt"
 {
-    echo "The libraries in Golden Patcher.app/Contents/Frameworks and Contents/Resources/lib (GTK 4,"
+    echo "The libraries in Power Patcher.app/Contents/Frameworks and Contents/Resources/lib (GTK 4,"
     echo "GLib and what they use) are Homebrew's builds, unchanged except where they look for each"
     echo "other. Their source, as Homebrew builds it (ca-certificates: the list of trusted"
     echo "certificates in Contents/Resources/share/ca-certificates, Mozilla's, used for the download):"
@@ -89,10 +89,10 @@ write_sources_head "$top/SOURCES.txt"
 } >> "$top/SOURCES.txt"
 
 cp -p COPYING "$top/COPYING.txt"
-write_readme "$top/README.txt" "Mac OS X ($minos or later, Apple silicon): open Golden Patcher.app. It is not signed
+write_readme "$top/README.txt" "Mac OS X ($minos or later, Apple silicon): open Power Patcher.app. It is not signed
 by Apple, so the first time Mac OS X will not open it: open System Settings > Privacy &
 Security and choose \"Open Anyway\" beside its name, then open it again. The command-line
-form is Golden Patcher.app/Contents/MacOS/golden-patcher-cli."
+form is Power Patcher.app/Contents/MacOS/power-patcher-cli."
 
-(cd "$out" && ditto -c -k --sequesterRsrc --keepParent "Golden Patcher" "$name.zip")
+(cd "$out" && ditto -c -k --sequesterRsrc --keepParent "Power Patcher" "$name.zip")
 echo "$out/$name.zip: $(ls "$c/Frameworks" | wc -l | tr -d ' ') libraries, Mac OS X $minos or later, $(du -sh "$top" | cut -f1) unpacked, $(du -h "$out/$name.zip" | cut -f1) zipped"

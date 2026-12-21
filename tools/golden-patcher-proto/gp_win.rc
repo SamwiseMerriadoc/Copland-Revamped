@@ -1,3 +1,0 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_win.rc — Golden Patcher PROTOTYPE, Windows: the manifest as resource 1 of type 24 (RT_MANIFEST). */
-1 24 "gp_win.manifest"

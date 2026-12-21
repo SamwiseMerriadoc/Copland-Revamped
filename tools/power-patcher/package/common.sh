@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # common.sh — shared by the three packaging scripts (sourced, POSIX sh).
 #
-# A download holds the Golden Patcher, its three helper programs and, on Windows and Mac OS X, the
+# A download holds the Power Patcher, its three helper programs and, on Windows and Mac OS X, the
 # libraries they need; never any Apple or Copland file: the user gives the program their own
 # "Copland D11E4.sit" and ROM. Each download carries this README, the GPL (COPYING) and
 # SOURCES.txt, which says where the source of everything in it is.
@@ -12,7 +12,7 @@ HFSUTILS_SHA256=bc9d22d6d252b920ec9cdf18e00b7655a6189b3f34f42e58d5bb152957289840
 # write_readme FILE SYSTEM-NOTES: the user's README for one system
 write_readme() {
     cat > "$1" <<EOF
-Golden Patcher (prototype, version $(sed -n 's/^#define GP_VERSION "\(.*\)"$/\1/p' gp_core.c))
+Power Patcher (prototype, version $(sed -n 's/^#define GP_VERSION "\(.*\)"$/\1/p' gp_core.c))
 =================================
 
 Makes a Copland start-up disk for your Macintosh, or for an emulator, from your own copy of the
@@ -40,9 +40,9 @@ write_sources_head() {
 Where the source of this download is
 ====================================
 
-The Golden Patcher and its helper programs (goldenpatch, enduserpatch, mkcfmapp):
+The Power Patcher and its helper programs (goldenpatch, enduserpatch, mkcfmapp):
   $REPO_URL, commit $commit
-  (the patcher: tools/golden-patcher-proto, GPL-2.0-or-later; the helpers: tools/host, MIT).
+  (the patcher: tools/power-patcher, GPL-2.0-or-later; the helpers: tools/host, MIT).
 
 libhfs, built into the patcher: hfsutils 3.2.6 (GPL-2.0-or-later), the upstream archive
   hfsutils-3.2.6.tar.gz, SHA-256 $HFSUTILS_SHA256,

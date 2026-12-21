@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_gtk.c — Golden Patcher PROTOTYPE, GTK 4 window for RHEL, Fedora and Ubuntu (owner, 2026-12-18),
+ * gp_gtk.c — Power Patcher PROTOTYPE, GTK 4 window for RHEL, Fedora and Ubuntu (owner, 2026-12-18),
  * Mac OS X and Windows (2026-12-19).
  *
  * Layout: a drop area for the Macintosh ROM and the Copland D11E4 folder (each with a file-browser
@@ -741,8 +741,8 @@ static void refresh(App *a)
     } else if (a->have_snap) {
         char day[16];
         gp_snapshot_local_day(&a->snap, day, sizeof day);
-        t = g_strdup_printf("Version %.7s of %s, fetched %s.\nDocumentation: %d files.",
-                            a->snap.commit, day, a->snap.fetched, a->snap.doc_files);
+        t = g_strdup_printf("Patch files: version %.7s, fetched %s.\nDocumentation: %d files, version %.7s of %s.",
+                            a->snap.patch_commit, a->snap.fetched, a->snap.doc_files, a->snap.commit, day);
         gtk_label_set_text(GTK_LABEL(a->files_status), t);
         g_free(t);
     } else {
@@ -1107,7 +1107,7 @@ static void start_build(App *a, gboolean overwrite)
     j->source = g_strdup(a->src_path);
     j->out = g_strdup(a->out_dir);
     j->files = g_strdup(files_root(a));
-    j->commit = a->dev_files ? NULL : g_strdup(a->snap.commit);
+    j->commit = a->dev_files ? NULL : g_strdup(a->snap.patch_commit);
     j->docs = !a->dev_files && a->have_snap && gtk_check_button_get_active(GTK_CHECK_BUTTON(a->docs_check))
                   ? g_strdup(a->snap.docs_zip) : NULL;
     j->rom = g_strdup(a->rom_path);
@@ -1217,7 +1217,7 @@ static void build_window(App *a)
     int r = 0;
 
     a->win = gtk_application_window_new(a->gapp);
-    gtk_window_set_title(GTK_WINDOW(a->win), "Golden Patcher");
+    gtk_window_set_title(GTK_WINDOW(a->win), "Power Patcher");
     gtk_window_set_resizable(GTK_WINDOW(a->win), FALSE);
     /* The frame is the system's: no title bar of our own. Testers on a display with no window
      * manager (screenshots on Xvfb) can ask for GTK's standard one, the one GNOME shows. */
@@ -1240,7 +1240,7 @@ static void build_window(App *a)
     gtk_widget_set_margin_top(head, 14);
     gtk_widget_set_margin_start(head, 18);
     gtk_widget_set_margin_end(head, 18);
-    gtk_box_append(GTK_BOX(head), label_new("Golden Patcher", "heading", 0));
+    gtk_box_append(GTK_BOX(head), label_new("Power Patcher", "heading", 0));
     gtk_box_append(GTK_BOX(head), label_new("Makes a Copland start-up disk for your Macintosh from your own copy "
                                             "of the D11E4 release.", "caption", 0));
     gtk_box_append(GTK_BOX(root), head);

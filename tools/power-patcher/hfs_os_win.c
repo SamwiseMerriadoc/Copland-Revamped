@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * hfs_os_win.c — Golden Patcher PROTOTYPE: file access for GNU libhfs on Windows.
+ * hfs_os_win.c — Power Patcher PROTOTYPE: file access for GNU libhfs on Windows.
  *
  * libhfs keeps its system-dependent part in one file, os.c, and ships only a Unix one (os/unix.c).
  * This is the Windows one: the same six functions with the same results. fetch_libhfs.sh copies it

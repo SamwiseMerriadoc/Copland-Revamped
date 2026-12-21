@@ -6,18 +6,18 @@
 # MSYS2's UCRT64 packages, so nothing else needs to be installed. GLib finds lib\gio\modules and
 # share\ beside its own DLLs.
 #
-# Run in an MSYS2 UCRT64 shell, in tools/golden-patcher-proto, after `make CC=gcc`,
+# Run in an MSYS2 UCRT64 shell, in tools/power-patcher, after `make CC=gcc`,
 # `make CC=gcc gui` and with the helper programs beside them. Needs ntldd and zip
-# (pacman: mingw-w64-ucrt-x86_64-ntldd, zip). Writes OUT_DIR/Golden-Patcher-Windows-x64.zip.
+# (pacman: mingw-w64-ucrt-x86_64-ntldd, zip). Writes OUT_DIR/Power-Patcher-Windows-x64.zip.
 set -eu
 out=$1
 . ./package/common.sh
-name=Golden-Patcher-Windows-x64
+name=Power-Patcher-Windows-x64
 d=$out/$name
 rm -rf "$d" "$out/$name.zip"
 mkdir -p "$d/lib/gio/modules" "$d/share/glib-2.0/schemas" "$d/licenses"
 
-for f in golden-patcher.exe golden-patcher-cli.exe goldenpatch.exe enduserpatch.exe mkcfmapp.exe; do
+for f in power-patcher.exe power-patcher-cli.exe goldenpatch.exe enduserpatch.exe mkcfmapp.exe; do
     cp -p "$f" "$d/"
 done
 cp -p /ucrt64/lib/gio/modules/*.dll "$d/lib/gio/modules/"
@@ -61,9 +61,9 @@ write_sources_head "$d/SOURCES.txt"
 } >> "$d/SOURCES.txt"
 
 cp -p COPYING "$d/COPYING.txt"
-write_readme "$d/README.txt" "Windows (64-bit, Windows 10 or later): open golden-patcher.exe in this folder; keep
+write_readme "$d/README.txt" "Windows (64-bit, Windows 10 or later): open power-patcher.exe in this folder; keep
 the folder together. The program is not signed, so Windows may say it is from an unknown
-publisher: choose \"More info\", then \"Run anyway\". golden-patcher-cli.exe is the same
+publisher: choose \"More info\", then \"Run anyway\". power-patcher-cli.exe is the same
 program for the command line."
 # Windows line endings for the text files, so Notepad shows them as written
 for f in "$d/README.txt" "$d/SOURCES.txt" "$d/COPYING.txt"; do

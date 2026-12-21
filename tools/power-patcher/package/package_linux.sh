@@ -6,16 +6,16 @@
 # desktop installations of Fedora and Ubuntu have them. Built on an older system than the users'
 # (GitHub's Ubuntu 24.04), so it runs on the newer ones.
 #
-# Run in tools/golden-patcher-proto after `make` and `make gui`, with the helper programs beside
-# them. Writes OUT_DIR/Golden-Patcher-Linux-x86_64.tar.gz.
+# Run in tools/power-patcher after `make` and `make gui`, with the helper programs beside
+# them. Writes OUT_DIR/Power-Patcher-Linux-x86_64.tar.gz.
 set -eu
 out=$1
 . ./package/common.sh
-name=Golden-Patcher-Linux-x86_64
+name=Power-Patcher-Linux-x86_64
 d=$out/$name
 rm -rf "$d" "$out/$name.tar.gz"
 mkdir -p "$d"
-for f in golden-patcher golden-patcher-cli goldenpatch enduserpatch mkcfmapp; do
+for f in power-patcher power-patcher-cli goldenpatch enduserpatch mkcfmapp; do
     cp -p "$f" "$d/"
     strip "$d/$f"
 done
@@ -27,10 +27,10 @@ gtk=$(pkg-config --modversion gtk4)
 write_sources_head "$d/SOURCES.txt"
 echo "GTK 4, GLib and the other libraries come from your own system; this download holds none." >> "$d/SOURCES.txt"
 cp -p COPYING "$d/COPYING"
-write_readme "$d/README.txt" "Linux (x86_64; C library glibc $glibc or later, GTK 4.10 or later): run ./golden-patcher
+write_readme "$d/README.txt" "Linux (x86_64; C library glibc $glibc or later, GTK 4.10 or later): run ./power-patcher
 in this folder. It needs GTK 4 and glib-networking from your system: Fedora 40 and later and
 Ubuntu 24.04 and later have them on the desktop (if not: Fedora \"sudo dnf install gtk4
-glib-networking\", Ubuntu \"sudo apt install libgtk-4-1 glib-networking\"). golden-patcher-cli
+glib-networking\", Ubuntu \"sudo apt install libgtk-4-1 glib-networking\"). power-patcher-cli
 is the same program for the command line. (Built with GTK $gtk.)"
 
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"

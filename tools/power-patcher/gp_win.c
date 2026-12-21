@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_win.c — Golden Patcher PROTOTYPE, Windows only (see gp_win.h). On other systems this file
+ * gp_win.c — Power Patcher PROTOTYPE, Windows only (see gp_win.h). On other systems this file
  * compiles to nothing.
  */
 #ifdef _WIN32

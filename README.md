@@ -4,13 +4,13 @@ Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and repro
 
 > Apple ROMs, Copland disk images and other Apple binaries are **not** part of this repository. You need your own copies to run anything in the emulator.
 
-## Download the Golden Patcher (preview)
+## Download the Power Patcher (preview)
 
-The Golden Patcher makes a Copland start-up disk for your Power Macintosh (through a BlueSCSI adapter) or for an emulator, from your own copy of the D11E4 release. It includes no Apple or Copland files: you need your own `Copland D11E4.sit` and your Macintosh's ROM.
+The Power Patcher makes a Copland start-up disk for your Power Macintosh (through a BlueSCSI adapter) or for an emulator, from your own copy of the D11E4 release. It includes no Apple or Copland files: you need your own `Copland D11E4.sit` and your Macintosh's ROM.
 
-**[Windows](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Golden-Patcher-Windows-x64.zip)** (10 or later, 64-bit) · **[Mac OS X](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Golden-Patcher-Mac-OS-X-arm64.zip)** (15 or later, Apple silicon) · **[Linux](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Golden-Patcher-Linux-x86_64.tar.gz)** (x86_64, GTK 4.10 or later)
+**[Windows](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Windows-x64.zip)** (10 or later, 64-bit) · **[Mac OS X](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Mac-OS-X-arm64.zip)** (15 or later, Apple silicon) · **[Linux](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Linux-x86_64.tar.gz)** (x86_64, GTK 4.10 or later)
 
-The downloads are not signed, so Windows and Mac OS X ask once before the first start; the README in each download says how. This is a preview: the Windows and Mac OS X downloads have not yet built a disk on a real Windows PC or Mac. [All releases](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases) · [How the patcher works](tools/golden-patcher-proto/README.md)
+The downloads are not signed, so Windows and Mac OS X ask once before the first start; the README in each download says how. This is a preview: the Windows and Mac OS X downloads have not yet built a disk on a real Windows PC or Mac. [All releases](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases) · [How the patcher works](tools/power-patcher/README.md)
 
 ## Current Status
 
@@ -65,4 +65,4 @@ python3 tests/b3_stress_suite/run_cst.py --machine pm7500
 
 ## License
 
-The project's own code and documentation are released under the [MIT License](LICENSE). Third-party software the project builds on (for example the DingusPPC emulator, see [third_party/README.md](third_party/README.md)) keeps its own licence. In particular, [tools/scripts/dingusppc_copland.patch](tools/scripts/dingusppc_copland.patch) modifies DingusPPC and is therefore licensed under the GNU GPL v3.0, not MIT. The end-user patcher prototype in [tools/golden-patcher-proto](tools/golden-patcher-proto/README.md) links GNU libhfs and is therefore licensed under the GNU GPL v2.0 or later ([COPYING](tools/golden-patcher-proto/COPYING)), not MIT. Apple ROMs, Copland disk images and other Apple software are not part of this repository and are not covered by this licence.
+The project's own code and documentation are released under the [MIT License](LICENSE). Third-party software the project builds on (for example the DingusPPC emulator, see [third_party/README.md](third_party/README.md)) keeps its own licence. In particular, [tools/scripts/dingusppc_copland.patch](tools/scripts/dingusppc_copland.patch) modifies DingusPPC and is therefore licensed under the GNU GPL v3.0, not MIT. The end-user patcher prototype in [tools/power-patcher](tools/power-patcher/README.md) links GNU libhfs and is therefore licensed under the GNU GPL v2.0 or later ([COPYING](tools/power-patcher/COPYING)), not MIT. Apple ROMs, Copland disk images and other Apple software are not part of this repository and are not covered by this licence.

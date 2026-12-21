@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * gp_win.h — Golden Patcher PROTOTYPE, Windows only: the POSIX calls gp_core.c uses that Windows
+ * gp_win.h — Power Patcher PROTOTYPE, Windows only: the POSIX calls gp_core.c uses that Windows
  * lacks, written with the Win32 API (gp_win.c). File names are UTF-8 on both sides: the program's
  * manifest (gp_win.manifest) makes UTF-8 the code page of the C library's narrow calls.
  */

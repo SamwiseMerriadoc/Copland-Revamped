@@ -32,7 +32,7 @@
  * tool can never silently produce a partial or divergent golden.
  *
  * End-user mode (--end-user; owner decision 2026-12-19, "Native route": the end-user patcher's B3
- * step without Python). The end-user patcher (tools/golden-patcher-proto, the patcher on Linux, Mac
+ * step without Python). The end-user patcher (tools/power-patcher, the patcher on Linux, Mac
  * OS X and Windows) builds a fresh B2 volume from the user's release and ran the frozen Python with
  * the golden-path flags but its own RAM ceiling. This mode runs the same port on such a volume:
  *  - --ram-ceiling-mb is required and may be any value from 1 MB up; 256 and below leave the F-28
