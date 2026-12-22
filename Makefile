@@ -65,7 +65,8 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/CarbonLib.pef \
 	$(PEF_DIR)/CarbonNetworking.pef \
 	$(PEF_DIR)/templates/ExamplePanel.pef \
-	$(PEF_DIR)/templates/ExampleHelper.pef
+	$(PEF_DIR)/templates/ExampleHelper.pef \
+	$(PEF_DIR)/ResourceDecompressLimits.bin
 ifneq ($(M68K_TOOLS),)
 PEF_TARGETS  += $(PEF_DIR)/68kExceptionVectors.pef
 endif
@@ -171,6 +172,17 @@ $(PEF_DIR)/gestalt_hardware.ppc.o: source/copland/system/gestalt_hardware.c | $(
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/GestaltHardware.pef: $(PEF_DIR)/gestalt_hardware.ppc.o config/pef/gestalt_hardware.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/gestalt_hardware.json
+
+# F-38: not a PEF but a piece of code that goldenpatch writes into D11E4's Resources library, linked at its
+# offsets there. It may not use r2, a data section, a jump table or any library routine.
+RDL_CFLAGS   := -fno-jump-tables -mno-multiple -fno-builtin -fno-tree-loop-distribute-patterns \
+                -fno-strict-aliasing -fno-stack-protector -fno-asynchronous-unwind-tables
+$(PEF_DIR)/resource_decompress_limits.ppc.o: source/copland/system/resource_decompress_limits.c include/copland/resource_decompress_limits.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(RDL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ResourceDecompressLimits.bin: $(PEF_DIR)/resource_decompress_limits.ppc.o config/pef/resource_decompress_limits.ld
+	$(PPC_CC) $(PPC_ARCH) -nostdlib -static -Wl,-T,$(CURDIR)/config/pef/resource_decompress_limits.ld \
+		-Wl,--build-id=none -Wl,--orphan-handling=error $(CURDIR)/$< -o $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf
+	$(PPC_CC:gcc=objcopy) -O binary $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf $(CURDIR)/$@
 
 # DebuggerSwitch: faceless end-user 'appe' (owner decision 2026-12-18; Study C addendum).
 $(PEF_DIR)/debugger_switch.ppc.o: source/copland/system/debugger_switch.c | $(PEF_DIR)

@@ -53,6 +53,7 @@
 #include "coplandhost/sha256.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 #include "lo_pef_fixture.h"
+#include "resource_decompress_limits_blob.h"
 #include "map_body_model.h"
 
 /* ------------------------------------------------------------------ big-endian helpers
@@ -3627,6 +3628,480 @@ static void case_sharedrec_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ B4 batch 11: in-place word patches
+ * (F-41, F-45, F-42, F-44 step 1). One synthetic data fork builder for the four ops: section 0 is a word
+ * pattern with the op's old words at its offsets. The real cases run on scratch copies of the libraries of the
+ * batch 10 image (skipped when those are not there); the op's own pinned hashes are the check. */
+#define B11_CODE_OFF 0x80u
+
+typedef struct {
+    const uint32_t *off, *before, *after;
+    size_t n;
+    void (*hook)(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+} b11_op;
+
+static const uint32_t ctxtype_at[] = {
+    0x00000C58u,
+};
+static const uint32_t ctxtype_before[] = {
+    0x480000A0u,
+};
+static const uint32_t ctxtype_after[] = {
+    0x48000004u,
+};
+static const b11_op b11_ctxtype = { ctxtype_at, ctxtype_before, ctxtype_after, sizeof ctxtype_at / sizeof ctxtype_at[0],
+    ch_stage4b_test_context_layer_type_patch };
+
+static const uint32_t floatcls_at[] = {
+    0x0001C008u, 0x0001C00Cu, 0x0001C010u, 0x0001C014u, 0x0001C018u, 0x0001C01Cu,
+    0x0001C020u, 0x0001C024u, 0x0001C028u, 0x0001C02Cu, 0x0001C030u, 0x0001C034u,
+    0x0001C038u, 0x0001C03Cu, 0x0001C040u, 0x0001C044u, 0x0001C048u, 0x0001C04Cu,
+};
+static const uint32_t floatcls_before[] = {
+    0x54A5073Eu, 0x2C850001u, 0x4086001Cu, 0x80C100ACu, 0x38E0FFFFu, 0x7F063840u,
+    0x409A000Cu, 0x39000000u, 0xB1010074u, 0xA92100AAu, 0x5529073Eu, 0x2F890003u,
+    0x409E0018u, 0x814100ACu, 0x280A0000u, 0x4082000Cu, 0x39600000u, 0xB1610074u,
+};
+static const uint32_t floatcls_after[] = {
+    0x7CA62670u, 0x2C86007Cu, 0x41860040u, 0x54A5073Eu, 0x80C100ACu, 0x2C850001u,
+    0x40860010u, 0x2F06FFFFu, 0x409A0028u, 0x48000014u, 0x2F850003u, 0x409E001Cu,
+    0x28060000u, 0x40820014u, 0x39000000u, 0xB1010074u, 0x60000000u, 0x60000000u,
+};
+static const b11_op b11_floatcls = { floatcls_at, floatcls_before, floatcls_after, sizeof floatcls_at / sizeof floatcls_at[0],
+    ch_stage4b_test_float_wdef_class_patch };
+
+static const uint32_t rejoin_at[] = {
+    0x0000D900u, 0x0000D904u, 0x0000D908u, 0x0000D90Cu, 0x0000D910u, 0x0000D914u,
+    0x0000D918u, 0x0000D91Cu, 0x0000D920u, 0x0000D924u, 0x0000D928u, 0x0000D92Cu,
+    0x0000D930u, 0x0000D934u, 0x0000D938u, 0x0000D93Cu, 0x0000D940u, 0x0000D944u,
+    0x0000D948u, 0x0000D94Cu,
+};
+static const uint32_t rejoin_before[] = {
+    0x81810044u, 0x91810048u, 0x80610048u, 0x2B830000u, 0x419E0040u, 0x80810048u,
+    0x38A00001u, 0x98A40021u, 0x80C10048u, 0x81060010u, 0x80E80000u, 0x80670010u,
+    0x38810048u, 0x4BFFC8F1u, 0x60000000u, 0xB061003Cu, 0x80810048u, 0x28040000u,
+    0x41820008u, 0x4BFFFFC8u,
+};
+static const uint32_t rejoin_after[] = {
+    0x80810044u, 0x90810048u, 0x28040000u, 0x41820044u, 0x38A00001u, 0x98A40021u,
+    0x80040024u, 0x28000006u, 0x4082000Cu, 0x38000000u, 0x90040024u, 0x81040010u,
+    0x80E80000u, 0x80670010u, 0x38810048u, 0x4BFFC8E9u, 0x80810048u, 0x28040000u,
+    0x4082FFC8u, 0x60000000u,
+};
+static const b11_op b11_rejoin = { rejoin_at, rejoin_before, rejoin_after, sizeof rejoin_at / sizeof rejoin_at[0],
+    ch_stage4b_test_rejoin_chain_priority_patch };
+
+static const uint32_t aeown_at[] = {
+    0x00001048u, 0x000010E4u, 0x00001B44u, 0x00001B48u, 0x00001B4Cu, 0x00002E38u,
+    0x00002E3Cu, 0x00002E40u, 0x00002E44u, 0x00002E48u, 0x00002E4Cu, 0x00002E50u,
+    0x00002E54u, 0x00002E58u, 0x00002E5Cu, 0x00002E60u, 0x00002E64u, 0x00002E68u,
+    0x00002F80u, 0x00002F84u, 0x00002F88u, 0x00002F8Cu, 0x00002F90u, 0x00002F94u,
+    0x00002F98u, 0x00002FDCu, 0x00002FE0u, 0x00002FE4u, 0x00002FE8u, 0x00002FECu,
+    0x00002FF0u, 0x00002FF4u, 0x00002FF8u, 0x00002FFCu, 0x00003000u, 0x00003004u,
+    0x00003008u, 0x0000300Cu, 0x00003010u, 0x00003014u, 0x00003018u, 0x0000301Cu,
+    0x00003020u, 0x00003024u, 0x00003028u, 0x0000302Cu, 0x00003030u, 0x00003034u,
+    0x00003038u, 0x0000303Cu, 0x00003040u, 0x00003044u, 0x00003048u, 0x00003054u,
+    0x00003058u, 0x0000305Cu, 0x00003060u,
+};
+static const uint32_t aeown_before[] = {
+    0x40820008u, 0x40820008u, 0x80A2FFC4u, 0x31050010u, 0x38603F2Au, 0x90E10038u,
+    0x81010038u, 0x81280000u, 0x39406C69u, 0x3D4A6B65u, 0x7D4A50F8u, 0x7C895040u,
+    0x4186000Cu, 0x3860F958u, 0x48000014u, 0x81610038u, 0x8181005Cu, 0x916C0000u,
+    0x90610018u, 0x9081001Cu, 0x80610018u, 0x80830004u, 0x80A40000u, 0x80C1001Cu,
+    0x90C50004u, 0x80610058u, 0x4BFFFBD5u, 0x60000000u, 0x2C030000u, 0x4082000Cu,
+    0x3860F958u, 0x48000074u, 0x80810058u, 0x80A40004u, 0x80C50000u, 0x80E60004u,
+    0x90E10038u, 0x81010038u, 0x28880000u, 0x41860050u, 0x81210038u, 0x8149000Cu,
+    0x2B0A0000u, 0x419A0014u, 0x81610038u, 0x806B000Cu, 0x4800495Du, 0x80410014u,
+    0x80610038u, 0x48004909u, 0x80410014u, 0x7C7F1B78u, 0x7FE3FB78u, 0x60000000u,
+    0x80610038u, 0x48004901u, 0x80410014u,
+};
+static const uint32_t aeown_after[] = {
+    0x408201D8u, 0x4082013Cu, 0x806100ACu, 0x48000E5Du, 0x4800042Cu, 0x28070000u,
+    0x4182FFE4u, 0x81270000u, 0x3D40949Au, 0x614A9396u, 0x7C095040u, 0x4082FFD0u,
+    0x8181005Cu, 0x90EC0000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x80A30004u, 0x80C50000u, 0x90860004u, 0x80040004u, 0x28000000u, 0x40820008u,
+    0x90A40004u, 0x4BFFFBD9u, 0x2C030000u, 0x41820080u, 0x80810058u, 0x80A40004u,
+    0x80C50000u, 0x83E60004u, 0x281F0000u, 0x41820068u, 0x813F0000u, 0x3D40949Au,
+    0x614A9396u, 0x7C095040u, 0x40820054u, 0x817F0004u, 0x7C0B2840u, 0x40820048u,
+    0x38000000u, 0x901F0000u, 0x901F0004u, 0x807F000Cu, 0x28030000u, 0x4182000Cu,
+    0x48004955u, 0x80410014u, 0x7FE3FB78u, 0x48004901u, 0x80410014u, 0x7FE3FB78u,
+    0x48004905u, 0x80410014u, 0x60000000u,
+};
+static const b11_op b11_aeown = { aeown_at, aeown_before, aeown_after, sizeof aeown_at / sizeof aeown_at[0],
+    ch_stage4b_test_desc_info_owner_patch };
+
+/* corrupt: 0 none, else old word corrupt - 1 is wrong; after: the fork holds the new words */
+static void b11_fork(const b11_op *o, ch_buf *b, int corrupt, int after)
+{
+    const uint32_t code_len = o->off[o->n - 1] + 0x40u;
+    uint8_t *p;
+    uint32_t i;
+    size_t k;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, B11_CODE_OFF + code_len);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, code_len, code_len, code_len, B11_CODE_OFF, 0);
+    for (i = 0; i + 4 <= code_len; i += 4)
+        put32(p + B11_CODE_OFF + i, 0x7C000000u + i);
+    for (k = 0; k < o->n; k++)
+        put32(p + B11_CODE_OFF + o->off[k], after ? o->after[k] : o->before[k]);
+    if (corrupt)
+        p[B11_CODE_OFF + o->off[corrupt - 1] + 3] ^= 0x01;
+}
+
+/* a refused input: wrong hash (real pins), one wrong old word, or an unexpected result */
+static void b11_case(const b11_op *o, int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+
+    b11_fork(o, &b, corrupt, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    o->hook(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void b11_hashes(const b11_op *o, char sha_in[65], char sha_out[65])
+{
+    ch_buf b, e;
+
+    b11_fork(o, &b, 0, 0);
+    b11_fork(o, &e, 0, 1);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_buf_free(&b);
+    ch_buf_free(&e);
+}
+
+static void b11_patch_ok(const b11_op *o)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+
+    b11_hashes(o, sha_in, sha_out);
+    b11_fork(o, &b, 0, 0);
+    b11_fork(o, &e, 0, 1);
+    o->hook(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "batch 11: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* applying an op to its own result is refused */
+static void b11_twice(const b11_op *o)
+{
+    ch_buf b;
+    char sha_in[65], sha_out[65];
+
+    b11_hashes(o, sha_in, sha_out);
+    b11_fork(o, &b, 0, 0);
+    o->hook(&b, sha_in, sha_out);
+    o->hook(&b, sha_in, sha_out);
+    g_hook_returned = 1;
+}
+
+static void case_ctxtype_wrong_hash(void) { b11_case(&b11_ctxtype, 0, 1); }
+static void case_ctxtype_wrong_first(void) { b11_case(&b11_ctxtype, 1, 0); }
+static void case_ctxtype_wrong_result(void) { b11_case(&b11_ctxtype, 0, 0); }
+static void case_ctxtype_twice(void) { b11_twice(&b11_ctxtype); }
+static void case_ctxtype_patch_ok(void) { b11_patch_ok(&b11_ctxtype); }
+
+static void case_floatcls_wrong_hash(void) { b11_case(&b11_floatcls, 0, 1); }
+static void case_floatcls_wrong_first(void) { b11_case(&b11_floatcls, 1, 0); }
+static void case_floatcls_wrong_last(void) { b11_case(&b11_floatcls, 18, 0); }
+static void case_floatcls_wrong_result(void) { b11_case(&b11_floatcls, 0, 0); }
+static void case_floatcls_twice(void) { b11_twice(&b11_floatcls); }
+static void case_floatcls_patch_ok(void) { b11_patch_ok(&b11_floatcls); }
+
+static void case_rejoin_wrong_hash(void) { b11_case(&b11_rejoin, 0, 1); }
+static void case_rejoin_wrong_first(void) { b11_case(&b11_rejoin, 1, 0); }
+static void case_rejoin_wrong_last(void) { b11_case(&b11_rejoin, 20, 0); }
+static void case_rejoin_wrong_result(void) { b11_case(&b11_rejoin, 0, 0); }
+static void case_rejoin_twice(void) { b11_twice(&b11_rejoin); }
+static void case_rejoin_patch_ok(void) { b11_patch_ok(&b11_rejoin); }
+
+static void case_aeown_wrong_hash(void) { b11_case(&b11_aeown, 0, 1); }
+static void case_aeown_wrong_first(void) { b11_case(&b11_aeown, 1, 0); }
+static void case_aeown_wrong_last(void) { b11_case(&b11_aeown, 57, 0); }
+static void case_aeown_wrong_result(void) { b11_case(&b11_aeown, 0, 0); }
+static void case_aeown_twice(void) { b11_twice(&b11_aeown); }
+static void case_aeown_patch_ok(void) { b11_patch_ok(&b11_aeown); }
+
+static void case_ctxtype_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("ctxtype_real_ok", "/build/b4b11/Windows.data", "/build/b4b11/Windows.data", &b, &r))
+        return;
+    ch_stage4b_test_context_layer_type_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_floatcls_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("floatcls_real_ok", "/build/b4b11/Windows.data", "/build/b4b11/Windows.data", &b, &r))
+        return;
+    ch_stage4b_test_context_layer_type_patch(&b, NULL, NULL);
+    ch_stage4b_test_float_wdef_class_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_rejoin_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("rejoin_real_ok", "/build/b4b11/Resources.data", "/build/b4b11/Resources.data", &b, &r))
+        return;
+    ch_stage4b_test_rejoin_chain_priority_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_aeown_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("aeown_real_ok", "/build/b4b11/AEL.data", "/build/b4b11/AEL.data", &b, &r))
+        return;
+    ch_stage4b_test_desc_info_owner_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ privateinterfacelib_fragregisterfilelibs (F-43).
+ * The synthetic input is a loader-only fragment with D11E4's two import libraries (lo_pef_fixture.h); the
+ * output is read back with the linkage reader. */
+static void pi_fork(ch_buf *b)
+{
+    static const fx_lib libs[2] = { { "LowMem", 1, 0, 0 }, { "TextUtils", 1, 0, 0 } };
+
+    fx_build(b, libs, 2, 2, 1, NULL, 0, 0);
+}
+
+/* 1 if the fragment has the added re-export, from its own import library, beside the two old ones */
+static int pi_linkage_ok(const ch_buf *b)
+{
+    static const char *const libs[3] = { "LowMem", "TextUtils", "CodeFragments" };
+    ch_pef_linkage l;
+    char err[160];
+    unsigned i, found = 0;
+    int ok;
+
+    if (ch_pef_linkage_read(b->p, b->len, &l, err, sizeof err) != 0) {
+        fprintf(stderr, "privateif: %s\n", err);
+        return 0;
+    }
+    ok = l.n_libs == 3 && l.n_imps == 3 && l.n_exps == 3;
+    for (i = 0; ok && i < 3; i++) {
+        ok = strcmp(l.libs[i].name, libs[i]) == 0 && l.libs[i].count == 1 && l.libs[i].first == i && !l.libs[i].weak;
+        found += strcmp(l.exps[i].name, "FragRegisterFileLibs") == 0;
+    }
+    ok = ok && strcmp(l.imps[2].name, "FragRegisterFileLibs") == 0 && !l.imps[2].weak;
+    ch_pef_linkage_free(&l);
+    return ok && found == 1;
+}
+
+/* real_in: check against the real input hash; bad_out: expect another result */
+static void pi_case(int real_in, int bad_out, size_t max_len)
+{
+    ch_buf b;
+    char sha[65];
+
+    pi_fork(&b);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_privateif_patch(&b, real_in ? NULL : sha, bad_out ? sha : NULL, max_len);
+    g_hook_returned = 1;
+}
+
+/* the real output pin does not fit the synthetic fragment, so the good cases pin the helper's own result */
+static void pi_good_hashes(char sha_in[65], char sha_out[65])
+{
+    ch_buf b, e;
+
+    pi_fork(&b);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_pef_add_reexport(b.p, b.len, "CodeFragments", "FragRegisterFileLibs", CH_PEF_TVECT_SYMBOL, &e);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_buf_free(&b);
+    ch_buf_free(&e);
+}
+
+static void case_privateif_wrong_hash(void) { pi_case(1, 0, 4096); }
+static void case_privateif_wrong_result(void) { pi_case(0, 1, 4096); }
+
+static void case_privateif_too_big(void)
+{
+    ch_buf b;
+    char sha_in[65], sha_out[65];
+
+    pi_good_hashes(sha_in, sha_out);
+    pi_fork(&b);
+    ch_stage4b_test_privateif_patch(&b, sha_in, sha_out, b.len);
+    g_hook_returned = 1;
+}
+
+static void case_privateif_twice(void)
+{
+    ch_buf b;
+    char sha_in[65], sha_out[65];
+
+    pi_good_hashes(sha_in, sha_out);
+    pi_fork(&b);
+    ch_stage4b_test_privateif_patch(&b, sha_in, sha_out, 4096);
+    ch_stage4b_test_privateif_patch(&b, sha_in, sha_out, 4096);
+    g_hook_returned = 1;
+}
+
+static void case_privateif_patch_ok(void)
+{
+    ch_buf b;
+    char sha_in[65], sha_out[65];
+
+    pi_good_hashes(sha_in, sha_out);
+    pi_fork(&b);
+    ch_stage4b_test_privateif_patch(&b, sha_in, sha_out, 4096);
+    if (!pi_linkage_ok(&b)) {
+        fprintf(stderr, "privateif_patch_ok: unexpected fragment\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+static void case_privateif_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("privateif_real_ok", "/build/b4b11/PIL.data", "/build/b4b11/PIL.data", &b, &r))
+        return;
+    ch_stage4b_test_privateif_patch(&b, NULL, NULL, 4096);
+    if (b.len != 352 || !pi_linkage_ok(&b)) {
+        fprintf(stderr, "privateif_real_ok: unexpected fragment\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ resources_decompress_limits (F-38).
+ * The op writes four words and two code areas. Synthetic fork: section 0 long enough for the second area,
+ * with the four old words. The decoders themselves are tested in test_resource_decompress_limits.c. */
+#define RDL_T_LEN 0x11100u
+
+static const uint32_t rdl_at[4] = { 0x61A4u, 0x65F4u, 0xFD08u, 0x10BB8u };
+static const uint32_t rdl_before[4] = { 0x4800B0ADu, 0x4800AC5Du, 0x7C0802A6u, 0x7C0802A6u };
+static const uint32_t rdl_after[4] = { 0x4800AE65u, 0x4800A9E1u, 0x80E10000u, 0x80E10000u };
+
+/* corrupt: 0 none, else old word corrupt - 1 is wrong */
+static void rdl_t_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    int k;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, B11_CODE_OFF + RDL_T_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, RDL_T_LEN, RDL_T_LEN, RDL_T_LEN, B11_CODE_OFF, 0);
+    for (k = 0; k < 4; k++)
+        put32(p + B11_CODE_OFF + rdl_at[k], rdl_before[k] ^ (uint32_t)(corrupt == k + 1));
+}
+
+static void rdl_t_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+
+    rdl_t_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_decompress_limits_patch(&b, real_sha_in ? NULL : sha, sha);
+    g_hook_returned = 1;
+}
+
+static void case_rdl_wrong_hash(void) { rdl_t_case(0, 1); }
+static void case_rdl_wrong_first(void) { rdl_t_case(1, 0); }
+static void case_rdl_wrong_last(void) { rdl_t_case(4, 0); }
+static void case_rdl_wrong_result(void) { rdl_t_case(0, 0); }
+
+static void case_rdl_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha[65], out[65];
+    int k;
+
+    rdl_t_fork(&b, 0);
+    rdl_t_fork(&e, 0);
+    for (k = 0; k < 4; k++)
+        put32(e.p + B11_CODE_OFF + rdl_at[k], rdl_after[k]);
+    /* the two areas are the tracked blob's, which begins at the first area and spans both */
+    memcpy(e.p + B11_CODE_OFF + 0xFD08u, ch_rdl_blob, 0xC44u);
+    memcpy(e.p + B11_CODE_OFF + 0x10BB8u, ch_rdl_blob + (0x10BB8u - 0xFD08u), 0x494u);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_sha256_hex(e.p, e.len, out);
+    ch_stage4b_test_decompress_limits_patch(&b, sha, out);
+    g_hook_returned = 1;
+}
+
+static void case_rdl_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("rdl_real_ok", "/build/b4b11/Resources.data", "/build/b4b11/Resources.data", &b, &r))
+        return;
+    ch_stage4b_test_rejoin_chain_priority_patch(&b, NULL, NULL);
+    ch_stage4b_test_decompress_limits_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ finder_keep_start_folder (F-46): the batch 11 word
+ * patch cases on its 25 words. */
+static const uint32_t start_at[] = {
+    0x000498B8u, 0x000498BCu, 0x000498C0u, 0x000498C4u, 0x000498C8u, 0x000498CCu,
+    0x000498D0u, 0x000498D4u, 0x000498D8u, 0x000498DCu, 0x000498E0u, 0x000498E4u,
+    0x000498E8u, 0x000498ECu, 0x000498F0u, 0x000498F4u, 0x000498F8u, 0x000498FCu,
+    0x00049900u, 0x00049904u, 0x00049908u, 0x0004990Cu, 0x00049910u, 0x00049914u,
+    0x00049918u,
+};
+static const uint32_t start_before[] = {
+    0x7F83E378u, 0x7FA4EB78u, 0x480021CDu, 0x60000000u, 0x7C7E1B78u, 0x2C1E0000u,
+    0x41820108u, 0x3BE00000u, 0x7FA3EB78u, 0xA89C0088u, 0x7FC5F378u, 0x4BFCA8D1u,
+    0x60000000u, 0x5460063Eu, 0x28000000u, 0x41820028u, 0x7FA3EB78u, 0xA89C0088u,
+    0x7FC5F378u, 0x4BFCA71Du, 0x60000000u, 0x5460063Eu, 0x28000000u, 0x41820008u,
+    0x3BE00001u,
+};
+static const uint32_t start_after[] = {
+    0x480021D5u, 0x7C7E1B79u, 0x41820118u, 0x2C1D0000u, 0x40820018u, 0x7F83E378u,
+    0x38800001u, 0x480021B9u, 0x7C03F000u, 0x418200FCu, 0x3BE00000u, 0x7FA3EB78u,
+    0xA89C0088u, 0x7FC5F378u, 0x4BFCA8C5u, 0x5460063Fu, 0x41820024u, 0x7FA3EB78u,
+    0xA89C0088u, 0x7FC5F378u, 0x4BFCA719u, 0x5460063Fu, 0x4182000Cu, 0x3BE00001u,
+    0x60000000u,
+};
+static const b11_op b11_start = { start_at, start_before, start_after, sizeof start_at / sizeof start_at[0],
+    ch_stage4b_test_start_folder_patch };
+
+static void case_f46_start_wrong_hash(void) { b11_case(&b11_start, 0, 1); }
+static void case_f46_start_wrong_first(void) { b11_case(&b11_start, 1, 0); }
+static void case_f46_start_wrong_last(void) { b11_case(&b11_start, 25, 0); }
+static void case_f46_start_wrong_result(void) { b11_case(&b11_start, 0, 0); }
+static void case_f46_start_twice(void) { b11_twice(&b11_start); }
+static void case_f46_start_patch_ok(void) { b11_patch_ok(&b11_start); }
+
+static void case_f46_start_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("f46_start_real_ok", "/build/b4b11/Finder.data", "/build/b4b11/Finder.data", &b, &r))
+        return;
+    ch_stage4b_test_start_folder_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ lowmem_hwcfgflags (FBB-14).
  * A synthetic LowMem data fork: the code section at container offset 0x80, a word pattern, and the five old
  * words at code+0xB78, written out independently of stage4b.c. */
@@ -4008,6 +4483,52 @@ static const tc_case g_cases[] = {
     { "mapbody_real_ok", 0, NULL, case_mapbody_real_ok },
     { "fontdir_patch_ok", 0, NULL, case_fontdir_patch_ok },
     { "fontdir_real_ok", 0, NULL, case_fontdir_real_ok },
+    { "ctxtype_wrong_hash", 1, "refusing the F-41 patch", case_ctxtype_wrong_hash },
+    { "ctxtype_wrong_first", 1, "unexpected Windows bytes at code+0xc58", case_ctxtype_wrong_first },
+    { "ctxtype_wrong_result", 1, "not the expected bytes", case_ctxtype_wrong_result },
+    { "ctxtype_twice", 1, "refusing the F-41 patch", case_ctxtype_twice },
+    { "ctxtype_patch_ok", 0, NULL, case_ctxtype_patch_ok },
+    { "floatcls_wrong_hash", 1, "refusing the F-45 patch", case_floatcls_wrong_hash },
+    { "floatcls_wrong_first", 1, "unexpected Windows bytes at code+0x1c008", case_floatcls_wrong_first },
+    { "floatcls_wrong_last", 1, "unexpected Windows bytes at code+0x1c04c", case_floatcls_wrong_last },
+    { "floatcls_wrong_result", 1, "not the expected bytes", case_floatcls_wrong_result },
+    { "floatcls_twice", 1, "refusing the F-45 patch", case_floatcls_twice },
+    { "floatcls_patch_ok", 0, NULL, case_floatcls_patch_ok },
+    { "rejoin_wrong_hash", 1, "refusing the F-42 patch", case_rejoin_wrong_hash },
+    { "rejoin_wrong_first", 1, "unexpected Resources bytes at code+0xd900", case_rejoin_wrong_first },
+    { "rejoin_wrong_last", 1, "unexpected Resources bytes at code+0xd94c", case_rejoin_wrong_last },
+    { "rejoin_wrong_result", 1, "not the expected bytes", case_rejoin_wrong_result },
+    { "rejoin_twice", 1, "refusing the F-42 patch", case_rejoin_twice },
+    { "rejoin_patch_ok", 0, NULL, case_rejoin_patch_ok },
+    { "aeown_wrong_hash", 1, "refusing the F-44 patch", case_aeown_wrong_hash },
+    { "aeown_wrong_first", 1, "unexpected AppleEventsLib bytes at code+0x1048", case_aeown_wrong_first },
+    { "aeown_wrong_last", 1, "unexpected AppleEventsLib bytes at code+0x3060", case_aeown_wrong_last },
+    { "aeown_wrong_result", 1, "not the expected bytes", case_aeown_wrong_result },
+    { "aeown_twice", 1, "refusing the F-44 patch", case_aeown_twice },
+    { "aeown_patch_ok", 0, NULL, case_aeown_patch_ok },
+    { "ctxtype_real_ok", 0, NULL, case_ctxtype_real_ok },
+    { "floatcls_real_ok", 0, NULL, case_floatcls_real_ok },
+    { "rejoin_real_ok", 0, NULL, case_rejoin_real_ok },
+    { "aeown_real_ok", 0, NULL, case_aeown_real_ok },
+    { "privateif_wrong_hash", 1, "not the known input", case_privateif_wrong_hash },
+    { "privateif_wrong_result", 1, "not the expected bytes", case_privateif_wrong_result },
+    { "privateif_too_big", 1, "PrivateInterfaceLib grows to", case_privateif_too_big },
+    { "privateif_twice", 1, "not the known input", case_privateif_twice },
+    { "privateif_patch_ok", 0, NULL, case_privateif_patch_ok },
+    { "privateif_real_ok", 0, NULL, case_privateif_real_ok },
+    { "rdl_wrong_hash", 1, "refusing the F-38 patch", case_rdl_wrong_hash },
+    { "rdl_wrong_first", 1, "unexpected Resources bytes at code+0x61a4", case_rdl_wrong_first },
+    { "rdl_wrong_last", 1, "unexpected Resources bytes at code+0x10bb8", case_rdl_wrong_last },
+    { "rdl_wrong_result", 1, "not the expected bytes", case_rdl_wrong_result },
+    { "rdl_patch_ok", 0, NULL, case_rdl_patch_ok },
+    { "rdl_real_ok", 0, NULL, case_rdl_real_ok },
+    { "f46_start_wrong_hash", 1, "refusing the F-46 patch", case_f46_start_wrong_hash },
+    { "f46_start_wrong_first", 1, "unexpected Finder bytes at code+0x498b8", case_f46_start_wrong_first },
+    { "f46_start_wrong_last", 1, "unexpected Finder bytes at code+0x49918", case_f46_start_wrong_last },
+    { "f46_start_wrong_result", 1, "not the expected bytes", case_f46_start_wrong_result },
+    { "f46_start_twice", 1, "refusing the F-46 patch", case_f46_start_twice },
+    { "f46_start_patch_ok", 0, NULL, case_f46_start_patch_ok },
+    { "f46_start_real_ok", 0, NULL, case_f46_start_real_ok },
     { "sharedrec_wrong_hash", 1, "refusing the FBB-22 patch", case_sharedrec_wrong_hash },
     { "sharedrec_wrong_reload", 1, "unexpected Patches bytes at code+0x7b4", case_sharedrec_wrong_reload },
     { "sharedrec_wrong_call", 1, "unexpected Patches bytes at code+0x7b8", case_sharedrec_wrong_call },

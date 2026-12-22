@@ -74,10 +74,25 @@ target_link_libraries(wssrsrc PRIVATE coplandhost)
 # realpath(); both are gone (staging is now <dst>.partial next to the output image, path
 # resolution is ch_abspath() — _fullpath on Windows), so the target builds on Windows
 # too (portability batch, Claude 2026-12-15 08:50 item 3).
+# F-38: the bounded resource decompressors are our own PowerPC code, built by `make pef` and tracked like the
+# canonical PEFs (compiler versions give different bytes). goldenpatch carries them as a C array, made here.
+get_filename_component(RDL_BLOB "${CMAKE_CURRENT_SOURCE_DIR}/../../config/pef/canonical/ResourceDecompressLimits.bin"
+                       ABSOLUTE)
+set(RDL_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE INTERNAL "generated headers")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RDL_BLOB}")
+file(READ "${RDL_BLOB}" rdl_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," rdl_bytes "${rdl_hex}")
+string(REGEX REPLACE "((0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],))"
+       "\\1\n" rdl_bytes "${rdl_bytes}")
+file(CONFIGURE OUTPUT "${RDL_GEN_DIR}/resource_decompress_limits_blob.h"
+     CONTENT "/* generated from ResourceDecompressLimits.bin */\nstatic const unsigned char ch_rdl_blob[] = {\n@rdl_bytes@\n};\n"
+     @ONLY)
+
 add_executable(goldenpatch goldenpatch/goldenpatch.c goldenpatch/golden_prepatches.c
                goldenpatch/golden_b2s.c goldenpatch/b2s_apply.c goldenpatch/stage4b.c
                goldenpatch/hfs_hcopy.c)
 target_link_libraries(goldenpatch PRIVATE coplandhost)
+target_include_directories(goldenpatch PRIVATE "${RDL_GEN_DIR}")
 # Ops 48-50 read one tracked build input from the source tree, as the frozen tool does from its
 # REPO_ROOT (copland-os/).
 get_filename_component(GOLDENPATCH_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)

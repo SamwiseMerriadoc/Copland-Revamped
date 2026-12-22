@@ -19,7 +19,11 @@
  * coreresources_exact_length (FBB-20), 2026-12-21; then appleeventslib_null_target (F-40),
  * 2026-12-21; then coreresources_map_body_check (F-35, F-36) and fontobjects_directory_check (F-37),
  * 2026-12-22; then patches_unimplemented_trap_set (FBB-14) and lowmem_hwcfgflags (FBB-14), 2026-12-22; then appleeventslib_handler_result_sign
- * (FBB-21), 2026-12-22; then emulator_ostrap_spelling_retry (FBB-23) and patches_shared_record_copy (FBB-22), 2026-12-22. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * (FBB-21), 2026-12-22; then emulator_ostrap_spelling_retry (FBB-23) and patches_shared_record_copy (FBB-22), 2026-12-22; then windows_context_layer_type (F-41),
+ * windows_float_wdef_class (F-45), resources_rejoin_chain_priority (F-42),
+ * privateinterfacelib_fragregisterfilelibs (F-43) and appleeventslib_desc_info_owner (F-44 step 1), 2026-12-22; then resources_decompress_limits (F-38)
+ * and finder_keep_start_folder (F-46), 2026-12-22.
+ * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -55,6 +59,7 @@
 #include "coplandhost/pef.h"
 
 #include "hfs_hcopy.h"
+#include "resource_decompress_limits_blob.h" /* made by CMake from config/pef/canonical */
 
 /* ------------------------------------------------------------------ shared helpers */
 
@@ -6783,6 +6788,466 @@ static void apply_add_keepsake(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs 
     free(pict_path);
 }
 
+/* ------------------------------------------------------------------ B4 batch 11 (2026-12-22): in-place word patches
+ * A small shared form for ops that only rewrite instructions of section 0 (the code section): the whole input is
+ * pinned by SHA-256, every old word is checked before the first write, and the result is pinned too. A fork that
+ * is not the input (already patched, or half patched) is refused. */
+typedef struct ch_word_patch {
+    uint32_t off, old_w, new_w; /* off: from the start of the code section */
+} ch_word_patch;
+
+#define N_WORDS(t) (sizeof(t) / sizeof((t)[0]))
+
+static void word_patch_fork(ch_buf *old, const char *name, const char *tag, const char *sha_in, const char *sha_out,
+                            const ch_word_patch *w, size_t n)
+{
+    size_t code_off, code_len, k;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("%s is not the known input; refusing the %s patch", name, tag);
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    for (k = 0; k < n; k++) {
+        if (code_off + code_len > old->len || w[k].off + 4u > code_len)
+            ch_die("unexpected %s layout; refusing the %s patch", name, tag);
+        if (ch_rd32(old->p + code_off + w[k].off) != w[k].old_w)
+            ch_die("unexpected %s bytes at code+0x%x", name, (unsigned)w[k].off);
+    }
+    for (k = 0; k < n; k++)
+        ch_wr32(old->p + code_off + w[k].off, w[k].new_w);
+    if (sha_out) {
+        ch_sha256_hex(old->p, old->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the %s %s result is not the expected bytes", tag, name);
+    }
+}
+
+/* Same length out: read the data fork, patch it, write it back. The catalog record does not change. */
+static void apply_word_patch(ch_buf *work, ch_hfs *v, const ch_hfs_file *files, size_t n_files, const char *path,
+                             const char *name, const char *tag, const char *sha_in, const char *sha_out,
+                             const ch_word_patch *w, size_t n)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, path);
+    ch_buf old;
+
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    word_patch_fork(&old, name, tag, sha_in, sha_out, w, n);
+    pad_to_physical(&old, ent->d_py_len, name);
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ windows_context_layer_type (F-41).
+ * D11E4's SetupContextLayer makes an 'appl' window layer only for processes of four file types (ƒNDR, APPC,
+ * APPL, FNDR). A program of an unusual type that loads Windows gets the line-698 assert and no layer, so its
+ * windows have nowhere to go. DEVIATION from D11E4: the fall-through at code+0xC58 goes to the layer block too.
+ * System 7.5.5 has no such gate. The four accepted types take the same path as before. */
+#define WINDOWS_CONTEXT_LAYER_TYPE_IN_SHA256 "5fd566691b56622f9f0f83b40366a1e0d467a75d852a4604aae42b8971e90650"
+#define WINDOWS_CONTEXT_LAYER_TYPE_OUT_SHA256 "881d0c70a0a0ea15df5b345350f905fcdb35fdb47e731c6ed482acce0d7ed1ce"
+
+static const ch_word_patch ctxtype_words[] = {
+    { 0x00C58u, 0x480000A0u, 0x48000004u }, /* b 0xCF8 (the line-698 assert) -> b +4, into the layer block */
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_context_layer_type_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "Windows", "F-41", sha_in_override ? sha_in_override : WINDOWS_CONTEXT_LAYER_TYPE_IN_SHA256,
+                    sha_out_override ? sha_out_override : WINDOWS_CONTEXT_LAYER_TYPE_OUT_SHA256, ctxtype_words, N_WORDS(ctxtype_words));
+}
+#endif
+
+static void apply_windows_context_layer_type(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, WINDOWS_PATH, "Windows", "F-41", WINDOWS_CONTEXT_LAYER_TYPE_IN_SHA256,
+                     WINDOWS_CONTEXT_LAYER_TYPE_OUT_SHA256, ctxtype_words, N_WORDS(ctxtype_words));
+}
+
+/* ------------------------------------------------------------------ windows_float_wdef_class (F-45).
+ * D11E4's NewWindowCommon makes a window modal (class 0) by its variant number alone (variant 1 created in front,
+ * or variant 3 at the back). Apple's floating window type, procID 1985 (WDEF 124, variant 1), therefore counts as
+ * a dialog, and showing it greys every menu of the program. DEVIATION from D11E4: if procID >> 4 is 124 the class
+ * stays 2 (an ordinary window); every other window takes the original rule, rewritten more compactly in the same
+ * 18 words at code+0x1C008. Runs after windows_context_layer_type, on its result. */
+#define WINDOWS_FLOAT_WDEF_CLASS_IN_SHA256 WINDOWS_CONTEXT_LAYER_TYPE_OUT_SHA256
+#define WINDOWS_FLOAT_WDEF_CLASS_OUT_SHA256 "c22c659532b7728fb0829b85da3ac9371237c7f6c166298a1b1b7baa73eb85bf"
+
+static const ch_word_patch floatclass_words[] = {
+    { 0x1C008u, 0x54A5073Eu, 0x7CA62670u },
+    { 0x1C00Cu, 0x2C850001u, 0x2C86007Cu },
+    { 0x1C010u, 0x4086001Cu, 0x41860040u },
+    { 0x1C014u, 0x80C100ACu, 0x54A5073Eu },
+    { 0x1C018u, 0x38E0FFFFu, 0x80C100ACu },
+    { 0x1C01Cu, 0x7F063840u, 0x2C850001u },
+    { 0x1C020u, 0x409A000Cu, 0x40860010u },
+    { 0x1C024u, 0x39000000u, 0x2F06FFFFu },
+    { 0x1C028u, 0xB1010074u, 0x409A0028u },
+    { 0x1C02Cu, 0xA92100AAu, 0x48000014u },
+    { 0x1C030u, 0x5529073Eu, 0x2F850003u },
+    { 0x1C034u, 0x2F890003u, 0x409E001Cu },
+    { 0x1C038u, 0x409E0018u, 0x28060000u },
+    { 0x1C03Cu, 0x814100ACu, 0x40820014u },
+    { 0x1C040u, 0x280A0000u, 0x39000000u },
+    { 0x1C044u, 0x4082000Cu, 0xB1010074u },
+    { 0x1C048u, 0x39600000u, 0x60000000u },
+    { 0x1C04Cu, 0xB1610074u, 0x60000000u },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_float_wdef_class_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "Windows", "F-45", sha_in_override ? sha_in_override : WINDOWS_FLOAT_WDEF_CLASS_IN_SHA256,
+                    sha_out_override ? sha_out_override : WINDOWS_FLOAT_WDEF_CLASS_OUT_SHA256, floatclass_words, N_WORDS(floatclass_words));
+}
+#endif
+
+static void apply_windows_float_wdef_class(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, WINDOWS_PATH, "Windows", "F-45", WINDOWS_FLOAT_WDEF_CLASS_IN_SHA256,
+                     WINDOWS_FLOAT_WDEF_CLASS_OUT_SHA256, floatclass_words, N_WORDS(floatclass_words));
+}
+
+/* ------------------------------------------------------------------ resources_rejoin_chain_priority (F-42).
+ * When a program has changed the top map in low memory itself, D11E4's RecreateShadow gives the files that left
+ * the chain priority 6 ("not searched"), but nothing gives a file that comes back its priority 0: a program that
+ * puts a resource map back by hand has a file that stays unsearched and unlinked. DEVIATION from D11E4: in the
+ * 20-word window at code+0xD900 (two words keep their value) the loop over the new chain sets a priority of 6
+ * back to 0 before the relink; a dead store of the status and some register reloads make the room. No branch
+ * enters the window except at its first word. */
+#define RESOURCES_REJOIN_CHAIN_PRIORITY_IN_SHA256 "5103af733b0e8674749369fc1b699ff95bf503326a4076a12cd07395519ecbbe"
+#define RESOURCES_REJOIN_CHAIN_PRIORITY_OUT_SHA256 "e5e9c18c6b182726b142d92ce7346ce73ec0c10ef06244236ddda027dff6b1c3"
+
+static const ch_word_patch rejoin_words[] = {
+    { 0x0D900u, 0x81810044u, 0x80810044u },
+    { 0x0D904u, 0x91810048u, 0x90810048u },
+    { 0x0D908u, 0x80610048u, 0x28040000u },
+    { 0x0D90Cu, 0x2B830000u, 0x41820044u },
+    { 0x0D910u, 0x419E0040u, 0x38A00001u },
+    { 0x0D914u, 0x80810048u, 0x98A40021u },
+    { 0x0D918u, 0x38A00001u, 0x80040024u },
+    { 0x0D91Cu, 0x98A40021u, 0x28000006u },
+    { 0x0D920u, 0x80C10048u, 0x4082000Cu },
+    { 0x0D924u, 0x81060010u, 0x38000000u },
+    { 0x0D928u, 0x80E80000u, 0x90040024u },
+    { 0x0D92Cu, 0x80670010u, 0x81040010u },
+    { 0x0D930u, 0x38810048u, 0x80E80000u },
+    { 0x0D934u, 0x4BFFC8F1u, 0x80670010u },
+    { 0x0D938u, 0x60000000u, 0x38810048u },
+    { 0x0D93Cu, 0xB061003Cu, 0x4BFFC8E9u },
+    { 0x0D940u, 0x80810048u, 0x80810048u },
+    { 0x0D944u, 0x28040000u, 0x28040000u },
+    { 0x0D948u, 0x41820008u, 0x4082FFC8u },
+    { 0x0D94Cu, 0x4BFFFFC8u, 0x60000000u },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_rejoin_chain_priority_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "Resources", "F-42", sha_in_override ? sha_in_override : RESOURCES_REJOIN_CHAIN_PRIORITY_IN_SHA256,
+                    sha_out_override ? sha_out_override : RESOURCES_REJOIN_CHAIN_PRIORITY_OUT_SHA256, rejoin_words, N_WORDS(rejoin_words));
+}
+#endif
+
+static void apply_resources_rejoin_chain_priority(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                  const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, RESOURCES_PATH, "Resources", "F-42", RESOURCES_REJOIN_CHAIN_PRIORITY_IN_SHA256,
+                     RESOURCES_REJOIN_CHAIN_PRIORITY_OUT_SHA256, rejoin_words, N_WORDS(rejoin_words));
+}
+
+/* ------------------------------------------------------------------ appleeventslib_desc_info_owner (F-44 step 1).
+ * D11E4 keeps a pointer to a native info block at data+4 inside an Apple event's handle. A program that copies an
+ * event byte by byte gets a copy that shares the block, and disposing either one frees it under the other: a crash
+ * in the program, and then in the Finder. System 7.5.5's handle is self-contained. DEVIATION from D11E4: the first
+ * handle becomes the block's owner and only the owner frees it (the magic and owner words are wiped first); a failed
+ * conversion clears its result and the two readers that used it test for that. After this, a copy that outlives
+ * the original reads as -1704 instead of crashing. 57 words. Runs after appleeventslib_handler_result_sign. */
+#define APPLEEVENTSLIB_DESC_INFO_OWNER_IN_SHA256 AESIGN_OUT_SHA256
+#define APPLEEVENTSLIB_DESC_INFO_OWNER_OUT_SHA256 "c540afa6a69212b67c99080d79e4add4bb80c1bbaf198776b506d05323389cf0"
+
+static const ch_word_patch aeowner_words[] = {
+    { 0x01048u, 0x40820008u, 0x408201D8u },
+    { 0x010E4u, 0x40820008u, 0x4082013Cu },
+    { 0x01B44u, 0x80A2FFC4u, 0x806100ACu },
+    { 0x01B48u, 0x31050010u, 0x48000E5Du },
+    { 0x01B4Cu, 0x38603F2Au, 0x4800042Cu },
+    { 0x02E38u, 0x90E10038u, 0x28070000u },
+    { 0x02E3Cu, 0x81010038u, 0x4182FFE4u },
+    { 0x02E40u, 0x81280000u, 0x81270000u },
+    { 0x02E44u, 0x39406C69u, 0x3D40949Au },
+    { 0x02E48u, 0x3D4A6B65u, 0x614A9396u },
+    { 0x02E4Cu, 0x7D4A50F8u, 0x7C095040u },
+    { 0x02E50u, 0x7C895040u, 0x4082FFD0u },
+    { 0x02E54u, 0x4186000Cu, 0x8181005Cu },
+    { 0x02E58u, 0x3860F958u, 0x90EC0000u },
+    { 0x02E5Cu, 0x48000014u, 0x60000000u },
+    { 0x02E60u, 0x81610038u, 0x60000000u },
+    { 0x02E64u, 0x8181005Cu, 0x60000000u },
+    { 0x02E68u, 0x916C0000u, 0x60000000u },
+    { 0x02F80u, 0x90610018u, 0x80A30004u },
+    { 0x02F84u, 0x9081001Cu, 0x80C50000u },
+    { 0x02F88u, 0x80610018u, 0x90860004u },
+    { 0x02F8Cu, 0x80830004u, 0x80040004u },
+    { 0x02F90u, 0x80A40000u, 0x28000000u },
+    { 0x02F94u, 0x80C1001Cu, 0x40820008u },
+    { 0x02F98u, 0x90C50004u, 0x90A40004u },
+    { 0x02FDCu, 0x80610058u, 0x4BFFFBD9u },
+    { 0x02FE0u, 0x4BFFFBD5u, 0x2C030000u },
+    { 0x02FE4u, 0x60000000u, 0x41820080u },
+    { 0x02FE8u, 0x2C030000u, 0x80810058u },
+    { 0x02FECu, 0x4082000Cu, 0x80A40004u },
+    { 0x02FF0u, 0x3860F958u, 0x80C50000u },
+    { 0x02FF4u, 0x48000074u, 0x83E60004u },
+    { 0x02FF8u, 0x80810058u, 0x281F0000u },
+    { 0x02FFCu, 0x80A40004u, 0x41820068u },
+    { 0x03000u, 0x80C50000u, 0x813F0000u },
+    { 0x03004u, 0x80E60004u, 0x3D40949Au },
+    { 0x03008u, 0x90E10038u, 0x614A9396u },
+    { 0x0300Cu, 0x81010038u, 0x7C095040u },
+    { 0x03010u, 0x28880000u, 0x40820054u },
+    { 0x03014u, 0x41860050u, 0x817F0004u },
+    { 0x03018u, 0x81210038u, 0x7C0B2840u },
+    { 0x0301Cu, 0x8149000Cu, 0x40820048u },
+    { 0x03020u, 0x2B0A0000u, 0x38000000u },
+    { 0x03024u, 0x419A0014u, 0x901F0000u },
+    { 0x03028u, 0x81610038u, 0x901F0004u },
+    { 0x0302Cu, 0x806B000Cu, 0x807F000Cu },
+    { 0x03030u, 0x4800495Du, 0x28030000u },
+    { 0x03034u, 0x80410014u, 0x4182000Cu },
+    { 0x03038u, 0x80610038u, 0x48004955u },
+    { 0x0303Cu, 0x48004909u, 0x80410014u },
+    { 0x03040u, 0x80410014u, 0x7FE3FB78u },
+    { 0x03044u, 0x7C7F1B78u, 0x48004901u },
+    { 0x03048u, 0x7FE3FB78u, 0x80410014u },
+    { 0x03054u, 0x60000000u, 0x7FE3FB78u },
+    { 0x03058u, 0x80610038u, 0x48004905u },
+    { 0x0305Cu, 0x48004901u, 0x80410014u },
+    { 0x03060u, 0x80410014u, 0x60000000u },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_desc_info_owner_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "AppleEventsLib", "F-44", sha_in_override ? sha_in_override : APPLEEVENTSLIB_DESC_INFO_OWNER_IN_SHA256,
+                    sha_out_override ? sha_out_override : APPLEEVENTSLIB_DESC_INFO_OWNER_OUT_SHA256, aeowner_words, N_WORDS(aeowner_words));
+}
+#endif
+
+static void apply_appleeventslib_desc_info_owner(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                 const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, AELIB_PATH, "AppleEventsLib", "F-44", APPLEEVENTSLIB_DESC_INFO_OWNER_IN_SHA256,
+                     APPLEEVENTSLIB_DESC_INFO_OWNER_OUT_SHA256, aeowner_words, N_WORDS(aeowner_words));
+}
+
+/* ------------------------------------------------------------------ privateinterfacelib_fragregisterfilelibs (F-43).
+ * System 7.5.5's PrivateInterfaceLib exports FragRegisterFileLibs (a re-export of the Code Fragment Manager's);
+ * Copland has the call only in CodeFragments, so a program that looks for it in PrivateInterfaceLib silently
+ * skips registering its library folders and later finds none of them. The fragment is loader-only: DEVIATION
+ * from D11E4, it gets a third re-export (section -3) from "CodeFragments". 272 -> 352 bytes; the two old exports
+ * and their keys are unchanged, and its cfrg says "whole fork", so the resource fork stays.
+ * Built from the input with ch_pef_add_reexport, as the other added re-exports are; the helper keeps the old
+ * string table with its two pad bytes and appends the two new names after them. */
+#define PRIVATEIF_PATH ":System Libraries:RuntimeBundle:PrivateInterfaceLib"
+#define PRIVATEIF_IN_SHA256 "3b0b080a8c8e36c947e84e6ac2861068267561ed5a7c222b24441dfa98d1affc"
+#define PRIVATEIF_OUT_SHA256 "3f1fb9516df216f302e4846d5af04f22f04729e864d1ca9f46778d649e89606b"
+#define PRIVATEIF_RSRC_SHA256 "3b03093d3542ae660fd35c4c14521ab344984186b68448f3cbe5264973c83168"
+
+/* The PrivateInterfaceLib transform: max_len = the fork's allocation. */
+static void privateif_fragregister_fork(ch_buf *fork, const char *sha_in, const char *sha_out, size_t max_len)
+{
+    ch_buf new_pef;
+    char sha[65];
+
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("PrivateInterfaceLib is not the known input; refusing the F-43 patch");
+    ch_pef_add_reexport(fork->p, fork->len, "CodeFragments", "FragRegisterFileLibs", CH_PEF_TVECT_SYMBOL, &new_pef);
+    if (sha_out) {
+        ch_sha256_hex(new_pef.p, new_pef.len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-43 PrivateInterfaceLib result is not the expected bytes");
+    }
+    if (new_pef.len > max_len)
+        ch_die("PrivateInterfaceLib grows to %lu B, beyond its %lu B allocation", (unsigned long)new_pef.len,
+               (unsigned long)max_len);
+    ch_buf_free(fork);
+    *fork = new_pef;
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_privateif_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                     size_t max_len)
+{
+    privateif_fragregister_fork(fork, sha_in_override ? sha_in_override : PRIVATEIF_IN_SHA256,
+                                sha_out_override ? sha_out_override : PRIVATEIF_OUT_SHA256, max_len);
+}
+#endif
+
+static void apply_privateinterfacelib_fragregisterfilelibs(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, PRIVATEIF_PATH);
+    ch_buf old, rsrc;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (strcmp(sha, PRIVATEIF_RSRC_SHA256) != 0)
+        ch_die("PrivateInterfaceLib's resource fork is not the known D11E4 original; refusing the F-43 patch");
+    ch_buf_free(&rsrc);
+    privateif_fragregister_fork(&old, PRIVATEIF_IN_SHA256, PRIVATEIF_OUT_SHA256, ent->d_py_len);
+    install_d_fork(work, v, ent, "PrivateInterfaceLib", &old, ct);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ resources_decompress_limits (F-38).
+ * D11E4's two decompressors follow a compressed resource's data with no limit, and their callers read the
+ * compressed bytes to (block end - their length) without asking whether that length fits the block: a damaged
+ * resource overwrites the heap. DEVIATION from D11E4: our own bounded decoders
+ * (source/copland/system/resource_decompress_limits.c) stand in the two old routines' places, the library does
+ * not grow, and the call that reads the compressed bytes goes through a stub that compares both sizes with the
+ * block first. A violation is -186 (CantDecompress). Well-formed resources expand to the same bytes.
+ * The blob is linked at its place in the code section: the first area is its bytes from 0, the second its
+ * bytes from RDL_AREA2 - RDL_AREA1; both end at the old traceback tables, which stay. Runs after
+ * resources_rejoin_chain_priority, on its result (that op's window is elsewhere). */
+#define RDL_AREA1 0xFD08u
+#define RDL_AREA1_LEN 0xC44u
+#define RDL_AREA2 0x10BB8u
+#define RDL_AREA2_LEN 0x494u
+#define RDL_HOOK_DONN 0x65F4u   /* bl import glue 0x11250 -> bl the stub at 0x10FD4 */
+#define RDL_HOOK_GREGGY 0x61A4u /* bl import glue 0x11250 -> bl the stub at 0x11008 */
+#define RDL_IN_SHA256 RESOURCES_REJOIN_CHAIN_PRIORITY_OUT_SHA256
+#define RDL_OUT_SHA256 "ecaec6d572974491bcc978ff3d9adadc172194719d22424fc6478eb30d98b93a"
+
+static const ch_word_patch rdl_words[] = {
+    /* the two hooks, and the first word of each old routine (mflr r0 -> the new entry) */
+    { RDL_HOOK_GREGGY, 0x4800B0ADu, 0x4800AE65u },
+    { RDL_HOOK_DONN, 0x4800AC5Du, 0x4800A9E1u },
+    { RDL_AREA1, 0x7C0802A6u, 0x80E10000u },
+    { RDL_AREA2, 0x7C0802A6u, 0x80E10000u },
+};
+
+static void rdl_fork(ch_buf *old, const char *sha_in, const char *sha_out)
+{
+    const size_t area2_in_blob = RDL_AREA2 - RDL_AREA1;
+    size_t code_off;
+
+    if (sizeof ch_rdl_blob != area2_in_blob + RDL_AREA2_LEN)
+        ch_die("the decompressor code has the wrong size; refusing the F-38 patch");
+    /* checks the input and the old words, writes the four words; the areas follow, then the result check */
+    word_patch_fork(old, "Resources", "F-38", sha_in, NULL, rdl_words, N_WORDS(rdl_words));
+    code_off = ch_rd32(old->p + 40 + 20);
+    if (code_off + ch_rd32(old->p + 40 + 16) < code_off + RDL_AREA2 + RDL_AREA2_LEN ||
+        code_off + RDL_AREA2 + RDL_AREA2_LEN > old->len)
+        ch_die("unexpected Resources layout; refusing the F-38 patch");
+    memcpy(old->p + code_off + RDL_AREA1, ch_rdl_blob, RDL_AREA1_LEN);
+    memcpy(old->p + code_off + RDL_AREA2, ch_rdl_blob + area2_in_blob, RDL_AREA2_LEN);
+    if (sha_out) {
+        char sha[65];
+
+        ch_sha256_hex(old->p, old->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-38 Resources result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_decompress_limits_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    rdl_fork(fork, sha_in_override ? sha_in_override : RDL_IN_SHA256,
+             sha_out_override ? sha_out_override : RDL_OUT_SHA256);
+}
+#endif
+
+static void apply_resources_decompress_limits(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, RESOURCES_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    rdl_fork(&old, RDL_IN_SHA256, RDL_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, "Resources");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ finder_keep_start_folder (F-46).
+ * D11E4's Finder checks two folder numbers of the volume at each start: drFndrInfo[0] as "the System 7 folder"
+ * (it wants a 'zsys' System and an 'FNDR' Finder there) and drFndrInfo[5] as the Copland folder. Ours hold the
+ * same folder and Copland's two files have other types, so the first check fails and the Finder writes 0. A
+ * Power Mac 7100 starts from that number: its second start finds no disk (the cleared start folder).
+ * DEVIATION from D11E4: in TDisk::VerifySystemFolder, version 0 also counts as valid when its folder is the one
+ * SystemDirID gives for version 1. Version 1, a version 0 folder of its own and the boot block exception are as
+ * before. The room is in the function itself: two reloads of registers that still hold the arguments, the
+ * linker's no-ops after three calls inside the fragment and three pairs of instructions that have a one-word
+ * form; the checks that follow move up into it. */
+#define STARTFOLDER_IN_SHA256 "094c654efd30d57845a0a6f79cd8f287b67123308e3be1892bba3a9f1a4fa6a8"
+#define STARTFOLDER_OUT_SHA256 "ae7f36aea568f9bbc3eb4c44c2c213c5d3547053db829336142f6a28322cca15"
+
+static const ch_word_patch startfolder_words[] = {
+    { 0x498B8u, 0x7F83E378u, 0x480021D5u }, /* r3/r4 still hold the arguments: SystemDirID(disk, version) */
+    { 0x498BCu, 0x7FA4EB78u, 0x7C7E1B79u }, /* mr. r30,r3 (was mr + cmpwi) */
+    { 0x498C0u, 0x480021CDu, 0x41820118u }, /* no folder number: nothing to do */
+    { 0x498C4u, 0x60000000u, 0x2C1D0000u }, /* version 0? */
+    { 0x498C8u, 0x7C7E1B78u, 0x40820018u }, /* no: the original checks */
+    { 0x498CCu, 0x2C1E0000u, 0x7F83E378u }, /* r3 = disk */
+    { 0x498D0u, 0x41820108u, 0x38800001u }, /* r4 = 1 */
+    { 0x498D4u, 0x3BE00000u, 0x480021B9u }, /* SystemDirID(disk, 1): the Copland folder */
+    { 0x498D8u, 0x7FA3EB78u, 0x7C03F000u }, /* the same folder? */
+    { 0x498DCu, 0xA89C0088u, 0x418200FCu }, /* yes: valid, leave */
+    { 0x498E0u, 0x7FC5F378u, 0x3BE00000u }, /* from here the original checks, moved up */
+    { 0x498E4u, 0x4BFCA8D1u, 0x7FA3EB78u },
+    { 0x498E8u, 0x60000000u, 0xA89C0088u },
+    { 0x498ECu, 0x5460063Eu, 0x7FC5F378u },
+    { 0x498F0u, 0x28000000u, 0x4BFCA8C5u },
+    { 0x498F4u, 0x41820028u, 0x5460063Fu }, /* clrlwi. (was clrlwi + cmplwi) */
+    { 0x498F8u, 0x7FA3EB78u, 0x41820024u },
+    { 0x498FCu, 0xA89C0088u, 0x7FA3EB78u },
+    { 0x49900u, 0x7FC5F378u, 0xA89C0088u },
+    { 0x49904u, 0x4BFCA71Du, 0x7FC5F378u },
+    { 0x49908u, 0x60000000u, 0x4BFCA719u },
+    { 0x4990Cu, 0x5460063Eu, 0x5460063Fu }, /* clrlwi. (was clrlwi + cmplwi) */
+    { 0x49910u, 0x28000000u, 0x4182000Cu },
+    { 0x49914u, 0x41820008u, 0x3BE00001u },
+    { 0x49918u, 0x3BE00001u, 0x60000000u }, /* spare */
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_start_folder_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "Finder", "F-46", sha_in_override ? sha_in_override : STARTFOLDER_IN_SHA256,
+                    sha_out_override ? sha_out_override : STARTFOLDER_OUT_SHA256, startfolder_words,
+                    N_WORDS(startfolder_words));
+}
+#endif
+
+static void apply_finder_keep_start_folder(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, FINDER_PATH_SUFFIX, "Finder", "F-46", STARTFOLDER_IN_SHA256,
+                     STARTFOLDER_OUT_SHA256, startfolder_words, N_WORDS(startfolder_words));
+}
+
 typedef void (*ch_stage4b_fn)(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                               const ch_hfs_file *files, size_t n_files, ch_buf *ct);
 
@@ -6849,6 +7314,13 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "appleeventslib_handler_result_sign", 0, apply_appleeventslib_handler_result_sign },
     { "emulator_ostrap_spelling_retry", 0, apply_emulator_ostrap_spelling_retry },
     { "patches_shared_record_copy", 0, apply_patches_shared_record_copy },
+    { "windows_context_layer_type", 0, apply_windows_context_layer_type },
+    { "windows_float_wdef_class", 0, apply_windows_float_wdef_class },
+    { "resources_rejoin_chain_priority", 0, apply_resources_rejoin_chain_priority },
+    { "privateinterfacelib_fragregisterfilelibs", 0, apply_privateinterfacelib_fragregisterfilelibs },
+    { "appleeventslib_desc_info_owner", 0, apply_appleeventslib_desc_info_owner },
+    { "resources_decompress_limits", 0, apply_resources_decompress_limits },
+    { "finder_keep_start_folder", 0, apply_finder_keep_start_folder },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

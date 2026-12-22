@@ -9,6 +9,7 @@
 # B3 (2026-12-07): diagnostics are opt-in: COPLAND_PC_SAMPLE=1 ([PC]/[SLEEP] samples on stderr), COPLAND_SERIAL_LOG=<dir> (serial byte logs), COPLAND_SERIAL_B=1|both (serial backend on ESCC channel B); unset = no extra output or files
 # B4 (2026-12-21): "log and keep running" breakpoints: --log-break ADDR[,..], --log-break-file, --log-break-dump ADDR:LEN[,..], --log-break-max N; own loop instantiation, the normal loop is unchanged and off by default
 # B4 (2026-12-21): parallel emulators: the fallback frame screenshot goes to $COPLAND_FRAME_BMP when set and non-empty (default /tmp/frame.bmp, unchanged), so several emulators do not overwrite one file
+# B4 (2026-12-22): MESH: REQ is not made up in BusStatus0 after the Status byte has been read, until the next transfer is programmed (the beige G3 ROM waits for REQ = 0 there before it can start from a SCSI disk); fitted to the drivers, real MESH behaviour is not documented to us
 # Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
 diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
@@ -452,10 +453,10 @@ index c9ceb68e..9079d89d 100644
  
  /** Base class for interrupt controllers. */
 diff --git a/devices/common/scsi/mesh.cpp b/devices/common/scsi/mesh.cpp
-index fd8356ca..688d8534 100644
+index fd8356ca..e2551ea3 100644
 --- a/devices/common/scsi/mesh.cpp
 +++ b/devices/common/scsi/mesh.cpp
-@@ -53,19 +53,19 @@ void MeshController::reset(bool is_hard_reset) {
+@@ -53,19 +53,21 @@ void MeshController::reset(bool is_hard_reset) {
      this->fifo_pos      = 0;
      this->to_xfer       = 0;
      this->int_stat      = 0;
@@ -464,6 +465,8 @@ index fd8356ca..688d8534 100644
      this->xfer_count    = 0;
      this->src_id        = 7;
      this->check_parity  = true;
++    this->status_done   = false;
++    this->status_read   = false;
  
      this->cur_state = Scsi_Bus_Controller::SeqState::BUS_FREE;
 -    update_irq();
@@ -477,7 +480,12 @@ index fd8356ca..688d8534 100644
  }
  
  uint8_t MeshController::read(uint8_t reg_offset) {
-@@ -78,8 +78,15 @@ uint8_t MeshController::read(uint8_t reg_offset) {
+@@ -75,11 +77,20 @@ uint8_t MeshController::read(uint8_t reg_offset) {
+     case MeshReg::XferCount1:
+         return (this->xfer_count >> 8) & 0xFFU;
+     case MeshReg::FIFO:
++        if (this->status_done)
++            this->status_read = true;
          return this->fifo_pop();
      case MeshReg::Sequence:
          return this->cur_cmd;
@@ -487,7 +495,7 @@ index fd8356ca..688d8534 100644
 +        uint8_t bs0 = this->bus_obj->test_ctrl_lines(0xFFU);
 +        int phase = this->bus_obj->current_phase();
 +        if (this->int_mask && phase >= ScsiPhase::COMMAND && phase <= ScsiPhase::MESSAGE_OUT &&
-+            !(bs0 & SCSI_CTRL_ACK)) {
++            !(bs0 & SCSI_CTRL_ACK) && !this->status_read) {
 +            bs0 |= SCSI_CTRL_REQ;
 +        }
 +        return bs0;
@@ -495,7 +503,27 @@ index fd8356ca..688d8534 100644
      case MeshReg::BusStatus1:
          return this->bus_obj->test_ctrl_lines(0xE000U) >> 8;
      case MeshReg::FIFOCount:
-@@ -174,8 +181,18 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -108,6 +119,10 @@ uint8_t MeshController::read(uint8_t reg_offset) {
+ void MeshController::write(uint8_t reg_offset, uint8_t value) {
+     //uint16_t new_stat;
+ 
++    // programming the next transfer ends the quiet time after Status (see step_completed)
++    if (reg_offset == MeshReg::XferCount0 || reg_offset == MeshReg::XferCount1)
++        this->status_read = this->status_done = false;
++
+     switch(reg_offset) {
+     case MeshReg::XferCount0:
+         this->xfer_count = (this->xfer_count & ~0xFFU) | value;
+@@ -159,6 +174,8 @@ void MeshController::perform_command(const uint8_t cmd) {
+     this->int_stat &= ~INT_CMD_DONE;
+ 
+     this->is_dma_cmd = !!(this->cur_cmd & 0x80);
++    this->status_done = false;
++    this->status_read = false;
+ 
+     switch (this->cur_cmd & 0xF) {
+     case SeqCmd::Arbitrate:
+@@ -174,8 +191,18 @@ void MeshController::perform_command(const uint8_t cmd) {
          this->sequencer();
          break;
      case SeqCmd::Command:
@@ -516,7 +544,7 @@ index fd8356ca..688d8534 100644
          this->cur_state = Scsi_Bus_Controller::SeqState::SEND_CMD;
          if (this->fifo_pos)
              this->sequencer();
-@@ -183,7 +200,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -183,7 +210,7 @@ void MeshController::perform_command(const uint8_t cmd) {
      case SeqCmd::Status:
          if (this->bus_obj->current_phase() != ScsiPhase::STATUS)
              LOG_F(WARNING, "%s: not in STATUS phase", this->name.c_str());
@@ -525,7 +553,7 @@ index fd8356ca..688d8534 100644
          this->cur_state = Scsi_Bus_Controller::SeqState::RCV_STATUS;
          this->sequencer();
          break;
-@@ -211,11 +228,12 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -211,11 +238,12 @@ void MeshController::perform_command(const uint8_t cmd) {
      case SeqCmd::MessageIn:
          if (this->bus_obj->current_phase() != ScsiPhase::MESSAGE_IN)
              LOG_F(WARNING, "%s: not in MESSAGE IN phase", this->name.c_str());
@@ -540,7 +568,7 @@ index fd8356ca..688d8534 100644
          // Don't release ACK if ATN is asserted. This condition indicates
          // that the initiator wants to reject last message.
          if (!this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN))
-@@ -223,9 +241,15 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -223,9 +251,15 @@ void MeshController::perform_command(const uint8_t cmd) {
          // Let the target switch to next bus phase if
          // - both ACK and ATN are asserted so the target will reject last message
          // - when in MESSAGE_IN phase to tell the target the initiator accepts last message
@@ -558,7 +586,7 @@ index fd8356ca..688d8534 100644
          // generate phase mismatch exception
          // if the target is still connected
          if (this->bus_obj->test_ctrl_lines(SCSI_CTRL_BSY)) {
-@@ -235,6 +259,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -235,6 +269,7 @@ void MeshController::perform_command(const uint8_t cmd) {
              this->int_stat |= INT_CMD_DONE;
          this->update_irq();
          break;
@@ -566,6 +594,35 @@ index fd8356ca..688d8534 100644
      case SeqCmd::EnaParityCheck:
          this->check_parity = true;
          break;
+@@ -293,6 +328,15 @@ void MeshController::update_bus_status(const uint16_t new_stat) {
+ }
+ 
+ void MeshController::step_completed() {
++    // After Status the target is in Message In, but BusStatus0 does not make up
++    // REQ for it once the status byte has been collected: the G3 ROM takes the
++    // byte and then loops until REQ = 0 before it programs Message In. A driver
++    // that looks at REQ before reading the FIFO, or after writing the next
++    // transfer count, still sees it (Copland's HWMeshStartTransfer requires it).
++    // This rule is fitted to what those drivers do; how a real MESH drives REQ
++    // here is not documented to us.
++    if (this->cur_state == Scsi_Bus_Controller::SeqState::RCV_STATUS)
++        this->status_done = true;
+     this->int_stat |= INT_CMD_DONE;
+     update_irq();
+ }
+diff --git a/devices/common/scsi/mesh.h b/devices/common/scsi/mesh.h
+index 91747693..3b371d70 100644
+--- a/devices/common/scsi/mesh.h
++++ b/devices/common/scsi/mesh.h
+@@ -151,6 +151,8 @@ private:
+     uint8_t     exception  = 0;
+     uint16_t    bus_stat;
+     bool        check_parity = true;
++    bool        status_done = false; // Status sequence done, no further sequence command yet
++    bool        status_read = false; // ... and the status byte has been taken from the FIFO
+ };
+ 
+ #endif // MESH_H
 diff --git a/devices/common/scsi/sc53c94.cpp b/devices/common/scsi/sc53c94.cpp
 index 1f9cefa5..4d1402b7 100644
 --- a/devices/common/scsi/sc53c94.cpp

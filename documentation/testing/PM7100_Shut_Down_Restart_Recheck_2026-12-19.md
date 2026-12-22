@@ -8,6 +8,7 @@
 | Machines | `pm7100` (Power Mac 7100/80, ROM `9B7A3AAD`, 128 MB of SIMMs as two 64 MB banks plus 8 MB on the board); `pm7500` for comparison |
 | Images | Scratch copies of the current `pm7100` golden (`db42664a…`) and of the 2026-12-15 golden (`c617c994…`, from `build/fallback_2026-12-16/pm7100_pre_3.1_rebuild/`). Goldens untouched |
 | Status | Findings only. Nothing changed in shipped code, no failure numbered |
+| Later result | 2026-12-22: the Restart finding is [F-46](../failures/F-46_pm7100-second-start.md) (see section 4) |
 
 ## 1. Summary
 
@@ -64,6 +65,11 @@ Every run booted the image to the desktop, chose **Piedmont ▸ Shut Down**, and
 - **Restart on the 7100:** the machine does not boot again after a guest Restart. Whether this is DingusPPC's rebuild
   of the PDM machine or something Copland leaves behind is `UNKNOWN`. For an end user it means Restart ends the
   session on a 7100; Shut Down and a fresh start work. Digging further is the owner's call.
+  **Answered on 2026-12-22 ([F-46](../failures/F-46_pm7100-second-start.md)):** Copland leaves it behind. The Finder
+  erases the start folder number that the 7100's ROM reads, so every second start fails, and a Restart is one. On the
+  batch-10 image the same menu command ends at the same icon (`20261222_145759_cmp_20261222_145759_restart_b10control`);
+  with F-46's fix the Finder comes back (`20261222_144755_cmp_20261222_144755_restart_b11`). That the run of 2026-12-19
+  failed for this reason is `STRONGLY SUPPORTED`: its disk's folder numbers were not read.
 - **AppleTalk Setup:** nothing to do.
 
 ## 5. Scratch tools

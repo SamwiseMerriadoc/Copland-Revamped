@@ -56,8 +56,15 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-35](failures/F-35_lang-resource-past-the-first-check.md) | all current builds | A damaged `'lang'` resource gets past F-33's check and brings the system down (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
 | [F-36](failures/F-36_resource-map-offsets.md) | all current builds | Damaged resource maps make the resource server panic (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
 | [F-37](failures/F-37_sfnt-table-directory.md) | all current builds | One damaged TrueType font stops every later font call (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
+| [F-38](failures/F-38_compressed-resources-without-limits.md) | all current builds | Damaged compressed resources overwrite memory and can bring the system down (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
 | [F-39](failures/F-39_getdiraccess-not-implemented.md) | all current builds | `PBHGetDirAccess` refuses with a debugger message; System 7.5.5 gives the same refusal silently (a B4 failure) | Cleared, promoted 2026-12-22 (batch 10; first fix batch 6) |
 | [F-40](failures/F-40_apple-event-empty-target.md) | all current builds | An Apple event cannot be created while its target address is still empty (a B4 failure) | Cleared, promoted 2026-12-22 (batch 7) |
+| [F-41](failures/F-41_window-layer-unusual-type.md) | all current builds | A program of an unusual file type cannot open a window (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
+| [F-42](failures/F-42_resource-map-put-back.md) | all current builds | A resource file put back on the search chain by hand is not searched (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
+| [F-43](failures/F-43_fragregisterfilelibs-export.md) | all current builds | `FragRegisterFileLibs` is missing from `PrivateInterfaceLib` (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
+| [F-44](failures/F-44_copied-apple-event-shares-block.md) | all current builds | A copied Apple event shares a memory block with the original (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
+| [F-45](failures/F-45_floating-palette-greys-menus.md) | all current builds | A floating palette greys its program's menus (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
+| [F-46](failures/F-46_pm7100-second-start.md) | `pm7100` | The second start in a row stops at the blinking floppy (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |

@@ -155,6 +155,25 @@ void ch_stage4b_test_fontobjects_directory_patch(ch_buf *fork, const char *sha_i
  * the real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
 void ch_stage4b_test_patches_trap_set_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
+/* B4 batch 11 (F-41, F-45, F-42, F-44 step 1): each transform on a data fork holding the op's old words in
+ * section 0, patched IN PLACE. The overrides replace the pinned input and output SHA-256 (NULL = the real ones).
+ * ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
+void ch_stage4b_test_context_layer_type_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_float_wdef_class_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_rejoin_chain_priority_patch(ch_buf *fork, const char *sha_in_override,
+                                                 const char *sha_out_override);
+void ch_stage4b_test_desc_info_owner_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* resources_decompress_limits (F-38): writes the two hook words and the two code areas into a data fork that
+ * holds the old words; the overrides and ch_die cases are as above. */
+void ch_stage4b_test_decompress_limits_patch(ch_buf *fork, const char *sha_in_override,
+                                             const char *sha_out_override);
+/* finder_keep_start_folder (F-46): 25 words of section 0; arguments as the batch 11 hooks above. */
+void ch_stage4b_test_start_folder_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* privateinterfacelib_fragregisterfilelibs (F-43): adds the re-export to the loader-only fork; max_len = the fork's
+ * allocation. ch_die on a wrong hash, a result that is not the expected one, or too little room. */
+void ch_stage4b_test_privateif_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                     size_t max_len);
+
 /* patches_shared_record_copy (FBB-22): the transform on a Patches data fork holding its 11 old words, patched
  * IN PLACE. The overrides replace the pinned input and output SHA-256 (NULL = the real ones). ch_die on a wrong
  * input hash, a wrong old word, or a result whose hash is not the expected one. */

@@ -407,10 +407,16 @@ class RefPPC(Machine):
 
 
 # ---------------------------------------------------------------------------------------------- Copland
+class SeekMissed(RuntimeError):
+    """The guest cursor was not found at the click target, so no button was pressed and the step is INVALID."""
+
+
 class Copland(Machine):
     hd = "copland"
     sysfolder = "Mac OS Folder"
     XKEYS = {"ret": "Return", "esc": "Escape", "tab": "Tab", "period": "period", "space": "space"}
+    # "strict": never press unless the cursor was found at the target; "warn": press open-loop (2026-12-22)
+    seek_policy = os.environ.get("COPLAND_SEEK_POLICY", "strict")
 
     def __init__(self, run_dir: Path, image: Path, machine: str = "pm7500", colors256: bool = True,
                  ram_mb: int = 128, cpu: str | None = None, cpu_mhz: float | None = None):
@@ -499,15 +505,34 @@ class Copland(Machine):
         """seek_pointer, re-homing once when the cursor cannot be located. locate_cursor only searches
         +/-100 px around the host pointer, so after an open-loop drag the guest cursor can lie outside that
         window (2026-12-03, MacDraw: ~110 px of vertical drift during the drag); the click then landed far
-        from its target. Button-down seeks (drag ends) never re-home."""
-        if self.s.seek_pointer(x, y):
-            return True
-        print(f"[compare] pointer seek to ({x},{y}) failed; re-homing", flush=True)
-        self.s.home_pointer()
+        from its target. If that fails too, the arrow-shape seek is tried (2026-12-22). Button-down seeks
+        (drag ends) never re-home."""
+        method = "diff"
         ok = self.s.seek_pointer(x, y)
         if not ok:
-            print(f"[compare] pointer seek to ({x},{y}) failed again; clicking open-loop", flush=True)
-        return ok
+            print(f"[compare] pointer seek to ({x},{y}) failed; re-homing", flush=True)
+            self.s.home_pointer()
+            method = "diff+rehome"
+            ok = self.s.seek_pointer(x, y)
+        if not ok:
+            method = "arrow"
+            ok = self._arrow_seek(x, y) or self._arrow_seek(x, y, settle=1.0)
+            if ok and not self._arrow_confirm(x, y):
+                print(f"[compare] arrow at ({x},{y}) did not follow the pointer; not counted", flush=True)
+                ok = False
+        self.note(step="seek", target=[x, y], ok=bool(ok), method=method if ok else "none")
+        return bool(ok)
+
+    def _require_seek(self, x: int, y: int, what: str) -> None:
+        """Raise SeekMissed, before any button event, unless the cursor was found at (x,y) (2026-12-22)."""
+        if self._seek(x, y):
+            return
+        if self.seek_policy == "warn":
+            print(f"[compare] pointer seek to ({x},{y}) failed; clicking open-loop (COPLAND_SEEK_POLICY=warn)",
+                  flush=True)
+            return
+        print(f"[compare] pointer seek to ({x},{y}) failed; {what} not done, step INVALID", flush=True)
+        raise SeekMissed(f"cursor not found at ({x},{y}) before {what}")
 
     def _arrow_cands(self) -> list:
         """Arrow-cursor tip candidates (tools/s755-reference/ppc/macpoint.py): rows of 1..8 black pixels
@@ -569,11 +594,28 @@ class Copland(Machine):
                     ratio = max(0.15, min(1.5, moved / (abs(dx) + abs(dy))))
         return False
 
+    def _arrow_confirm(self, x: int, y: int) -> bool:
+        """True if the arrow found at (x,y) follows the host pointer down-right and back: a static picture
+        of an arrow stays at the target (2026-12-22)."""
+        def at_target(cands: list) -> bool:
+            return any(abs(cx - x) <= 1 and abs(cy - y) <= 1 for cx, cy in cands)
+
+        self._arrow_cands()
+        hx, hy = self.s.cur_x, self.s.cur_y
+        self.s._host_step_to(min(639, hx + 6), min(479, hy + 6), step=2)
+        self.s.drain(0.3, handle_llnub=True)
+        moved = self._arrow_cands()
+        self.s._host_step_to(hx, hy, step=2)
+        self.s.drain(0.3, handle_llnub=True)
+        back = self._arrow_cands()
+        followed = any(1 <= cx - x <= 12 and 1 <= cy - y <= 12 for cx, cy in moved)
+        return followed and not at_target(moved) and at_target(back)
+
     def click(self, x: int, y: int, how: str = "click") -> None:
         from copland_stress_env import xdo
         how = how.split("@")[0]   # "@x,y" waypoints are for the PPC reference's seek only
         if how == "click":
-            self._seek(x, y)
+            self._require_seek(x, y, "click")
             xdo(self.s.cfg.display, "mousedown", "1")
             self.s.drain(0.3, handle_llnub=True)
             xdo(self.s.cfg.display, "mouseup", "1")
@@ -582,6 +624,7 @@ class Copland(Machine):
             # open-loop click that does not need to find the cursor (programs that draw their own, e.g.
             # Lemmings): pin the guest cursor to (0,0) against the screen edges, then walk to the target in
             # small, unaccelerated steps
+            # never checked: COPLAND_SEEK_POLICY does not apply (2026-12-22)
             self.s.home_pointer()
             self.s._host_step_to(x, y, step=2)
             self.s.drain(0.3, handle_llnub=True)
@@ -594,18 +637,23 @@ class Copland(Machine):
             # macpoint.py does; the frame-difference seek (seek_pointer) misses it in Lemmings, whose title
             # screen keeps redrawing under the cursor (2026-12-06)
             # a guest slowed by assert halts can lag the host pointer: retry once with a longer settle
-            if not self._arrow_seek(x, y) and not self._arrow_seek(x, y, settle=1.0):
+            ok = self._arrow_seek(x, y) or self._arrow_seek(x, y, settle=1.0)
+            self.note(step="seek", target=[x, y], ok=bool(ok), method="arrow" if ok else "none")
+            if not ok:
+                if self.seek_policy != "warn":
+                    print(f"[compare] arrow seek to ({x},{y}) missed; click not done, step INVALID", flush=True)
+                    raise SeekMissed(f"cursor not found at ({x},{y}) before click")
                 print(f"[compare] arrow seek to ({x},{y}) missed; clicking where the cursor is", flush=True)
             xdo(self.s.cfg.display, "mousedown", "1")
             self.s.drain(0.3, handle_llnub=True)
             xdo(self.s.cfg.display, "mouseup", "1")
             self.s.drain(1.0, handle_llnub=True)
         elif how == "double":
-            self._seek(x, y)
+            self._require_seek(x, y, "double-click")
             xdo(self.s.cfg.display, "click", "--repeat", "2", "--delay", "120", "1")
             self.s.drain(1.0, handle_llnub=True)
         elif how == "down":
-            self._seek(x, y)
+            self._require_seek(x, y, "button down")
             xdo(self.s.cfg.display, "mousedown", "1")
             self.s.drain(0.5, handle_llnub=True)
         elif how == "up":
@@ -617,7 +665,7 @@ class Copland(Machine):
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
         from copland_stress_env import xdo
-        self._seek(x1, y1)
+        self._require_seek(x1, y1, "drag")
         xdo(self.s.cfg.display, "mousedown", "1")
         self.s.drain(0.5, handle_llnub=True)
         self.s.move_to(x2, y2, step=3)

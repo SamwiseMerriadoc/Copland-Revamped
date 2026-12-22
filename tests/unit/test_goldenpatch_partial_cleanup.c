@@ -91,9 +91,15 @@
  * 2026-12-22 (B4 batch 10): FBB-22 (_OSDispatch descriptor in 68kExceptionVectors), FBB-23
  * (emulator_ostrap_spelling_retry) and F-39 decision A (files_getdiraccess_quiet_refusal replaces the op of batch 6),
  * with patches_shared_record_copy (FBB-22; 76 numbered ops): FINAL hash from e90a158b… (B4 batch 9) to the value below (as goldenpatch produced it on a
- * scratch image); promoted 2026-12-22 13:20 (B4 batch 10). */
-#define PM7500_GOLDEN_SHA256 "93b7166b55f85e196733ab57a2e162d3f12b9ddab3be6b675b021a4edeca5cc4"
-#define PM7500_OPS 76
+ * scratch image); promoted 2026-12-22 13:20 (B4 batch 10).
+ * 2026-12-22 (B4 batch 11): windows_context_layer_type (F-41), windows_float_wdef_class (F-45),
+ * resources_rejoin_chain_priority (F-42), privateinterfacelib_fragregisterfilelibs (F-43) and
+ * appleeventslib_desc_info_owner (F-44 step 1), resources_decompress_limits (F-38) and
+ * finder_keep_start_folder, F-46 (83 numbered ops):
+ * FINAL hash from 93b7166b… (B4 batch 10) to the value below (as goldenpatch produced it on a scratch image);
+ * promoted 2026-12-22 17:04 (B4 batch 11). */
+#define PM7500_GOLDEN_SHA256 "6bf1206f66eba4ff9b2685eaa2b8309f2b993e666c23f21054aeafaa145713f5"
+#define PM7500_OPS 83
 
 static int file_exists(const char *path)
 {
