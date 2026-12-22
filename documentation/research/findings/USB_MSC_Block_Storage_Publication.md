@@ -53,6 +53,7 @@
 
 ## 4. Scope and limits
 
+- **No real USB transfers (`VERIFIED` in the source, 2026-12-22).** `B2S_Drivers` checks the card's OHCI revision and port status, but moves every sector through the mailbox at BAR0 + 0x100/0x200, which exists only in the project's emulated card. That card stores the OHCI list registers and never works through a transfer list. So the results in this file prove the path from a published device to a mounted volume, not a USB driver: the code would not work with a real USB card. A redesign as a USB family is planned ([roadmap](../../mvp/roadmap.md#beta-b4-hardware-systems)).
 - **Not shipped in the images.** The owner's decision 1 (2026-12-08) says neither G2 library has to ship in B3. `B2S_Drivers` is loaded by the test harness, and the plug-in is added to a scratch test copy only.
 - **`pm7500`:** tested 2026-12-19 (§5).
 - **Opening, copying and putting away:** exercised 2026-12-19 (§5).
