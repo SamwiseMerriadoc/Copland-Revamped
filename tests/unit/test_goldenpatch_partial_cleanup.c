@@ -75,9 +75,12 @@
  * 2026-12-21: batch 5, FBB-19 fix C + memAZErr -113 (memory_purge_debugger_and_memazerr; 65 numbered ops):
  * FINAL hash from 460e1f16… (batch 4, the golden on disk) to the value below (as the test run produced it on the
  * scratch image); the golden was promoted to this value on 2026-12-21 20:36 (B4 batch 5) after CST x3 + WS-R x3
- * (the previous golden 460e1f16… is kept as *.pre_b4b5.img). */
-#define PM7500_GOLDEN_SHA256 "1a2dc2863b3aea61499c606390c14443ff6e461708265b8e9c334b798759d1ff"
-#define PM7500_OPS 65
+ * (the previous golden 460e1f16… is kept as *.pre_b4b5.img).
+ * 2026-12-21: F-39 (files_getdiraccess_enable; 66 numbered ops): FINAL hash from 1a2dc286… (batch 5, the golden on disk) to the value below (as the test run produced it on the
+ * scratch image); the golden was promoted to this value on 2026-12-21 23:31 (B4 batch 6) after CST x3 + WS-R x3
+ * (the previous golden 1a2dc286… is kept as *.pre_b4b6.img). */
+#define PM7500_GOLDEN_SHA256 "6c128f5b59ff076572e71cf02b5a64f8e9f40ac1851b0f896b8aedef5d363415"
+#define PM7500_OPS 66
 
 static int file_exists(const char *path)
 {

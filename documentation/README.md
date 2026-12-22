@@ -52,6 +52,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-32](failures/F-32_aedatamodel-descriptor-check.md) | All current builds | VISE installers and the Finder's alias crash: `AEDataModel` takes a descriptor that is not its own (a B4 failure) | Cleared, promoted 2026-12-20 |
 | [F-33](failures/F-33_printer-utility-lang-resource.md) | All current builds | Apple Printer Utility: a program's own `'lang'` resource stops the resource server (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [F-34](failures/F-34_macbench-fond-registration.md) | All current builds | MacBench: font registration follows a private `FOND` offset and the Finder dies; D11E4 also frees the record's copy too early (a B4 failure) | Cleared, promoted 2026-12-19 |
+| [F-39](failures/F-39_getdiraccess-not-implemented.md) | all current builds | `PBHGetDirAccess` answers "Not implemented" although D11E4 contains the working code (a B4 failure) | Cleared, promoted 2026-12-21 (batch 6) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |

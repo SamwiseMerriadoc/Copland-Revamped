@@ -15,7 +15,7 @@
  * 2026-12-20; then interfacelib_newgestaltvalue and draglib_tegethiliteregion (B4 batch 3 Part A,
  * 2026-12-20/21); menus_divider_leading_hyphen (FBB-18) is in the middle of the table; then
  * soundbundle_queue_full_interrupts (FBB-16), menus_showmenu_once (FBB-17), commtoolbox_c_order_glue
- * (FBB-15) and memory_purge_debugger_and_memazerr (FBB-19), 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * (FBB-15), memory_purge_debugger_and_memazerr (FBB-19) and files_getdiraccess_enable (F-39), 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -4878,6 +4878,74 @@ static void apply_memory_purge_debugger_and_memazerr(ch_buf *work, ch_hfs *v, co
     ch_buf_free(&old);
 }
 
+/* ------------------------------------------------------------------ files_getdiraccess_enable
+ * (F-39, owner decision "Implement PBHGetDirAccess and number it", 2026-12-21). The D11E4 Files library
+ * (:System Libraries:Files) has a working PBHGetDirAccess path (GetDirAccessComn), but both native entry
+ * points are compiled with a constant flag that always takes the "Not implemented" branch (DebugStr and
+ * paramErr -50), so programs such as StuffIt Expander that ask for directory access get -50. The code section
+ * starts at file offset 0x3130; the two sites are code-relative:
+ *  - _ePBHGetDirAccessSync  code+0xB608 (file offset 0xE738): 2C840000 (cmpwi cr1,r4,0) -> 2C840001 (cmpwi cr1,r4,1)
+ *  - _ePBHGetDirAccessAsync code+0xB708 (file offset 0xE838): the same word, the same change.
+ * Input data fork SHA-256 d9800073... (202,776 B, D11E4 + the earlier Files op files_zero_write); the exact result is
+ * 6dd506ef... (verified: only bytes 59196 and 59452, 1-based, change, 0 -> 1). Same size. The whole
+ * fork is hashed before and after; only the two old words are compared in between.
+ * DEVIATION from D11E4. */
+#define GETDIRACCESS_IN_SHA256 "d9800073f66313e65cd86027a1432d3d05001b752593593df496fd45f1f18f46"
+#define GETDIRACCESS_OUT_SHA256 "6dd506ef295c49051becd601ef0cc579970f43948c7e6f52fc424cf2cc185695"
+#define GETDIRACCESS_SYNC_SITE 0xB608u
+#define GETDIRACCESS_ASYNC_SITE 0xB708u
+#define GETDIRACCESS_OLD_WORD 0x2C840000u
+#define GETDIRACCESS_NEW_WORD 0x2C840001u
+
+/* Patch the Files data fork *fork in place; dies on any other bytes. sha_out NULL skips the result
+ * check (never in production). */
+static void files_getdiraccess_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const uint32_t sites[2] = { GETDIRACCESS_SYNC_SITE, GETDIRACCESS_ASYNC_SITE };
+    char sha[65];
+    size_t code_off, k;
+    uint8_t *code;
+
+    if (fork->len < 44)
+        ch_die("Files is not the expected fork; refusing the F-39 patch");
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("Files is not D11E4 + the earlier Files op; refusing the F-39 patch");
+    code_off = ch_rd32(fork->p + 40 + 20); /* section-0 container offset */
+    for (k = 0; k < 2; k++)
+        if (code_off + sites[k] + 4 > fork->len || ch_rd32(fork->p + code_off + sites[k]) != GETDIRACCESS_OLD_WORD)
+            ch_die("unexpected Files bytes at code+0x%x", (unsigned)sites[k]);
+    code = fork->p + code_off;
+    for (k = 0; k < 2; k++)
+        ch_wr32(code + sites[k], GETDIRACCESS_NEW_WORD);
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-39 Files result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_files_getdiraccess_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    files_getdiraccess_fork(fork, sha_in_override ? sha_in_override : GETDIRACCESS_IN_SHA256,
+                            sha_out_override ? sha_out_override : GETDIRACCESS_OUT_SHA256);
+}
+#endif
+
+static void apply_files_getdiraccess_enable(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                            const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FILES_PATH);
+    ch_buf old;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    files_getdiraccess_fork(&old, GETDIRACCESS_IN_SHA256, GETDIRACCESS_OUT_SHA256);
+    install_d_fork(work, v, ent, "Files", &old, ct);
+    ch_buf_free(&old);
+}
+
 /* op system_menus_add (B4 HyperCard difference C, owner 2026-12-20: "add them, test first").
  * Copland's System file has no MENU resources; 7.5.5's has the standard Apple, File and Edit menus,
  * IDs -16473, -16472, -16471. HyperCard asks for -16471 at start-up (one Menus.c:481 assert per
@@ -5621,6 +5689,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "menus_showmenu_once", 0, apply_menus_showmenu_once },
     { "commtoolbox_c_order_glue", 0, apply_commtoolbox_c_order_glue },
     { "memory_purge_debugger_and_memazerr", 0, apply_memory_purge_debugger_and_memazerr },
+    { "files_getdiraccess_enable", 0, apply_files_getdiraccess_enable },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

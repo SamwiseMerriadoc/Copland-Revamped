@@ -1716,6 +1716,144 @@ static void case_mempurge_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ files_getdiraccess_enable
+ * (F-39). A synthetic Files data fork: section 0 (code) at container offset 0x80, 0x10000 B long, a word
+ * pattern that differs everywhere, with the two old words (cmpwi cr1,r4,0) at code+0xB608 and code+0xB708.
+ * The expected new words are written out here independently of stage4b.c. The real SHA-256 cannot be
+ * matched, so the cases substitute the fork's own hash (input) and the hash of an independently built
+ * expected fork (output). */
+#define GD_CODE_OFF 0x80u
+#define GD_CODE_LEN 0x10000u
+#define GD_SYNC 0xB608u
+#define GD_ASYNC 0xB708u
+
+static void gd_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, GD_CODE_OFF + GD_CODE_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, GD_CODE_LEN, GD_CODE_LEN, GD_CODE_LEN, GD_CODE_OFF, 0);
+    for (i = 0; i < GD_CODE_LEN; i += 4)
+        put32(p + GD_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    put32(p + GD_CODE_OFF + GD_SYNC, 0x2C840000u);
+    put32(p + GD_CODE_OFF + GD_ASYNC, 0x2C840000u);
+    if (corrupt == 1)
+        p[GD_CODE_OFF + GD_SYNC + 3] ^= 0x01; /* the first site */
+    if (corrupt == 2)
+        p[GD_CODE_OFF + GD_ASYNC + 3] ^= 0x01; /* the second site */
+}
+
+static void gd_expected(ch_buf *e, const ch_buf *b)
+{
+    ch_buf_init(e);
+    ch_buf_put(e, b->p, b->len);
+    put32(e->p + GD_CODE_OFF + GD_SYNC, 0x2C840001u);
+    put32(e->p + GD_CODE_OFF + GD_ASYNC, 0x2C840001u);
+}
+
+static void case_getdiraccess_wrong_hash(void)
+{
+    ch_buf b;
+    gd_fork(&b, 0);
+    ch_stage4b_test_files_getdiraccess_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_getdiraccess_wrong_bytes(void)
+{
+    ch_buf b;
+    char sha[65];
+    gd_fork(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_files_getdiraccess_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+static void case_getdiraccess_wrong_last(void)
+{
+    ch_buf b;
+    char sha[65];
+    gd_fork(&b, 2);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_files_getdiraccess_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+/* right bytes, but the result is pinned to another hash (the unpatched fork's): refused */
+static void case_getdiraccess_wrong_result(void)
+{
+    ch_buf b;
+    char sha[65];
+    gd_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_files_getdiraccess_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+/* Success: in place, same length, exactly the two words change. */
+static void case_getdiraccess_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    gd_fork(&b, 0);
+    gd_expected(&e, &b);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_files_getdiraccess_patch(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "getdiraccess_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* The real files: the Files data fork from the pm7500 golden (build/f39/Files.d11e4.pef) must patch to
+ * build/f39/Files.f39.pef with the REAL pinned hashes. Skipped cleanly (passes) when either file is
+ * missing (they are scratch files, not in the repository; CI and Windows have none). */
+static void case_getdiraccess_real_ok(void)
+{
+    static const char *const in_rel = "/build/f39/Files.d11e4.pef";
+    static const char *const ref_rel = "/build/f39/Files.f39.pef";
+    char pin[1024], pref[1024];
+    FILE *fi, *fr;
+    ch_buf b, r;
+    size_t n;
+    uint8_t tmp[4096];
+
+    snprintf(pin, sizeof pin, "%s%s", GOLDENPATCH_SOURCE_ROOT, in_rel);
+    snprintf(pref, sizeof pref, "%s%s", GOLDENPATCH_SOURCE_ROOT, ref_rel);
+    fi = fopen(pin, "rb");
+    fr = fopen(pref, "rb");
+    if (!fi || !fr) {
+        printf("SKIP getdiraccess_real_ok: %s or %s missing\n", pin, pref);
+        if (fi)
+            fclose(fi);
+        if (fr)
+            fclose(fr);
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&b);
+    ch_buf_init(&r);
+    while ((n = fread(tmp, 1, sizeof tmp, fi)) > 0)
+        ch_buf_put(&b, tmp, n);
+    while ((n = fread(tmp, 1, sizeof tmp, fr)) > 0)
+        ch_buf_put(&r, tmp, n);
+    fclose(fi);
+    fclose(fr);
+    ch_stage4b_test_files_getdiraccess_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "getdiraccess_real_ok: result differs from Files.f39.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ menus_showmenu_once
  * (FBB-17). A synthetic MenusBundle data fork: 0x40 bytes in front of the Menus member, a PEF header
  * whose section 0 is a 0xE900 B code section at container offset 0x80, a word pattern that differs
@@ -2124,6 +2262,12 @@ static const tc_case g_cases[] = {
     { "mempurge_wrong_result", 1, "FBB-19 Memory result is not the expected bytes", case_mempurge_wrong_result },
     { "mempurge_patch_ok", 0, NULL, case_mempurge_patch_ok },
     { "mempurge_real_ok", 0, NULL, case_mempurge_real_ok },
+    { "getdiraccess_wrong_hash", 1, "refusing the F-39 patch", case_getdiraccess_wrong_hash },
+    { "getdiraccess_wrong_bytes", 1, "unexpected Files bytes at code+0xb608", case_getdiraccess_wrong_bytes },
+    { "getdiraccess_wrong_last", 1, "unexpected Files bytes at code+0xb708", case_getdiraccess_wrong_last },
+    { "getdiraccess_wrong_result", 1, "F-39 Files result is not the expected bytes", case_getdiraccess_wrong_result },
+    { "getdiraccess_patch_ok", 0, NULL, case_getdiraccess_patch_ok },
+    { "getdiraccess_real_ok", 0, NULL, case_getdiraccess_real_ok },
     { "ctb_image_wrong_hash", 1, "not the known D11E4 original; refusing the FBB-15 patch", case_ctb_image_wrong_hash },
     { "ctb_image_short", 1, "glue image is shorter than 512 B", case_ctb_image_short },
     { "ctb_image_wrong_result", 1, "FBB-15 CommToolbox glue image is not the expected bytes", case_ctb_image_wrong_result },
