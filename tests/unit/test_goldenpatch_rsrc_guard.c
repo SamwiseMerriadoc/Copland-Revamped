@@ -1854,6 +1854,368 @@ static void case_getdiraccess_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ fscommon_mapped_eof_growth and
+ * coreresources_exact_length (FBB-20). Synthetic data forks: a word pattern that differs everywhere with
+ * the old words at their sites. All words below are written out independently of stage4b.c. The real
+ * SHA-256 cannot be matched, so the cases substitute the fork's own hash (input) and the hash of an
+ * independently built expected fork (output). */
+#define EG_CODE_OFF 0x80u
+#define EG_CODE_LEN 0x10000u
+#define EG_SITE 0xA600u
+
+static const uint32_t eg_before[9] = { 0x80A10098u, 0x38A5002Cu, 0x80C5002Cu, 0x38E00800u, 0x60E70400u,
+                                       0x7CC63838u, 0x28060000u, 0x41820074u, 0x81010044u };
+static const uint32_t eg_after[9] = { 0x81010044u, 0x81280060u, 0x8129002Cu, 0x71290002u, 0x41820080u,
+                                      0x80A10098u, 0x80C50058u, 0x70C60C00u, 0x41820070u };
+
+static void eg_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, EG_CODE_OFF + EG_CODE_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, EG_CODE_LEN, EG_CODE_LEN, EG_CODE_LEN, EG_CODE_OFF, 0);
+    for (i = 0; i < EG_CODE_LEN; i += 4)
+        put32(p + EG_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    for (i = 0; i < 9; i++)
+        put32(p + EG_CODE_OFF + EG_SITE + 4 * i, eg_before[i]);
+    if (corrupt == 1)
+        p[EG_CODE_OFF + EG_SITE + 3] ^= 0x01; /* the first word */
+    if (corrupt == 2)
+        p[EG_CODE_OFF + EG_SITE + 35] ^= 0x01; /* the last word */
+}
+
+static void eg_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    eg_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_fscommon_eof_growth_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_eofgrow_wrong_hash(void) { eg_case(0, 1); }
+static void case_eofgrow_wrong_bytes(void) { eg_case(1, 0); }
+static void case_eofgrow_wrong_last(void) { eg_case(2, 0); }
+/* right words, but the result is pinned to the unpatched fork's hash */
+static void case_eofgrow_wrong_result(void) { eg_case(0, 0); }
+
+static void case_eofgrow_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    eg_fork(&b, 0);
+    ch_buf_init(&e);
+    ch_buf_put(&e, b.p, b.len);
+    for (i = 0; i < 9; i++)
+        put32(e.p + EG_CODE_OFF + EG_SITE + 4 * i, eg_after[i]);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_fscommon_eof_growth_patch(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "eofgrow_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* Synthetic CoreResources: code section 0x24F7F long at container offset 0x80, a data section behind it
+ * (the cfrg member ends with it) and a 32-byte second member after the first. */
+#define CL_CODE_OFF 0x80u
+#define CL_CODE_LEN 0x24F7Fu
+#define CL_DATA_OFF 0x25000u
+#define CL_M_LEN (CL_DATA_OFF + 0x40u)
+#define CL_LEN (CL_M_LEN + 0x20u)
+#define CL_GROW 144u
+#define CL_STUB 0x24F80u
+
+static const uint32_t cl_before[18] = {
+    0x38600000u, 0x907D00B8u, 0x807D0118u, 0x80630060u, 0x907D00BCu, 0x807D0118u, 0x80630054u, 0x309D00B8u,
+    0x30BD00C0u, 0x4800129Du, 0x80410014u, 0x907D00CCu, 0x807D0118u, 0x88630074u, 0x28830000u, 0x40860014u,
+    0x807D0118u, 0x80630054u
+};
+static const uint32_t cl_window[18] = {
+    0x80DD0118u, 0x88060077u, 0x28800000u, 0x41860024u, 0x38000000u, 0x901D00B8u, 0x80060060u, 0x901D00BCu,
+    0x80660054u, 0x309D00B8u, 0x30BD00C0u, 0x48001295u, 0x80410014u, 0x80DD0118u, 0x88660074u, 0x28830000u,
+    0x40860010u, 0x80660054u
+};
+static const uint32_t cl_stub[32] = {
+    0x83E10068u, 0x881F0077u, 0x28000000u, 0x41820070u, 0x7C7E1B78u, 0x9421FFB0u, 0x807F0028u, 0x28030000u,
+    0x41820054u, 0x38800002u, 0x38A10038u, 0x4BFDEF85u, 0x2C030000u, 0x40820040u, 0x80010038u, 0x809F0060u,
+    0x7C002040u, 0x40800030u, 0x90810044u, 0x38000000u, 0x90010040u, 0x807F0054u, 0x38810040u, 0x38A10048u,
+    0x4BFF5895u, 0x80410014u, 0x2C1E0000u, 0x40820008u, 0x7C7E1B78u, 0x7FC3F378u, 0x38210050u, 0x4BFF2070u
+};
+
+static const uint32_t cl_attr_before[14] = {
+    0x80610088u, 0x4BFFD291u, 0x80610088u, 0x80830078u, 0x8861008Cu, 0x98640016u, 0x80610088u, 0x38800001u,
+    0x4BFFF1CDu, 0x80610088u, 0x4BFFD385u, 0x387D0000u, 0x80810050u, 0x90810058u
+};
+static const uint32_t cl_attr_after[14] = {
+    0x80610088u, 0x4BFFD291u, 0x80610088u, 0x80830078u, 0x88A1008Cu, 0x88040016u, 0x7C002840u, 0x41820010u,
+    0x98A40016u, 0x38000001u, 0x98030077u, 0x4BFFD381u, 0x387D0000u, 0x93A10058u
+};
+
+/* corrupt: 0 none, 1 first window word, 2 last window word, 3 the +0x17068 word, 4 +0x3F30, 5 +0x1A874,
+ * 6 first and 7 last word of the attribute window */
+static void cl_fork(ch_buf *b, int corrupt)
+{
+    static const uint32_t bad_at[8] = { 0, 0x195B4u, 0x195F8u, 0x17068u, 0x3F30u, 0x1A874u, 0x167BCu, 0x167F0u };
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, CL_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, CL_CODE_LEN, CL_CODE_LEN, CL_CODE_LEN, CL_CODE_OFF, 0);
+    ae_sechdr(p + 68, 0x40, 0x40, 0x40, CL_DATA_OFF, 1);
+    for (i = 0; i + 4 <= CL_CODE_LEN; i += 4)
+        put32(p + CL_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    for (i = CL_DATA_OFF; i < CL_LEN; i++)
+        p[i] = (uint8_t)(i * 7u);
+    for (i = 0; i < 18; i++)
+        put32(p + CL_CODE_OFF + 0x195B4u + 4 * i, cl_before[i]);
+    for (i = 0; i < 14; i++)
+        put32(p + CL_CODE_OFF + 0x167BCu + 4 * i, cl_attr_before[i]);
+    put32(p + CL_CODE_OFF + 0x17068u, 0x48000004u);
+    put32(p + CL_CODE_OFF + 0x3F30u, 0x7C0802A6u);
+    put32(p + CL_CODE_OFF + 0x1A874u, 0x818201BCu);
+    if (corrupt)
+        p[CL_CODE_OFF + bad_at[corrupt] + 3] ^= 0x01;
+}
+
+/* The expected fork, built by hand: CL_GROW bytes inserted at the end of the code section. */
+static void cl_expected(ch_buf *e, const ch_buf *b)
+{
+    const size_t end = CL_CODE_OFF + CL_CODE_LEN;
+    size_t i;
+    ch_buf_init(e);
+    ch_buf_put(e, b->p, end);
+    ch_buf_zero(e, CL_GROW);
+    ch_buf_put(e, b->p + end, b->len - end);
+    for (i = 8; i <= 16; i += 4)
+        put32(e->p + 40 + i, CL_CODE_LEN + CL_GROW);
+    put32(e->p + 68 + 20, CL_DATA_OFF + CL_GROW);
+    for (i = 0; i < 18; i++)
+        put32(e->p + CL_CODE_OFF + 0x195B4u + 4 * i, cl_window[i]);
+    for (i = 0; i < 14; i++)
+        put32(e->p + CL_CODE_OFF + 0x167BCu + 4 * i, cl_attr_after[i]);
+    put32(e->p + CL_CODE_OFF + 0x17068u, 0x4800DF18u);
+    for (i = 0; i < 32; i++)
+        put32(e->p + CL_CODE_OFF + CL_STUB + 4 * i, cl_stub[i]);
+}
+
+static void cl_case(int corrupt, int real_sha_in)
+{
+    ch_buf b, out;
+    char sha[65];
+    cl_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_coreres_exact_length_patch(&b, CL_M_LEN, real_sha_in ? NULL : sha,
+                                               real_sha_in ? NULL : sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_exactlen_wrong_hash(void) { cl_case(0, 1); }
+static void case_exactlen_wrong_bytes(void) { cl_case(1, 0); }
+static void case_exactlen_wrong_last(void) { cl_case(2, 0); }
+static void case_exactlen_wrong_update(void) { cl_case(3, 0); }
+static void case_exactlen_wrong_getlen(void) { cl_case(4, 0); }
+static void case_exactlen_wrong_glue(void) { cl_case(5, 0); }
+static void case_exactlen_wrong_attr_first(void) { cl_case(6, 0); }
+static void case_exactlen_wrong_attr_last(void) { cl_case(7, 0); }
+static void case_exactlen_wrong_result(void) { cl_case(0, 0); }
+
+static void case_exactlen_patch_ok(void)
+{
+    ch_buf b, e, out;
+    char sha_in[65], sha_out[65];
+    cl_fork(&b, 0);
+    cl_expected(&e, &b);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_coreres_exact_length_patch(&b, CL_M_LEN, sha_in, sha_out, &out);
+    if (out.len != e.len || memcmp(out.p, e.p, out.len) != 0) {
+        fprintf(stderr, "exactlen_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* Read the two scratch files (not in the repository; CI and Windows have none). Returns 0, and marks the
+ * case passed with a SKIP line, when either is missing. */
+static int fbb20_read_pair(const char *name, const char *in_rel, const char *ref_rel, ch_buf *b, ch_buf *r)
+{
+    char pin[1024], pref[1024];
+    FILE *fi, *fr;
+    size_t n;
+    uint8_t tmp[4096];
+
+    snprintf(pin, sizeof pin, "%s%s", GOLDENPATCH_SOURCE_ROOT, in_rel);
+    snprintf(pref, sizeof pref, "%s%s", GOLDENPATCH_SOURCE_ROOT, ref_rel);
+    fi = fopen(pin, "rb");
+    fr = fopen(pref, "rb");
+    if (!fi || !fr) {
+        printf("SKIP %s: %s or %s missing\n", name, pin, pref);
+        if (fi)
+            fclose(fi);
+        if (fr)
+            fclose(fr);
+        g_hook_returned = 1;
+        return 0;
+    }
+    ch_buf_init(b);
+    ch_buf_init(r);
+    while ((n = fread(tmp, 1, sizeof tmp, fi)) > 0)
+        ch_buf_put(b, tmp, n);
+    while ((n = fread(tmp, 1, sizeof tmp, fr)) > 0)
+        ch_buf_put(r, tmp, n);
+    fclose(fi);
+    fclose(fr);
+    return 1;
+}
+
+static void case_eofgrow_real_ok(void)
+{
+    ch_buf b, r;
+    if (!fbb20_read_pair("eofgrow_real_ok", "/build/fbb20/p1/FSCommon.staged.pef",
+                         "/build/fbb20/p1/FSCommon.p1.pef", &b, &r))
+        return;
+    ch_stage4b_test_fscommon_eof_growth_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "eofgrow_real_ok: result differs from FSCommon.p1.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* member 0 of the real fork is 0x28280 B (its cfrg entry); member 1 (448 B) follows it */
+static void case_exactlen_real_ok(void)
+{
+    ch_buf b, r, out;
+    if (!fbb20_read_pair("exactlen_real_ok", "/build/fbb20/p2/CoreResources.f33.pef",
+                         "/build/fbb20/p2/CoreResources.b7c.pef", &b, &r))
+        return;
+    ch_stage4b_test_coreres_exact_length_patch(&b, 0x28280u, NULL, NULL, &out);
+    if (out.len != r.len || memcmp(out.p, r.p, out.len) != 0) {
+        fprintf(stderr, "exactlen_real_ok: result differs from CoreResources.b7c.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ appleeventslib_null_target (F-40).
+ * A synthetic AppleEventsLib data fork: the code section at container offset 0x80, a word pattern that differs
+ * everywhere, and the 32 old words at code+0x4EE8. The words are written out independently of stage4b.c. The
+ * real SHA-256 cannot be matched, so the cases substitute the fork's own hash (input) and the hash of an
+ * independently built expected fork (output). */
+#define AN_CODE_OFF 0x80u
+#define AN_CODE_LEN 0x7B3Cu
+#define AN_SITE 0x4EE8u
+
+static const uint32_t an_before[32] = {
+    0x60000000u, 0x80610070u, 0x38810038u, 0x4BFFCBA9u, 0x60000000u, 0x90610040u, 0x80810040u, 0x2C040000u,
+    0x41820010u, 0x80610040u, 0x7C630734u, 0x48000074u, 0x80610068u, 0x8081006Cu, 0x38A10038u, 0xA8C10076u,
+    0x80E10078u, 0x39010044u, 0x480023B5u, 0x80410014u, 0x90610040u, 0x80810040u, 0x2C040000u, 0x40820030u,
+    0x38610044u, 0x8081007Cu, 0x4BFFDD15u, 0x60000000u, 0x90610040u, 0x80810040u, 0x2C040000u, 0x41820010u
+};
+static const uint32_t an_after[32] = {
+    0x80610070u, 0x38810038u, 0x4BFFCBADu, 0x90610040u, 0x2C030000u, 0x40820084u, 0x8081003Cu, 0x28040000u,
+    0x4082001Cu, 0x80610038u, 0x60000000u, 0x38A00000u, 0x38C10038u, 0x48002339u, 0x80410014u, 0x80610068u,
+    0x8081006Cu, 0x38A10038u, 0xA8C10076u, 0x80E10078u, 0x39010044u, 0x480023A9u, 0x80410014u, 0x90610040u,
+    0x2C030000u, 0x40820028u, 0x38610044u, 0x8081007Cu, 0x4BFFDD0Du, 0x90610040u, 0x2C030000u, 0x41820010u
+};
+
+static void an_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, AN_CODE_OFF + AN_CODE_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, AN_CODE_LEN, AN_CODE_LEN, AN_CODE_LEN, AN_CODE_OFF, 0);
+    for (i = 0; i < AN_CODE_LEN; i += 4)
+        put32(p + AN_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    for (i = 0; i < 32; i++)
+        put32(p + AN_CODE_OFF + AN_SITE + 4 * i, an_before[i]);
+    if (corrupt == 1)
+        p[AN_CODE_OFF + AN_SITE + 3] ^= 0x01; /* the first word */
+    if (corrupt == 2)
+        p[AN_CODE_OFF + AN_SITE + 127] ^= 0x01; /* the last word */
+}
+
+static void an_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    an_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_aelib_null_target_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_aenull_wrong_hash(void) { an_case(0, 1); }
+static void case_aenull_wrong_first(void) { an_case(1, 0); }
+static void case_aenull_wrong_last(void) { an_case(2, 0); }
+/* right words, but the result is pinned to the unpatched fork's hash */
+static void case_aenull_wrong_result(void) { an_case(0, 0); }
+
+static void case_aenull_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    an_fork(&b, 0);
+    ch_buf_init(&e);
+    ch_buf_put(&e, b.p, b.len);
+    for (i = 0; i < 32; i++)
+        put32(e.p + AN_CODE_OFF + AN_SITE + 4 * i, an_after[i]);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_aelib_null_target_patch(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "aenull_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* The real fork (a scratch file, not in the repository; CI and Windows have none) with the REAL pinned
+ * input and output hashes. Skipped cleanly (passes) when it is missing. */
+static void case_aenull_real_ok(void)
+{
+    static const char *const in_rel = "/build/ghidra/bin/od_AppleEventsLib_53df6ca6.pef";
+    char pin[1024];
+    FILE *fi;
+    ch_buf b;
+    size_t n;
+    uint8_t tmp[4096];
+
+    snprintf(pin, sizeof pin, "%s%s", GOLDENPATCH_SOURCE_ROOT, in_rel);
+    fi = fopen(pin, "rb");
+    if (!fi) {
+        printf("SKIP aenull_real_ok: %s missing\n", pin);
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&b);
+    while ((n = fread(tmp, 1, sizeof tmp, fi)) > 0)
+        ch_buf_put(&b, tmp, n);
+    fclose(fi);
+    ch_stage4b_test_aelib_null_target_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ menus_showmenu_once
  * (FBB-17). A synthetic MenusBundle data fork: 0x40 bytes in front of the Menus member, a PEF header
  * whose section 0 is a 0xE900 B code section at container offset 0x80, a word pattern that differs
@@ -2268,6 +2630,29 @@ static const tc_case g_cases[] = {
     { "getdiraccess_wrong_result", 1, "F-39 Files result is not the expected bytes", case_getdiraccess_wrong_result },
     { "getdiraccess_patch_ok", 0, NULL, case_getdiraccess_patch_ok },
     { "getdiraccess_real_ok", 0, NULL, case_getdiraccess_real_ok },
+    { "eofgrow_wrong_hash", 1, "refusing the FBB-20 patch", case_eofgrow_wrong_hash },
+    { "eofgrow_wrong_bytes", 1, "unexpected FSCommon bytes at code+0xa600", case_eofgrow_wrong_bytes },
+    { "eofgrow_wrong_last", 1, "unexpected FSCommon bytes at code+0xa600", case_eofgrow_wrong_last },
+    { "eofgrow_wrong_result", 1, "FBB-20 FSCommon result is not the expected bytes", case_eofgrow_wrong_result },
+    { "eofgrow_patch_ok", 0, NULL, case_eofgrow_patch_ok },
+    { "eofgrow_real_ok", 0, NULL, case_eofgrow_real_ok },
+    { "exactlen_wrong_hash", 1, "refusing the FBB-20 patch", case_exactlen_wrong_hash },
+    { "exactlen_wrong_bytes", 1, "unexpected CoreResources bytes at code+0x195b4", case_exactlen_wrong_bytes },
+    { "exactlen_wrong_last", 1, "unexpected CoreResources bytes at code+0x195f8", case_exactlen_wrong_last },
+    { "exactlen_wrong_update", 1, "unexpected CoreResources bytes at code+0x17068", case_exactlen_wrong_update },
+    { "exactlen_wrong_getlen", 1, "unexpected CoreResources bytes at code+0x3f30", case_exactlen_wrong_getlen },
+    { "exactlen_wrong_glue", 1, "unexpected CoreResources bytes at code+0x1a874", case_exactlen_wrong_glue },
+    { "exactlen_wrong_attr_first", 1, "unexpected CoreResources bytes at code+0x167bc", case_exactlen_wrong_attr_first },
+    { "exactlen_wrong_attr_last", 1, "unexpected CoreResources bytes at code+0x167f0", case_exactlen_wrong_attr_last },
+    { "exactlen_wrong_result", 1, "FBB-20 CoreResources result is not the expected bytes", case_exactlen_wrong_result },
+    { "exactlen_patch_ok", 0, NULL, case_exactlen_patch_ok },
+    { "exactlen_real_ok", 0, NULL, case_exactlen_real_ok },
+    { "aenull_wrong_hash", 1, "refusing the F-40 patch", case_aenull_wrong_hash },
+    { "aenull_wrong_first", 1, "unexpected AppleEventsLib bytes at code+0x4ee8", case_aenull_wrong_first },
+    { "aenull_wrong_last", 1, "unexpected AppleEventsLib bytes at code+0x4f64", case_aenull_wrong_last },
+    { "aenull_wrong_result", 1, "F-40 AppleEventsLib result is not the expected bytes", case_aenull_wrong_result },
+    { "aenull_patch_ok", 0, NULL, case_aenull_patch_ok },
+    { "aenull_real_ok", 0, NULL, case_aenull_real_ok },
     { "ctb_image_wrong_hash", 1, "not the known D11E4 original; refusing the FBB-15 patch", case_ctb_image_wrong_hash },
     { "ctb_image_short", 1, "glue image is shorter than 512 B", case_ctb_image_short },
     { "ctb_image_wrong_result", 1, "FBB-15 CommToolbox glue image is not the expected bytes", case_ctb_image_wrong_result },

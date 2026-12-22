@@ -53,6 +53,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-33](failures/F-33_printer-utility-lang-resource.md) | All current builds | Apple Printer Utility: a program's own `'lang'` resource stops the resource server (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [F-34](failures/F-34_macbench-fond-registration.md) | All current builds | MacBench: font registration follows a private `FOND` offset and the Finder dies; D11E4 also frees the record's copy too early (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [F-39](failures/F-39_getdiraccess-not-implemented.md) | all current builds | `PBHGetDirAccess` answers "Not implemented" although D11E4 contains the working code (a B4 failure) | Cleared, promoted 2026-12-21 (batch 6) |
+| [F-40](failures/F-40_apple-event-empty-target.md) | all current builds | An Apple event cannot be created while its target address is still empty (a B4 failure) | Cleared, promoted 2026-12-22 (batch 7) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
@@ -67,10 +68,11 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-12](failures/FBB-12_exception-exit-cleanup.md) | 68K runtime | Exception-exit cleanup ran once per boot (a B4 failure) | Fixed, promoted 2026-12-16 |
 | [FBB-13](failures/FBB-13_dead-stack-window-stays-drawn.md) | 68K runtime | A crashed program's stack-resident window stays drawn (a B4 failure) | Cleared, promoted 2026-12-20 |
 | [FBB-15](failures/FBB-15_ctb-argument-order.md) | 68K runtime | GraphicConverter crashes at launch: Communications Toolbox arguments reach the Toolbox in the wrong order (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4) |
-| [FBB-16](failures/FBB-16_sound-queue-full-status-register.md) | 68K runtime | Speedometer crashes: the Sound Manager's queue-full path sets SR to 0; resource forks lengthened on disk (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); FBB-20 split off |
+| [FBB-16](failures/FBB-16_sound-queue-full-status-register.md) | 68K runtime | Speedometer crashes: the Sound Manager's queue-full path sets SR to 0; resource forks lengthened on disk (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); FBB-20 split off, cleared 2026-12-22 |
 | [FBB-17](failures/FBB-17_drawmenubar-showwindow-recursion.md) | 68K runtime | SimpleText crashes at launch: DrawMenuBar and its add-on's ShowWindow patch call each other (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); next: FBB-21 |
 | [FBB-18](failures/FBB-18_hypercard-menu-dividers.md) | 68K runtime | HyperCard's menu dividers drawn as grey "-1", "-2", "-3" (a B4 failure) | Cleared, promoted 2026-12-21 |
 | [FBB-19](failures/FBB-19_memory-purge-debugger-break.md) | 68K runtime | MacDraw Pro sometimes quits after Save: a Memory Manager `Debugger()` diagnostic that nothing continues (a B4 failure) | Cleared; promoted 2026-12-21 (batch 5) |
+| [FBB-20](failures/FBB-20_resource-file-length-and-date.md) | 68K runtime | Open resource files grow to a full 4 KB page and get a new date although nothing changed (a B4 failure) | Cleared, promoted 2026-12-22 (batch 7) |
 
 ## Testing
 

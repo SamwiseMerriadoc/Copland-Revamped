@@ -578,8 +578,8 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
      * install through op 53 add_keepsake), gossamer = 66 numbered ops (same installs plus
      * gossamer_identity; expand is numbered there). The hook must run the whole list, not
      * silently apply nothing. (50/63 until 2026-12-19, when B4 batch 1 added two library
-     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20; 59/72 with the batch-3 interfacelib_newgestaltvalue and draglib_tegethiliteregion ops; 60/73 with menus_divider_leading_hyphen, FBB-18; 63/76 with soundbundle_queue_full_interrupts, menus_showmenu_once and commtoolbox_c_order_glue, FBB-16/17/15; 64/77 with memory_purge_debugger_and_memazerr, FBB-19, 2026-12-21; 65/78 with files_getdiraccess_enable, F-39, 2026-12-21.) */
-    const int expect_ops = gossamer ? 78 : 65;
+     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20; 59/72 with the batch-3 interfacelib_newgestaltvalue and draglib_tegethiliteregion ops; 60/73 with menus_divider_leading_hyphen, FBB-18; 63/76 with soundbundle_queue_full_interrupts, menus_showmenu_once and commtoolbox_c_order_glue, FBB-16/17/15; 64/77 with memory_purge_debugger_and_memazerr, FBB-19, 2026-12-21; 65/78 with files_getdiraccess_enable, F-39, 2026-12-21; 67/80 with fscommon_mapped_eof_growth and coreresources_exact_length, FBB-20, 2026-12-21; 68/81 with appleeventslib_null_target, F-40, 2026-12-21.) */
+    const int expect_ops = gossamer ? 81 : 68;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);

@@ -113,6 +113,25 @@ void ch_stage4b_test_memory_purge_patch(ch_buf *fork, const char *sha_in_overrid
  * real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
 void ch_stage4b_test_files_getdiraccess_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
+/* fscommon_mapped_eof_growth (FBB-20 part 1): the transform on a synthetic FSCommon data fork (a PEF whose
+ * section 0 holds the nine old words at code+0xA600), patched IN PLACE. The overrides replace the pinned
+ * input and output SHA-256 (NULL = the real ones). ch_die on a wrong input hash, wrong words, or a result
+ * whose hash is not the expected one. */
+void ch_stage4b_test_fscommon_eof_growth_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* coreresources_exact_length (FBB-20 part 2): the transform on a synthetic CoreResources data fork whose
+ * cfrg member 0 is [0, m_len); *out receives the grown fork. The overrides replace the pinned input and
+ * output SHA-256 (NULL = the real ones). ch_die on a wrong input hash, a wrong old word, or a result whose
+ * hash is not the expected one. */
+void ch_stage4b_test_coreres_exact_length_patch(const ch_buf *fork, size_t m_len, const char *sha_in_override,
+                                                const char *sha_out_override, ch_buf *out);
+
+/* appleeventslib_null_target (F-40): the transform on a synthetic AppleEventsLib data fork (a PEF whose
+ * section 0 holds the 32 old words at code+0x4EE8), patched IN PLACE. The overrides replace the pinned
+ * input and output SHA-256 (NULL = the real ones). ch_die on a wrong input hash, a wrong old word, or a
+ * result whose hash is not the expected one. */
+void ch_stage4b_test_aelib_null_target_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
 /* system_menus_add: add MENU -16473/-16472/-16471 to a synthetic System resource fork of logical
  * length rlen (the output has the same length). sha_override NULL uses the real System fork SHA-256.
  * ch_die on a wrong hash, an unexpected layout, existing MENU resources or growth beyond the slack. */

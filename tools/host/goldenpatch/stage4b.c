@@ -15,7 +15,9 @@
  * 2026-12-20; then interfacelib_newgestaltvalue and draglib_tegethiliteregion (B4 batch 3 Part A,
  * 2026-12-20/21); menus_divider_leading_hyphen (FBB-18) is in the middle of the table; then
  * soundbundle_queue_full_interrupts (FBB-16), menus_showmenu_once (FBB-17), commtoolbox_c_order_glue
- * (FBB-15), memory_purge_debugger_and_memazerr (FBB-19) and files_getdiraccess_enable (F-39), 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * (FBB-15), memory_purge_debugger_and_memazerr (FBB-19) and files_getdiraccess_enable (F-39), 2026-12-21; then fscommon_mapped_eof_growth and
+ * coreresources_exact_length (FBB-20), 2026-12-21; then appleeventslib_null_target (F-40),
+ * 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -4946,6 +4948,398 @@ static void apply_files_getdiraccess_enable(ch_buf *work, ch_hfs *v, const ch_st
     ch_buf_free(&old);
 }
 
+/* ------------------------------------------------------------------ fscommon_mapped_eof_growth
+ * (FBB-20 part 1; owner decisions "FBB-20: C, trace then fix at the source" and "Skip if unchanged",
+ * 2026-12-21). D11E4 FSCommon's DoBackingRead raises a file's logical EOF on a page-in when a flag test on
+ * the request passes, so reading a mapped file can make it longer. The change (nine words in place at
+ * code+0xA600) raises the logical EOF on page-in only for scratch (VM) backing objects. It runs after
+ * fscommon_trash_closed_buffers.
+ * Input data fork SHA-256 eb91ab37... (188,880 B, D11E4 + the earlier FSCommon op); the exact result is
+ * 34cff960... . Same size. The whole fork is hashed before and after; the nine old words are compared.
+ * DEVIATION from D11E4. */
+#define FSCOMMON_PATH ":System Libraries:FSCommon"
+#define EOFGROW_IN_SHA256 "eb91ab37fd496f5731cf795f3b55e2bacc26bd34e6bc360e5af55ab5dfd8925c"
+#define EOFGROW_OUT_SHA256 "34cff96045afe39460213ea62c991bac7ce48fc6acc73ee73cc27cc6c1003f12"
+#define EOFGROW_SITE 0xA600u
+
+static const uint8_t eofgrow_old[36] = {
+    0x80, 0xa1, 0x00, 0x98, 0x38, 0xa5, 0x00, 0x2c, 0x80, 0xc5, 0x00, 0x2c, 0x38, 0xe0, 0x08, 0x00,
+    0x60, 0xe7, 0x04, 0x00, 0x7c, 0xc6, 0x38, 0x38, 0x28, 0x06, 0x00, 0x00, 0x41, 0x82, 0x00, 0x74,
+    0x81, 0x01, 0x00, 0x44
+};
+static const uint8_t eofgrow_new[36] = {
+    0x81, 0x01, 0x00, 0x44, 0x81, 0x28, 0x00, 0x60, 0x81, 0x29, 0x00, 0x2c, 0x71, 0x29, 0x00, 0x02,
+    0x41, 0x82, 0x00, 0x80, 0x80, 0xa1, 0x00, 0x98, 0x80, 0xc5, 0x00, 0x58, 0x70, 0xc6, 0x0c, 0x00,
+    0x41, 0x82, 0x00, 0x70
+};
+
+/* Patch the FSCommon data fork *fork in place; dies on any other bytes. sha_out NULL skips the result
+ * check (never in production). */
+static void fscommon_eof_growth_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const ch_site_patch ps[1] = { { EOFGROW_SITE, eofgrow_old, eofgrow_new, 36 } };
+    char sha[65];
+
+    if (fork->len < 44)
+        ch_die("FSCommon is not the expected fork; refusing the FBB-20 patch");
+    patch_sites_in_fork(fork, sha_in, "FSCommon is not D11E4 + the earlier FSCommon op; refusing the FBB-20 patch",
+                        "unexpected FSCommon bytes at code+0x%x", ps, 1);
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the FBB-20 FSCommon result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_fscommon_eof_growth_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    fscommon_eof_growth_fork(fork, sha_in_override ? sha_in_override : EOFGROW_IN_SHA256,
+                             sha_out_override ? sha_out_override : EOFGROW_OUT_SHA256);
+}
+#endif
+
+static void apply_fscommon_mapped_eof_growth(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FSCOMMON_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    fscommon_eof_growth_fork(&old, EOFGROW_IN_SHA256, EOFGROW_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, FSCOMMON_PATH);
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ coreresources_exact_length
+ * (FBB-20 part 2; owner decisions "FBB-20: C, trace then fix at the source" and "Skip if unchanged",
+ * 2026-12-21). When D11E4 CoreResources destroys a modern resource container it sets the file's EOF to the
+ * container's length whether or not anything changed, and UpdateResFile leaves a file that really grew at
+ * its old length until the close (which, with fscommon_mapped_eof_growth, no page-in raises any more).
+ *  A. code+0x195B4..+0x195F8 (18 words, same length, no branch enters it): the length and date are written
+ *     only when the container's own "has changed" flag (this+119) is set; the dead store of the status
+ *     (204(r29), never read again) goes away. addic where D11E4 uses addic.
+ *  B. UpdateResFile__16TModernContainer, code+0x17068: b +4 becomes b stub. The stub, appended to the code
+ *     section, grows the resource fork to the container's length (this+96) when the container changed and
+ *     the fork is shorter (never truncating while the area is mapped), keeps an earlier error, and returns
+ *     to +0x1706C. r30/r31 are not used after +0x17064 and the epilogue reloads them.
+ *  C. SetFileAttributes__16TModernContainer, code+0x167BC..+0x167F0 (14 words, same length, no branch enters
+ *     it): the Resource Manager client passes the file's attribute byte on every update or close of a
+ *     writable file, so D11E4's unconditional HasChanged(1) stamped a new modification date on a file
+ *     nobody edited. Only a different value is an edit: the byte is stored and this+119 set only then; the
+ *     flag is never cleared here. 88(r1) gets r29 (the constant 0 that 80(r1) held) directly.
+ * Input data fork 94f44b03... (164,928 B, what coreresources_lang_check leaves); the exact result is
+ * b4e5a857... (165,072 B). Runs after coreresources_lang_check. cfrg member 0 grows by 144 B.
+ * DEVIATION from D11E4. */
+#define CORERES_LEN_IN_SHA256 "94f44b03ec497d5f56aa474bf3d911985facb4bc74fff64a3b47e2f277d16aa5"
+#define CORERES_LEN_OUT_SHA256 "b4e5a8574352332cd9cae1a64f642eb7d53e3aa36ad38f97d8c0a2713416eb62"
+#define CORERES_LEN_WINDOW 0x195B4u
+#define CORERES_LEN_WINDOW_WORDS 18u
+#define CORERES_ATTR_WINDOW 0x167BCu
+#define CORERES_ATTR_WINDOW_WORDS 14u
+#define CORERES_LEN_UPDATE_SITE 0x17068u /* b +4 */
+#define CORERES_LEN_UPDATE_RESUME 0x1706Cu
+#define CORERES_GET_FORK_LENGTH 0x3F30u /* RMCGetForkLengthFromRef(ref, fork, &len) */
+#define CORERES_SET_EOF_GLUE 0x1A874u   /* FSMappedFileSetAbsoluteEOF glue */
+#define CORERES_LEN_STUB_WORDS 32u
+
+static void coreres_length_stub(uint32_t s, ch_buf *out)
+{
+    const uint32_t keep = s + 0x74u, done = s + 0x7Cu;
+    uint32_t w[CORERES_LEN_STUB_WORDS];
+    unsigned k;
+
+    w[0] = 0x83E10068u;                                   /* lwz r31,104(r1)   this */
+    w[1] = 0x881F0077u;                                   /* lbz r0,119(r31) */
+    w[2] = 0x28000000u;                                   /* cmplwi r0,0 */
+    w[3] = pef_ppc_bc(s + 0x0Cu, done, 0x41820000u);      /* beq out: nothing changed */
+    w[4] = 0x7C7E1B78u;                                   /* mr r30,r3         the flush status */
+    w[5] = 0x9421FFB0u;                                   /* stwu r1,-80(r1) */
+    w[6] = 0x807F0028u;                                   /* lwz r3,40(r31)    FSObjectRef */
+    w[7] = 0x28030000u;                                   /* cmplwi r3,0 */
+    w[8] = pef_ppc_bc(s + 0x20u, keep, 0x41820000u);      /* beq keep */
+    w[9] = 0x38800002u;                                   /* li r4,2           resource fork */
+    w[10] = 0x38A10038u;                                  /* addi r5,r1,56 */
+    w[11] = ch_ppc_branch(s + 0x2Cu, CORERES_GET_FORK_LENGTH, 1);
+    w[12] = 0x2C030000u;                                  /* cmpwi r3,0 */
+    w[13] = pef_ppc_bc(s + 0x34u, keep, 0x40820000u);     /* bne keep */
+    w[14] = 0x80010038u;                                  /* lwz r0,56(r1) */
+    w[15] = 0x809F0060u;                                  /* lwz r4,96(r31)    the length needed */
+    w[16] = 0x7C002040u;                                  /* cmplw r0,r4 */
+    w[17] = pef_ppc_bc(s + 0x44u, keep, 0x40800000u);     /* bge keep */
+    w[18] = 0x90810044u;                                  /* stw r4,68(r1) */
+    w[19] = 0x38000000u;                                  /* li r0,0 */
+    w[20] = 0x90010040u;                                  /* stw r0,64(r1) */
+    w[21] = 0x807F0054u;                                  /* lwz r3,84(r31) */
+    w[22] = 0x38810040u;                                  /* addi r4,r1,64 */
+    w[23] = 0x38A10048u;                                  /* addi r5,r1,72 */
+    w[24] = ch_ppc_branch(s + 0x60u, CORERES_SET_EOF_GLUE, 1);
+    w[25] = 0x80410014u;                                  /* lwz r2,20(r1) */
+    w[26] = 0x2C1E0000u;                                  /* cmpwi r30,0 */
+    w[27] = pef_ppc_bc(s + 0x6Cu, keep, 0x40820000u);     /* bne keep: an earlier error wins */
+    w[28] = 0x7C7E1B78u;                                  /* mr r30,r3 */
+    w[29] = 0x7FC3F378u;                                  /* keep: mr r3,r30 */
+    w[30] = 0x38210050u;                                  /* addi r1,r1,80 */
+    w[31] = ch_ppc_branch(done, CORERES_LEN_UPDATE_RESUME, 0); /* out: b back */
+    for (k = 0; k < CORERES_LEN_STUB_WORDS; k++) {
+        uint8_t b[4];
+        ch_wr32(b, w[k]);
+        ch_buf_put(out, b, 4);
+    }
+}
+
+/* Build the patched CoreResources data fork in *out (initialised here) from `old`, whose cfrg member 0 is
+ * [0, m_len); *grow receives the bytes added to that member. Dies on any other bytes. sha_out NULL skips
+ * the result check (never in production). */
+static void coreres_exact_length_fork(const ch_buf *old, size_t m_len, const char *sha_in, const char *sha_out,
+                                      ch_buf *out, uint32_t *grow)
+{
+    static const uint32_t window_old[CORERES_LEN_WINDOW_WORDS] = {
+        0x38600000u, 0x907D00B8u, 0x807D0118u, 0x80630060u, 0x907D00BCu, 0x807D0118u,
+        0x80630054u, 0x309D00B8u, 0x30BD00C0u, 0x4800129Du, 0x80410014u, 0x907D00CCu,
+        0x807D0118u, 0x88630074u, 0x28830000u, 0x40860014u, 0x807D0118u, 0x80630054u
+    };
+    static const uint32_t window_new[CORERES_LEN_WINDOW_WORDS] = {
+        0x80DD0118u, /* lwz r6,280(r29)     this */
+        0x88060077u, /* lbz r0,119(r6)      "has changed" */
+        0x28800000u, /* cmplwi cr1,r0,0 */
+        0x41860024u, /* beq cr1,+0x195E4    unchanged */
+        0x38000000u, /* li r0,0 */
+        0x901D00B8u, /* stw r0,184(r29) */
+        0x80060060u, /* lwz r0,96(r6) */
+        0x901D00BCu, /* stw r0,188(r29) */
+        0x80660054u, /* lwz r3,84(r6) */
+        0x309D00B8u, /* addic r4,r29,184 */
+        0x30BD00C0u, /* addic r5,r29,192 */
+        0x48001295u, /* bl +0x1A874 */
+        0x80410014u, /* +0x195E4: lwz r2,20(r1) */
+        0x80DD0118u, /* lwz r6,280(r29) */
+        0x88660074u, /* lbz r3,116(r6) */
+        0x28830000u, /* cmplwi cr1,r3,0 */
+        0x40860010u, /* bne cr1,+0x19604 */
+        0x80660054u  /* lwz r3,84(r6) */
+    };
+    static const uint32_t attr_old[CORERES_ATTR_WINDOW_WORDS] = {
+        0x80610088u, 0x4BFFD291u, 0x80610088u, 0x80830078u, 0x8861008Cu, 0x98640016u, 0x80610088u,
+        0x38800001u, 0x4BFFF1CDu, 0x80610088u, 0x4BFFD385u, 0x387D0000u, 0x80810050u, 0x90810058u
+    };
+    static const uint32_t attr_new[CORERES_ATTR_WINDOW_WORDS] = {
+        0x80610088u, /* lwz r3,136(r1)      this */
+        0x4BFFD291u, /* bl +0x13A50 */
+        0x80610088u, /* lwz r3,136(r1) */
+        0x80830078u, /* lwz r4,120(r3) */
+        0x88A1008Cu, /* lbz r5,140(r1)      the new attribute byte */
+        0x88040016u, /* lbz r0,22(r4)       the current one */
+        0x7C002840u, /* cmplw r0,r5 */
+        0x41820010u, /* beq +0x167E8        same value: not an edit, skip the store and flag */
+        0x98A40016u, /* stb r5,22(r4) */
+        0x38000001u, /* li r0,1 */
+        0x98030077u, /* stb r0,119(r3)      "has changed" */
+        0x4BFFD381u, /* +0x167E8: bl +0x13B68 (both paths, as D11E4) */
+        0x387D0000u, /* addi r3,r29,0 */
+        0x93A10058u  /* stw r29,88(r1) */
+    };
+    ch_buf extra, grown;
+    size_t code_off, code_len, pad, k;
+    uint32_t stub, start;
+    char sha[65];
+
+    if (old->len < 40 + 3 * 28 || m_len > old->len)
+        ch_die("CoreResources is not the expected fork; refusing the FBB-20 patch");
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("CoreResources is not what coreresources_lang_check leaves; refusing the FBB-20 patch");
+    code_off = ch_rd32(old->p + 40 + 20); /* section-0 container offset */
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > m_len || CORERES_SET_EOF_GLUE + 4 > code_len ||
+        CORERES_LEN_WINDOW + 4 * CORERES_LEN_WINDOW_WORDS > code_len)
+        ch_die("unexpected CoreResources layout; refusing the FBB-20 patch");
+    for (k = 0; k < CORERES_LEN_WINDOW_WORDS; k++)
+        if (ch_rd32(old->p + code_off + CORERES_LEN_WINDOW + 4 * k) != window_old[k])
+            ch_die("unexpected CoreResources bytes at code+0x%x", (unsigned)(CORERES_LEN_WINDOW + 4 * k));
+    for (k = 0; k < CORERES_ATTR_WINDOW_WORDS; k++)
+        if (ch_rd32(old->p + code_off + CORERES_ATTR_WINDOW + 4 * k) != attr_old[k])
+            ch_die("unexpected CoreResources bytes at code+0x%x", (unsigned)(CORERES_ATTR_WINDOW + 4 * k));
+    if (ch_rd32(old->p + code_off + CORERES_LEN_UPDATE_SITE) != 0x48000004u)
+        ch_die("unexpected CoreResources bytes at code+0x%x", (unsigned)CORERES_LEN_UPDATE_SITE);
+    if (ch_rd32(old->p + code_off + CORERES_GET_FORK_LENGTH) != 0x7C0802A6u)
+        ch_die("unexpected CoreResources bytes at code+0x%x", (unsigned)CORERES_GET_FORK_LENGTH);
+    if (ch_rd32(old->p + code_off + CORERES_SET_EOF_GLUE) != 0x818201BCu)
+        ch_die("unexpected CoreResources bytes at code+0x%x", (unsigned)CORERES_SET_EOF_GLUE);
+    /* The code section ends unaligned: pad to a word, then the stub, then zeros to a multiple of 16 so
+     * the sections after it keep their file alignment. */
+    pad = (4u - (code_len & 3u)) & 3u;
+    stub = (uint32_t)(code_len + pad);
+    ch_buf_init(&extra);
+    ch_buf_zero(&extra, pad);
+    coreres_length_stub(stub, &extra);
+    ch_buf_zero(&extra, (16u - (extra.len & 15u)) & 15u);
+    ch_pef_grow_code_section(old->p, m_len, extra.p, extra.len, &grown, &start);
+    if (start != code_len)
+        ch_die("code growth offset mismatch");
+    for (k = 0; k < CORERES_LEN_WINDOW_WORDS; k++)
+        ch_wr32(grown.p + code_off + CORERES_LEN_WINDOW + 4 * k, window_new[k]);
+    for (k = 0; k < CORERES_ATTR_WINDOW_WORDS; k++)
+        ch_wr32(grown.p + code_off + CORERES_ATTR_WINDOW + 4 * k, attr_new[k]);
+    ch_wr32(grown.p + code_off + CORERES_LEN_UPDATE_SITE, ch_ppc_branch(CORERES_LEN_UPDATE_SITE, stub, 0));
+    ch_buf_init(out);
+    ch_buf_put(out, grown.p, grown.len);
+    ch_buf_put(out, old->p + m_len, old->len - m_len);
+    *grow = (uint32_t)extra.len;
+    ch_buf_free(&grown);
+    ch_buf_free(&extra);
+    if (sha_out) {
+        ch_sha256_hex(out->p, out->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the FBB-20 CoreResources result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_coreres_exact_length_patch(const ch_buf *fork, size_t m_len, const char *sha_in_override,
+                                                const char *sha_out_override, ch_buf *out)
+{
+    uint32_t grow;
+    coreres_exact_length_fork(fork, m_len, sha_in_override ? sha_in_override : CORERES_LEN_IN_SHA256,
+                              sha_out_override ? sha_out_override : CORERES_LEN_OUT_SHA256, out, &grow);
+}
+#endif
+
+static void apply_coreresources_exact_length(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, CORERES_PATH);
+    ch_buf old, rsrc, new_fork;
+    ch_menus_member *members;
+    size_t n_members;
+    uint32_t grow;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= CORERES_MEMBER || members[CORERES_MEMBER].off != 0)
+        ch_die("unexpected CoreResources cfrg member 0");
+    coreres_exact_length_fork(&old, members[CORERES_MEMBER].ln, CORERES_LEN_IN_SHA256, CORERES_LEN_OUT_SHA256,
+                              &new_fork, &grow);
+    install_member_growth(work, v, ent, "CoreResources", members, n_members, CORERES_MEMBER, 0, grow,
+                          &new_fork, &rsrc, ct);
+    ch_buf_free(&old);
+    free(members);
+}
+
+/* ------------------------------------------------------------------ appleeventslib_null_target
+ * (F-40, 2026-12-21). D11E4's classic AECreateAppleEvent (_eCAECreateAppleEvent, AppleEventsLib code+0x4E78)
+ * hands a target descriptor with a NULL dataHandle on to AEDataModel, which cannot convert it (-1704 since
+ * the F-32 guard, -108 before it), so a program that creates an Apple event before it knows the address
+ * fails. System 7.5.5 accepts such a target whatever its type and keeps the caller's type (measured).
+ * The function's redundant reloads leave room: 32 words at code+0x4EE8..+0x4F64 are rewritten in place (no
+ * branch enters the window except at its first word). When the converted target has no dataHandle, an
+ * empty descriptor of the caller's type is made with AECreateDesc into r1+56, which the function already
+ * disposes of; r4 is 0 there from the test. If AECreateDesc fails the handle stays NULL and F-32 returns
+ * -1704 as before.
+ * Input data fork 53df6ca6... (42,822 B, what aelib_coercion_fix leaves); the exact result is d7018bb1... .
+ * Same size. Runs after aelib_coercion_fix. DEVIATION from D11E4. */
+#define AENULL_IN_SHA256 "53df6ca667e07512f02d37a553d7d4016b2e4c198a77c31ad5f6dd9d33ee0acc"
+#define AENULL_OUT_SHA256 "d7018bb1dbd3999ef78b75932847cce69c3fe17fe1d49fcc7327f55bce090cbd"
+#define AENULL_WINDOW 0x4EE8u
+#define AENULL_WINDOW_WORDS 32u
+
+/* Patch the AppleEventsLib data fork *fork in place; dies on any other bytes. sha_out NULL skips the result
+ * check (never in production). */
+static void aelib_null_target_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const uint32_t window_old[AENULL_WINDOW_WORDS] = {
+        0x60000000u, 0x80610070u, 0x38810038u, 0x4BFFCBA9u, 0x60000000u, 0x90610040u, 0x80810040u, 0x2C040000u,
+        0x41820010u, 0x80610040u, 0x7C630734u, 0x48000074u, 0x80610068u, 0x8081006Cu, 0x38A10038u, 0xA8C10076u,
+        0x80E10078u, 0x39010044u, 0x480023B5u, 0x80410014u, 0x90610040u, 0x80810040u, 0x2C040000u, 0x40820030u,
+        0x38610044u, 0x8081007Cu, 0x4BFFDD15u, 0x60000000u, 0x90610040u, 0x80810040u, 0x2C040000u, 0x41820010u
+    };
+    static const uint32_t window_new[AENULL_WINDOW_WORDS] = {
+        0x80610070u, /* lwz r3,112(r1) */
+        0x38810038u, /* addi r4,r1,56 */
+        0x4BFFCBADu, /* bl +0x1A9C  CAEConvertClassicToDesc */
+        0x90610040u, /* stw r3,64(r1) */
+        0x2C030000u, /* cmpwi r3,0 */
+        0x40820084u, /* bne +0x4F80 */
+        0x8081003Cu, /* lwz r4,60(r1)     the target's dataHandle */
+        0x28040000u, /* cmplwi r4,0 */
+        0x4082001Cu, /* bne +0x4F24 */
+        0x80610038u, /* lwz r3,56(r1)     the caller's type */
+        0x60000000u, /* nop */
+        0x38A00000u, /* li r5,0 */
+        0x38C10038u, /* addi r6,r1,56 */
+        0x48002339u, /* bl +0x7254  AECreateDesc glue */
+        0x80410014u, /* lwz r2,20(r1) */
+        0x80610068u, /* +0x4F24: lwz r3,104(r1) */
+        0x8081006Cu, /* lwz r4,108(r1) */
+        0x38A10038u, /* addi r5,r1,56 */
+        0xA8C10076u, /* lha r6,118(r1) */
+        0x80E10078u, /* lwz r7,120(r1) */
+        0x39010044u, /* addi r8,r1,68 */
+        0x480023A9u, /* bl +0x72E4  AECreateAppleEvent glue */
+        0x80410014u, /* lwz r2,20(r1) */
+        0x90610040u, /* stw r3,64(r1) */
+        0x2C030000u, /* cmpwi r3,0 */
+        0x40820028u, /* bne +0x4F74 */
+        0x38610044u, /* addi r3,r1,68 */
+        0x8081007Cu, /* lwz r4,124(r1) */
+        0x4BFFDD0Du, /* bl +0x2C64  CAEMakeClassicForDesc */
+        0x90610040u, /* stw r3,64(r1) */
+        0x2C030000u, /* cmpwi r3,0 */
+        0x41820010u  /* beq +0x4F74 */
+    };
+    char sha[65];
+    size_t code_off, k;
+    uint8_t *code;
+
+    if (fork->len < 44)
+        ch_die("AppleEventsLib is not the expected fork; refusing the F-40 patch");
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("AppleEventsLib is not what aelib_coercion_fix leaves; refusing the F-40 patch");
+    code_off = ch_rd32(fork->p + 40 + 20); /* section-0 container offset */
+    if (code_off + AENULL_WINDOW + 4 * AENULL_WINDOW_WORDS > fork->len)
+        ch_die("unexpected AppleEventsLib layout; refusing the F-40 patch");
+    code = fork->p + code_off;
+    for (k = 0; k < AENULL_WINDOW_WORDS; k++)
+        if (ch_rd32(code + AENULL_WINDOW + 4 * k) != window_old[k])
+            ch_die("unexpected AppleEventsLib bytes at code+0x%x", (unsigned)(AENULL_WINDOW + 4 * k));
+    for (k = 0; k < AENULL_WINDOW_WORDS; k++)
+        ch_wr32(code + AENULL_WINDOW + 4 * k, window_new[k]);
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-40 AppleEventsLib result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_aelib_null_target_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    aelib_null_target_fork(fork, sha_in_override ? sha_in_override : AENULL_IN_SHA256,
+                           sha_out_override ? sha_out_override : AENULL_OUT_SHA256);
+}
+#endif
+
+static void apply_appleeventslib_null_target(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, AELIB_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    aelib_null_target_fork(&old, AENULL_IN_SHA256, AENULL_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, "AppleEventsLib");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
 /* op system_menus_add (B4 HyperCard difference C, owner 2026-12-20: "add them, test first").
  * Copland's System file has no MENU resources; 7.5.5's has the standard Apple, File and Edit menus,
  * IDs -16473, -16472, -16471. HyperCard asks for -16471 at start-up (one Menus.c:481 assert per
@@ -5690,6 +6084,9 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "commtoolbox_c_order_glue", 0, apply_commtoolbox_c_order_glue },
     { "memory_purge_debugger_and_memazerr", 0, apply_memory_purge_debugger_and_memazerr },
     { "files_getdiraccess_enable", 0, apply_files_getdiraccess_enable },
+    { "fscommon_mapped_eof_growth", 0, apply_fscommon_mapped_eof_growth },
+    { "coreresources_exact_length", 0, apply_coreresources_exact_length },
+    { "appleeventslib_null_target", 0, apply_appleeventslib_null_target },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

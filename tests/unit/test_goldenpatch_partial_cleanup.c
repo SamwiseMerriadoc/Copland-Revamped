@@ -78,9 +78,13 @@
  * (the previous golden 460e1f16… is kept as *.pre_b4b5.img).
  * 2026-12-21: F-39 (files_getdiraccess_enable; 66 numbered ops): FINAL hash from 1a2dc286… (batch 5, the golden on disk) to the value below (as the test run produced it on the
  * scratch image); the golden was promoted to this value on 2026-12-21 23:31 (B4 batch 6) after CST x3 + WS-R x3
- * (the previous golden 1a2dc286… is kept as *.pre_b4b6.img). */
-#define PM7500_GOLDEN_SHA256 "6c128f5b59ff076572e71cf02b5a64f8e9f40ac1851b0f896b8aedef5d363415"
-#define PM7500_OPS 66
+ * (the previous golden 1a2dc286… is kept as *.pre_b4b6.img).
+ * 2026-12-21: batch 7, FBB-20 (fscommon_mapped_eof_growth, coreresources_exact_length) and F-40
+ * (appleeventslib_null_target; 69 numbered ops): FINAL hash from 6c128f5b… (batch 6, the golden on disk) to the value
+ * below (as goldenpatch produced it on a scratch image); the golden was promoted to this value on 2026-12-22 02:19
+ * (B4 batch 7) after the gate (the previous golden 6c128f5b… is kept as *.pre_b4b7.img). */
+#define PM7500_GOLDEN_SHA256 "6f0e4e5999bc5a6615621df7d0b2382fb7e115a40cc052ff8d2bacdb3f2a1064"
+#define PM7500_OPS 69
 
 static int file_exists(const char *path)
 {
