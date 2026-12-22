@@ -108,9 +108,10 @@ void ch_stage4b_test_commtoolbox_pef(const uint8_t *pef, size_t len, const char 
  * wrong input hash, a wrong anchor word, or a result whose hash is not the expected one. */
 void ch_stage4b_test_memory_purge_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
-/* files_getdiraccess_enable (F-39): the transform on a synthetic Files data fork (a PEF whose section 0 holds
- * the two old words), patched IN PLACE. The overrides replace the pinned input and output SHA-256 (NULL = the
- * real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
+/* files_getdiraccess_quiet_refusal (F-39): the transform on a synthetic Files data fork (a PEF whose section 0 holds
+ * the ten context words of each of the two branches), patched IN PLACE. The overrides replace the pinned input and
+ * output SHA-256 (NULL = the real ones). ch_die on a wrong input hash, a wrong context word, or a result whose hash
+ * is not the expected one. */
 void ch_stage4b_test_files_getdiraccess_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
 /* fscommon_mapped_eof_growth (FBB-20 part 1): the transform on a synthetic FSCommon data fork (a PEF whose
@@ -154,6 +155,12 @@ void ch_stage4b_test_fontobjects_directory_patch(ch_buf *fork, const char *sha_i
  * the real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
 void ch_stage4b_test_patches_trap_set_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
+/* patches_shared_record_copy (FBB-22): the transform on a Patches data fork holding its 11 old words, patched
+ * IN PLACE. The overrides replace the pinned input and output SHA-256 (NULL = the real ones). ch_die on a wrong
+ * input hash, a wrong old word, or a result whose hash is not the expected one. */
+void ch_stage4b_test_patches_shared_record_patch(ch_buf *fork, const char *sha_in_override,
+                                                 const char *sha_out_override);
+
 /* lowmem_hwcfgflags (FBB-14): the transform on a synthetic LowMem data fork (a PEF whose section 0 holds the five
  * old words), patched IN PLACE. The overrides replace the pinned input and output SHA-256 (NULL = the real ones).
  * ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
@@ -164,6 +171,12 @@ void ch_stage4b_test_lowmem_hwcfg_patch(ch_buf *fork, const char *sha_in_overrid
  * (NULL = the real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the
  * expected one. */
 void ch_stage4b_test_aelib_result_sign_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* emulator_ostrap_spelling_retry (FBB-23): the transform on a synthetic Emulator data fork (5,872 bytes,
+ * a PEF holding the two section headers and the context words). The buffer grows by 0x70 bytes. The overrides
+ * replace the pinned input and output SHA-256 (NULL = the real ones). ch_die on a wrong length or input hash, a
+ * wrong section header or context word, or a result whose hash is not the expected one. */
+void ch_stage4b_test_emulator_spelling_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
 /* system_menus_add: add MENU -16473/-16472/-16471 to a synthetic System resource fork of logical
  * length rlen (the output has the same length). sha_override NULL uses the real System fork SHA-256.

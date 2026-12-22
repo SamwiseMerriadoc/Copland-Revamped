@@ -87,9 +87,13 @@
  * (patches_unimplemented_trap_set) and lowmem_hwcfgflags (73 numbered ops): FINAL hash from 6f0e4e59… (batch 7) to the
  * value below (as goldenpatch produced it on a scratch image); promoted 2026-12-22 (B4 batch 8).
  * 2026-12-22 (B4 batch 9): appleeventslib_handler_result_sign (74 numbered ops): FINAL hash from 21bbbf5e… to the
- * value below (as goldenpatch produced it on a scratch image); promoted 2026-12-22 08:00 (B4 batch 9). */
-#define PM7500_GOLDEN_SHA256 "e90a158b130484ede38afd429c761ad5c3ace8a9d72531b95a4e88b72300d8ba"
-#define PM7500_OPS 74
+ * value below (as goldenpatch produced it on a scratch image); promoted 2026-12-22 08:00 (B4 batch 9).
+ * 2026-12-22 (B4 batch 10): FBB-22 (_OSDispatch descriptor in 68kExceptionVectors), FBB-23
+ * (emulator_ostrap_spelling_retry) and F-39 decision A (files_getdiraccess_quiet_refusal replaces the op of batch 6),
+ * with patches_shared_record_copy (FBB-22; 76 numbered ops): FINAL hash from e90a158b… (B4 batch 9) to the value below (as goldenpatch produced it on a
+ * scratch image); promoted 2026-12-22 13:20 (B4 batch 10). */
+#define PM7500_GOLDEN_SHA256 "93b7166b55f85e196733ab57a2e162d3f12b9ddab3be6b675b021a4edeca5cc4"
+#define PM7500_OPS 76
 
 static int file_exists(const char *path)
 {

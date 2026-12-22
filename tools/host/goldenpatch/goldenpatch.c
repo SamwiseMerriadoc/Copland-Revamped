@@ -230,7 +230,7 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
  * 999 / 1001 / 2756 @ 6899163). Golden-path validation refuses a non-canonical PEF
  * before any work runs. */
 #define CANONICAL_68K_VECTORS_SHA256 \
-    "aab5f07d9c5c6f6f7274fba28642718b8690c16f5191b1b36def674558a89dc8"
+    "56a4289b192ca850f8a76f732df50f6be035244f2e4fdc8fff1bbf0b82f8c1ee"
 #define CANONICAL_GESTALT_HW_SHA256 \
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \

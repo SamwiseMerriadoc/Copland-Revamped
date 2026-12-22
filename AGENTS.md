@@ -33,6 +33,7 @@ make debug      # Verify Debug configuration
    - `UNKNOWN` — Not yet determined.
    - `DISPROVEN` — Empirically falsified by test or disassembly evidence.
 3. Never commit copyrighted Apple ROMs or Copland disk images. Public releases may distribute only derived patch recipes, C99 source, and toolchain scripts — never copyrighted Apple binaries.
+   - **Exception (owner decision, 2026-12-22): author-chosen materials.** The owner may choose materials that ship with the project although this rule would keep them out. Only the materials listed in [ADR-0013](documentation/decisions/architecture-decision-records/ADR-0013-author-chosen-materials.md) are covered, and only the owner adds one. Apple ROMs and Copland disk images stay excluded.
 4. Keep `build/` outputs out of `source/` and `include/`.
 5. Update `documentation/progress/current-status.md`, this month's development log (`documentation/history/development-log/YYYY-MM.md`, newest entry first) and `CHANGELOG.md` (one line per change) whenever behavior or status changes.
 6. **Mandatory Post-Failure Documentation (F-Series Failures):** After every F-Series Failure (`F-XX`) is dissected and/or cleared, produce documentation of the exact same type, structure, and calibre as was produced after Failure F-19. Three documents, plus the index (owner decision D3, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)); the same applies to the FBB sub-series:
@@ -58,6 +59,9 @@ make debug      # Verify Debug configuration
    - **A script that starts an emulator without the slot tool is exclusive:** it runs only when no other emulator is running. The slot tool counts such an emulator against the three.
    - **Before the change this was "one emulator at a time".** Dated records that say so describe how those runs were made.
    - A pause on emulation ordered by the owner overrides this rule.
+11. **Discord screenshots (owner decision, 2026-12-22).** At most one screenshot per run goes to Discord, and only if it shows software running (an installer or an installed program) or system info with both the amount of RAM and the exact machine.
+    - Whoever commits screenshots looks at the picture first, then adds its row to `screenshots/discord_picks.csv`. Runs without a row are not posted.
+    - What qualifies and how to check the list: [`screenshots/README.md`](screenshots/README.md#discord-posting).
 
 ## 5. Numbered Permanent Project Rules
 `AGENTS.md` is the only rules file (owner decision D7, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). The rules below were kept until then in a separate workspace file, `COPLAND_PROJECT_RULES.md`, now retired; their text is unchanged, except Rule 14's `0x044c` wording, corrected by the owner on 2026-12-20. They keep their numbers because code, tests and skills cite them (for example the patchers' "Rule 15" refusals).

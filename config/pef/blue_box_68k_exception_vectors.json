@@ -47,7 +47,8 @@
     "BlueBox68K_ResForkGetEOF",
     "BlueBox68K_ResForkGetFPos",
     "BlueBox68K_ResForkSetFPos",
-    "BlueBox68K_GetResForkStubs"
+    "BlueBox68K_GetResForkStubs",
+    "BlueBox68K_OSDispatch"
   ],
   "init": "BlueBox68K_InitializeVectors"
 }

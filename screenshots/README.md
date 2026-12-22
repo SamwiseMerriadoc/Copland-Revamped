@@ -18,10 +18,10 @@ screenshots/
 * Interim play-mode sessions (`copland_play`, see `documentation/development/build-instructions.md`)
   use `<HHMMSS>_play_<machine>`; the session log goes to `build/logs/copland_play_<machine>_<ts>.log`
   and the `source` column points at the original capture under `copland-os/build/`.
-* Machine-info captures (the proof shots the Discord screenshot workflow attaches — About This
-  Mac / machine-identity windows) are named `<NN>_machineinfo.png` going forward; the workflow
-  detects candidates by pattern (`.github/discord/machine_info_patterns.txt`), so keep that file
-  in sync if a new proof-shot name appears.
+* Machine-info captures (About This Mac / machine-identity windows) are named
+  `<NN>_machineinfo.png`. The name posts nothing by itself: Discord gets a picture only through
+  a row in `discord_picks.csv`, and a machine-info window qualifies only when it shows **both**
+  the amount of RAM and the exact machine (see [Discord posting](#discord-posting)).
 * Keep the harness's own file names; do not re-encode images.
 
 ## Archived dates (2026-11-21 to 2026-12-07)
@@ -78,10 +78,54 @@ Two GitHub Actions workflows post selected content to the project Discord server
   changed file: the file attached, plus updated time, revision, diff stat, touched sections and
   commit subjects (`tools/scripts/discord_post_docs.sh`).
 * [`discord-screenshots.yml`](../.github/workflows/discord-screenshots.yml) — on a push to
-  `develop` that adds rows to `index.csv` (or on manual dispatch with optional before/after
-  inputs; with no inputs the dispatch posts `HEAD~1..HEAD`, the most recent commit), one
-  message per new run: caption plus the machine-info proof image and the run's last screenshot
+  `develop` that adds rows to [`discord_picks.csv`](discord_picks.csv) (or on manual dispatch
+  with optional before/after inputs; with no inputs the dispatch posts `HEAD~1..HEAD`, the most
+  recent commit), one message per added row: **one** image and a two-line caption
   (`tools/scripts/discord_post_screenshots.sh`).
+
+### Which screenshots go to Discord
+
+The owner's rule (2026-12-22):
+
+> From here on, only one screenshot per run is to be pushed, and *only* if it shows either
+> software running (i.e. programs installers or installed programs) *or* system info that lists
+> both the amount of RAM in the machine and the exact machine itself.
+
+All screenshots still go into the repository and `index.csv`; the rule is about Discord only.
+
+A file name cannot tell what a picture shows, so the workflow posts only from the approved list
+`discord_picks.csv`. Whoever commits screenshots, person or agent, **looks at the picture** and
+then adds at most one row for its run. A run without a row is never posted.
+
+| Column | Content |
+|---|---|
+| `run` | the run, exactly as in `index.csv` |
+| `file` | the image, exactly as in `index.csv` (path relative to `screenshots/`) |
+| `kind` | `installer`, `program` or `machineinfo` |
+| `shows` | a short plain sentence for the caption, for example `SimpleText 1.3 with a saved document`; no commas, no quotes, at most 120 characters |
+
+For `machineinfo`, `shows` names the RAM the window lists as `<number> MB` and the machine (for
+example `Power Mac 7500`, `Power Mac G3` or `Power Mac 7100/80`), and the run's `ram_mb` in
+`index.csv` must not be empty. The two numbers need not be equal (on the `pm7100` they can
+differ); the log prints both.
+
+What does **not** qualify: a bare desktop or Finder, crash and debugger messages, our own test
+tools (CST Runner, probes), and a machine-info window that lacks the RAM or the exact model.
+
+Check the list before committing it (`make docs` does this too):
+
+```sh
+sh tools/scripts/discord_post_screenshots.sh --check
+```
+
+The check covers the rows' form and their match with `index.csv` and the image file. It cannot
+see what a picture shows; that is the job of whoever adds the row. One bad new row stops the
+workflow and nothing is posted. Editing the row of an already listed run does not post it again.
+At most 20 posts are sent for one push; the log says how many were left out.
+
+If the workflow fails on a bad row, correct the list, push, and then start the workflow by hand
+with `before` set to the commit before the first failed push. The correcting push alone does not
+post them, because their runs already had a row.
 
 Both read their webhook URL from a repository secret (`DISCORD_WEBHOOK_URL` and
 `DISCORD_SC_URL`). The secrets exist only in GitHub Actions; they are never printed, committed,

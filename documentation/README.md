@@ -55,7 +55,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-35](failures/F-35_lang-resource-past-the-first-check.md) | all current builds | A damaged `'lang'` resource gets past F-33's check and brings the system down (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
 | [F-36](failures/F-36_resource-map-offsets.md) | all current builds | Damaged resource maps make the resource server panic (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
 | [F-37](failures/F-37_sfnt-table-directory.md) | all current builds | One damaged TrueType font stops every later font call (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
-| [F-39](failures/F-39_getdiraccess-not-implemented.md) | all current builds | `PBHGetDirAccess` answers "Not implemented" although D11E4 contains the working code (a B4 failure) | Cleared, promoted 2026-12-21 (batch 6) |
+| [F-39](failures/F-39_getdiraccess-not-implemented.md) | all current builds | `PBHGetDirAccess` refuses with a debugger message; System 7.5.5 gives the same refusal silently (a B4 failure) | Cleared, promoted 2026-12-22 (batch 10; first fix batch 6) |
 | [F-40](failures/F-40_apple-event-empty-target.md) | all current builds | An Apple event cannot be created while its target address is still empty (a B4 failure) | Cleared, promoted 2026-12-22 (batch 7) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
@@ -78,6 +78,8 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-19](failures/FBB-19_memory-purge-debugger-break.md) | 68K runtime | MacDraw Pro sometimes quits after Save: a Memory Manager `Debugger()` diagnostic that nothing continues (a B4 failure) | Cleared; promoted 2026-12-21 (batch 5) |
 | [FBB-20](failures/FBB-20_resource-file-length-and-date.md) | 68K runtime | Open resource files grow to a full 4 KB page and get a new date although nothing changed (a B4 failure) | Cleared, promoted 2026-12-22 (batch 7) |
 | [FBB-21](failures/FBB-21_simpletext-not-handled-sign.md) | 68K runtime | SimpleText opens no window and answers nothing: "not handled" loses its sign, so its events are thrown away (a B4 failure) | Cleared, promoted 2026-12-22 (batch 9) |
+| [FBB-22](failures/FBB-22_osdispatch-selectors.md) | 68K runtime | Four `_OSDispatch` calls that System 7.5.5 answers end in a fatal error (a B4 failure) | Cleared, promoted 2026-12-22 (batch 10) |
+| [FBB-23](failures/FBB-23_ostrap-call-spellings.md) | 68K runtime | Trap addresses asked for with an unusual but valid form of the call end in a fatal error (a B4 failure) | Cleared, promoted 2026-12-22 (batch 10) |
 
 ## Testing
 

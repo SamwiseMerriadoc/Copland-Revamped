@@ -1717,19 +1717,30 @@ static void case_mempurge_real_ok(void)
     g_hook_returned = 1;
 }
 
-/* ------------------------------------------------------------------ files_getdiraccess_enable
+/* ------------------------------------------------------------------ files_getdiraccess_quiet_refusal
  * (F-39). A synthetic Files data fork: section 0 (code) at container offset 0x80, 0x10000 B long, a word
- * pattern that differs everywhere, with the two old words (cmpwi cr1,r4,0) at code+0xB608 and code+0xB708.
- * The expected new words are written out here independently of stage4b.c. The real SHA-256 cannot be
- * matched, so the cases substitute the fork's own hash (input) and the hash of an independently built
- * expected fork (output). */
+ * pattern that differs everywhere, with the ten words of each "Not implemented" branch from code+0xB604 (sync)
+ * and code+0xB704 (async). The expected new words are written out here independently of stage4b.c. The real
+ * SHA-256 cannot be matched, so the cases substitute the fork's own hash (input) and the hash of an independently
+ * built expected fork (output). */
 #define GD_CODE_OFF 0x80u
 #define GD_CODE_LEN 0x10000u
-#define GD_SYNC 0xB608u
-#define GD_ASYNC 0xB708u
 
+/* corrupt: 0 none; 1 the sync patched word; 2 the async patched word; 3 a sync flag word; 4 the last async
+ * context word */
 static void gd_fork(ch_buf *b, int corrupt)
 {
+    static const struct {
+        uint32_t at, word;
+    } words[] = {
+        { 0xB604, 0x38800000u }, { 0xB608, 0x2C840000u }, { 0xB60C, 0x4086002Cu }, { 0xB610, 0x8062FDF4u },
+        { 0xB614, 0x30634D44u }, { 0xB618, 0x4801A611u }, { 0xB61C, 0x80410014u }, { 0xB620, 0x80610078u },
+        { 0xB624, 0x3880FFCEu }, { 0xB628, 0xB0830010u },
+        { 0xB704, 0x38800000u }, { 0xB708, 0x2C840000u }, { 0xB70C, 0x4086002Cu }, { 0xB710, 0x8062FDF4u },
+        { 0xB714, 0x30634D9Cu }, { 0xB718, 0x4801A511u }, { 0xB71C, 0x80410014u }, { 0xB720, 0x80610058u },
+        { 0xB724, 0x3880FFCEu }, { 0xB728, 0xB0830010u }
+    };
+    static const uint32_t bad[] = { 0, 0xB610, 0xB710, 0xB608, 0xB728 };
     uint8_t *p;
     size_t i;
     ch_buf_init(b);
@@ -1741,20 +1752,28 @@ static void gd_fork(ch_buf *b, int corrupt)
     ae_sechdr(p + 40, GD_CODE_LEN, GD_CODE_LEN, GD_CODE_LEN, GD_CODE_OFF, 0);
     for (i = 0; i < GD_CODE_LEN; i += 4)
         put32(p + GD_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
-    put32(p + GD_CODE_OFF + GD_SYNC, 0x2C840000u);
-    put32(p + GD_CODE_OFF + GD_ASYNC, 0x2C840000u);
-    if (corrupt == 1)
-        p[GD_CODE_OFF + GD_SYNC + 3] ^= 0x01; /* the first site */
-    if (corrupt == 2)
-        p[GD_CODE_OFF + GD_ASYNC + 3] ^= 0x01; /* the second site */
+    for (i = 0; i < sizeof words / sizeof words[0]; i++)
+        put32(p + GD_CODE_OFF + words[i].at, words[i].word);
+    if (corrupt)
+        p[GD_CODE_OFF + bad[corrupt] + 3] ^= 0x01;
 }
 
 static void gd_expected(ch_buf *e, const ch_buf *b)
 {
     ch_buf_init(e);
     ch_buf_put(e, b->p, b->len);
-    put32(e->p + GD_CODE_OFF + GD_SYNC, 0x2C840001u);
-    put32(e->p + GD_CODE_OFF + GD_ASYNC, 0x2C840001u);
+    put32(e->p + GD_CODE_OFF + 0xB610u, 0x48000010u);
+    put32(e->p + GD_CODE_OFF + 0xB710u, 0x48000010u);
+}
+
+static void gd_corrupt_case(int corrupt)
+{
+    ch_buf b;
+    char sha[65];
+    gd_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_files_getdiraccess_patch(&b, sha, sha);
+    g_hook_returned = 1;
 }
 
 static void case_getdiraccess_wrong_hash(void)
@@ -1765,25 +1784,10 @@ static void case_getdiraccess_wrong_hash(void)
     g_hook_returned = 1;
 }
 
-static void case_getdiraccess_wrong_bytes(void)
-{
-    ch_buf b;
-    char sha[65];
-    gd_fork(&b, 1);
-    ch_sha256_hex(b.p, b.len, sha);
-    ch_stage4b_test_files_getdiraccess_patch(&b, sha, sha);
-    g_hook_returned = 1;
-}
-
-static void case_getdiraccess_wrong_last(void)
-{
-    ch_buf b;
-    char sha[65];
-    gd_fork(&b, 2);
-    ch_sha256_hex(b.p, b.len, sha);
-    ch_stage4b_test_files_getdiraccess_patch(&b, sha, sha);
-    g_hook_returned = 1;
-}
+static void case_getdiraccess_wrong_bytes(void) { gd_corrupt_case(1); }
+static void case_getdiraccess_wrong_last(void) { gd_corrupt_case(2); }
+static void case_getdiraccess_wrong_flag(void) { gd_corrupt_case(3); }
+static void case_getdiraccess_wrong_tail(void) { gd_corrupt_case(4); }
 
 /* right bytes, but the result is pinned to another hash (the unpatched fork's): refused */
 static void case_getdiraccess_wrong_result(void)
@@ -1814,12 +1818,12 @@ static void case_getdiraccess_patch_ok(void)
 }
 
 /* The real files: the Files data fork from the pm7500 golden (build/f39/Files.d11e4.pef) must patch to
- * build/f39/Files.f39.pef with the REAL pinned hashes. Skipped cleanly (passes) when either file is
+ * build/f39/Files.quiet.pef with the REAL pinned hashes. Skipped cleanly (passes) when either file is
  * missing (they are scratch files, not in the repository; CI and Windows have none). */
 static void case_getdiraccess_real_ok(void)
 {
     static const char *const in_rel = "/build/f39/Files.d11e4.pef";
-    static const char *const ref_rel = "/build/f39/Files.f39.pef";
+    static const char *const ref_rel = "/build/f39/Files.quiet.pef";
     char pin[1024], pref[1024];
     FILE *fi, *fr;
     ch_buf b, r;
@@ -1849,7 +1853,7 @@ static void case_getdiraccess_real_ok(void)
     fclose(fr);
     ch_stage4b_test_files_getdiraccess_patch(&b, NULL, NULL);
     if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
-        fprintf(stderr, "getdiraccess_real_ok: result differs from Files.f39.pef\n");
+        fprintf(stderr, "getdiraccess_real_ok: result differs from Files.quiet.pef\n");
         return;
     }
     g_hook_returned = 1;
@@ -3435,6 +3439,194 @@ static void case_trapset_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ patches_shared_record_copy (FBB-22).
+ * The synthetic fork has the 11 old words; the patched instructions are run by the interpreter from the step of
+ * SetUpTrapAddressPatch's loop (code+0x7B4). The real case also runs Apple's test and copy path. */
+static const uint32_t sr_at[11] = { 0x07B4u, 0x07B8u, 0x13B4u, 0x13B8u, 0x13BCu, 0x13C0u, 0x13C4u, 0x13C8u,
+                                    0x13CCu, 0x13D0u, 0x13D4u };
+static const uint32_t sr_before[11] = { 0x80610060u, 0x48001899u, 0x38603F2Au, 0x3C633F2Au, 0x38802000u,
+                                        0x38C00000u, 0x39200346u, 0x7CCA3378u, 0x48000F11u, 0x80410014u,
+                                        0x48000004u };
+static const uint32_t sr_after[11] = { 0x80A10050u, 0x48000BFDu, 0x80810088u, 0x80840004u, 0x1CA50014u,
+                                       0x7CA52214u, 0x88A50010u, 0x2C050000u, 0x41820C84u, 0x38600001u,
+                                       0x4E800020u };
+
+/* corrupt: 0 none, else word sr_at[corrupt - 1] is wrong */
+static void sr_fork(ch_buf *b, int corrupt)
+{
+    size_t i;
+    ts_fork(b, 0);
+    for (i = 0; i < 11; i++)
+        put32(b->p + TS_CODE_OFF + sr_at[i], sr_before[i]);
+    if (corrupt)
+        b->p[TS_CODE_OFF + sr_at[corrupt - 1] + 3] ^= 0x01;
+}
+
+static void sr_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    sr_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_patches_shared_record_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_sharedrec_wrong_hash(void) { sr_case(0, 1); }
+static void case_sharedrec_wrong_reload(void) { sr_case(1, 0); }
+static void case_sharedrec_wrong_call(void) { sr_case(2, 0); }
+static void case_sharedrec_wrong_block(void) { sr_case(3, 0); }
+static void case_sharedrec_wrong_block_last(void) { sr_case(11, 0); }
+static void case_sharedrec_wrong_result(void) { sr_case(0, 0); }
+
+/* applying the op to its own result is refused */
+static void case_sharedrec_twice(void)
+{
+    ch_buf b;
+    char sha[65], sha_out[65];
+    size_t i;
+    sr_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    for (i = 0; i < 11; i++)
+        put32(b.p + TS_CODE_OFF + sr_at[i], sr_after[i]);
+    ch_sha256_hex(b.p, b.len, sha_out);
+    for (i = 0; i < 11; i++)
+        put32(b.p + TS_CODE_OFF + sr_at[i], sr_before[i]);
+    ch_stage4b_test_patches_shared_record_patch(&b, sha, sha_out);
+    ch_stage4b_test_patches_shared_record_patch(&b, sha, sha_out);
+    g_hook_returned = 1;
+}
+
+/* guest addresses of the model of SetUpTrapAddressPatch's frame and data */
+#define SR_STACK 0x10000000u /* 0x200 B; r1 = SR_STACK + 0x100 */
+#define SR_DATA 0x20000000u  /* TrapSpec +0, descriptor +0x40, patch info +0x100, TVects +0x140 */
+#define SR_TOC 0x30000000u   /* Apple's test: handler addresses at r2+3156, their count at r2+3172 */
+#define SR_TV (SR_DATA + 0x200u)    /* the record's transition vector */
+#define SR_COPY (SR_DATA + 0x140u)  /* info->TVects */
+#define SR_OTHER 0x0BAD0000u /* an unimplemented handler that is not the record's */
+
+/* One loop step for record `index` whose reserved1 is `mark`; `unimpl` is the one address in Apple's list of
+ * unimplemented handlers (SR_TV makes the record's own vector one of them). */
+static uint32_t sr_run(const ch_buf *b, ppc_cpu *c, uint8_t data[0x240], uint32_t index, uint8_t mark,
+                       uint32_t unimpl, uint32_t stop0, uint32_t stop1)
+{
+    static uint32_t code[TS_CODE_LEN / 4u];
+    static uint8_t stack[0x200], toc[0xD00];
+    uint32_t i;
+
+    for (i = 0; i < TS_CODE_LEN / 4u; i++)
+        code[i] = get32(b->p + TS_CODE_OFF + 4u * i);
+    memset(stack, 0, sizeof stack);
+    memset(toc, 0, sizeof toc);
+    memset(data, 0, 0x240);
+    put32(data + 4, SR_DATA + 0x40u);
+    data[0x40 + 16 + 20u * index] = mark;           /* descriptor + 12 + 20*index + 4 */
+    put32(data + 0x100 + 8, SR_COPY);
+    put32(data + 0x200, 0x1234u);
+    put32(data + 0x204, 0x00C0FFEEu);
+    put32(toc + 3156, unimpl);
+    put32(toc + 3172, 1);
+    put32(stack + 0x100 + 76, SR_DATA + 0x100u);
+    put32(stack + 0x100 + 80, index);
+    put32(stack + 0x100 + 96, SR_TV);
+    put32(stack + 0x100 + 136, SR_DATA);
+    memset(c, 0, sizeof *c);
+    c->r[1] = SR_STACK + 0x100u;
+    c->r[2] = SR_TOC;
+    c->r[3] = SR_TV;
+    c->reg[0].base = SR_STACK;
+    c->reg[0].len = sizeof stack;
+    c->reg[0].p = stack;
+    c->reg[1].base = SR_DATA;
+    c->reg[1].len = 0x240;
+    c->reg[1].p = data;
+    c->reg[2].base = SR_TOC;
+    c->reg[2].len = sizeof toc;
+    c->reg[2].p = toc;
+    c->n_reg = 3;
+    c->code = code;
+    c->n_code = TS_CODE_LEN / 4u;
+    c->local_hi = TS_CODE_LEN;
+    c->stop[0] = stop0;
+    c->stop[1] = stop1;
+    return ppc_run(c, 0x7B4u);
+}
+
+/* the patched words only: marked returns to 0x7BC with 1, unmarked reaches Apple's test with r3 and LR intact */
+static int sr_behaviour(const ch_buf *b)
+{
+    static const uint8_t marks[3] = { 1, 0x80, 0 };
+    uint8_t data[0x240];
+    ppc_cpu c;
+    unsigned m, i;
+    int bad = 0;
+
+    for (m = 0; m < 3; m++)
+        for (i = 0; i < 6; i += 5) {
+            const uint32_t where = sr_run(b, &c, data, i, marks[m], SR_OTHER, 0x7BCu, 0x2050u);
+            const int ok = marks[m] ? where == 0x7BCu && c.r[3] == 1u
+                                    : where == 0x2050u && c.r[3] == SR_TV && c.lr == 0x7BCu;
+            if (!ok || c.r[1] != SR_STACK + 0x100u || c.r[2] != SR_TOC) {
+                fprintf(stderr, "sharedrec: mark %u record %u: at 0x%x r3=0x%x\n", marks[m], i, (unsigned)where,
+                        (unsigned)c.r[3]);
+                bad++;
+            }
+        }
+    return bad;
+}
+
+static void case_sharedrec_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    sr_fork(&b, 0);
+    sr_fork(&e, 0);
+    for (i = 0; i < 11; i++)
+        put32(e.p + TS_CODE_OFF + sr_at[i], sr_after[i]);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_patches_shared_record_patch(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "sharedrec_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    if (sr_behaviour(&b))
+        return;
+    g_hook_returned = 1;
+}
+
+/* the finished FBB-14 library (scratch copy): pinned hashes, FBB-14's block still works, and the loop step with
+ * Apple's own test and copy path (0x808 = the path that patches the vector, 0x8C8 = copied) */
+static void case_sharedrec_real_ok(void)
+{
+    static const struct { uint8_t mark; uint32_t unimpl, to; } step[3] = {
+        { 1, SR_OTHER, 0x8C8u }, { 0, SR_OTHER, 0x808u }, { 0, SR_TV, 0x8C8u }
+    };
+    ch_buf b, r;
+    uint8_t data[0x240];
+    ppc_cpu c;
+    unsigned s;
+
+    if (!fbb20_read_pair("sharedrec_real_ok", "/build/fbb14_b4/Patches.fix.pef", "/build/fbb14_b4/Patches.fix.pef",
+                         &b, &r))
+        return;
+    ch_stage4b_test_patches_shared_record_patch(&b, NULL, NULL);
+    if (sr_behaviour(&b) || ts_behaviour(&b))
+        return;
+    for (s = 0; s < 3; s++) {
+        const uint32_t where = sr_run(&b, &c, data, 3, step[s].mark, step[s].unimpl, 0x808u, 0x8C8u);
+        const int copied = step[s].to == 0x8C8u;
+        if (where != step[s].to || get32(data + 0x200) != 0x1234u || get32(data + 0x204) != 0x00C0FFEEu ||
+            get32(data + 0x140 + 24) != (copied ? 0x1234u : 0u) ||
+            get32(data + 0x140 + 28) != (copied ? 0x00C0FFEEu : 0u)) {
+            fprintf(stderr, "sharedrec_real_ok: step %u ends at 0x%x\n", s, (unsigned)where);
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ lowmem_hwcfgflags (FBB-14).
  * A synthetic LowMem data fork: the code section at container offset 0x80, a word pattern, and the five old
  * words at code+0xB78, written out independently of stage4b.c. */
@@ -3594,6 +3786,131 @@ static void case_aesign_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ emulator_ostrap_spelling_retry.
+ * A synthetic Emulator data fork: two section headers, a word pattern, and the context words; the expected result
+ * (the appended routine, the branch, the new section lengths, the moved data) is written out independently of
+ * stage4b.c. */
+#define SP_LEN 5872u
+#define SP_CODE_OFF 0x2D0u
+#define SP_DATA_OFF 0x16B0u
+
+static const struct {
+    uint32_t at, word;
+} sp_ctx[] = {
+    { 0xE30, 0xA0670008u }, { 0xE34, 0x8887000Fu }, { 0xE40, 0x38A7000Au },
+    { 0xE4C, 0x419400A0u }, { 0xE50, 0x409600F8u }, { 0xE70, 0x88870007u },
+    { 0xF68, 0x8005000Cu }, { 0xF6C, 0x7CC53378u }, { 0xF70, 0x7C060378u },
+    { 0xF74, 0x3887FFFEu }, { 0xF78, 0x3860001Cu }, { 0xF7C, 0x4800044Du },
+    { 0x1078, 0xA0670008u }, { 0x107C, 0x38A7001Au }, { 0x10D8, 0x40920070u },
+    { 0x10E4, 0x3885FFF0u }, { 0x1148, 0xA0670008u }, { 0x114C, 0x1C630014u },
+    { 0x1150, 0x7C671A14u }, { 0x1154, 0xA3630010u }, { 0x1158, 0x38A3000Au },
+    { 0x115C, 0x88850005u }, { 0x1160, 0x7F603120u }, { 0x1164, 0x2A840001u },
+    { 0x1168, 0x419BFCE4u }, { 0x116C, 0x4BFFFDFCu }
+};
+#define SP_NCTX (sizeof sp_ctx / sizeof sp_ctx[0])
+
+/* corrupt: 0 none; 1..4 a section header field; 5.. context word corrupt - 5 */
+static void sp_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, SP_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, 0x13E0, 0x13E0, 0x13E0, SP_CODE_OFF, 0);
+    ae_sechdr(p + 68, 0x3B, 0x3B, 0x3B, SP_DATA_OFF, 1);
+    for (i = SP_CODE_OFF; i + 4 <= SP_LEN; i += 4)
+        put32(p + i, 0x7C000000u + (uint32_t)i);
+    for (i = 0; i < SP_NCTX; i++)
+        put32(p + SP_CODE_OFF + sp_ctx[i].at, sp_ctx[i].word);
+    if (corrupt >= 1 && corrupt <= 3)
+        p[40 + 8 + 4 * (corrupt - 1) + 3] ^= 0x01;
+    else if (corrupt == 4)
+        p[68 + 20 + 3] ^= 0x01;
+    else if (corrupt >= 5)
+        p[SP_CODE_OFF + sp_ctx[corrupt - 5].at + 3] ^= 0x01;
+}
+
+static void sp_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    sp_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_emulator_spelling_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_spell_wrong_hash(void) { sp_case(0, 1); }
+static void case_spell_wrong_header(void) { sp_case(1, 0); }
+static void case_spell_wrong_data_off(void) { sp_case(4, 0); }
+static void case_spell_wrong_first(void) { sp_case(5, 0); }
+static void case_spell_wrong_error_path(void) { sp_case(5 + 6, 0); }
+static void case_spell_wrong_site(void) { sp_case(5 + (int)SP_NCTX - 1, 0); }
+static void case_spell_wrong_result(void) { sp_case(0, 0); }
+static void case_spell_wrong_length(void)
+{
+    ch_buf b;
+    char sha[65];
+    sp_fork(&b, 0);
+    ch_buf_zero(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_emulator_spelling_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+static void case_spell_patch_ok(void)
+{
+    static const uint32_t routine[26] = {
+        0x88870007u, 0x2A04008Bu, 0x4092FB80u, 0x70C4F6FEu, 0x68DB0100u, 0x2A04A446u,
+        0x40920020u, 0x70C40001u, 0x3B60A247u, 0x40820014u, 0x3B60A746u, 0x55040529u,
+        0x40820008u, 0x3B60A346u, 0xA0670008u, 0x38630001u, 0x7C6903A6u, 0x38A70006u,
+        0x84850014u, 0x7E04D800u, 0x4012FFF8u, 0x38A5FFF0u, 0x4092FB30u, 0x88850005u,
+        0x2A840001u, 0x4BFFFA08u
+    };
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    sp_fork(&b, 0);
+    sp_fork(&e, 0);
+    ch_buf_zero(&e, 0x70);
+    memmove(e.p + SP_DATA_OFF + 0x70, e.p + SP_DATA_OFF, SP_LEN - SP_DATA_OFF);
+    memset(e.p + SP_DATA_OFF, 0, 0x70);
+    for (i = 0; i < 26; i++)
+        put32(e.p + SP_DATA_OFF + 4 * i, routine[i]);
+    put32(e.p + SP_CODE_OFF + 0x116Cu, 0x48000274u);
+    for (i = 0; i < 3; i++)
+        put32(e.p + 40 + 8 + 4 * i, 0x1450u);
+    put32(e.p + 68 + 20, 0x1720u);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_emulator_spelling_patch(&b, sha_in, sha_out);
+    if (b.len != SP_LEN + 0x70 || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "spell_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* the D11E4 library itself (scratch copy), with the pinned hashes; the reference is the scratch result that was
+ * run on the emulator */
+static void case_spell_real_ok(void)
+{
+    ch_buf b, r;
+    if (!fbb20_read_pair("spell_real_ok", "/build/fbb14_b4/spell/Emulator_6e0541ab.pef",
+                         "/build/fbb14_b4/spell/fix/Emulator_spell.pef", &b, &r))
+        return;
+    ch_stage4b_test_emulator_spelling_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "spell_real_ok: result differs from Emulator_spell.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 static const tc_case g_cases[] = {
     { "104_header_past_end", 1, "header points outside the fork", case_104_header_past_end },
     { "111_type_list", 1, "type list out of range", case_111_type_list },
@@ -3644,8 +3961,10 @@ static const tc_case g_cases[] = {
     { "mempurge_patch_ok", 0, NULL, case_mempurge_patch_ok },
     { "mempurge_real_ok", 0, NULL, case_mempurge_real_ok },
     { "getdiraccess_wrong_hash", 1, "refusing the F-39 patch", case_getdiraccess_wrong_hash },
-    { "getdiraccess_wrong_bytes", 1, "unexpected Files bytes at code+0xb608", case_getdiraccess_wrong_bytes },
-    { "getdiraccess_wrong_last", 1, "unexpected Files bytes at code+0xb708", case_getdiraccess_wrong_last },
+    { "getdiraccess_wrong_bytes", 1, "unexpected Files bytes at code+0xb610", case_getdiraccess_wrong_bytes },
+    { "getdiraccess_wrong_last", 1, "unexpected Files bytes at code+0xb710", case_getdiraccess_wrong_last },
+    { "getdiraccess_wrong_flag", 1, "unexpected Files bytes at code+0xb608", case_getdiraccess_wrong_flag },
+    { "getdiraccess_wrong_tail", 1, "unexpected Files bytes at code+0xb728", case_getdiraccess_wrong_tail },
     { "getdiraccess_wrong_result", 1, "F-39 Files result is not the expected bytes", case_getdiraccess_wrong_result },
     { "getdiraccess_patch_ok", 0, NULL, case_getdiraccess_patch_ok },
     { "getdiraccess_real_ok", 0, NULL, case_getdiraccess_real_ok },
@@ -3689,6 +4008,13 @@ static const tc_case g_cases[] = {
     { "mapbody_real_ok", 0, NULL, case_mapbody_real_ok },
     { "fontdir_patch_ok", 0, NULL, case_fontdir_patch_ok },
     { "fontdir_real_ok", 0, NULL, case_fontdir_real_ok },
+    { "sharedrec_wrong_hash", 1, "refusing the FBB-22 patch", case_sharedrec_wrong_hash },
+    { "sharedrec_wrong_reload", 1, "unexpected Patches bytes at code+0x7b4", case_sharedrec_wrong_reload },
+    { "sharedrec_wrong_call", 1, "unexpected Patches bytes at code+0x7b8", case_sharedrec_wrong_call },
+    { "sharedrec_wrong_block", 1, "unexpected Patches bytes at code+0x13b4", case_sharedrec_wrong_block },
+    { "sharedrec_wrong_block_last", 1, "unexpected Patches bytes at code+0x13d4", case_sharedrec_wrong_block_last },
+    { "sharedrec_wrong_result", 1, "not the expected bytes", case_sharedrec_wrong_result },
+    { "sharedrec_twice", 1, "refusing the FBB-22 patch", case_sharedrec_twice },
     { "trapset_wrong_hash", 1, "refusing the FBB-14 patch", case_trapset_wrong_hash },
     { "trapset_wrong_bgt", 1, "unexpected Patches bytes at code+0x1294", case_trapset_wrong_bgt },
     { "trapset_wrong_kind", 1, "unexpected Patches bytes at code+0x133c", case_trapset_wrong_kind },
@@ -3698,6 +4024,8 @@ static const tc_case g_cases[] = {
     { "trapset_wrong_result", 1, "FBB-14 Patches result is not the expected bytes", case_trapset_wrong_result },
     { "trapset_patch_ok", 0, NULL, case_trapset_patch_ok },
     { "trapset_real_ok", 0, NULL, case_trapset_real_ok },
+    { "sharedrec_patch_ok", 0, NULL, case_sharedrec_patch_ok },
+    { "sharedrec_real_ok", 0, NULL, case_sharedrec_real_ok },
     { "hwcfg_wrong_hash", 1, "refusing the HWCfgFlags patch", case_hwcfg_wrong_hash },
     { "hwcfg_wrong_word1", 1, "unexpected LowMem bytes at code+0xb78", case_hwcfg_wrong_word1 },
     { "hwcfg_wrong_word2", 1, "unexpected LowMem bytes at code+0xb7c", case_hwcfg_wrong_word2 },
@@ -3713,6 +4041,16 @@ static const tc_case g_cases[] = {
     { "aesign_wrong_result", 1, "FBB-21 AppleEventsLib result is not the expected bytes", case_aesign_wrong_result },
     { "aesign_patch_ok", 0, NULL, case_aesign_patch_ok },
     { "aesign_real_ok", 0, NULL, case_aesign_real_ok },
+    { "spell_wrong_length", 1, "Emulator is not the expected fork", case_spell_wrong_length },
+    { "spell_wrong_hash", 1, "Emulator is not the known input", case_spell_wrong_hash },
+    { "spell_wrong_header", 1, "unexpected Emulator layout", case_spell_wrong_header },
+    { "spell_wrong_data_off", 1, "unexpected Emulator layout", case_spell_wrong_data_off },
+    { "spell_wrong_first", 1, "unexpected Emulator bytes at code+0xe30", case_spell_wrong_first },
+    { "spell_wrong_error_path", 1, "unexpected Emulator bytes at code+0xf68", case_spell_wrong_error_path },
+    { "spell_wrong_site", 1, "unexpected Emulator bytes at code+0x116c", case_spell_wrong_site },
+    { "spell_wrong_result", 1, "trap-spelling Emulator result is not the expected bytes", case_spell_wrong_result },
+    { "spell_patch_ok", 0, NULL, case_spell_patch_ok },
+    { "spell_real_ok", 0, NULL, case_spell_real_ok },
     { "aenull_wrong_hash", 1, "refusing the F-40 patch", case_aenull_wrong_hash },
     { "aenull_wrong_first", 1, "unexpected AppleEventsLib bytes at code+0x4ee8", case_aenull_wrong_first },
     { "aenull_wrong_last", 1, "unexpected AppleEventsLib bytes at code+0x4f64", case_aenull_wrong_last },

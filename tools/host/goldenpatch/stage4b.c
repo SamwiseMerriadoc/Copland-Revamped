@@ -15,11 +15,11 @@
  * 2026-12-20; then interfacelib_newgestaltvalue and draglib_tegethiliteregion (B4 batch 3 Part A,
  * 2026-12-20/21); menus_divider_leading_hyphen (FBB-18) is in the middle of the table; then
  * soundbundle_queue_full_interrupts (FBB-16), menus_showmenu_once (FBB-17), commtoolbox_c_order_glue
- * (FBB-15), memory_purge_debugger_and_memazerr (FBB-19) and files_getdiraccess_enable (F-39), 2026-12-21; then fscommon_mapped_eof_growth and
+ * (FBB-15), memory_purge_debugger_and_memazerr (FBB-19) and files_getdiraccess_quiet_refusal (F-39), 2026-12-21; then fscommon_mapped_eof_growth and
  * coreresources_exact_length (FBB-20), 2026-12-21; then appleeventslib_null_target (F-40),
  * 2026-12-21; then coreresources_map_body_check (F-35, F-36) and fontobjects_directory_check (F-37),
  * 2026-12-22; then patches_unimplemented_trap_set (FBB-14) and lowmem_hwcfgflags (FBB-14), 2026-12-22; then appleeventslib_handler_result_sign
- * (FBB-21), 2026-12-22. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * (FBB-21), 2026-12-22; then emulator_ostrap_spelling_retry (FBB-23) and patches_shared_record_copy (FBB-22), 2026-12-22. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -4882,33 +4882,40 @@ static void apply_memory_purge_debugger_and_memazerr(ch_buf *work, ch_hfs *v, co
     ch_buf_free(&old);
 }
 
-/* ------------------------------------------------------------------ files_getdiraccess_enable
- * (F-39, owner decision "Implement PBHGetDirAccess and number it", 2026-12-21). The D11E4 Files library
- * (:System Libraries:Files) has a working PBHGetDirAccess path (GetDirAccessComn), but both native entry
- * points are compiled with a constant flag that always takes the "Not implemented" branch (DebugStr and
- * paramErr -50), so programs such as StuffIt Expander that ask for directory access get -50. The code section
- * starts at file offset 0x3130; the two sites are code-relative:
- *  - _ePBHGetDirAccessSync  code+0xB608 (file offset 0xE738): 2C840000 (cmpwi cr1,r4,0) -> 2C840001 (cmpwi cr1,r4,1)
- *  - _ePBHGetDirAccessAsync code+0xB708 (file offset 0xE838): the same word, the same change.
- * Input data fork SHA-256 d9800073... (202,776 B, D11E4 + the earlier Files op files_zero_write); the exact result is
- * 6dd506ef... (verified: only bytes 59196 and 59452, 1-based, change, 0 -> 1). Same size. The whole
- * fork is hashed before and after; only the two old words are compared in between.
- * DEVIATION from D11E4. */
+/* ------------------------------------------------------------------ files_getdiraccess_quiet_refusal
+ * (F-39, owner decision A, 2026-12-22).
+ * What D11E4 does: both native entry points of PBHGetDirAccess in the Files library (:System Libraries:Files)
+ * are compiled with a constant flag that takes a "Not implemented" branch: it calls DebugStr and then stores
+ * -50 (paramErr) in ioResult. System 7.5.5 returns -50 for this call on a volume without access control, so
+ * D11E4's result code was right; only its debugger message was not.
+ * DEVIATION from D11E4: in that branch the start of the DebugStr call (lwz r3,-524(r2)) becomes b +0x10, to
+ * D11E4's own code that loads the parameter block, puts -50 in ioResult and returns. The flags stay as D11E4
+ * has them. The version of 2026-12-21, which switched the call on, is replaced by this one.
+ * The code section starts at file offset 0x3130; the two sites are code-relative:
+ *  - _ePBHGetDirAccessSync  code+0xB610
+ *  - _ePBHGetDirAccessAsync code+0xB710
+ * Input data fork SHA-256 d9800073... (202,776 B, D11E4 + the earlier Files op files_zero_write). Same size.
+ * The whole fork is hashed before and after; ten words of each branch are checked in between. */
 #define GETDIRACCESS_IN_SHA256 "d9800073f66313e65cd86027a1432d3d05001b752593593df496fd45f1f18f46"
-#define GETDIRACCESS_OUT_SHA256 "6dd506ef295c49051becd601ef0cc579970f43948c7e6f52fc424cf2cc185695"
-#define GETDIRACCESS_SYNC_SITE 0xB608u
-#define GETDIRACCESS_ASYNC_SITE 0xB708u
-#define GETDIRACCESS_OLD_WORD 0x2C840000u
-#define GETDIRACCESS_NEW_WORD 0x2C840001u
+#define GETDIRACCESS_OUT_SHA256 "82004bf3769932f43023b8be7d6c3381a6f119568501ebd5f4b6466eb961ac37"
+#define GETDIRACCESS_CONTEXT 0xB604u /* first checked word, sync; async = + GETDIRACCESS_ASYNC_STEP */
+#define GETDIRACCESS_ASYNC_STEP 0x100u
+#define GETDIRACCESS_CONTEXT_WORDS 10u
+#define GETDIRACCESS_PATCH_WORD 3u   /* code+0xB610 and code+0xB710 */
+#define GETDIRACCESS_NEW_WORD 0x48000010u /* b +0x10 */
 
 /* Patch the Files data fork *fork in place; dies on any other bytes. sha_out NULL skips the result
  * check (never in production). */
 static void files_getdiraccess_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
 {
-    static const uint32_t sites[2] = { GETDIRACCESS_SYNC_SITE, GETDIRACCESS_ASYNC_SITE };
+    static const uint32_t context[2][GETDIRACCESS_CONTEXT_WORDS] = {
+        { 0x38800000u, 0x2C840000u, 0x4086002Cu, 0x8062FDF4u, 0x30634D44u,
+          0x4801A611u, 0x80410014u, 0x80610078u, 0x3880FFCEu, 0xB0830010u },
+        { 0x38800000u, 0x2C840000u, 0x4086002Cu, 0x8062FDF4u, 0x30634D9Cu,
+          0x4801A511u, 0x80410014u, 0x80610058u, 0x3880FFCEu, 0xB0830010u }
+    };
     char sha[65];
-    size_t code_off, k;
-    uint8_t *code;
+    size_t code_off, k, w;
 
     if (fork->len < 44)
         ch_die("Files is not the expected fork; refusing the F-39 patch");
@@ -4916,12 +4923,16 @@ static void files_getdiraccess_fork(ch_buf *fork, const char *sha_in, const char
     if (strcmp(sha, sha_in) != 0)
         ch_die("Files is not D11E4 + the earlier Files op; refusing the F-39 patch");
     code_off = ch_rd32(fork->p + 40 + 20); /* section-0 container offset */
+    for (k = 0; k < 2; k++) {
+        for (w = 0; w < GETDIRACCESS_CONTEXT_WORDS; w++) {
+            size_t at = GETDIRACCESS_CONTEXT + k * GETDIRACCESS_ASYNC_STEP + 4 * w;
+            if (code_off + at + 4 > fork->len || ch_rd32(fork->p + code_off + at) != context[k][w])
+                ch_die("unexpected Files bytes at code+0x%x", (unsigned)at);
+        }
+    }
     for (k = 0; k < 2; k++)
-        if (code_off + sites[k] + 4 > fork->len || ch_rd32(fork->p + code_off + sites[k]) != GETDIRACCESS_OLD_WORD)
-            ch_die("unexpected Files bytes at code+0x%x", (unsigned)sites[k]);
-    code = fork->p + code_off;
-    for (k = 0; k < 2; k++)
-        ch_wr32(code + sites[k], GETDIRACCESS_NEW_WORD);
+        ch_wr32(fork->p + code_off + GETDIRACCESS_CONTEXT + k * GETDIRACCESS_ASYNC_STEP + 4 * GETDIRACCESS_PATCH_WORD,
+                GETDIRACCESS_NEW_WORD);
     if (sha_out) {
         ch_sha256_hex(fork->p, fork->len, sha);
         if (strcmp(sha, sha_out) != 0)
@@ -4937,7 +4948,7 @@ void ch_stage4b_test_files_getdiraccess_patch(ch_buf *fork, const char *sha_in_o
 }
 #endif
 
-static void apply_files_getdiraccess_enable(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+static void apply_files_getdiraccess_quiet_refusal(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
 {
     const ch_hfs_file *ent = ch_hfs_find(files, n_files, FILES_PATH);
@@ -5560,7 +5571,8 @@ static void apply_fontobjects_directory_check(ch_buf *work, ch_hfs *v, const ch_
  * behind the index is left alone: hundreds of unimplemented traps use it.
  *  code+0x1294  bgt for an unknown kind: to the assert at code+0x134C, not to the reused block
  *  code+0x133C  kind 3 entry (4 words; kind 4 shares it and still asserts): kind 3 branches to the block
- *  code+0x1394  the dead assert block (8 words; nothing else enters code+0x1394..0x13D7), reused
+ *  code+0x1394  the dead assert block (8 words; nothing else enters code+0x1394..0x13D7), reused;
+ *               patches_shared_record_copy uses the rest of it, from code+0x13B4
  * Input data fork b122d874..., the result 4edb27b6... (both 14,724 B). */
 #define PATCHSET_IN_SHA256 "b122d8743974f16cd604bd0812dd6402e3945357e7731577219c85fd6bfbff80"
 #define PATCHSET_OUT_SHA256 "4edb27b6249df08600fea676f7732749681bd1ed36edc422e8d5b23a8f426ee3"
@@ -5626,6 +5638,88 @@ static void apply_patches_unimplemented_trap_set(ch_buf *work, ch_hfs *v, const 
     (void)ct;
     ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
     patches_trap_set_fork(&old, PATCHSET_IN_SHA256, PATCHSET_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, "Patches");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ patches_shared_record_copy
+ * (FBB-22). NGetTrapAddress of a selector trap makes SetUpTrapAddressPatch patch the transition vector of every
+ * record, with blocks from the calling program's pool. That is right for D11E4's records, which name their code
+ * by an index resolved to a different vector in every program. A record holding one vector for all programs (the
+ * four _OSDispatch records of this repository's 68kExceptionVectors) would keep the patch after that program
+ * quits, and the next program would follow it into freed memory. DEVIATION from D11E4: a record whose reserved1
+ * byte (record +4; 0 in all of D11E4's, read by nothing) is not 0 takes the path Apple already has for the
+ * unimplemented handlers (code+0x7C8): the vector's two words are copied for the program, the vector is not
+ * written. Both halves belong together and this table always has both.
+ *  code+0x7B4   the redundant reload of r3 (it already holds the vector): r5 = the record index
+ *  code+0x7B8   bl DoesVectorPointToUnimplementedHandler: bl code+0x13B4
+ *  code+0x13B4  9 words, the rest of the dead assert block that patches_unimplemented_trap_set reused up to
+ *               0x13B0: marked record (descriptor in 136(r1)'s TrapSpec) r3 = 1 and return, else on to Apple's
+ *               test at code+0x2050 with r3 and LR unchanged
+ * Input data fork 4edb27b6... (patches_unimplemented_trap_set's result), the result 6347e186... (14,724 B). */
+#define PATCHSHARED_IN_SHA256 PATCHSET_OUT_SHA256
+#define PATCHSHARED_OUT_SHA256 "6347e186a3670e06a18a3e1302a645e8cba2a8c9e04cd118bee4829aa8c293c7"
+#define PATCHSHARED_WORDS 11u
+
+static const struct { uint32_t off, old_w, new_w; } patchshared_words[PATCHSHARED_WORDS] = {
+    { 0x07B4u, 0x80610060u, 0x80A10050u }, /* lwz r5,80(r1)        the record index */
+    { 0x07B8u, 0x48001899u, 0x48000BFDu }, /* bl 0x13B4 */
+    { 0x13B4u, 0x38603F2Au, 0x80810088u }, /* lwz r4,136(r1)       the TrapSpec */
+    { 0x13B8u, 0x3C633F2Au, 0x80840004u }, /* lwz r4,4(r4)         its routine descriptor */
+    { 0x13BCu, 0x38802000u, 0x1CA50014u }, /* mulli r5,r5,20 */
+    { 0x13C0u, 0x38C00000u, 0x7CA52214u }, /* add r5,r5,r4 */
+    { 0x13C4u, 0x39200346u, 0x88A50010u }, /* lbz r5,16(r5)        record[i].reserved1 */
+    { 0x13C8u, 0x7CCA3378u, 0x2C050000u }, /* cmpwi r5,0 */
+    { 0x13CCu, 0x48000F11u, 0x41820C84u }, /* beq 0x2050           Apple's test, returns to 0x7BC */
+    { 0x13D0u, 0x80410014u, 0x38600001u }, /* li r3,1              copy, do not patch */
+    { 0x13D4u, 0x48000004u, 0x4E800020u }  /* blr */
+};
+
+/* Patch the Patches data fork in place. sha_out NULL skips the result check (never in production). */
+static void patches_shared_record_fork(ch_buf *old, const char *sha_in, const char *sha_out)
+{
+    size_t code_off, code_len, k;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("Patches is not the known input; refusing the FBB-22 patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > old->len || patchshared_words[PATCHSHARED_WORDS - 1].off + 4u > code_len)
+        ch_die("unexpected Patches layout; refusing the FBB-22 patch");
+    for (k = 0; k < PATCHSHARED_WORDS; k++)
+        if (ch_rd32(old->p + code_off + patchshared_words[k].off) != patchshared_words[k].old_w)
+            ch_die("unexpected Patches bytes at code+0x%x", (unsigned)patchshared_words[k].off);
+    for (k = 0; k < PATCHSHARED_WORDS; k++)
+        ch_wr32(old->p + code_off + patchshared_words[k].off, patchshared_words[k].new_w);
+    if (sha_out) {
+        ch_sha256_hex(old->p, old->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the FBB-22 Patches result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_patches_shared_record_patch(ch_buf *fork, const char *sha_in_override,
+                                                 const char *sha_out_override)
+{
+    patches_shared_record_fork(fork, sha_in_override ? sha_in_override : PATCHSHARED_IN_SHA256,
+                               sha_out_override ? sha_out_override : PATCHSHARED_OUT_SHA256);
+}
+#endif
+
+static void apply_patches_shared_record_copy(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, PATCHES_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    patches_shared_record_fork(&old, PATCHSHARED_IN_SHA256, PATCHSHARED_OUT_SHA256);
     pad_to_physical(&old, ent->d_py_len, "Patches");
     ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
     ch_buf_free(&old);
@@ -5882,6 +5976,122 @@ static void apply_appleeventslib_handler_result_sign(ch_buf *work, ch_hfs *v, co
     aelib_result_sign_fork(&old, AESIGN_IN_SHA256, AESIGN_OUT_SHA256);
     pad_to_physical(&old, ent->d_py_len, "AppleEventsLib");
     ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ emulator_ostrap_spelling_retry
+ * (FBB-23).
+ * What D11E4 does: GetTrapAddress and SetTrapAddress reach the Emulator library's Mixed Mode record search with
+ * the caller's trap word as the selector. The library lists only some spellings of the two traps; for any other
+ * the search fails and raises Mixed Mode error 28, which is fatal. System 7.5.5 accepts those spellings.
+ * DEVIATION from D11E4: before raising that error for an OS call (selectorInfo 0x8B), a routine appended to
+ * the code section maps the spelling to the listed one that 7.5.5 treats the same and searches once more:
+ * bit 8 is dropped; an unlisted set goes to the OS table; $A546-style gets choose the table by bit 11 of the
+ * number in 68K D0. A spelling that is still unknown ends in the same error as before. Only the branch at
+ * code+0x116C and the appended routine differ; section 0 grows from 0x13E0 to 0x1450 bytes and the data
+ * section moves up with it (the fork grows by 0x70 bytes inside its allocation).
+ * Input data fork 6e0541ab... (as extracted from D11E4; 5,872 bytes). On the beige G3 the F-20 pre-patch has
+ * already changed one byte of this fork (code+0x16F, Init68KEmulator), so that build has its own pair of hashes. */
+#define EMULATOR_PATH ":System Libraries:68kEnvironment:Emulator"
+#define SPELL_IN_SHA256 "6e0541ab34b5c5116715eda6d9073c1a51087a9535441be8cbc044d84b466d0c"
+#define SPELL_OUT_SHA256 "5b6b968497ec05bd0e406b1977776814eb045caef491a9bd6501061a719bcbac"
+#define SPELL_G3_IN_SHA256 "d1b73308982ae8145e9d74a9251a3f2a7085e39380461d4e33f31c71a16da34e"
+#define SPELL_G3_OUT_SHA256 "3464f97c5496848f1b339d4c058b3d07ba3142b0cdaefbc566b1a7779afa67cd"
+#define SPELL_IN_LEN 5872u
+#define SPELL_CODE_OFF 0x2D0u   /* section 0 in the file */
+#define SPELL_CODE_LEN 0x13E0u  /* before; the routine is appended here */
+#define SPELL_GROW 0x70u
+#define SPELL_DATA_OFF 0x16B0u  /* section 1 in the file, before */
+#define SPELL_SITE 0x116Cu      /* b +0xF68 (the fatal error) */
+#define SPELL_BRANCH 0x48000274u /* b +0x13E0 */
+
+/* code offsets and the words the routine relies on: how r5/r7/r8 are set up, where it returns to (+0xE4C),
+ * the error path it falls back to (+0xF68), the record layout, and the default-record path before the site */
+static const struct {
+    uint32_t at, word;
+} spell_context[] = {
+    { 0xE30, 0xA0670008u }, { 0xE34, 0x8887000Fu }, { 0xE40, 0x38A7000Au },
+    { 0xE4C, 0x419400A0u }, { 0xE50, 0x409600F8u }, { 0xE70, 0x88870007u },
+    { 0xF68, 0x8005000Cu }, { 0xF6C, 0x7CC53378u }, { 0xF70, 0x7C060378u },
+    { 0xF74, 0x3887FFFEu }, { 0xF78, 0x3860001Cu }, { 0xF7C, 0x4800044Du },
+    { 0x1078, 0xA0670008u }, { 0x107C, 0x38A7001Au }, { 0x10D8, 0x40920070u },
+    { 0x10E4, 0x3885FFF0u }, { 0x1148, 0xA0670008u }, { 0x114C, 0x1C630014u },
+    { 0x1150, 0x7C671A14u }, { 0x1154, 0xA3630010u }, { 0x1158, 0x38A3000Au },
+    { 0x115C, 0x88850005u }, { 0x1160, 0x7F603120u }, { 0x1164, 0x2A840001u },
+    { 0x1168, 0x419BFCE4u }, { 0x116C, 0x4BFFFDFCu }
+};
+
+/* the appended routine, 26 instructions; the rest of the 0x70 bytes is zero */
+static const uint32_t spell_routine[] = {
+    0x88870007u, 0x2A04008Bu, 0x4092FB80u, 0x70C4F6FEu, 0x68DB0100u, 0x2A04A446u,
+    0x40920020u, 0x70C40001u, 0x3B60A247u, 0x40820014u, 0x3B60A746u, 0x55040529u,
+    0x40820008u, 0x3B60A346u, 0xA0670008u, 0x38630001u, 0x7C6903A6u, 0x38A70006u,
+    0x84850014u, 0x7E04D800u, 0x4012FFF8u, 0x38A5FFF0u, 0x4092FB30u, 0x88850005u,
+    0x2A840001u, 0x4BFFFA08u
+};
+
+/* Rewrite the Emulator data fork (the buffer grows). sha_out NULL skips the result check (never in
+ * production). */
+static void emulator_spelling_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    ch_buf out;
+    char sha[65];
+    size_t k;
+    uint8_t *s0, *s1;
+
+    if (fork->len != SPELL_IN_LEN)
+        ch_die("Emulator is not the expected fork; refusing the trap-spelling patch");
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("Emulator is not the known input; refusing the trap-spelling patch");
+    s0 = fork->p + 40; /* section headers: +8 total, +12 unpacked, +16 container length, +20 offset */
+    s1 = fork->p + 68;
+    if (ch_rd32(s0 + 8) != SPELL_CODE_LEN || ch_rd32(s0 + 12) != SPELL_CODE_LEN ||
+        ch_rd32(s0 + 16) != SPELL_CODE_LEN || ch_rd32(s0 + 20) != SPELL_CODE_OFF ||
+        ch_rd32(s1 + 20) != SPELL_DATA_OFF)
+        ch_die("unexpected Emulator layout; refusing the trap-spelling patch");
+    for (k = 0; k < sizeof spell_context / sizeof spell_context[0]; k++)
+        if (ch_rd32(fork->p + SPELL_CODE_OFF + spell_context[k].at) != spell_context[k].word)
+            ch_die("unexpected Emulator bytes at code+0x%x", (unsigned)spell_context[k].at);
+
+    ch_buf_init(&out);
+    ch_buf_put(&out, fork->p, SPELL_DATA_OFF);
+    ch_buf_zero(&out, SPELL_GROW);
+    ch_buf_put(&out, fork->p + SPELL_DATA_OFF, fork->len - SPELL_DATA_OFF);
+    for (k = 0; k < sizeof spell_routine / sizeof spell_routine[0]; k++)
+        ch_wr32(out.p + SPELL_DATA_OFF + 4 * k, spell_routine[k]);
+    ch_wr32(out.p + SPELL_CODE_OFF + SPELL_SITE, SPELL_BRANCH);
+    ch_wr32(out.p + 40 + 8, SPELL_CODE_LEN + SPELL_GROW);
+    ch_wr32(out.p + 40 + 12, SPELL_CODE_LEN + SPELL_GROW);
+    ch_wr32(out.p + 40 + 16, SPELL_CODE_LEN + SPELL_GROW);
+    ch_wr32(out.p + 68 + 20, SPELL_DATA_OFF + SPELL_GROW);
+    ch_buf_free(fork);
+    *fork = out;
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the trap-spelling Emulator result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_emulator_spelling_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    emulator_spelling_fork(fork, sha_in_override ? sha_in_override : SPELL_IN_SHA256,
+                           sha_out_override ? sha_out_override : SPELL_OUT_SHA256);
+}
+#endif
+
+static void apply_emulator_ostrap_spelling_retry(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                 const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, EMULATOR_PATH);
+    ch_buf old;
+
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    emulator_spelling_fork(&old, in->gossamer ? SPELL_G3_IN_SHA256 : SPELL_IN_SHA256,
+                           in->gossamer ? SPELL_G3_OUT_SHA256 : SPELL_OUT_SHA256);
+    install_d_fork(work, v, ent, "Emulator", &old, ct); /* size guard, new logical length in the catalog */
     ch_buf_free(&old);
 }
 
@@ -6628,7 +6838,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "menus_showmenu_once", 0, apply_menus_showmenu_once },
     { "commtoolbox_c_order_glue", 0, apply_commtoolbox_c_order_glue },
     { "memory_purge_debugger_and_memazerr", 0, apply_memory_purge_debugger_and_memazerr },
-    { "files_getdiraccess_enable", 0, apply_files_getdiraccess_enable },
+    { "files_getdiraccess_quiet_refusal", 0, apply_files_getdiraccess_quiet_refusal },
     { "fscommon_mapped_eof_growth", 0, apply_fscommon_mapped_eof_growth },
     { "coreresources_exact_length", 0, apply_coreresources_exact_length },
     { "appleeventslib_null_target", 0, apply_appleeventslib_null_target },
@@ -6637,6 +6847,8 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "patches_unimplemented_trap_set", 0, apply_patches_unimplemented_trap_set },
     { "lowmem_hwcfgflags", 0, apply_lowmem_hwcfgflags },
     { "appleeventslib_handler_result_sign", 0, apply_appleeventslib_handler_result_sign },
+    { "emulator_ostrap_spelling_retry", 0, apply_emulator_ostrap_spelling_retry },
+    { "patches_shared_record_copy", 0, apply_patches_shared_record_copy },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

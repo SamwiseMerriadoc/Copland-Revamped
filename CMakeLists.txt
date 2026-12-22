@@ -201,6 +201,21 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_stub2h $<TARGET_FILE:stub2h> ${CMAKE_CURRENT_BINARY_DIR}/stub2h_test)
     set_tests_properties(unit_stub2h_run PROPERTIES FIXTURES_REQUIRED stub2h_dir)
 
+    # _OSDispatch completed descriptor (FBB-22, 2026-12-22): InstallOSDispatchFrontEnd() and what it uses, compiled
+    # from the library source against a fake trap table, with C models of both record searches. Asset-free.
+    set(osd_dir ${CMAKE_CURRENT_BINARY_DIR}/osdispatch_test)
+    set(osd_lib ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/system/blue_box_68k_exception_vectors.c)
+    set(osd_extract ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/osdispatch_extract.cmake)
+    add_custom_command(
+        OUTPUT ${osd_dir}/osdispatch_install.inc
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${osd_dir}
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${osd_lib} -DOUT=${osd_dir}/osdispatch_install.inc -P ${osd_extract}
+        DEPENDS ${osd_lib} ${osd_extract}
+        VERBATIM)
+    add_executable(test_osdispatch tests/unit/test_osdispatch.c ${osd_dir}/osdispatch_install.inc)
+    target_include_directories(test_osdispatch PRIVATE ${osd_dir})
+    add_test(NAME unit_osdispatch COMMAND test_osdispatch)
+
     # enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C option (b)): runs on the
     # local pm7500 B3 golden (read only) and checks the refusals, the 13-word patch, that nothing
     # outside the trap words changes, idempotency and the unknown-library refusal. assets/ is
@@ -231,8 +246,9 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (e90a158b… = sha256sum,
-    # the pm7500 golden promoted 2026-12-22 (B4 batch 9): FBB-21; the previous pins start with 21bbbf5e…, the
+    # at configure time; on this machine it runs against the tracked golden (93b7166b… = sha256sum,
+    # the pm7500 golden promoted 2026-12-22 (B4 batch 10): FBB-22, FBB-23, F-39; the previous pins start with e90a158b…, the
+    # B4 batch-9 golden of 2026-12-22 (FBB-21), kept as *.pre_b4b10.img, followed by 21bbbf5e…, the
     # B4 batch-8 golden of 2026-12-22 (F-35, F-36, F-37, FBB-14), followed by 6f0e4e59…, the
     # B4 batch-7 golden of 2026-12-22 (FBB-20, F-40), followed by 6c128f5b…, the
     # B4 batch-6 golden of 2026-12-21 (F-39), kept as *.pre_b4b7.img, followed by 1a2dc286…, the
@@ -250,7 +266,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         e90a158b130484ede38afd429c761ad5c3ace8a9d72531b95a4e88b72300d8ba)
+                         93b7166b55f85e196733ab57a2e162d3f12b9ddab3be6b675b021a4edeca5cc4)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -321,6 +337,8 @@ if(COPLAND_BUILD_TESTS)
         getdiraccess_wrong_hash
         getdiraccess_wrong_bytes
         getdiraccess_wrong_last
+        getdiraccess_wrong_flag
+        getdiraccess_wrong_tail
         getdiraccess_wrong_result
         eofgrow_wrong_hash
         eofgrow_wrong_bytes
@@ -371,6 +389,13 @@ if(COPLAND_BUILD_TESTS)
         fontdir_wrong_leave
         fontdir_wrong_glue
         fontdir_wrong_result
+        sharedrec_wrong_hash
+        sharedrec_wrong_reload
+        sharedrec_wrong_call
+        sharedrec_wrong_block
+        sharedrec_wrong_block_last
+        sharedrec_wrong_result
+        sharedrec_twice
         trapset_wrong_hash
         trapset_wrong_bgt
         trapset_wrong_kind
@@ -388,7 +413,15 @@ if(COPLAND_BUILD_TESTS)
         aesign_wrong_hash
         aesign_wrong_word1
         aesign_wrong_word2
-        aesign_wrong_result)
+        aesign_wrong_result
+        spell_wrong_length
+        spell_wrong_hash
+        spell_wrong_header
+        spell_wrong_data_off
+        spell_wrong_first
+        spell_wrong_error_path
+        spell_wrong_site
+        spell_wrong_result)
     foreach(gp_case IN LISTS GP_RSRC_GUARD_CASES)
         add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
@@ -401,7 +434,7 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
              COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
-    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok)
+    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok)
         add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
     endforeach()
@@ -465,6 +498,14 @@ if(COPLAND_BUILD_TESTS)
     # --user --scope is unusable. POSIX sh, so Linux only; scratch files go to the source tree's build/.
     if(NOT WIN32)
         add_test(NAME unit_emu_slot COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_emu_slot.sh)
+    endif()
+
+    # Discord screenshot list (owner's rule 2026-12-22): tools/scripts/discord_post_screenshots.sh against a
+    # throwaway git repository with made-up PNG files; no network (dry run, and a fake curl for the live
+    # path). POSIX sh, so not on Windows; skips (exit 77) without git or jq.
+    if(NOT WIN32)
+        add_test(NAME unit_discord_picks COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_discord_picks.sh)
+        set_tests_properties(unit_discord_picks PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
     # .partial-survival CTest (Claude 2026-12-15 08:50 item 4): goldenpatch stages its geometry

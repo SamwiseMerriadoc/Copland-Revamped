@@ -204,6 +204,7 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             case 32: ppc_cmp(c, d >> 2, c->r[a], c->r[b], 0); break;    /* cmplw */
             case 23: c->r[d] = ppc_load(c, x, 4); break;                /* lwzx */
             case 87: c->r[d] = ppc_load(c, x, 1); break;                /* lbzx */
+            case 151: ppc_store(c, x, c->r[d]); break;                  /* stwx */
             case 279: c->r[d] = ppc_load(c, x, 2); break;               /* lhzx */
             case 10: case 266: c->r[d] = c->r[a] + c->r[b]; break;      /* addc, add */
             case 40: c->r[d] = c->r[b] - c->r[a]; break;                /* subf */
@@ -218,7 +219,9 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             }
             break;
         }
+        case 24: c->r[a] = c->r[d] | uimm; break;                       /* ori, nop */
         case 28: c->r[a] = c->r[d] & uimm; rd = a; record = 1; break;   /* andi. */
+        case 37: ppc_store(c, ea, c->r[d]); c->r[a] = ea; break;       /* stwu */
         case 38: ppc_store_n(c, ea, c->r[d], 1); break;                 /* stb */
         case 44: ppc_store_n(c, ea, c->r[d], 2); break;                 /* sth */
         case 32: c->r[d] = ppc_load(c, ea, 4); break;                   /* lwz */

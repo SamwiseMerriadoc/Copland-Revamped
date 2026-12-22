@@ -5,7 +5,9 @@
 # 2. The Discord docs watch list (ADR-0011: moving a watched file silently stops its posts): the
 #    workflow's paths and the posting script's allowlist must be the same list, every path must
 #    exist, and the watched development log must be the newest month's file.
-# 3. Check every Markdown file in the repository (tracked, plus new files not ignored by git).
+# 3. The Discord screenshot list (screenshots/discord_picks.csv): every row must pass the posting
+#    script's --check, so a bad row is found before the push that would post it.
+# 4. Check every Markdown file in the repository (tracked, plus new files not ignored by git).
 set -u
 B=$1
 F=tests/fixtures/mdlinkcheck
@@ -44,6 +46,10 @@ if [ -f "$W" ] && [ -f "$S" ]; then
         exit 1
     fi
     echo "Discord watch list: $(printf '%s\n' "$wl" | wc -l | tr -d ' ') paths, all present; dev log = ${newest:-none}."
+fi
+P=tools/scripts/discord_post_screenshots.sh
+if [ -f "$P" ]; then
+    sh "$P" --check || { echo "Discord screenshot list FAILED (see above)"; exit 1; }
 fi
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     files=$(git ls-files --cached --others --exclude-standard '*.md' | grep -v "^$F/")

@@ -208,6 +208,7 @@ static void InstallStandardFileFolder(void);
 static void InstallClassicDialogFocus(void);
 static void InstallLayerDispatchFrontEnd(void);
 static void InstallResourceRefNumIO(void);
+static void InstallOSDispatchFrontEnd(void);
 
 OSStatus BlueBox68K_InitializeVectors(void *initBlock)
 {
@@ -220,6 +221,7 @@ OSStatus BlueBox68K_InitializeVectors(void *initBlock)
     InstallQuickTimeTrapsUnimplemented();   /* QuickTimeLibDIL, see below (before the mirror copies) */
     InstallLayerDispatchFrontEnd();     /* FBB-4, see the end of this file (before the mirror copies) */
     InstallResourceRefNumIO();          /* ResEdit refNum shim, see below (before the mirror copies) */
+    InstallOSDispatchFrontEnd();        /* _OSDispatch $40/$41/$54/$55, see the end (before the mirror copies) */
     InstallTrapTableMirror();           /* D3 remainder (HyperCard), see the end of this file */
     InstallStandardFileFolder();        /* D8, see below */
     InstallClassicDialogFocus();        /* classic dialog keyboard focus, see the end of this file */
@@ -1773,4 +1775,165 @@ __attribute__((noinline)) static void RepaintDeadStackWindows(uintptr_t layer)
     }
     (void)CallWindows1(kWinRedrawAll, 0);
     FBB13_LOG("FBB13 RedrawAll returned\n");
+}
+
+/* ===================================================================================================
+ * _OSDispatch completed descriptor (FBB-22, 2026-12-22): selectors $40, $41, $54, $55.
+ *
+ * D11E4's _OSDispatch ($A88F) descriptor (TrapTable data +0x9958: selectorInfo 0x8E, 50 records) has 16
+ * wired selectors. $40 and $41 are "turned off" (procInfo 6) and $54 and $55 have no record. A 68K call
+ * of any of these is a Mixed Mode fatal error followed by an endless SysError(-2526) loop. The QuickTime
+ * 5.0.5 installer calls $40 and $41 around its resource-file work and ignores the result; native libraries
+ * that call it through Mixed Mode, and 7.5.5's Note Pad, call $55 and ignore the result. No caller of $54
+ * (the getter of $55) is known.
+ *
+ * System 7.5.5: $40 adds 1 to and $41 subtracts 1 from (not below 0) a word in the current process entry
+ * (+0x82), noErr; what reads that word is not known. $55 stores a ProcPtr in the process entry (+0x15C),
+ * noErr; $54 returns it.
+ *
+ * At init this library copies D11E4's descriptor into its own buffer, puts native records for $40 and $41
+ * in place of the turned-off ones, inserts records for $54 and $55 between $53 and $56, and points toolbox
+ * entry 0x8F at the copy. The other 48 records are copied byte for byte and D11E4's descriptor is not
+ * written. The order matters: the 68K emulator in the ROM searches the records by halving from 15 records
+ * on (routineCount field >= 15), so they must stay in ascending selector order; a record appended at the
+ * end is not found. (MixedMode's own search, for PowerPC callers, is linear.)
+ *
+ * Why a descriptor and not a 68K stub: NGetTrapAddress($A88F) expects a routine descriptor there and
+ * asserts (TrapAddress.c:649) on 68K code, and many programs ask for that address.
+ *
+ * The four records are marked (reserved1 = kOSDispatchSharedVector) and share one routine. A D11E4 record
+ * names its code by an index that MixedMode resolves to a different transition vector in every program.
+ * Ours holds the address of one transition vector in this library, the same for every program and alive
+ * for the whole session. NGetTrapAddress makes Patches install a patch on every record's vector, with
+ * blocks from the calling program's pool: left in a shared vector, the patch points into freed memory once
+ * that program quits, and the next program's NGetTrapAddress faults. The goldenpatch op
+ * patches_shared_record_copy makes Patches copy a marked record's vector for the program instead of
+ * patching it. The goldenpatch op list always contains both halves; a marked record must never meet an
+ * unpatched Patches. So a program's own patch on _OSDispatch does not see these four selectors when they
+ * are called through the shared table (the same holds for D11E4's 34 unimplemented selectors).
+ *
+ * DEVIATION from 7.5.5: $55 does not keep the routine and $54 always answers nil. The descriptor belongs
+ * to the Blue Box's own library instance and is shared by all programs, so one stored value could give
+ * program B a routine of program A. Copland never asks such a routine, so "none is set" is the true
+ * answer. There is no counter for $40/$41: nothing in Copland reads it. The other selectors that 7.5.5
+ * has and Copland lacks are deliberately left alone: answering an unknown call with noErr could hide a
+ * real failure.
+ * =================================================================================================== */
+enum {
+    kOSDispatchTrapIndex = 0x08F,        /* _OSDispatch = 0xA88F */
+    kOSDispatchSelectorInfo = 0x8E,      /* selector on the stack, two bytes */
+    kOSDispatchRecords = 50,             /* D11E4's */
+    kOSDispatchAnswers = 4,              /* $40, $41 replaced; $54, $55 added */
+    kOSDispatchSharedVector = 1,         /* record reserved1: Patches copies this vector, never patches it */
+    kOSDispatchCompleted = kOSDispatchRecords + 2,
+    kProcInfoTurnedOff = 6,
+    /* kPascalStackBased without the selector: result size at bits 4-5, parameter sizes from bit 6 */
+    kProcInfoWordFromVoid = 2 << 4,                 /* OSErr */
+    kProcInfoLongResultFromVoid = 3 << 4,           /* ProcPtr */
+    kProcInfoWordFromLong = (2 << 4) | (3 << 6)     /* OSErr f(ProcPtr) */
+};
+
+/* RoutineRecord and RoutineDescriptor with the address as a 32-bit word, for a table that is copied. */
+typedef struct OSDispatchRecord {
+    uint32_t procInfo;
+    uint8_t reserved1;
+    uint8_t ISA;
+    uint16_t routineFlags;
+    uint32_t procDescriptor;
+    uint32_t reserved2;
+    uint32_t selector;
+} OSDispatchRecord;
+
+typedef struct OSDispatchDescriptor {
+    uint16_t goMixedModeTrap;
+    uint8_t version;
+    uint8_t routineDescriptorFlags;
+    uint32_t reserved1;
+    uint8_t reserved2;
+    uint8_t selectorInfo;
+    uint16_t routineCount;               /* number of records - 1 */
+    OSDispatchRecord records[kOSDispatchCompleted];
+} OSDispatchDescriptor;
+
+/* Every one of the four selectors: noErr, or nil for $54. The argument of $55 is ignored. */
+__attribute__((noinline)) int32_t BlueBox68K_OSDispatch(void) { return 0; }
+
+static void (*volatile gOSDispatchRoutine)(void) = (void (*)(void))BlueBox68K_OSDispatch;  /* its transition vector */
+
+#define OSDISPATCH_RECORD(info, sel) { info, kOSDispatchSharedVector, kPowerPCISA, kUseNativeISA | kDontPassSelector, 0, 0, sel }
+
+/* In ascending selector order; procDescriptor is filled at install. */
+static OSDispatchRecord gOSDispatchAnswers[kOSDispatchAnswers] = {
+    OSDISPATCH_RECORD(kProcInfoWordFromVoid, 0x40),
+    OSDISPATCH_RECORD(kProcInfoWordFromVoid, 0x41),
+    OSDISPATCH_RECORD(kProcInfoLongResultFromVoid, 0x54),
+    OSDISPATCH_RECORD(kProcInfoWordFromLong, 0x55),
+};
+
+static OSDispatchDescriptor gOSDispatch;
+
+/* Only D11E4's shape: its header, 50 records in strictly ascending selector order, $40 and $41 turned
+ * off, no $54 and no $55. */
+static int OSDispatchIsD11E4(const OSDispatchDescriptor *d)
+{
+    if (d->goMixedModeTrap != kMixedModeMagic || d->version != kRoutineDescriptorVersion ||
+        d->routineDescriptorFlags != 0 || d->selectorInfo != kOSDispatchSelectorInfo ||
+        d->routineCount != kOSDispatchRecords - 1) {
+        return 0;
+    }
+    int turnedOff = 0;
+    for (int i = 0; i < kOSDispatchRecords; i++) {
+        const uint32_t selector = d->records[i].selector;
+        if ((i != 0 && (int32_t)selector <= (int32_t)d->records[i - 1].selector) || selector == 0x54 ||
+            selector == 0x55) {
+            return 0;
+        }
+        if (selector == 0x40 || selector == 0x41) {
+            if (d->records[i].procInfo != kProcInfoTurnedOff) {
+                return 0;
+            }
+            turnedOff++;
+        }
+    }
+    return turnedOff == 2;
+}
+
+/* Install once: only over D11E4's descriptor, never over a program's patch or a completed copy. */
+static void InstallOSDispatchFrontEnd(void)
+{
+    void **toolboxTable = GetTrapTableBase(1);
+    if (toolboxTable == 0) {
+        return;
+    }
+    const OSDispatchDescriptor *original = toolboxTable[kOSDispatchTrapIndex];
+    if (original == 0 || original == &gOSDispatch || ((uintptr_t)original & 1u) != 0 || !OSDispatchIsD11E4(original)) {
+        return;
+    }
+    for (int a = 0; a < kOSDispatchAnswers; a++) {
+        gOSDispatchAnswers[a].procDescriptor = (uint32_t)(uintptr_t)gOSDispatchRoutine;
+    }
+    int out = 0;
+    int a = 0;
+    for (int i = 0; i < kOSDispatchRecords; i++) {
+        const uint32_t selector = original->records[i].selector;
+        while (a < kOSDispatchAnswers && gOSDispatchAnswers[a].selector < selector) {
+            gOSDispatch.records[out++] = gOSDispatchAnswers[a++];
+        }
+        if (a < kOSDispatchAnswers && gOSDispatchAnswers[a].selector == selector) {
+            gOSDispatch.records[out++] = gOSDispatchAnswers[a++];    /* in place of the turned-off record */
+        } else {
+            gOSDispatch.records[out++] = original->records[i];
+        }
+    }
+    while (a < kOSDispatchAnswers) {
+        gOSDispatch.records[out++] = gOSDispatchAnswers[a++];
+    }
+    gOSDispatch.goMixedModeTrap = original->goMixedModeTrap;
+    gOSDispatch.version = original->version;
+    gOSDispatch.routineDescriptorFlags = original->routineDescriptorFlags;
+    gOSDispatch.reserved1 = original->reserved1;
+    gOSDispatch.reserved2 = original->reserved2;
+    gOSDispatch.selectorInfo = original->selectorInfo;
+    gOSDispatch.routineCount = (uint16_t)(out - 1);
+    toolboxTable[kOSDispatchTrapIndex] = &gOSDispatch;
 }

@@ -1,25 +1,27 @@
 #!/bin/sh
-# discord_post_screenshots.sh — post new screenshot runs to Discord (A2 workflow support).
+# discord_post_screenshots.sh — post the approved screenshots to Discord.
 #
-#   tools/scripts/discord_post_screenshots.sh [BEFORE] [AFTER]
+#   tools/scripts/discord_post_screenshots.sh [BEFORE AFTER]
+#   tools/scripts/discord_post_screenshots.sh --check
 #
-# Called by .github/workflows/discord-screenshots.yml. Reads the NEW rows of
-# screenshots/index.csv added in BEFORE..AFTER (GitHub push event, or workflow_dispatch
-# inputs; with no arguments it defaults to HEAD~1..HEAD), groups them by run (field 2) in
-# first-appearance order, and posts ONE message per run: a three-line caption plus two
-# attachments — the machine-info proof image (when found) first, then the run's last
-# screenshot whose basename is not *_seek_grab.png. When no machine-info row exists, or it
-# is the same file as the last image, only the last image is attached. If BEFORE is empty
-# or all zeros (new branch / no previous tip), or is not an ancestor of AFTER, nothing is
-# posted and the reason is logged.
+# Owner's rule (2026-12-22): "From here on, only one screenshot per run is to be pushed, and
+# *only* if it shows either software running (i.e. programs installers or installed programs)
+# *or* system info that lists both the amount of RAM in the machine and the exact machine
+# itself." A file name cannot tell what a picture shows, so only the rows of the approved list
+# screenshots/discord_picks.csv (run,file,kind,shows) are ever posted. Whoever commits
+# screenshots adds a row after looking at the picture; see screenshots/README.md.
 #
-# Machine-info candidates: basenames matching an ERE in .github/discord/machine_info_patterns.txt
-# (grep -E -i, one pattern per line; the traps cmp_tt_a01_launch.png / cmp_tt_a02_launch.png,
-# p2_after_about.png and after_chooser_about.png must NOT match). The CSV `file` field is a
-# path relative to screenshots/. Rows naming a file that is missing from the checkout are
-# skipped with a log line. MAX_RUNS (default 20) caps how many
-# runs are posted; the remainder get one summary message pointing at screenshots/index.csv.
-# Posts wait 2 s between each other.
+# Called by .github/workflows/discord-screenshots.yml. Posts the rows that BEFORE..AFTER added
+# to the list: one message per row with ONE image and a two-line caption. A row for a run that
+# already had a row at BEFORE (an edited caption or a swapped picture) is not posted again.
+# With no arguments BEFORE..AFTER is HEAD~1..HEAD. If BEFORE is all zeros (new branch / no
+# previous tip), or is not an ancestor of AFTER, nothing is posted and the reason is logged.
+# Every added or changed row is checked before the first post; one bad row stops the script
+# and nothing at all is posted. MAX_POSTS (default 20) caps the posts of one call; rows over
+# the cap are counted in the log and are not posted. Posts wait 2 s between each other.
+#
+# --check runs the same checks on every row of the list in the working tree and posts nothing.
+# It needs no git, network, jq or secret (`make docs` calls it).
 #
 # Secrets: DISCORD_SC_URL (repository secret; exists only in GitHub Actions). Same rules as
 # discord_post_docs.sh: never print the URL, never `set -x`, refuse to post live when the
@@ -27,29 +29,188 @@
 # retry_after and retry exactly once. DRY_RUN=1 prints the plan (captions + attachment
 # paths) plus the exact outbound request (curl argv with the URL shown as <WEBHOOK>, and
 # the payload_json body) and validates the payload with `jq -e .`; it calls nothing and
-# fails on invalid JSON. Needs: git, curl, awk, sed, mktemp; additionally jq when
-# DRY_RUN=1. POSIX sh.
+# fails on invalid JSON. Needs: awk, sed, od, tr, mktemp, sha256sum or shasum; to post also
+# git and curl; additionally jq when DRY_RUN=1. POSIX sh. Run from the repository root.
 set -eu
 
+PICKS=screenshots/discord_picks.csv
 INDEX=screenshots/index.csv
-PATTERNS=.github/discord/machine_info_patterns.txt
-MSG_LIMIT=2000
+PICKS_HEADER='run,file,kind,shows'
+MAX_SHOWS=120
+MAX_BYTES=10485760
 ZERO_SHA="0000000000000000000000000000000000000000"
-HEADER='date,run,machine,cpu,ram_mb,verdict,file,source,sha256'
 DRY=${DRY_RUN:-0}
-MAX_RUNS=${MAX_RUNS:-20}
+MAX_POSTS=${MAX_POSTS:-20}
 
 log() { printf '%s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 # ---- arguments ---------------------------------------------------------------
+check_only=0
 before="" after=""
-if [ $# -eq 2 ]; then
+if [ $# -eq 1 ] && [ "$1" = --check ]; then
+    check_only=1
+elif [ $# -eq 2 ]; then
     before=$1 after=$2
 elif [ $# -ne 0 ]; then
-    log "usage: $0 [BEFORE AFTER]" >&2
+    printf 'usage: %s [BEFORE AFTER | --check]\n' "$0" >&2
     exit 2
 fi
+
+# ---- temp files --------------------------------------------------------------
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+trap 'exit 1' INT TERM
+all_rows=$workdir/all_rows.csv       # the whole list
+old_rows=$workdir/old_rows.csv       # the list at BEFORE
+todo=$workdir/todo.csv               # rows to check
+post=$workdir/post.csv               # rows to post
+index_csv=$workdir/index.csv
+content_file=$workdir/content.txt
+body_file=$workdir/body.json
+
+# ---- checks ------------------------------------------------------------------
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256_of() { sha256sum < "$1" | awk '{print $1}'; }
+else
+    sha256_of() { shasum -a 256 < "$1" | awk '{print $1}'; }
+fi
+
+bad=0
+reject() { printf 'ERROR: %s: %s\n' "$PICKS" "$*" >&2; bad=$((bad + 1)); }
+
+machine_words() {
+    case $1 in
+        pm7500) printf 'Power Mac 7500' ;;
+        pmg3dt) printf 'Beige Power Mac G3' ;;
+        pm7100) printf 'Power Mac 7100/80' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# shows_names_machine SHOWS MACHINE — true when SHOWS names the machine of index.csv.
+shows_names_machine() {
+    case $2 in
+        pm7100*) model='7100/80' ;;
+        pmg3dt*) model='G3' ;;
+        pm[0-9][0-9][0-9][0-9]*) model=$(printf '%s\n' "$2" | cut -c3-6) ;;
+        *) printf '%s\n' "$1" | grep -F -q -- "$2"; return ;;
+    esac
+    printf '%s\n' "$1" | grep -E -q -- "Power Mac(intosh)? $model([^0-9]|\$)"
+}
+
+# index_row RUN FILE — print the index.csv row for that run and file (empty when none).
+index_row() {
+    R=$1 F=$2 awk -F, 'NF == 9 && $2 == ENVIRON["R"] && $7 == ENVIRON["F"] { row = $0 }
+                       END { if (row != "") print row }' "$index_csv"
+}
+
+# field N LINE — print comma-separated field N of LINE.
+field() { printf '%s\n' "$2" | cut -d, -f"$1"; }
+
+# check_row LINE — check one row of the list; every problem found is reported by reject.
+check_row() {
+    line=$1
+    if [ "$(printf '%s\n' "$line" | awk -F, '{print NF}')" -ne 4 ]; then
+        reject "not four fields: $line"
+        return 0
+    fi
+    run=$(field 1 "$line")
+    file=$(field 2 "$line")
+    kind=$(field 3 "$line")
+    shows=$(field 4 "$line")
+    if printf '%s' "$line" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+        reject "control character (tab, CR, ...) in the row for run $run"
+    fi
+    if [ -z "$run" ] || [ -z "$file" ]; then
+        reject "empty run or file: $line"
+        return 0
+    fi
+    case $kind in
+        installer|program|machineinfo) ;;
+        *) reject "unknown kind '$kind' (installer, program or machineinfo) for run $run" ;;
+    esac
+    case $shows in
+        *[![:space:]]*) ;;
+        *) reject "empty 'shows' for run $run" ;;
+    esac
+    case $shows in
+        *\"*) reject "quote in 'shows' for run $run" ;;
+    esac
+    # characters, not bytes: drop the UTF-8 continuation bytes before counting
+    nchars=$(printf '%s' "$shows" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
+    [ "$nchars" -le "$MAX_SHOWS" ] ||
+        reject "'shows' is $nchars characters (at most $MAX_SHOWS) for run $run"
+    n=$(R=$run awk -F, '$1 == ENVIRON["R"]' "$all_rows" | wc -l | tr -d ' ')
+    [ "$n" -eq 1 ] || reject "run $run has $n rows — only one screenshot per run"
+    n=$(F=$file awk -F, '$2 == ENVIRON["F"]' "$all_rows" | wc -l | tr -d ' ')
+    [ "$n" -eq 1 ] || reject "file $file is named by $n rows"
+    case $file in
+        *_seek_grab.png) reject "$file is a pointer-seek grab, not a screenshot to post" ;;
+    esac
+    case $file in
+        /*|*..*|*\;*) reject "unsafe file path: $file"; return 0 ;;
+    esac
+
+    irow=$(index_row "$run" "$file")
+    if [ -z "$irow" ]; then
+        reject "no row in $INDEX for run $run and file $file"
+        return 0
+    fi
+    machine=$(field 3 "$irow")
+    ram=$(field 5 "$irow")
+
+    path=screenshots/$file
+    if [ ! -f "$path" ]; then
+        reject "image missing: $path"
+    else
+        [ "$(sha256_of "$path")" = "$(field 9 "$irow")" ] ||
+            reject "SHA-256 of $path differs from $INDEX"
+        magic=$(od -An -tx1 -N8 "$path" | tr -d ' \n')
+        [ "$magic" = 89504e470d0a1a0a ] || reject "$path is not a PNG"
+        size=$(wc -c < "$path" | tr -d ' ')
+        [ "$size" -lt "$MAX_BYTES" ] || reject "$path is $size bytes (>= 10 MB)"
+    fi
+
+    if [ "$kind" = machineinfo ]; then
+        said=$(printf '%s\n' "$shows" | grep -E -o '(^|[^0-9.,])[0-9]+ MB([^A-Za-z]|$)' |
+            grep -E -o '[0-9]+ MB' | head -n 1 || true)
+        [ -n "$said" ] ||
+            reject "machineinfo 'shows' must name the RAM as '<number> MB' (run $run)"
+        shows_names_machine "$shows" "$machine" ||
+            reject "machineinfo 'shows' must name the machine, $(machine_words "$machine") (run $run)"
+        [ -n "$ram" ] || reject "machineinfo needs ram_mb in $INDEX (run $run)"
+        log "machineinfo run $run: $INDEX ram_mb=${ram:-empty}, 'shows' says ${said:-nothing}"
+    fi
+}
+
+# data_rows FILE — the rows of a list without its header and empty lines.
+data_rows() { awk -v h="$PICKS_HEADER" 'NF && !(NR == 1 && $0 == h)' "$1"; }
+
+check_header() {
+    [ "$(head -n 1 "$1")" = "$PICKS_HEADER" ] ||
+        die "$PICKS: the first line must be exactly '$PICKS_HEADER'."
+}
+
+check_rows() { # check_rows FILE
+    while IFS= read -r row; do
+        check_row "$row"
+    done < "$1"
+    [ "$bad" -eq 0 ] || die "$bad problem(s) in $PICKS — nothing was posted."
+}
+
+if [ "$check_only" = 1 ]; then
+    [ -f "$PICKS" ] || die "$PICKS is missing."
+    [ -f "$INDEX" ] || die "$INDEX is missing."
+    check_header "$PICKS"
+    data_rows "$PICKS" > "$all_rows"
+    cp "$INDEX" "$index_csv"
+    check_rows "$all_rows"
+    log "Discord picks: $(wc -l < "$all_rows" | tr -d ' ') row(s), all pass."
+    exit 0
+fi
+
+# ---- commit range ------------------------------------------------------------
 if [ -z "$before" ] && [ -z "$after" ]; then
     after=$(git rev-parse HEAD 2>/dev/null || true)
     before=$(git rev-parse 'HEAD~1' 2>/dev/null || true)
@@ -76,8 +237,8 @@ if ! git merge-base --is-ancestor "$before" "$after"; then
     log "BEFORE ($before) is not an ancestor of AFTER ($after) — posting nothing."
     exit 0
 fi
-if [ ! -f "$INDEX" ]; then
-    log "$INDEX not in the checkout — posting nothing."
+if ! git cat-file -e "$after:$PICKS" 2>/dev/null; then
+    log "$PICKS not in $after — posting nothing."
     exit 0
 fi
 
@@ -92,58 +253,33 @@ if [ "$DRY" = 1 ] && ! command -v jq >/dev/null 2>&1; then
     die "DRY_RUN=1 validates the payload with jq; jq is not installed."
 fi
 
-# ---- temp files --------------------------------------------------------------
-workdir=$(mktemp -d)
-trap 'rm -rf "$workdir"' EXIT INT TERM
-rows=$workdir/rows.txt
-runs_tsv=$workdir/runs.tsv
-nrun_file=$workdir/nrun
-run_rows=$workdir/run_rows.tsv
-content_file=$workdir/content.txt
-body_file=$workdir/body.json
-# Unit separator (0x1F) as the internal field delimiter: it is never IFS whitespace, so
-# empty CSV fields (e.g. a run's empty verdict) survive read-splitting intact. A TAB would
-# collapse them (IFS-whitespace runs are one delimiter), misaligning every later field.
-us=$(printf '\037')
-
-# ---- new rows, grouped by run (first-appearance order) ------------------------
-git diff --unified=0 "$before" "$after" -- "$INDEX" |
-    grep '^+[^+]' | sed 's/^+//' |
-    grep -v "^$HEADER\$" > "$rows" || true
-
-awk -F, -v nargs="$nrun_file" '
-NF == 0 { next }
-NF != 9 {
-    printf "WARNING: skipping malformed index.csv row: %s\n", $0 > "/dev/stderr"
-    next
-}
-{
-    run = $2
-    if (!(run in seen)) { seen[run] = ++n; order[n] = run }
-    printf "%d\037%s\037%s\037%s\037%s\037%s\037%s\n", seen[run], $2, $3, $4, $5, $6, $7
-}
-END { print n + 0 > nargs }
-' "$rows" > "$runs_tsv"
-nrun=$(cat "$nrun_file")
-
-if [ "$nrun" -eq 0 ]; then
-    log "No new screenshots/index.csv rows in $before..$after — posting nothing."
+# ---- added rows --------------------------------------------------------------
+git show "$after:$PICKS" > "$workdir/picks_after.csv"
+check_header "$workdir/picks_after.csv"
+data_rows "$workdir/picks_after.csv" > "$all_rows"
+: > "$old_rows"
+if git cat-file -e "$before:$PICKS" 2>/dev/null; then
+    git show "$before:$PICKS" > "$workdir/picks_before.csv"
+    data_rows "$workdir/picks_before.csv" > "$old_rows"
+fi
+# todo: rows that are new or changed. FILENAME, not NR==FNR: the old list may be empty.
+awk 'FILENAME == ARGV[1] { old[$0]++; next } old[$0]-- <= 0' "$old_rows" "$all_rows" > "$todo"
+if [ ! -s "$todo" ]; then
+    log "No new $PICKS rows in $before..$after — posting nothing."
     exit 0
 fi
-log "New rows group into $nrun run(s) (MAX_RUNS=$MAX_RUNS)."
+git show "$after:$INDEX" > "$index_csv" || die "$INDEX is not in $after."
+check_rows "$todo"
 
-# matches_machine_info BASENAME — true when BASENAME matches any ERE in the patterns file.
-matches_machine_info() {
-    base=$1
-    [ -r "$PATTERNS" ] || return 1
-    while IFS= read -r pat; do
-        case $pat in ''|\#*) continue ;; esac
-        if printf '%s\n' "$base" | grep -E -i -q -- "$pat"; then
-            return 0
-        fi
-    done < "$PATTERNS"
-    return 1
-}
+awk -F, 'FILENAME == ARGV[1] { had[$1] = 1; next }
+         $1 in had { printf "NOTE: run %s already had a row — not posted again.\n", $1 > "/dev/stderr"; next }
+         { print }' "$old_rows" "$todo" > "$post"
+total=$(wc -l < "$post" | tr -d ' ')
+if [ "$total" -eq 0 ]; then
+    log "No newly picked run in $before..$after — posting nothing."
+    exit 0
+fi
+log "$total newly picked run(s) (MAX_POSTS=$MAX_POSTS)."
 
 # json_escape_file FILE — print the file's contents as one complete JSON string
 # INCLUDING the surrounding double quotes (the old version printed only the closing
@@ -178,13 +314,14 @@ json_escape_file() {
     ' "$1"
 }
 
-# ---- posting (globals: a1, a2, payload -> run_curl sets rc and code) ----------
+# ---- posting (globals: a1, payload -> run_curl sets rc and code) --------------
 # build_payload — build the exact multipart payload_json body for $content_file
 # into $payload. The live post and the dry run both use this, so the dry run
 # exercises the exact bytes that would go on the wire (Claude 16:36).
+# allowed_mentions: a caption can never ping anyone.
 build_payload() {
     content_json=$(json_escape_file "$content_file")
-    payload="{\"content\": $content_json}"
+    payload="{\"content\": $content_json, \"allowed_mentions\": {\"parse\": []}}"
 }
 
 # shquote TOKEN — print TOKEN single-quoted for the shell (used to print the
@@ -199,25 +336,13 @@ run_curl() {
     # response (HTTP 000) it does not create $body_file, and a stale body from
     # the previous POST would otherwise be reported as this error's body.
     rm -f "$body_file"
-    if [ -n "$a1" ] && [ -n "$a2" ]; then
-        code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
-            -X POST "$sc_url" \
-            --form-string "payload_json=$payload" \
-            -F "files[0]=@$a1" \
-            -F "files[1]=@$a2") || rc=$?
-    elif [ -n "$a1" ]; then
-        code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
-            -X POST "$sc_url" \
-            --form-string "payload_json=$payload" \
-            -F "files[0]=@$a1") || rc=$?
-    else
-        code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
-            -X POST "$sc_url" \
-            --form-string "payload_json=$payload") || rc=$?
-    fi
+    code=$(curl --fail-with-body -sS -o "$body_file" -w '%{http_code}' \
+        -X POST "$sc_url" \
+        --form-string "payload_json=$payload" \
+        -F "files[0]=@$a1") || rc=$?
 }
 
-# dry_request — print the exact outbound curl argv for the current $a1/$a2 (URL
+# dry_request — print the exact outbound curl argv for the current $a1 (URL
 # shown as <WEBHOOK>) and validate the payload with jq -e .. A dry run must fail
 # on invalid JSON: that is the bug class that broke live posts (missing opening
 # quote), and printing captions alone could not catch it.
@@ -225,13 +350,8 @@ dry_request() {
     build_payload
     log "----- DRY-RUN outbound request -----"
     log "curl --fail-with-body -sS -o <body_file> -w %{http_code} -X POST <WEBHOOK> \\"
-    log "  --form-string $(shquote "payload_json=$payload")"
-    if [ -n "$a1" ] && [ -n "$a2" ]; then
-        log "  -F $(shquote "files[0]=@$a1") \\"
-        log "  -F $(shquote "files[1]=@$a2")"
-    elif [ -n "$a1" ]; then
-        log "  -F $(shquote "files[0]=@$a1")"
-    fi
+    log "  --form-string $(shquote "payload_json=$payload") \\"
+    log "  -F $(shquote "files[0]=@$a1")"
     log "payload_json: $(printf '%s' "$payload" | wc -c | tr -d ' ') bytes"
     if ! printf '%s' "$payload" | jq -e . >/dev/null 2>&1; then
         die "DRY-RUN: payload_json is not valid JSON — fix the escaper before going live."
@@ -239,10 +359,8 @@ dry_request() {
     log "payload_json: jq -e . -> valid JSON"
 }
 
-# post_message [ATTACH1] [ATTACH2] — message text comes from $content_file; with no
-# attachment arguments the message is text-only.
+# post_message — text from $content_file, the one attachment from $a1.
 post_message() {
-    a1=${1:-} a2=${2:-}
     build_payload
     run_curl
     if [ "$rc" -ne 0 ]; then
@@ -254,122 +372,50 @@ post_message() {
             run_curl
             [ "$rc" -eq 0 ] || die "HTTP $code on retry — giving up."
         else
-            die "HTTP $code — not retrying. Body: $(head -c 200 "$body_file")"
+            die "HTTP $code — not retrying. Body: $(head -c 200 "$body_file" 2>/dev/null)"
         fi
     fi
 }
 
-# ---- per-run processing -------------------------------------------------------
-posted_runs=0
-unposted=0
-i=1
-while [ "$i" -le "$nrun" ]; do
-    awk -F"$us" -v id="$i" '$1 == id' "$runs_tsv" > "$run_rows"
-    run_name=$(head -n 1 "$run_rows" | awk -F"$us" '{print $2}')
-    if [ "$posted_runs" -ge "$MAX_RUNS" ]; then
-        unposted=$((unposted + 1))
-        i=$((i + 1))
+# ---- one message per row ------------------------------------------------------
+posted=0
+left_out=0
+while IFS= read -r row; do
+    if [ "$posted" -ge "$MAX_POSTS" ]; then
+        left_out=$((left_out + 1))
         continue
     fi
-    last_machine="" last_cpu="" last_ram="" last_verdict=""
-    last_img="" mi_img=""
-    while IFS="$us" read -r _idx rname rmachine rcpu rram rverdict rfile; do
-        [ -n "$rmachine" ] && last_machine=$rmachine
-        [ -n "$rcpu" ] && last_cpu=$rcpu
-        [ -n "$rram" ] && last_ram=$rram
-        [ -n "$rverdict" ] && last_verdict=$rverdict
-        base=${rfile##*/}
-        case $base in
-            *_seek_grab.png) continue ;;
-        esac
-        # The CSV `file` field is a path relative to screenshots/ (e.g.
-        # 2026-12-11/<run>/cmp_mdp_a01_launch.png), not to the repo root.
-        fpath=screenshots/$rfile
-        if [ ! -f "$fpath" ]; then
-            log "SKIP: missing file $fpath (run $rname)"
-            continue
-        fi
-        last_img=$fpath
-        if matches_machine_info "$base"; then
-            mi_img=$fpath
-        fi
-    done < "$run_rows"
-    if [ -z "$last_img" ]; then
-        log "SKIP: run $run_name has no eligible screenshot file — not posted."
-        i=$((i + 1))
-        continue
-    fi
-    [ -n "$last_verdict" ] || last_verdict="n/a"
+    run=$(field 1 "$row")
+    file=$(field 2 "$row")
+    irow=$(index_row "$run" "$file")
+    ram=$(field 5 "$irow")
     {
-        printf '**%s** · %s · CPU %s · %s MB · verdict %s\n' \
-            "$run_name" "$last_machine" "$last_cpu" "$last_ram" "$last_verdict"
-        if [ -n "$mi_img" ]; then
-            printf 'Machine info: %s\n' "${mi_img##*/}"
-        else
-            printf 'Machine info: none captured\n'
-        fi
-        printf 'Last: %s\n' "${last_img##*/}"
+        printf '**%s**\n' "$(field 4 "$row")"
+        # some index.csv rows have no ram_mb: leave the amount out rather than print "MB" alone
+        printf '%s · %srun %s\n' "$(machine_words "$(field 3 "$irow")")" "${ram:+$ram MB · }" "$run"
     } > "$content_file"
-    size_msg=$(wc -c < "$content_file")
-    [ "$size_msg" -lt "$MSG_LIMIT" ] || die "caption for run $run_name is $size_msg bytes (>= $MSG_LIMIT)."
-    fsize=$(wc -c < "$last_img")
-    [ "$fsize" -lt 10485760 ] || die "$last_img is $fsize bytes (>= 10 MB) — refusing to post."
-    if [ -n "$mi_img" ]; then
-        fsize=$(wc -c < "$mi_img")
-        [ "$fsize" -lt 10485760 ] || die "$mi_img is $fsize bytes (>= 10 MB) — refusing to post."
-    fi
+    a1=screenshots/$file
     if [ "$DRY" = 1 ]; then
-        log "----- DRY-RUN run $i/$nrun -----"
+        log "----- DRY-RUN post $((posted + 1)) -----"
         cat "$content_file"
-        if [ -n "$mi_img" ] && [ "$mi_img" != "$last_img" ]; then
-            a1=$mi_img
-            a2=$last_img
-            log "attachment 1: $mi_img"
-            log "attachment 2: $last_img"
-        else
-            a1=$last_img
-            a2=""
-            log "attachment 1: $last_img (single attachment)"
-        fi
+        log "attachment: $a1"
         dry_request
     else
-        if [ "$posted_runs" -gt 0 ]; then
-            sleep 2
-        fi
-        if [ -n "$mi_img" ] && [ "$mi_img" != "$last_img" ]; then
-            post_message "$mi_img" "$last_img"
-        else
-            post_message "$last_img"
-        fi
-        log "POSTED run $run_name"
-    fi
-    posted_runs=$((posted_runs + 1))
-    i=$((i + 1))
-done
-
-# ---- overflow summary message -------------------------------------------------
-if [ "$unposted" -gt 0 ]; then
-    short_after=$(git rev-parse --short "$after")
-    printf '%d more runs in this push were not posted — see screenshots/index.csv @ %s\n' \
-        "$unposted" "$short_after" > "$content_file"
-    if [ "$DRY" = 1 ]; then
-        log "----- DRY-RUN overflow message -----"
-        cat "$content_file"
-        a1=""
-        a2=""
-        dry_request
-    else
-        if [ "$posted_runs" -gt 0 ]; then
+        if [ "$posted" -gt 0 ]; then
             sleep 2
         fi
         post_message
-        log "POSTED overflow summary ($unposted run(s))"
+        log "POSTED run $run"
     fi
-fi
+    posted=$((posted + 1))
+done < "$post"
 
+if [ "$left_out" -gt 0 ]; then
+    log "Safety cap of $MAX_POSTS posts reached: $left_out row(s) left out and not posted."
+fi
 if [ "$DRY" = 1 ]; then
-    log "Done (DRY_RUN): $posted_runs run(s) planned$([ "$unposted" -gt 0 ] && printf ', plus 1 overflow message') — nothing was sent."
+    log "Done (DRY_RUN): $posted post(s) planned — nothing was sent."
 else
-    log "Done: $posted_runs run(s) posted$([ "$unposted" -gt 0 ] && printf ', plus 1 overflow message')."
+    log "Done: $posted post(s) sent."
 fi
 exit 0
