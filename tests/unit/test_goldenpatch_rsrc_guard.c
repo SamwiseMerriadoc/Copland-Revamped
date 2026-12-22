@@ -1550,6 +1550,172 @@ static void case_soundbundle_patch_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ memory_purge_debugger_and_memazerr
+ * (FBB-19 fix C + memAZErr). A synthetic Memory data fork: section 0 (code) at container offset 0x80, 0x10000 B
+ * long, a word pattern that differs everywhere, with the five anchor words (code+0xFAA8, the first and last
+ * word of the SetPtrSize block at +0x29A4/+0x2A0C and of the PtrZone block at +0x2C6C/+0x2CD4). The expected
+ * new words are written out here independently of stage4b.c (offsets and values from the owner's fix C). The
+ * real SHA-256 cannot be matched, so the cases substitute the fork's own hash (input) and the hash of an
+ * independently built expected fork (output). */
+#define MP_CODE_OFF 0x80u
+#define MP_CODE_LEN 0x10000u
+#define MP_PURGE 0xFAA8u
+#define MP_SETPTR 0x29A4u
+#define MP_PTRZONE 0x2C6Cu
+
+static const uint32_t mp_setptr_head[13] = { 0x80610078u, 0x48003CF5u, 0x2C030000u, 0x40820060u, 0x80610078u,
+                                             0x48003E05u, 0x2C030000u, 0x40820050u, 0x48013B0Du, 0x80410014u,
+                                             0x3860FF8Fu, 0xB061003Cu, 0x4800021Cu };
+static const uint32_t mp_ptrzone_head[15] = { 0x8061006Cu, 0x48003A2Du, 0x2C030000u, 0x40820060u, 0x8061006Cu,
+                                              0x48003B3Du, 0x2C030000u, 0x40820050u, 0x48013845u, 0x80410014u,
+                                              0x38600000u, 0x90610038u, 0x3860FF8Fu, 0xB0610040u, 0x48000094u };
+
+static void mp_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, MP_CODE_OFF + MP_CODE_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, MP_CODE_LEN, MP_CODE_LEN, MP_CODE_LEN, MP_CODE_OFF, 0);
+    for (i = 0; i < MP_CODE_LEN; i += 4)
+        put32(p + MP_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    put32(p + MP_CODE_OFF + MP_PURGE, 0x39600004u);
+    put32(p + MP_CODE_OFF + MP_SETPTR, 0x4800E275u);
+    put32(p + MP_CODE_OFF + MP_SETPTR + 4 * 26, 0x480001E4u);
+    put32(p + MP_CODE_OFF + MP_PTRZONE, 0x4800DFADu);
+    put32(p + MP_CODE_OFF + MP_PTRZONE + 4 * 26, 0x48000064u);
+    if (corrupt == 1)
+        p[MP_CODE_OFF + MP_PURGE + 3] ^= 0x01;
+    if (corrupt == 2)
+        p[MP_CODE_OFF + MP_SETPTR + 4 * 26 + 3] ^= 0x01; /* last word of the SetPtrSize block */
+    if (corrupt == 3)
+        p[MP_CODE_OFF + MP_PTRZONE + 3] ^= 0x01; /* first word of the PtrZone block */
+}
+
+static void mp_expected(ch_buf *e, const ch_buf *b)
+{
+    size_t i;
+    ch_buf_init(e);
+    ch_buf_put(e, b->p, b->len);
+    put32(e->p + MP_CODE_OFF + MP_PURGE, 0x39600000u);
+    for (i = 0; i < 27; i++) {
+        put32(e->p + MP_CODE_OFF + MP_SETPTR + 4 * i, i < 13 ? mp_setptr_head[i] : 0x60000000u);
+        put32(e->p + MP_CODE_OFF + MP_PTRZONE + 4 * i, i < 15 ? mp_ptrzone_head[i] : 0x60000000u);
+    }
+}
+
+static void case_mempurge_wrong_hash(void)
+{
+    ch_buf b;
+    mp_fork(&b, 0);
+    ch_stage4b_test_memory_purge_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_mempurge_wrong_bytes(void)
+{
+    ch_buf b;
+    char sha[65];
+    mp_fork(&b, 1);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_memory_purge_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+static void case_mempurge_wrong_last(void)
+{
+    ch_buf b;
+    char sha[65];
+    mp_fork(&b, 2);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_memory_purge_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+static void case_mempurge_wrong_first(void)
+{
+    ch_buf b;
+    char sha[65];
+    mp_fork(&b, 3);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_memory_purge_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+/* right bytes, but the result is pinned to another hash (the unpatched fork's): refused */
+static void case_mempurge_wrong_result(void)
+{
+    ch_buf b;
+    char sha[65];
+    mp_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_memory_purge_patch(&b, sha, sha);
+    g_hook_returned = 1;
+}
+
+/* Success: in place, same length, exactly the expected words change. */
+static void case_mempurge_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    mp_fork(&b, 0);
+    mp_expected(&e, &b);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_memory_purge_patch(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "mempurge_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* The real files: the Memory data fork extracted from the pm7500 golden (build/fbb19_op/Memory.in.pef) must
+ * patch to the owner's build/fbb19/Memory.fixC.pef with the REAL pinned hashes. Skipped cleanly (passes)
+ * when either file is missing (they are scratch files, not in the repository; CI and Windows have none). */
+static void case_mempurge_real_ok(void)
+{
+    static const char *const in_rel = "/build/fbb19_op/Memory.in.pef";
+    static const char *const ref_rel = "/build/fbb19/Memory.fixC.pef";
+    char pin[1024], pref[1024];
+    FILE *fi, *fr;
+    ch_buf b, r;
+    size_t n;
+    uint8_t tmp[4096];
+
+    snprintf(pin, sizeof pin, "%s%s", GOLDENPATCH_SOURCE_ROOT, in_rel);
+    snprintf(pref, sizeof pref, "%s%s", GOLDENPATCH_SOURCE_ROOT, ref_rel);
+    fi = fopen(pin, "rb");
+    fr = fopen(pref, "rb");
+    if (!fi || !fr) {
+        printf("SKIP mempurge_real_ok: %s or %s missing\n", pin, pref);
+        if (fi)
+            fclose(fi);
+        if (fr)
+            fclose(fr);
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&b);
+    ch_buf_init(&r);
+    while ((n = fread(tmp, 1, sizeof tmp, fi)) > 0)
+        ch_buf_put(&b, tmp, n);
+    while ((n = fread(tmp, 1, sizeof tmp, fr)) > 0)
+        ch_buf_put(&r, tmp, n);
+    fclose(fi);
+    fclose(fr);
+    ch_stage4b_test_memory_purge_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "mempurge_real_ok: result differs from Memory.fixC.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ menus_showmenu_once
  * (FBB-17). A synthetic MenusBundle data fork: 0x40 bytes in front of the Menus member, a PEF header
  * whose section 0 is a 0xE900 B code section at container offset 0x80, a word pattern that differs
@@ -1951,6 +2117,13 @@ static const tc_case g_cases[] = {
     { "menusshow_short_code", 1, "unexpected Menus bytes at code+0xe7c0 (past the code section)", case_menusshow_short_code },
     { "menusshow_wrong_result", 1, "FBB-17 MenusBundle result is not the expected bytes", case_menusshow_wrong_result },
     { "menusshow_patch_ok", 0, NULL, case_menusshow_patch_ok },
+    { "mempurge_wrong_hash", 1, "refusing the FBB-19 patch", case_mempurge_wrong_hash },
+    { "mempurge_wrong_bytes", 1, "unexpected Memory bytes at code+0xfaa8", case_mempurge_wrong_bytes },
+    { "mempurge_wrong_last", 1, "unexpected Memory bytes at code+0x2a0c", case_mempurge_wrong_last },
+    { "mempurge_wrong_first", 1, "unexpected Memory bytes at code+0x2c6c", case_mempurge_wrong_first },
+    { "mempurge_wrong_result", 1, "FBB-19 Memory result is not the expected bytes", case_mempurge_wrong_result },
+    { "mempurge_patch_ok", 0, NULL, case_mempurge_patch_ok },
+    { "mempurge_real_ok", 0, NULL, case_mempurge_real_ok },
     { "ctb_image_wrong_hash", 1, "not the known D11E4 original; refusing the FBB-15 patch", case_ctb_image_wrong_hash },
     { "ctb_image_short", 1, "glue image is shorter than 512 B", case_ctb_image_short },
     { "ctb_image_wrong_result", 1, "FBB-15 CommToolbox glue image is not the expected bytes", case_ctb_image_wrong_result },

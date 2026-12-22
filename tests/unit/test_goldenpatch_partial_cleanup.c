@@ -71,9 +71,13 @@
  * previous golden 76b242e7… is kept as *.pre_b4b3.img).
  * 2026-12-21: FBB-16/17/15 (soundbundle_queue_full_interrupts, menus_showmenu_once, commtoolbox_c_order_glue; 64 numbered
  * ops): FINAL hash from 78069901… to the value below (as the test run produced it on the scratch image); the golden
- * was promoted to this value on 2026-12-21 (B4 batch 4) after CST x3 + WS-R x3. */
-#define PM7500_GOLDEN_SHA256 "460e1f162ef2ea733ff82fdd6d068eedc99becfe3543bd99f4139a7d237083e6"
-#define PM7500_OPS 64
+ * was promoted to this value on 2026-12-21 (B4 batch 4) after CST x3 + WS-R x3.
+ * 2026-12-21: batch 5, FBB-19 fix C + memAZErr -113 (memory_purge_debugger_and_memazerr; 65 numbered ops):
+ * FINAL hash from 460e1f16… (batch 4, the golden on disk) to the value below (as the test run produced it on the
+ * scratch image); the golden was promoted to this value on 2026-12-21 20:36 (B4 batch 5) after CST x3 + WS-R x3
+ * (the previous golden 460e1f16… is kept as *.pre_b4b5.img). */
+#define PM7500_GOLDEN_SHA256 "1a2dc2863b3aea61499c606390c14443ff6e461708265b8e9c334b798759d1ff"
+#define PM7500_OPS 65
 
 static int file_exists(const char *path)
 {

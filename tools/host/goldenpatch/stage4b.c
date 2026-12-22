@@ -14,8 +14,8 @@
  * then finder_about_enable (About item) and coremenu_nilport_wmgr (HyperCard nil port), both
  * 2026-12-20; then interfacelib_newgestaltvalue and draglib_tegethiliteregion (B4 batch 3 Part A,
  * 2026-12-20/21); menus_divider_leading_hyphen (FBB-18) is in the middle of the table; then
- * soundbundle_queue_full_interrupts (FBB-16), menus_showmenu_once (FBB-17) and commtoolbox_c_order_glue
- * (FBB-15), 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * soundbundle_queue_full_interrupts (FBB-16), menus_showmenu_once (FBB-17), commtoolbox_c_order_glue
+ * (FBB-15) and memory_purge_debugger_and_memazerr (FBB-19), 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -4779,6 +4779,105 @@ static void apply_commtoolbox_c_order_glue(ch_buf *work, ch_hfs *v, const ch_sta
     ch_buf_free(&new_pef);
 }
 
+/* ------------------------------------------------------------------ memory_purge_debugger_and_memazerr
+ * (FBB-19, owner decision "FBB-19 fix C + memAZErr -113", 2026-12-21). Three edits in the D11E4 Memory
+ * library (:System Libraries:Memory), all with the project's own instructions; the code section starts
+ * at container offset 0x80 and the sites are code-relative.
+ *  1. code+0xFAA8 (PurgeAndMakeAlignedSpace): li r11,4 becomes li r11,0, so the routine no longer
+ *     calls Debugger() (end-user fix C; dev images that keep a debugger lose that call too).
+ *  2. SetPtrSize, code+0x29A4..+0x2A0C (27 words): the zone-validity test now reloads the pointer
+ *     and calls IsAddressInSysZone (+0x669C), then IsAddressInTempZone (+0x67BC); a pointer in
+ *     neither zone calls the Debugger glue (+0x164D0), restores r2, sets the result to -113
+ *     (memAZErr) and branches to the exit (+0x2BF0). Branch table (site -> target):
+ *       +0x29A8 bl +0x669C   +0x29B0 bne +0x2A10   +0x29B8 bl +0x67BC   +0x29C0 bne +0x2A10
+ *       +0x29C4 bl +0x164D0  +0x29D4 b   +0x2BF0   rest nop.
+ *  3. PtrZone, code+0x2C6C..+0x2CD4 (27 words): the same two zone tests; otherwise the Debugger glue,
+ *     a returned zone of 0, memAZErr -113 and a branch to the exit (+0x2D38):
+ *       +0x2C70 bl +0x669C   +0x2C78 bne +0x2CD8   +0x2C80 bl +0x67BC   +0x2C88 bne +0x2CD8
+ *       +0x2C8C bl +0x164D0  +0x2CA4 b   +0x2D38   rest nop.
+ * The input hash pins every byte; besides it only the single old word of edit 1 and the first and
+ * last old word of each block are checked. The whole fork is hashed after patching. Same size;
+ * runs after memory_handle_check and the other Memory ops. DEVIATION from D11E4. */
+#define MEMPURGE_IN_SHA256 "68a4e58557e92b8c4b61864404f964762e125ab08ab0e623ec78db88e8e7f5d8"  /* D11E4 + the earlier Memory ops (data fork) */
+#define MEMPURGE_OUT_SHA256 "99c3eb46f87e3db0906df9c677a29dec000c4f852567273719db8f6b2a520742" /* the exact result */
+#define MEMPURGE_PURGE_SITE 0xFAA8u
+#define MEMPURGE_SETPTR_SITE 0x29A4u
+#define MEMPURGE_PTRZONE_SITE 0x2C6Cu
+#define MEMPURGE_BLOCK_WORDS 27u
+
+static const uint32_t mempurge_setptr_new[MEMPURGE_BLOCK_WORDS] = {
+    0x80610078u, 0x48003CF5u, 0x2C030000u, 0x40820060u, 0x80610078u, 0x48003E05u, 0x2C030000u, 0x40820050u,
+    0x48013B0Du, 0x80410014u, 0x3860FF8Fu, 0xB061003Cu, 0x4800021Cu, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u
+};
+static const uint32_t mempurge_ptrzone_new[MEMPURGE_BLOCK_WORDS] = {
+    0x8061006Cu, 0x48003A2Du, 0x2C030000u, 0x40820060u, 0x8061006Cu, 0x48003B3Du, 0x2C030000u, 0x40820050u,
+    0x48013845u, 0x80410014u, 0x38600000u, 0x90610038u, 0x3860FF8Fu, 0xB0610040u, 0x48000094u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u
+};
+
+/* Patch the Memory data fork *fork in place; dies on any other bytes. sha_out NULL skips the result
+ * check (never in production). */
+static void memory_purge_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const struct {
+        uint32_t site;
+        uint32_t old_word;
+    } anchors[5] = { { MEMPURGE_PURGE_SITE, 0x39600004u },
+                     { MEMPURGE_SETPTR_SITE, 0x4800E275u },
+                     { MEMPURGE_SETPTR_SITE + 4 * (MEMPURGE_BLOCK_WORDS - 1), 0x480001E4u },
+                     { MEMPURGE_PTRZONE_SITE, 0x4800DFADu },
+                     { MEMPURGE_PTRZONE_SITE + 4 * (MEMPURGE_BLOCK_WORDS - 1), 0x48000064u } };
+    char sha[65];
+    size_t code_off, k;
+    uint8_t *code;
+
+    if (fork->len < 44)
+        ch_die("Memory is not the expected fork; refusing the FBB-19 patch");
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("Memory is not D11E4 + the earlier Memory ops; refusing the FBB-19 patch");
+    code_off = ch_rd32(fork->p + 40 + 20); /* section-0 container offset */
+    for (k = 0; k < 5; k++)
+        if (code_off + anchors[k].site + 4 > fork->len ||
+            ch_rd32(fork->p + code_off + anchors[k].site) != anchors[k].old_word)
+            ch_die("unexpected Memory bytes at code+0x%x", (unsigned)anchors[k].site);
+    code = fork->p + code_off;
+    ch_wr32(code + MEMPURGE_PURGE_SITE, 0x39600000u);
+    for (k = 0; k < MEMPURGE_BLOCK_WORDS; k++) {
+        ch_wr32(code + MEMPURGE_SETPTR_SITE + 4 * k, mempurge_setptr_new[k]);
+        ch_wr32(code + MEMPURGE_PTRZONE_SITE + 4 * k, mempurge_ptrzone_new[k]);
+    }
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the FBB-19 Memory result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_memory_purge_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    memory_purge_fork(fork, sha_in_override ? sha_in_override : MEMPURGE_IN_SHA256,
+                      sha_out_override ? sha_out_override : MEMPURGE_OUT_SHA256);
+}
+#endif
+
+static void apply_memory_purge_debugger_and_memazerr(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                     const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MEMORY_PATH);
+    ch_buf old;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    memory_purge_fork(&old, MEMPURGE_IN_SHA256, MEMPURGE_OUT_SHA256);
+    install_d_fork(work, v, ent, "Memory", &old, ct);
+    ch_buf_free(&old);
+}
+
 /* op system_menus_add (B4 HyperCard difference C, owner 2026-12-20: "add them, test first").
  * Copland's System file has no MENU resources; 7.5.5's has the standard Apple, File and Edit menus,
  * IDs -16473, -16472, -16471. HyperCard asks for -16471 at start-up (one Menus.c:481 assert per
@@ -5521,6 +5620,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "soundbundle_queue_full_interrupts", 0, apply_soundbundle_queue_full_interrupts },
     { "menus_showmenu_once", 0, apply_menus_showmenu_once },
     { "commtoolbox_c_order_glue", 0, apply_commtoolbox_c_order_glue },
+    { "memory_purge_debugger_and_memazerr", 0, apply_memory_purge_debugger_and_memazerr },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

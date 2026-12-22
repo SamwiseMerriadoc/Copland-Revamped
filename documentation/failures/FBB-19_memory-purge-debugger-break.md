@@ -4,7 +4,7 @@
 **Date:** 2026-12-21  
 **Target Platform:** Seen on `pm7100` Power Mac 7100/80 (no Open Firmware, PowerPC 601), 128 MB, under DingusPPC, in the native comparison scenario A-03 (MacDraw Pro). The defect is in machine-independent code: D11E4's Memory Manager (`System Libraries:Memory`). Why only the `pm7100` runs hit it is `UNKNOWN`; it depends on the heap layout (§2.3).  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"), Blue Box running MacDraw Pro 1.5 (68K). Images: the batch-2 `pm7100` golden (`805e84e0…`) and the batch-3 staged `pm7100` image (`ecbb7cc2…`), both only read through scratch copies. Library: `Memory`, D11E4 original `04d02601ae7e2a07…`; the goldens carry `68a4e58557e92b8c…` (D11E4 plus the FBB-5 handle check), with the same bytes at the site below.  
-**Status:** **FAILURE FBB-19 DISSECTED (`VERIFIED` code path; heap state `STRONGLY SUPPORTED`); the owner chose fix C on 2026-12-21** — The Memory Manager calls `Debugger()` as a diagnostic while it makes room in a heap. The program then dies only because nothing continues the break. Fix C removes this diagnostic and reviews the library's other five `Debugger()` sites and F-37's break at the same address (§3).
+**Status:** **FAILURE FBB-19 CLEARED (fix C, `VERIFIED` live); PROMOTED 2026-12-21 20:36 (B4 batch 5)** — The Memory Manager called `Debugger()` as a diagnostic while it made room in a heap, and the program died only because nothing continued the break. Fix C (stage4b op 57, `memory_purge_debugger_and_memazerr`) removes this diagnostic, keeps the library's other five `Debugger()` sites, and gives `c_SetPtrSize` and `c_PtrZone` a defined `memAZErr` (−113) after their break (§3). MacDraw Pro then passed six A-03 runs of six on `pm7100` with no task halt (§4). F-37's break at the same address is still to be reviewed.
 
 **Failure-series note:** FBB-19 belongs to the FBB sub-series (68K-runtime failures). It was found during the FBB-18 promotion gate on 2026-12-20/21 ([FBB-18 deep dive §5](FBB-18_hypercard-menu-dividers.md#5-synchronized-documentation--next-failure-isolation)) and numbered by the owner on 2026-12-21.
 
@@ -104,7 +104,9 @@ Whether the run's start lands on a relocatable, non-purgeable block depends on t
 
 ## 3. Code, Shim, or Patch Changes
 
-None yet. Options sent on 2026-12-21; **the owner chose C** the same day:
+**Shipped:** `goldenpatch` stage4b op 57, `memory_purge_debugger_and_memazerr` (`tools/host/goldenpatch/stage4b.c`, written by Sonnet and reviewed by Opus, AGENTS.md rule 8). It rewrites the `Memory` data fork from `68a4e585…` to exactly `99c3eb46…` (`MEMPURGE_IN_SHA256` / `MEMPURGE_OUT_SHA256`; the three changes below). Before writing, it checks the input hash, then the five old words at the change sites. It also checks the output hash, and refuses on any mismatch. Refusal tests: `unit_goldenpatch_mempurge_wrong_hash`, `…_wrong_bytes`, `…_wrong_first`, `…_wrong_last`, `…_wrong_result`; positive tests `mempurge_patch_ok` and `mempurge_real_ok` (the real library, skipped without local assets). The pm7500 patcher run now has 65 numbered ops (`PM7500_OPS`, `test_goldenpatch_partial_cleanup.c`).
+
+Options sent on 2026-12-21; **the owner chose C** the same day:
 
 | Option | Change | Effect |
 |---|---|---|
@@ -113,7 +115,7 @@ None yet. Options sent on 2026-12-21; **the owner chose C** the same day:
 | C | A, plus a review of the other five `Debugger()` sites in `Memory` and of F-37, which stops at the same address (`0xC010C304`). | Wider; finds other diagnostics that end users would see as crashes. |
 
 
-**Fix C as planned (2026-12-21; built into a scratch library, not yet in an image or the patcher):**
+**Fix C (2026-12-21; first built into a scratch library, then shipped as op 57 above):**
 1. **This diagnostic.** The one word of option A, in the goldens' `Memory` (`68a4e585…`, D11E4 plus the FBB-5 handle check; its code section starts at file offset `0x80`, so the word is at file offset `0xFB28`): `39 60 00 04` → `39 60 00 00`. Scratch result `build/fbb19/Memory.fixA.pef`, `8092170b…`. It goes into the next batch as a `goldenpatch` op, written by Sonnet (AGENTS.md rule 8).
 2. **The other five calls stay.** They flag a caller's mistake (§2.5), which is what a developer image is for, and end-user images already skip them.
 3. **`c_SetPtrSize` and `c_PtrZone`** return an unset result after their break (§2.5). The owner approved a defined error on 2026-12-21: `memAZErr` (−113, "address in zone check failed"). There was no room for two more instructions, so each block's zone test is rewritten more compactly. It now calls the library's own `IsAddressInSysZone` (`+0x669C`) and `IsAddressInTempZone` (`+0x67BC`), which make the same comparisons as the inline code they replace. The break stays, and the freed words become `nop`. No other code branches into either block (scanned).
@@ -132,10 +134,14 @@ None yet. Options sent on 2026-12-21; **the owner chose C** the same day:
 | `20261221_124814` (gate), `20261221_160517` (follow-up) | `pm7100` | batch-4 staged programs image `28779147…` (promoted 2026-12-21) | 128 MB | same | gate: MacDraw Pro passes (ClarisWorks failed on a driver mix-up); follow-up: `0x044d` at `0xC010C304`, `'dPro'`, then −2,418 (`mdp_mdp_open_dialog.png`) | **FAIL** (1 of 2) |
 | `20261221_004715`, `20261221_005522` | `pm7100` | batch-3 staged | 128 MB | `capture_halts_after` on the `WindowAccessors.c:690` assert | back chain `PurgeAndMakeAlignedSpace`+`0x43C` … `MoreMasters` | **CAPTURED** |
 
-No fix has been run yet. Planned check: MacDraw Pro (A-03) six times on `pm7100` in the next batch's gate. With the baseline rate (7 failures in 19 runs, batch 4's two runs included), six passes in a row would happen by chance about 6 % of the time. Batch 4 was promoted with this failure still open, as batch 3 was: it is known and unchanged, and the fix is planned for batch 5.
+| `20261221_190743`, `193336`, `194801`, `200308`, `200441`, `201837` (batch-5 gate, `_slot1`/`_slot3`) | `pm7100` | batch-5 staged programs image `76ea1a89…` (`Memory` `99c3eb46…`; base image `db9fa8a1…`, promoted 2026-12-21 20:36) | 128 MB | compare harness, A-03, one `emu_slot.sh` slot each (AGENTS.md rule 10) | `mdp: PASS`, `task_halts: 0`; no `0x044d` and no `0xC010C304` in `result.json` | **PASS** (6 of 6) |
+| `20261221_190323_A-03_copland_pm7500_slot2`, `20261221_193331_A-03_copland_pmg3dt_slot3` | `pm7500`, `pmg3dt` | batch-5 staged programs images | 128 MB | same | MacDraw Pro, ClarisWorks and HyperCard PASS | **PASS** |
+
+**Fix verified (2026-12-21, `VERIFIED`).** Before the fix, MacDraw Pro failed in 7 of 19 A-03 runs on `pm7100` (the batch-2, batch-3 and batch-4 rows above). With fix C it passed six runs in a row without a task halt; by chance alone that would happen about 6 % of the time. The rest of the batch-5 gate matched batch 4: CST PASS on all three builds, WS-R 94 of 124 on each (the same failures; Gossamer's three F-36 cases show the known second PC, `0x7AD52258`), X-HCM, A-01, A-05, A-10 and X-MDPC PASS, and the IA programs as in batch 4. `make check` passed 106 of 106. The end-user images (where the trap is already a no-op, §2.4) are booted after the promotion.
 
 ## 5. Synchronized Documentation & Next Failure Isolation
 
 - **Synced:** [ledger](LEDGER.md) row FBB-19; `CHANGELOG.md`; the [documentation index](../README.md) (Failures table); the December development log.
-- **To verify a fix:** repeat MacDraw Pro alone on `pm7100` at least as many times as the baseline (17 runs; 6 failures), and once on an end-user image to settle §2.3.
+- **Promoted** with B4 batch 5 on 2026-12-21 20:36: goldens pm7500 `1a2dc286…`, Gossamer `6a86854f…`, pm7100 `db9fa8a1…`; the batch-4 goldens are kept as `*.pre_b4b5.img`. Also synced: the status page, chronology row 51, the architecture overview, the CST specification's hash history and the Windows guide note.
+- **Still open:** MacDraw Pro once on an end-user image, to settle §2.3 live; the latent results of `c_SetPtrSize` and `c_PtrZone` on end-user images are now defined (§3).
 - **Next failure:** F-37 (every `'sfnt'` traps during the open) stops at the same kernel debugger break, `0xC010C304`. It may be another `Debugger()` diagnostic rather than a fault; check its back chain first.

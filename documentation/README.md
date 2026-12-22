@@ -69,7 +69,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-16](failures/FBB-16_sound-queue-full-status-register.md) | 68K runtime | Speedometer crashes: the Sound Manager's queue-full path sets SR to 0; resource forks lengthened on disk (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); FBB-20 split off |
 | [FBB-17](failures/FBB-17_drawmenubar-showwindow-recursion.md) | 68K runtime | SimpleText crashes at launch: DrawMenuBar and its add-on's ShowWindow patch call each other (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); next: FBB-21 |
 | [FBB-18](failures/FBB-18_hypercard-menu-dividers.md) | 68K runtime | HyperCard's menu dividers drawn as grey "-1", "-2", "-3" (a B4 failure) | Cleared, promoted 2026-12-21 |
-| [FBB-19](failures/FBB-19_memory-purge-debugger-break.md) | 68K runtime | MacDraw Pro sometimes quits after Save: a Memory Manager `Debugger()` diagnostic that nothing continues (a B4 failure) | Dissected; fix options sent |
+| [FBB-19](failures/FBB-19_memory-purge-debugger-break.md) | 68K runtime | MacDraw Pro sometimes quits after Save: a Memory Manager `Debugger()` diagnostic that nothing continues (a B4 failure) | Cleared; promoted 2026-12-21 (batch 5) |
 
 ## Testing
 
