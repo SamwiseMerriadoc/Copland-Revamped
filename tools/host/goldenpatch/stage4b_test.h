@@ -132,6 +132,33 @@ void ch_stage4b_test_coreres_exact_length_patch(const ch_buf *fork, size_t m_len
  * result whose hash is not the expected one. */
 void ch_stage4b_test_aelib_null_target_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
+/* coreresources_map_body_check (F-35, F-36): the transform on a synthetic CoreResources data fork whose cfrg
+ * member 0 is [0, m_len); *out receives the grown fork. The overrides replace the pinned input and output
+ * SHA-256 (NULL = the real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not
+ * the expected one. */
+void ch_stage4b_test_coreres_map_body_patch(const ch_buf *fork, size_t m_len, const char *sha_in_override,
+                                            const char *sha_out_override, ch_buf *out);
+
+/* The appended map_body_ok routine as the op writes it (PowerPC words; *n receives their number), so the test
+ * can run exactly those words against its C twin. */
+const uint32_t *ch_stage4b_test_map_body_words(size_t *n);
+
+/* fontobjects_directory_check (F-37): the transform on a synthetic FontObjectsBundle data fork, patched IN
+ * PLACE. The overrides replace the pinned input and output SHA-256 (NULL = the real ones). ch_die on a wrong
+ * input hash, a wrong old word, or a result whose hash is not the expected one. */
+void ch_stage4b_test_fontobjects_directory_patch(ch_buf *fork, const char *sha_in_override,
+                                                 const char *sha_out_override);
+
+/* patches_unimplemented_trap_set (FBB-14): the transform on a synthetic Patches data fork (a PEF whose section 0
+ * holds the 13 old words), patched IN PLACE. The overrides replace the pinned input and output SHA-256 (NULL =
+ * the real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
+void ch_stage4b_test_patches_trap_set_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* lowmem_hwcfgflags (FBB-14): the transform on a synthetic LowMem data fork (a PEF whose section 0 holds the five
+ * old words), patched IN PLACE. The overrides replace the pinned input and output SHA-256 (NULL = the real ones).
+ * ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
+void ch_stage4b_test_lowmem_hwcfg_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
 /* system_menus_add: add MENU -16473/-16472/-16471 to a synthetic System resource fork of logical
  * length rlen (the output has the same length). sha_override NULL uses the real System fork SHA-256.
  * ch_die on a wrong hash, an unexpected layout, existing MENU resources or growth beyond the slack. */

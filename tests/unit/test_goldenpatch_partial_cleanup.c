@@ -82,9 +82,12 @@
  * 2026-12-21: batch 7, FBB-20 (fscommon_mapped_eof_growth, coreresources_exact_length) and F-40
  * (appleeventslib_null_target; 69 numbered ops): FINAL hash from 6c128f5b… (batch 6, the golden on disk) to the value
  * below (as goldenpatch produced it on a scratch image); the golden was promoted to this value on 2026-12-22 02:19
- * (B4 batch 7) after the gate (the previous golden 6c128f5b… is kept as *.pre_b4b7.img). */
-#define PM7500_GOLDEN_SHA256 "6f0e4e5999bc5a6615621df7d0b2382fb7e115a40cc052ff8d2bacdb3f2a1064"
-#define PM7500_OPS 69
+ * (B4 batch 7) after the gate (the previous golden 6c128f5b… is kept as *.pre_b4b7.img).
+ * 2026-12-22: batch 8, F-35/F-36 (coreresources_map_body_check), F-37 (fontobjects_directory_check) and FBB-14
+ * (patches_unimplemented_trap_set) and lowmem_hwcfgflags (73 numbered ops): FINAL hash from 6f0e4e59… (batch 7) to the
+ * value below (as goldenpatch produced it on a scratch image); promoted 2026-12-22 (B4 batch 8). */
+#define PM7500_GOLDEN_SHA256 "21bbbf5e785e487a592608171613bad9b6926e6571ee311f6eca5c72012f364f"
+#define PM7500_OPS 73
 
 static int file_exists(const char *path)
 {

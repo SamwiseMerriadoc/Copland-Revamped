@@ -17,7 +17,8 @@
  * soundbundle_queue_full_interrupts (FBB-16), menus_showmenu_once (FBB-17), commtoolbox_c_order_glue
  * (FBB-15), memory_purge_debugger_and_memazerr (FBB-19) and files_getdiraccess_enable (F-39), 2026-12-21; then fscommon_mapped_eof_growth and
  * coreresources_exact_length (FBB-20), 2026-12-21; then appleeventslib_null_target (F-40),
- * 2026-12-21. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * 2026-12-21; then coreresources_map_body_check (F-35, F-36) and fontobjects_directory_check (F-37),
+ * 2026-12-22; then patches_unimplemented_trap_set (FBB-14) and lowmem_hwcfgflags (FBB-14), 2026-12-22. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -5231,6 +5232,476 @@ static void apply_coreresources_exact_length(ch_buf *work, ch_hfs *v, const ch_s
     free(members);
 }
 
+/* ------------------------------------------------------------------ coreresources_map_body_check
+ * (F-35, F-36; 2026-12-22). D11E4 checks only the four header numbers of a resource map
+ * (TModernContainer::Validate, run before every open and by RMCValidate) and then follows the type list,
+ * the reference lists, the name offsets and the data offsets with no limit: a damaged file (F-36), or the
+ * same structure inside a 'lang' resource at +0x2C, where the F-33 stub checks only the first offsets
+ * (F-35), sends the resource server outside its buffer. DEVIATION from D11E4: a leaf routine appended to
+ * the CoreResources code section, map_body_ok(base, size, mode), walks every one of those offsets first
+ * (32-bit unsigned, no sum that can wrap; r0, r3-r12, cr0, cr1 and ctr only, no stack). It reads what the
+ * reader reads:
+ *  mode 0 (a resource fork, limits = the whole mapped fork, not the map length in the header): size >= 16,
+ *    the map (30 bytes) inside; the type count is the signed word at map+0x1C, plus 1; type list at
+ *    map + u16[map+0x18] + 2, 8 B each; each type's signed count at +4, plus 1, references at
+ *    type list + u16[+6], 12 B each; a name offset other than 0xFFFF is signed, from map + u16[map+0x1A],
+ *    and the Pascal string fits; data offset (24 bits) from the data start leaves room for the length word.
+ *    The length word itself is not checked (D11E4 survives a too large one).
+ *  mode 1 ('lang'; what LanguagesBoot reads): the type count is the word at the type list, unsigned
+ *    offsets, and each data length fits too.
+ * Two hooks, each on the existing error path of its caller, so callers see errors they already know:
+ *  A. Validate, code+0x16EC0: `lwz r3,80(r1)` becomes `b stubV`. When the header checks passed
+ *     (80(r1) = 0) stubV runs mode 0 on this->+0x5C / +0x60 and, if it fails, stores 707 (the header
+ *     check's own result). `this` is at 168(r1) and the LR is saved at 152(r1), so `bl` is free.
+ *  B. the F-33 stub, word 22 (`b resume`, the good exit): `b stubL`. It runs mode 1 on B+0x2C, n-0x2C
+ *     when u32[B+0x28] != 0; a failure goes to the F-33 stub's own refusal (both buffers freed, the file
+ *     is unlocalized).
+ * Input data fork b4e5a857... (what coreresources_exact_length leaves; cfrg member 0 grows by 448 B).
+ * Words from build/f35_38 assembler sources; the unit tests run the table against a C twin. */
+#define CORERES_MAP_IN_SHA256 CORERES_LEN_OUT_SHA256
+#define CORERES_MAP_OUT_SHA256 "6fdb8b6b0b62dbeca1fac057b0d98abacf8d642eda0ca2593681f8de216edb4f"
+#define CORERES_VALIDATE_SITE 0x16EC0u   /* lwz r3,80(r1): the header checks are done */
+#define CORERES_VALIDATE_RESUME 0x16EC8u /* bne cr1: r3 != 0 = refused */
+#define CORERES_VALIDATE_STWU 0x16D68u   /* stwu r1,-144(r1) */
+#define CORERES_VALIDATE_SAVE 0x16D74u   /* stw r3,168(r1): this */
+#define CORERES_F33_STUB 0x24F00u        /* where coreresources_lang_check appended its stub */
+#define CORERES_F33_GOOD (CORERES_F33_STUB + 0x58u)
+#define CORERES_F33_BAD (CORERES_F33_STUB + 0x5Cu)
+#define CORERES_MAP_WORDS 85u
+#define CORERES_MAP_VSTUB_WORDS 13u
+#define CORERES_MAP_LSTUB_WORDS 12u
+
+static const uint32_t coreres_map_body_words[CORERES_MAP_WORDS] = {
+    0x2C850000u, 0x28040010u, 0x41800144u, 0x80C30000u, 0x80E30004u, 0x7C072040u, /* cr1 = mode 0; d, m */
+    0x41810134u, 0x7C072050u, 0x2800001Eu, 0x41800128u, 0x7D233A14u, 0xA109001Au, /* size-m >= 0x1E; r9 = map */
+    0x7D083A14u, 0xA1490018u, 0x7CEA3A14u, 0x40860014u, 0xA8A9001Cu, 0x34A50001u, /* nl, tl; mode 0: s16 count+1 */
+    0x408100FCu, 0x48000018u, 0x38070002u, 0x7C002040u, 0x418100F4u, 0x7CA33A2Eu, /* mode 1: tl+2 <= size */
+    0x38A50001u, 0x39270002u, 0x7C092040u, 0x418100E0u, 0x7C092050u, 0x54AB1838u, /* e; e+8*types <= size */
+    0x7C0B0040u, 0x418100D0u, 0x7D834A14u, 0x4086000Cu, 0xA96C0004u, 0x48000008u, /* type_loop: ref count */
+    0xA16C0004u, 0x356B0001u, 0x408100A0u, 0xA14C0006u, 0x7D4A3A14u, 0x7C0A2040u, /* r = tl + u16[e+6] */
+    0x418100A4u, 0x7D6903A6u, 0x1D6B000Cu, 0x7C0A2050u, 0x7C0B0040u, 0x41810090u, /* r+12*refs <= size */
+    0x7D835214u, 0xA16C0002u, 0x280BFFFFu, 0x41820028u, 0x40860008u, 0x7D6B0734u, /* ref_loop: name */
+    0x7D6B4214u, 0x7C0B2040u, 0x4080006Cu, 0x7C0358AEu, 0x7D6B2050u, 0x7C005840u, /* p < size; len < size-p */
+    0x4080005Cu, 0x816C0004u, 0x556B023Eu, 0x7C062040u, 0x4181004Cu, 0x7D6B3214u, /* o; d <= size; q = d+o */
+    0x7C0B2040u, 0x41810040u, 0x7C0B2050u, 0x28000004u, 0x41800034u, 0x41860014u, /* size-q >= 4 */
+    0x7D83582Eu, 0x3000FFFCu, 0x7C0C0040u, 0x41810020u, 0x394A000Cu, 0x4200FF8Cu, /* mode 1: length fits */
+    0x39290008u, 0x34A5FFFFu, 0x4181FF40u, 0x38600000u, 0x4E800020u, 0x38600001u, /* next; good: 0; bad: 1 */
+    0x4E800020u
+};
+
+/* stubV at code offset s; the routine is at `body`. */
+static void coreres_map_validate_stub(uint32_t s, uint32_t body, uint32_t w[CORERES_MAP_VSTUB_WORDS])
+{
+    const uint32_t back = s + 0x30u;
+    w[0] = 0x80610050u;                              /* lwz r3,80(r1)      the replaced word */
+    w[1] = 0x2C830000u;                              /* cmpwi cr1,r3,0 */
+    w[2] = pef_ppc_bc(s + 0x08u, back, 0x40860000u); /* bne cr1: already refused */
+    w[3] = 0x80A100A8u;                              /* lwz r5,168(r1)     this */
+    w[4] = 0x8065005Cu;                              /* lwz r3,0x5C(r5)    the mapped fork */
+    w[5] = 0x80850060u;                              /* lwz r4,0x60(r5)    its length */
+    w[6] = 0x38A00000u;                              /* li r5,0 */
+    w[7] = ch_ppc_branch(s + 0x1Cu, body, 1);
+    w[8] = 0x2C830000u;                              /* cmpwi cr1,r3,0 */
+    w[9] = pef_ppc_bc(s + 0x24u, back, 0x41860000u); /* beq cr1: good */
+    w[10] = 0x386002C3u;                             /* li r3,707 */
+    w[11] = 0x90610050u;                             /* stw r3,80(r1) */
+    w[12] = ch_ppc_branch(back, CORERES_VALIDATE_RESUME, 0); /* cr1: ne = refused */
+}
+
+/* stubL at code offset s: entered with r3 = B (the 'lang' resource) and r4 = n. */
+static void coreres_map_lang_stub(uint32_t s, uint32_t body, uint32_t w[CORERES_MAP_LSTUB_WORDS])
+{
+    const uint32_t good = s + 0x2Cu;
+    w[0] = 0x80A30028u;                              /* lwz r5,0x28(r3) */
+    w[1] = 0x2C050000u;                              /* cmpwi r5,0 */
+    w[2] = pef_ppc_bc(s + 0x08u, good, 0x41820000u); /* beq: no map to walk */
+    w[3] = 0x3863002Cu;                              /* addi r3,r3,0x2C */
+    w[4] = 0x3884FFD4u;                              /* addi r4,r4,-0x2C   n >= 0x34 (F-33) */
+    w[5] = 0x38A00001u;                              /* li r5,1 */
+    w[6] = ch_ppc_branch(s + 0x18u, body, 1);
+    w[7] = 0x2C830000u;                              /* cmpwi cr1,r3,0 */
+    w[8] = 0x8061013Cu;                              /* lwz r3,316(r1)     B again */
+    w[9] = pef_ppc_bc(s + 0x24u, good, 0x41860000u); /* beq cr1: good */
+    w[10] = ch_ppc_branch(s + 0x28u, CORERES_F33_BAD, 0);
+    w[11] = ch_ppc_branch(good, CORERES_RESUME, 0);
+}
+
+static void put_words(ch_buf *out, const uint32_t *w, size_t n)
+{
+    size_t k;
+    for (k = 0; k < n; k++) {
+        uint8_t b[4];
+        ch_wr32(b, w[k]);
+        ch_buf_put(out, b, 4);
+    }
+}
+
+/* Build the patched CoreResources data fork in *out (initialised here) from `old`, whose cfrg member 0 is
+ * [0, m_len); *grow receives the bytes added to that member. Dies on any other bytes. sha_out NULL skips
+ * the result check (never in production). */
+static void coreres_map_body_fork(const ch_buf *old, size_t m_len, const char *sha_in, const char *sha_out,
+                                  ch_buf *out, uint32_t *grow)
+{
+    static const struct { uint32_t off, word; } need[] = {
+        { CORERES_VALIDATE_STWU, 0x9421FF70u },
+        { CORERES_VALIDATE_SAVE, 0x906100A8u },
+        { CORERES_VALIDATE_SITE, 0x80610050u },
+        { CORERES_VALIDATE_SITE + 4u, 0x2C830000u },
+        { CORERES_VALIDATE_RESUME, 0x40860028u },
+        { CORERES_F33_STUB, 0x8061013Cu },
+        { CORERES_F33_STUB + 4u, 0x80810138u },
+        { CORERES_F33_GOOD, 0x4BFE6538u },
+        { CORERES_F33_BAD, 0x4BFDCB69u }
+    };
+    ch_buf extra, grown;
+    uint32_t v[CORERES_MAP_VSTUB_WORDS], l[CORERES_MAP_LSTUB_WORDS];
+    uint32_t body, vstub, lstub, start;
+    size_t code_off, code_len, pad, k;
+    char sha[65];
+
+    if (old->len < 40 + 3 * 28 || m_len > old->len)
+        ch_die("CoreResources is not the expected fork; refusing the F-36 patch");
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("CoreResources is not what coreresources_exact_length leaves; refusing the F-36 patch");
+    code_off = ch_rd32(old->p + 40 + 20); /* section-0 container offset */
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > m_len || CORERES_F33_BAD + 4 > code_len)
+        ch_die("unexpected CoreResources layout; refusing the F-36 patch");
+    for (k = 0; k < sizeof need / sizeof need[0]; k++)
+        if (ch_rd32(old->p + code_off + need[k].off) != need[k].word)
+            ch_die("unexpected CoreResources bytes at code+0x%x", (unsigned)need[k].off);
+    pad = (4u - (code_len & 3u)) & 3u;
+    body = (uint32_t)(code_len + pad);
+    vstub = body + 4u * CORERES_MAP_WORDS;
+    lstub = vstub + 4u * CORERES_MAP_VSTUB_WORDS;
+    coreres_map_validate_stub(vstub, body, v);
+    coreres_map_lang_stub(lstub, body, l);
+    ch_buf_init(&extra);
+    ch_buf_zero(&extra, pad);
+    put_words(&extra, coreres_map_body_words, CORERES_MAP_WORDS);
+    put_words(&extra, v, CORERES_MAP_VSTUB_WORDS);
+    put_words(&extra, l, CORERES_MAP_LSTUB_WORDS);
+    ch_buf_zero(&extra, (16u - (extra.len & 15u)) & 15u);
+    ch_pef_grow_code_section(old->p, m_len, extra.p, extra.len, &grown, &start);
+    if (start != code_len)
+        ch_die("code growth offset mismatch");
+    ch_wr32(grown.p + code_off + CORERES_VALIDATE_SITE, ch_ppc_branch(CORERES_VALIDATE_SITE, vstub, 0));
+    ch_wr32(grown.p + code_off + CORERES_F33_GOOD, ch_ppc_branch(CORERES_F33_GOOD, lstub, 0));
+    ch_buf_init(out);
+    ch_buf_put(out, grown.p, grown.len);
+    ch_buf_put(out, old->p + m_len, old->len - m_len);
+    *grow = (uint32_t)extra.len;
+    ch_buf_free(&grown);
+    ch_buf_free(&extra);
+    if (sha_out) {
+        ch_sha256_hex(out->p, out->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-36 CoreResources result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_coreres_map_body_patch(const ch_buf *fork, size_t m_len, const char *sha_in_override,
+                                            const char *sha_out_override, ch_buf *out)
+{
+    uint32_t grow;
+    coreres_map_body_fork(fork, m_len, sha_in_override ? sha_in_override : CORERES_MAP_IN_SHA256,
+                          sha_out_override ? sha_out_override : CORERES_MAP_OUT_SHA256, out, &grow);
+}
+
+const uint32_t *ch_stage4b_test_map_body_words(size_t *n)
+{
+    *n = CORERES_MAP_WORDS;
+    return coreres_map_body_words;
+}
+#endif
+
+static void apply_coreresources_map_body_check(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                               const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, CORERES_PATH);
+    ch_buf old, rsrc, new_fork;
+    ch_menus_member *members;
+    size_t n_members;
+    uint32_t grow;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= CORERES_MEMBER || members[CORERES_MEMBER].off != 0)
+        ch_die("unexpected CoreResources cfrg member 0");
+    coreres_map_body_fork(&old, members[CORERES_MEMBER].ln, CORERES_MAP_IN_SHA256, CORERES_MAP_OUT_SHA256,
+                          &new_fork, &grow);
+    install_member_growth(work, v, ent, "CoreResources", members, n_members, CORERES_MEMBER, 0, grow,
+                          &new_fork, &rsrc, ct);
+    ch_buf_free(&old);
+    free(members);
+}
+
+/* ------------------------------------------------------------------ fontobjects_directory_check
+ * (F-37, 2026-12-22). D11E4's FTResourceGetDirectory (code+0x7550) accepts a short read (-607) of the
+ * 28-byte 'sfnt' header, so a resource shorter than 12 bytes gives a table count from uninitialised stack,
+ * and never checks the count against the resource's size. The directory goes into a global cache that every
+ * font call validates, so one bad font stops all later ones. DEVIATION from D11E4: code+0x75AC..+0x76CB is
+ * rewritten in place (72 words, the same length; the body had redundant reloads): RMCGetResourceSize first
+ * (the glue at +0xE550, argument order as its other callers; size in 104(r1)), leave with 0 on any error
+ * or size < 12; after the header read leave with 0, before TCNewDirectoryCache, when the version word is 0,
+ * the count is over 0x1000 or 12 + 16*count exceeds the size. The rest is D11E4's sequence; "leave with 0"
+ * is its own path for a failed read (code+0x76CC, 56(r1) = 0). The window is entered only at its start.
+ * Input data fork 7f57b901... (D11E4 + FBB-7 + F-34); same size, no catalog change. */
+#define FONTDIR_IN_SHA256 "7f57b901d512d120e3ba126eb18967ca48f04efe776390026bdef2a229e5a37c"
+#define FONTDIR_OUT_SHA256 "85f60dd5e414c777ced3f15347e11d43f1df3d1f31e03807649e9d579aea17e2"
+#define FONTDIR_WINDOW 0x75ACu
+#define FONTDIR_WORDS 72u
+
+static const uint32_t fontdir_old[FONTDIR_WORDS] = {
+    0x38A1003Cu, 0x90A1005Cu, 0x38C1005Cu, 0x38E00001u, 0x90E60008u, 0x3900001Cu,
+    0x91060004u, 0x81210098u, 0x80690008u, 0x81410098u, 0x808A000Cu, 0x38A00000u,
+    0x4800719Du, 0x80410014u, 0x9061006Cu, 0x8081006Cu, 0x2C040000u, 0x41820014u,
+    0x80A1006Cu, 0x2C85FDA1u, 0x41860008u, 0x480000CCu, 0x38C1003Cu, 0xA0E60004u,
+    0x54E72036u, 0x38E7000Cu, 0x3901005Cu, 0x90E80004u, 0x81210098u, 0x80690000u,
+    0x80880004u, 0x4BFFCC55u, 0x60000000u, 0x90610070u, 0x80810070u, 0x28040000u,
+    0x40820008u, 0x4800008Cu, 0x80610070u, 0x4BFFDE7Du, 0x60000000u, 0x9061005Cu,
+    0x80810098u, 0x80640008u, 0x80A10098u, 0x8085000Cu, 0x38C1005Cu, 0x38A00000u,
+    0x4800710Du, 0x80410014u, 0x9061006Cu, 0x8081006Cu, 0x2C040000u, 0x41820028u,
+    0x80A1006Cu, 0x2C85FDA1u, 0x4186001Cu, 0x80C10098u, 0x80660000u, 0x80810070u,
+    0x4BFFCD1Du, 0x60000000u, 0x48000028u, 0x3861005Cu, 0x80A30004u, 0x38A50018u,
+    0x80810098u, 0x80640000u, 0x80810070u, 0x4BFFCF15u, 0x60000000u, 0x90610038u
+};
+static const uint32_t fontdir_new[FONTDIR_WORDS] = {
+    0x81210098u, 0x80690008u, 0x8089000Cu, 0x38A10068u, /* p = 152(r1); r3, r4 = p[2], p[3]; r5 = &size */
+    0x48006F95u, 0x80410014u, 0x2C030000u, 0x40820104u, /* bl RMCGetResourceSize; error: leave */
+    0x81010068u, 0x2808000Cu, 0x418000F8u,              /* size < 12: leave */
+    0x38A1003Cu, 0x90A1005Cu, 0x38E0001Cu, 0x90E10060u, /* iov = { &header, 28, 1 } */
+    0x38E00001u, 0x90E10064u,
+    0x81210098u, 0x80690008u, 0x8089000Cu, 0x38A00000u, 0x38C1005Cu, /* RMCReadResource */
+    0x48007175u, 0x80410014u, 0x2C030000u, 0x4182000Cu, 0x2C03FDA1u, 0x408200B4u, /* 0 or -607 */
+    0x80A1003Cu, 0x2C050000u, 0x418200A8u,              /* version 0: leave */
+    0xA0E10040u, 0x28071000u, 0x4181009Cu,              /* count > 0x1000: leave */
+    0x54E72036u, 0x38E7000Cu, 0x81010068u, 0x7C074040u, 0x41810088u, /* 12 + 16*count > size: leave */
+    0x90E10060u, 0x81210098u, 0x80690000u, 0x7CE43B78u, /* iov length = n; r3 = p[0], r4 = n */
+    0x4BFFCC25u, 0x90610070u, 0x28030000u, 0x41820068u, /* TCNewDirectoryCache; none: leave */
+    0x4BFFDE5Du, 0x9061005Cu,                           /* TCCacheToDirectory: the read buffer */
+    0x81210098u, 0x80690008u, 0x8089000Cu, 0x38A00000u, 0x38C1005Cu, /* RMCReadResource */
+    0x480070F5u, 0x80410014u, 0x2C030000u, 0x41820020u, 0x2C03FDA1u, 0x41820018u,
+    0x81210098u, 0x80690000u, 0x80810070u, 0x4BFFCD11u, 0x48000020u, /* TCDisposeDirectoryCache */
+    0x81210098u, 0x80690000u, 0x80810070u, 0x80A10060u, 0x38A50018u, /* TCInitDirectoryCache(p[0], c, n+24) */
+    0x4BFFCF11u, 0x90610038u
+};
+
+/* Patch the FontObjectsBundle data fork in place. sha_out NULL skips the result check (never in
+ * production). */
+static void fontobj_directory_fork(ch_buf *old, const char *sha_in, const char *sha_out)
+{
+    static const struct { uint32_t off, word; } need[] = {
+        { 0x7550u, 0x7C0802A6u }, { 0x7558u, 0x9421FF80u }, { 0x755Cu, 0x90610098u },
+        { 0x76CCu, 0x4BFFCB39u }, /* bl TCReleaseAccess, the leave path */
+        { 0x427Cu, 0x7C0802A6u }, { 0x54C4u, 0x7C0802A6u }, { 0x43B8u, 0x7C0802A6u },
+        { 0x45D4u, 0x7C0802A6u }, { 0xE550u, 0x8182FE20u }, { 0xE778u, 0x8182FDF8u }
+    };
+    size_t code_off, code_len, k;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("FontObjectsBundle is not D11E4 + the FBB-7 and F-34 fixes; refusing the F-37 patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > old->len || 0xE778u + 4u > code_len)
+        ch_die("unexpected FontObjectsBundle layout; refusing the F-37 patch");
+    for (k = 0; k < sizeof need / sizeof need[0]; k++)
+        if (ch_rd32(old->p + code_off + need[k].off) != need[k].word)
+            ch_die("unexpected FontObjectsBundle bytes at code+0x%x", (unsigned)need[k].off);
+    for (k = 0; k < FONTDIR_WORDS; k++)
+        if (ch_rd32(old->p + code_off + FONTDIR_WINDOW + 4 * k) != fontdir_old[k])
+            ch_die("unexpected FontObjectsBundle bytes at code+0x%x", (unsigned)(FONTDIR_WINDOW + 4 * k));
+    for (k = 0; k < FONTDIR_WORDS; k++)
+        ch_wr32(old->p + code_off + FONTDIR_WINDOW + 4 * k, fontdir_new[k]);
+    if (sha_out) {
+        ch_sha256_hex(old->p, old->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-37 FontObjectsBundle result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_fontobjects_directory_patch(ch_buf *fork, const char *sha_in_override,
+                                                 const char *sha_out_override)
+{
+    fontobj_directory_fork(fork, sha_in_override ? sha_in_override : FONTDIR_IN_SHA256,
+                           sha_out_override ? sha_out_override : FONTDIR_OUT_SHA256);
+}
+#endif
+
+static void apply_fontobjects_directory_check(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FONTOBJ_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    fontobj_directory_fork(&old, FONTDIR_IN_SHA256, FONTDIR_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, "FontObjectsBundle");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ patches_unimplemented_trap_set
+ * (FBB-14). D11E4 ignores _SetToolTrapAddress / _SetTrapAddress on a trap it does not implement, so a
+ * program's own trap is never installed and calling it is fatal in Mixed Mode. DEVIATION from D11E4, in
+ * NormalizedSetTrapAddress only (same length, no growth): that kind of entry (3) turns the trap's own
+ * routine descriptor into a plain 68K record (procInfo 0, ISA 0, the "procDescriptor is an index" flag 0x20
+ * cleared) and takes Apple's normal path (code+0x1310), which stores the handler address. The shared entry
+ * behind the index is left alone: hundreds of unimplemented traps use it.
+ *  code+0x1294  bgt for an unknown kind: to the assert at code+0x134C, not to the reused block
+ *  code+0x133C  kind 3 entry (4 words; kind 4 shares it and still asserts): kind 3 branches to the block
+ *  code+0x1394  the dead assert block (8 words; nothing else enters code+0x1394..0x13D7), reused
+ * Input data fork b122d874..., the result 4edb27b6... (both 14,724 B). */
+#define PATCHSET_IN_SHA256 "b122d8743974f16cd604bd0812dd6402e3945357e7731577219c85fd6bfbff80"
+#define PATCHSET_OUT_SHA256 "4edb27b6249df08600fea676f7732749681bd1ed36edc422e8d5b23a8f426ee3"
+#define PATCHSET_WORDS 13u
+
+static const struct { uint32_t off, old_w, new_w; } patchset_words[PATCHSET_WORDS] = {
+    { 0x1294u, 0x41810100u, 0x418100B8u }, /* bgt 0x134C          unknown kind: assert */
+    { 0x133Cu, 0x38600000u, 0x80610044u }, /* lwz r3,68(r1)       the kind */
+    { 0x1340u, 0x2C030000u, 0x2C030003u }, /* cmpwi r3,3 */
+    { 0x1344u, 0x41820008u, 0x40820008u }, /* bne 0x134C */
+    { 0x1348u, 0x48000090u, 0x4800004Cu }, /* b 0x1394 */
+    { 0x1394u, 0x38600000u, 0x80810040u }, /* lwz r4,64(r1)       the trap's routine descriptor */
+    { 0x1398u, 0x2C030000u, 0x38A00000u }, /* li r5,0 */
+    { 0x139Cu, 0x41820008u, 0x90A4000Cu }, /* stw r5,12(r4)       procInfo */
+    { 0x13A0u, 0x48000038u, 0x98A40011u }, /* stb r5,17(r4)       ISA */
+    { 0x13A4u, 0x388200BCu, 0xA0C40012u }, /* lhz r6,18(r4)       flags */
+    { 0x13A8u, 0x30A4089Cu, 0x70C6FFDFu }, /* andi. r6,r6,0xFFDF */
+    { 0x13ACu, 0x30E408A4u, 0xB0C40012u }, /* sth r6,18(r4) */
+    { 0x13B0u, 0x310408C0u, 0x4BFFFF60u }  /* b 0x1310            Apple's normal path */
+};
+
+/* Patch the Patches data fork in place. sha_out NULL skips the result check (never in production). */
+static void patches_trap_set_fork(ch_buf *old, const char *sha_in, const char *sha_out)
+{
+    size_t code_off, code_len, k;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("Patches is not the known input; refusing the FBB-14 patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > old->len || patchset_words[PATCHSET_WORDS - 1].off + 4u > code_len)
+        ch_die("unexpected Patches layout; refusing the FBB-14 patch");
+    for (k = 0; k < PATCHSET_WORDS; k++)
+        if (ch_rd32(old->p + code_off + patchset_words[k].off) != patchset_words[k].old_w)
+            ch_die("unexpected Patches bytes at code+0x%x", (unsigned)patchset_words[k].off);
+    for (k = 0; k < PATCHSET_WORDS; k++)
+        ch_wr32(old->p + code_off + patchset_words[k].off, patchset_words[k].new_w);
+    if (sha_out) {
+        ch_sha256_hex(old->p, old->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the FBB-14 Patches result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_patches_trap_set_patch(ch_buf *fork, const char *sha_in_override,
+                                            const char *sha_out_override)
+{
+    patches_trap_set_fork(fork, sha_in_override ? sha_in_override : PATCHSET_IN_SHA256,
+                          sha_out_override ? sha_out_override : PATCHSET_OUT_SHA256);
+}
+#endif
+
+static void apply_patches_unimplemented_trap_set(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                 const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, PATCHES_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    patches_trap_set_fork(&old, PATCHSET_IN_SHA256, PATCHSET_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, "Patches");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
+/* ------------------------------------------------------------------ lowmem_hwcfgflags (FBB-14).
+ * D11E4's _InitLowMemForSys fills low memory with $FF and never sets HWCfgFlags ($0B22), so it reads $FFFF:
+ * every hardware bit set, among them bit 9 (A/UX). A program that tests that bit then makes an A/UX call.
+ * DEVIATION from D11E4: the word is set to $EC00, the value measured on System 7.5.5 (PowerPC).
+ * In place, five words at code+0xB78..0xB88: the second RegisterAppLowMem(0x398, 4) of the function. The range
+ * is already registered by the call at code+0x790..0x7A0 and RegisterAnAddress (code+0x10F8) leaves its table
+ * unchanged for a range it already holds. $0B22 is in no registered (per-process) range, so one store serves all.
+ * code+0xB8C (lwz r2,20(r1)) stays.
+ * Input data fork 963bb019... (as extracted from D11E4; 126,736 B), same length out. */
+#define LOWMEM_PATH ":System Libraries:LowMem"
+#define HWCFG_IN_SHA256 "963bb0196c4bace4c3d1263bc67b6e91ec873849791c11dfc9ddce1fbb718e9e"
+#define HWCFG_OUT_SHA256 "818b292d7a39e1941a9cf0b99397e2e7407fdb9b30f613149f2037bbc264f569"
+#define HWCFG_AT 0xB78u
+#define HWCFG_WORDS 5u
+
+static const uint32_t hwcfg_old[HWCFG_WORDS] = {
+    0x38600398u, 0x5463043Eu, 0x38800004u, 0x5484043Eu, 0x480132FDu /* RegisterAppLowMem(0x398, 4) */
+};
+static const uint32_t hwcfg_new[HWCFG_WORDS] = {
+    0x3860EC00u,                           /* li  r3,-0x1400   ($EC00) */
+    0xB0600B22u,                           /* sth r3,0xB22(0)  HWCfgFlags */
+    0x60000000u, 0x60000000u, 0x60000000u  /* nop */
+};
+
+/* Patch the LowMem data fork in place. sha_out NULL skips the result check (never in production). */
+static void lowmem_hwcfg_fork(ch_buf *old, const char *sha_in, const char *sha_out)
+{
+    size_t code_off, code_len, k;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("LowMem is not the known input; refusing the HWCfgFlags patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > old->len || HWCFG_AT + 4u * HWCFG_WORDS > code_len)
+        ch_die("unexpected LowMem layout; refusing the HWCfgFlags patch");
+    for (k = 0; k < HWCFG_WORDS; k++)
+        if (ch_rd32(old->p + code_off + HWCFG_AT + 4 * k) != hwcfg_old[k])
+            ch_die("unexpected LowMem bytes at code+0x%x", (unsigned)(HWCFG_AT + 4 * k));
+    for (k = 0; k < HWCFG_WORDS; k++)
+        ch_wr32(old->p + code_off + HWCFG_AT + 4 * k, hwcfg_new[k]);
+    if (sha_out) {
+        ch_sha256_hex(old->p, old->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the HWCfgFlags LowMem result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_lowmem_hwcfg_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    lowmem_hwcfg_fork(fork, sha_in_override ? sha_in_override : HWCFG_IN_SHA256,
+                      sha_out_override ? sha_out_override : HWCFG_OUT_SHA256);
+}
+#endif
+
+static void apply_lowmem_hwcfgflags(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                    const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, LOWMEM_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    lowmem_hwcfg_fork(&old, HWCFG_IN_SHA256, HWCFG_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, "LowMem");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
 /* ------------------------------------------------------------------ appleeventslib_null_target
  * (F-40, 2026-12-21). D11E4's classic AECreateAppleEvent (_eCAECreateAppleEvent, AppleEventsLib code+0x4E78)
  * hands a target descriptor with a NULL dataHandle on to AEDataModel, which cannot convert it (-1704 since
@@ -6087,6 +6558,10 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "fscommon_mapped_eof_growth", 0, apply_fscommon_mapped_eof_growth },
     { "coreresources_exact_length", 0, apply_coreresources_exact_length },
     { "appleeventslib_null_target", 0, apply_appleeventslib_null_target },
+    { "coreresources_map_body_check", 0, apply_coreresources_map_body_check },
+    { "fontobjects_directory_check", 0, apply_fontobjects_directory_check },
+    { "patches_unimplemented_trap_set", 0, apply_patches_unimplemented_trap_set },
+    { "lowmem_hwcfgflags", 0, apply_lowmem_hwcfgflags },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

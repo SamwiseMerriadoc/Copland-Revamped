@@ -53,6 +53,7 @@
 #include "coplandhost/sha256.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 #include "lo_pef_fixture.h"
+#include "map_body_model.h"
 
 /* ------------------------------------------------------------------ big-endian helpers
  * Resource forks are big-endian; ch_rd16/ch_rd32 in the tool read them the same way. */
@@ -2575,6 +2576,947 @@ typedef struct {
     void (*fn)(void);
 } tc_case;
 
+/* ------------------------------------------------------------------ coreresources_map_body_check (F-35, F-36).
+ * Three layers: (1) the appended routine, as goldenpatch writes it, run by the small interpreter in
+ * map_body_model.h against a host C model, on synthetic maps for every accept and refusal rule and on random
+ * and mutated maps; (2) the op on a synthetic CoreResources data fork against a hand-built result; (3) the
+ * patched hooks run by the interpreter. */
+#define MB_D 16u      /* data offset of the synthetic fork */
+#define MB_NRES 4u
+
+typedef struct {
+    uint32_t m, tl, nl, size; /* map, type list, name list, total length */
+    uint32_t type0, ref0;     /* first type entry, first reference */
+} mb_map;
+
+/* A good fork: header, 4 resources of 8 bytes, a map with 2 types of 2 references; reference 0 has a name.
+ * Returns the fork length (the name list ends exactly there). */
+static uint32_t mb_build(uint8_t *f, mb_map *x)
+{
+    static const uint8_t name[5] = { 4, 'n', 'a', 'm', 'e' };
+    uint32_t i, m = MB_D + MB_NRES * 12u, tl = m + 28u, e = tl + 2u, r = e + 2u * 8u;
+    uint32_t nl = r + MB_NRES * 12u, size = nl + (uint32_t)sizeof name;
+
+    memset(f, 0, size);
+    put32(f, MB_D);
+    put32(f + 4, m);
+    put32(f + 8, MB_NRES * 12u);
+    put32(f + 12, size - m);
+    for (i = 0; i < MB_NRES; i++) {
+        put32(f + MB_D + 12u * i, 8);
+        put16(f + r + 12u * i, 128 + i);
+        put16(f + r + 12u * i + 2, i ? 0xFFFFu : 0);
+        put32(f + r + 12u * i + 4, (0x20u << 24) | (12u * i));
+    }
+    put16(f + m + 24, tl - m);
+    put16(f + m + 26, nl - m);
+    put16(f + tl, 1);
+    for (i = 0; i < 2; i++) {
+        memcpy(f + e + 8u * i, i ? "TYP2" : "TYP1", 4);
+        put16(f + e + 8u * i + 4, 1);
+        put16(f + e + 8u * i + 6, r + 24u * i - tl);
+    }
+    memcpy(f + nl, name, sizeof name);
+    if (x) {
+        x->m = m;
+        x->tl = tl;
+        x->nl = nl;
+        x->size = size;
+        x->type0 = e;
+        x->ref0 = r;
+    }
+    return size;
+}
+
+/* The op's routine on an exact-size copy of the buffer: 0 good, 1 refused, -1 fault (a read outside it, an
+ * unknown instruction, or a changed register the routine must keep). */
+static int mb_interpret(const uint8_t *buf, uint32_t size, int mode)
+{
+    ppc_cpu c;
+    size_t n;
+    const uint32_t *words = ch_stage4b_test_map_body_words(&n);
+    uint8_t *copy = malloc(size ? size : 1u);
+    uint32_t k, out;
+
+    if (!copy)
+        exit(2);
+    memcpy(copy, buf, size);
+    memset(&c, 0, sizeof c);
+    for (k = 0; k < 32; k++)
+        c.r[k] = 0xDEAD0000u + k;
+    c.r[3] = 0x10000000u;
+    c.r[4] = size;
+    c.r[5] = (uint32_t)mode;
+    c.lr = 0x40000000u;
+    c.reg[0].base = 0x10000000u;
+    c.reg[0].len = size;
+    c.reg[0].p = copy;
+    c.n_reg = 1;
+    c.code = words;
+    c.code_at = 0x25010u;
+    c.n_code = (uint32_t)n;
+    out = ppc_run(&c, c.code_at);
+    free(copy);
+    if (out != 0x40000000u || c.fault || c.r[3] > 1u || c.r[1] != 0xDEAD0001u || c.r[2] != 0xDEAD0002u)
+        return -1;
+    for (k = 13; k < 32; k++)
+        if (c.r[k] != 0xDEAD0000u + k)
+            return -1;
+    return (int)c.r[3];
+}
+
+static int mb_bad; /* failures of the current case */
+
+static void mb_expect(const char *tag, const uint8_t *f, uint32_t size, int mode, int want)
+{
+    const int twin = map_body_twin(f, size, mode), ppc = mb_interpret(f, size, mode);
+    if (twin != want || ppc != want) {
+        fprintf(stderr, "mapbody %s, mode %d: want %d, C model %d, PowerPC %d\n", tag, mode, want, twin, ppc);
+        mb_bad++;
+    }
+}
+
+/* one edit of the good fork: `n` bytes (1, 2 or 4) of value v at offset off, and a new total length */
+static void mb_edit(const char *tag, uint32_t off, unsigned n, uint32_t v, int32_t grow, int want0, int want1)
+{
+    uint8_t f[512] = { 0 };
+    uint32_t size = mb_build(f, NULL);
+    if (n == 1)
+        f[off] = (uint8_t)v;
+    else if (n == 2)
+        put16(f + off, v);
+    else if (n == 4)
+        put32(f + off, v);
+    size = (uint32_t)((int32_t)size + grow);
+    mb_expect(tag, f, size, 0, want0);
+    mb_expect(tag, f, size, 1, want1);
+}
+
+static void case_mapbody_rules_ok(void)
+{
+    uint8_t f[512] = { 0 };
+    mb_map x;
+    const uint32_t size = mb_build(f, &x);
+    uint32_t m = x.m, r = x.ref0, e = x.type0;
+    uint32_t i;
+
+    mb_bad = 0;
+    /* accept rules (length words: in a fork they are not checked, in a 'lang' map they are) */
+    mb_edit("good", 0, 0, 0, 0, 0, 0);
+    mb_edit("trailing slack", 0, 0, 0, 40, 0, 0);
+    mb_edit("name ends at size", x.nl, 1, 4, 0, 0, 0);
+    mb_edit("no name", r + 2, 2, 0xFFFFu, -5, 0, 0);
+    mb_edit("length word fits exactly", MB_D, 4, size - MB_D - 4, 0, 0, 0);
+    mb_edit("length word too large", MB_D, 4, size - MB_D - 3, 0, 0, 1);
+    mb_edit("length word huge", MB_D + 12, 4, 0xFFFFFFFFu, 0, 0, 1);
+    mb_edit("data offset at size-4", r + 4, 4, size - 4 - MB_D, 0, 0, 1);
+    /* mode 1 reads the name offset as unsigned */
+    mb_edit("negative name offset inside", r + 2, 2, 0xFFF0u, 0, 0, 1);
+    mb_edit("type with no references", e + 4, 2, 0xFFFFu, 0, 0, 1);
+    mb_edit("attribute byte is not part of the data offset", r + 4, 1, 0xFF, 0, 0, 0);
+    /* refusal rules */
+    mb_edit("map offset past end", 4, 4, size + 1, 0, 1, 1);
+    mb_edit("map offset huge", 4, 4, 0xFFFFFFF0u, 0, 1, 1);
+    mb_edit("map header cut", 4, 4, size - 0x1D, 0, 1, 1);
+    /* mode 0 reads the count at map+0x1C whatever the type list offset says, then the list at that offset */
+    mb_edit("type list past end", m + 24, 2, 0xFFFFu, 0, 1, 1);
+    mb_edit("type count too large", x.tl, 2, 0x7FFF, 0, 1, 1);
+    mb_edit("type count one too many", x.tl, 2, 0x20, 0, 1, 1);
+    mb_edit("reference count too large", e + 4, 2, 0x7FFE, 0, 1, 1);
+    mb_edit("reference list past end", e + 6, 2, 0xFFF0u, 0, 1, 1);
+    mb_edit("name offset past end", r + 2, 2, size - x.nl, 0, 1, 1);
+    mb_edit("name longer than the fork", x.nl, 1, 5, 0, 1, 1);
+    mb_edit("name before the fork", r + 2, 2, 0x8000u, 0, 1, 1);
+    mb_edit("data offset past end", 0, 4, size + 1, 0, 1, 1);
+    mb_edit("data offset huge", 0, 4, 0xFFFFFFF0u, 0, 1, 1);
+    mb_edit("resource past end", r + 4, 4, size - MB_D + 1, 0, 1, 1);
+    mb_edit("resource length word cut", r + 4, 4, size - MB_D - 3, 0, 1, 1);
+    mb_edit("resource offset 24 bits", r + 4, 4, 0xFFFFFFu, 0, 1, 1);
+    mb_edit("fork cut by one byte", 0, 0, 0, -1, 1, 1);
+    /* short buffers */
+    for (i = 0; i < 16; i++) {
+        mb_expect("shorter than a header", f, i, 0, 1);
+        mb_expect("shorter than a header", f, i, 1, 1);
+    }
+    /* type count 0xFFFF: no types in a fork (the type list is not even needed); 65536 types in 'lang' */
+    {
+        uint8_t g[512] = { 0 };
+        mb_map y;
+        const uint32_t n = mb_build(g, &y);
+        put16(g + y.tl, 0xFFFFu);
+        mb_expect("no types", g, n, 0, 0);
+        mb_expect("65536 types", g, n, 1, 1);
+    }
+    if (!mb_bad)
+        g_hook_returned = 1;
+}
+
+static uint32_t mb_rng_state = 0x9E3779B9u;
+static uint32_t mb_rand(uint32_t n)
+{
+    mb_rng_state ^= mb_rng_state << 13;
+    mb_rng_state ^= mb_rng_state >> 17;
+    mb_rng_state ^= mb_rng_state << 5;
+    return mb_rng_state % n;
+}
+
+/* A good fork with random damage, and random bytes with a plausible header. */
+static void case_mapbody_equiv_ok(void)
+{
+    static uint8_t f[4096];
+    static const uint32_t values[] = { 0, 1, 2, 3, 4, 8, 0x1C, 0x7FFF, 0x8000, 0xFFF0, 0xFFFE, 0xFFFF,
+                                       0x10000, 0xFFFFFF, 0x7FFFFFFF, 0x80000000u, 0xFFFFFFFCu, 0xFFFFFFFFu };
+    unsigned long it, refused[2] = { 0, 0 }, accepted[2] = { 0, 0 };
+
+    for (it = 0; it < 60000ul; it++) {
+        uint32_t size, k, edits;
+        const int mode = (int)((it >> 3) & 1u);
+        mb_map x;
+        int twin, ppc;
+
+        memset(f, 0, sizeof f);
+        if (it % 8u == 7u) {
+            size = 16u + mb_rand(400);
+            for (k = 0; k < size; k++)
+                f[k] = (uint8_t)mb_rand(256);
+            put32(f, mb_rand(size));
+            put32(f + 4, mb_rand(size));
+        } else {
+            size = mb_build(f, &x);
+            size += mb_rand(4) ? 0 : mb_rand(64);
+            edits = mb_rand(5);
+            for (k = 0; k < edits; k++) {
+                /* damage the header or the map, where the offsets are */
+                const uint32_t off = mb_rand(4) ? x.m + mb_rand(x.size - x.m - 4u) : mb_rand(MB_D - 4u);
+                const uint32_t v = mb_rand(3) ? values[mb_rand(sizeof values / sizeof values[0])]
+                                              : mb_rand(x.size + 8u);
+                switch (mb_rand(3)) {
+                case 0: f[off] = (uint8_t)v; break;
+                case 1: put16(f + off, v); break;
+                default: put32(f + off, v); break;
+                }
+            }
+            if (!mb_rand(8))
+                size = mb_rand(size + 1u);
+        }
+        twin = map_body_twin(f, size, mode);
+        ppc = mb_interpret(f, size, mode);
+        if (twin != ppc) {
+            fprintf(stderr, "mapbody_equiv_ok: case %lu mode %d size %u: C model %d, PowerPC %d\n", it, mode,
+                    (unsigned)size, twin, ppc);
+            return;
+        }
+        if (twin)
+            refused[mode]++;
+        else
+            accepted[mode]++;
+    }
+    printf("equivalence map_body_ok: %lu cases agree (mode 0: %lu good, %lu refused; mode 1: %lu good, %lu "
+           "refused)\n", it, accepted[0], refused[0], accepted[1], refused[1]);
+    if (accepted[0] > 1000 && refused[0] > 1000 && accepted[1] > 1000 && refused[1] > 1000)
+        g_hook_returned = 1;
+}
+
+/* The synthetic CoreResources data fork for the op: the code section as long as the real one (0x2500F), a
+ * word pattern that differs everywhere, the checked old words, a data section and a second member's bytes. */
+#define MBF_CODE_OFF 0x80u
+#define MBF_CODE_LEN 0x2500Fu
+#define MBF_DATA_OFF (MBF_CODE_OFF + 0x25010u)
+#define MBF_M_LEN (MBF_DATA_OFF + 0x40u)
+#define MBF_LEN (MBF_M_LEN + 0x30u)
+#define MBF_GROW 448u
+#define MBF_BODY 0x25010u
+#define MBF_VSTUB 0x25164u
+#define MBF_LSTUB 0x25198u
+
+static const uint32_t mbf_need[9][2] = {
+    { 0x16D68u, 0x9421FF70u }, { 0x16D74u, 0x906100A8u }, { 0x16EC0u, 0x80610050u }, { 0x16EC4u, 0x2C830000u },
+    { 0x16EC8u, 0x40860028u }, { 0x24F00u, 0x8061013Cu }, { 0x24F04u, 0x80810138u }, { 0x24F58u, 0x4BFE6538u },
+    { 0x24F5Cu, 0x4BFDCB69u }
+};
+static const uint32_t mbf_vstub[13] = {
+    0x80610050u, 0x2C830000u, 0x40860028u, 0x80A100A8u, 0x8065005Cu, 0x80850060u, 0x38A00000u, 0x4BFFFE91u,
+    0x2C830000u, 0x4186000Cu, 0x386002C3u, 0x90610050u, 0x4BFF1D34u
+};
+static const uint32_t mbf_lstub[12] = {
+    0x80A30028u, 0x2C050000u, 0x41820024u, 0x3863002Cu, 0x3884FFD4u, 0x38A00001u, 0x4BFFFE61u, 0x2C830000u,
+    0x8061013Cu, 0x41860008u, 0x4BFFFD9Cu, 0x4BFE62CCu
+};
+
+/* corrupt: 0 none, else mbf_need[corrupt - 1] is wrong */
+static void mbf_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, MBF_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, MBF_CODE_LEN, MBF_CODE_LEN, MBF_CODE_LEN, MBF_CODE_OFF, 0);
+    ae_sechdr(p + 68, 0x40, 0x40, 0x40, MBF_DATA_OFF, 1);
+    for (i = 0; i + 4 <= MBF_CODE_LEN; i += 4)
+        put32(p + MBF_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    for (i = MBF_DATA_OFF; i < MBF_LEN; i++)
+        p[i] = (uint8_t)(i * 7u);
+    for (i = 0; i < 9; i++)
+        put32(p + MBF_CODE_OFF + mbf_need[i][0], mbf_need[i][1]);
+    if (corrupt)
+        p[MBF_CODE_OFF + mbf_need[corrupt - 1][0] + 3] ^= 0x01;
+}
+
+static void mbf_expected(ch_buf *e, const ch_buf *b)
+{
+    const size_t end = MBF_CODE_OFF + MBF_CODE_LEN;
+    size_t n, i;
+    const uint32_t *body = ch_stage4b_test_map_body_words(&n);
+    ch_buf_init(e);
+    ch_buf_put(e, b->p, end);
+    ch_buf_zero(e, MBF_GROW);
+    ch_buf_put(e, b->p + end, b->len - end);
+    for (i = 8; i <= 16; i += 4)
+        put32(e->p + 40 + i, MBF_CODE_LEN + MBF_GROW);
+    put32(e->p + 68 + 20, MBF_DATA_OFF + MBF_GROW);
+    for (i = 0; i < n; i++)
+        put32(e->p + MBF_CODE_OFF + MBF_BODY + 4 * i, body[i]);
+    for (i = 0; i < 13; i++)
+        put32(e->p + MBF_CODE_OFF + MBF_VSTUB + 4 * i, mbf_vstub[i]);
+    for (i = 0; i < 12; i++)
+        put32(e->p + MBF_CODE_OFF + MBF_LSTUB + 4 * i, mbf_lstub[i]);
+    put32(e->p + MBF_CODE_OFF + 0x16EC0u, 0x4800E2A4u); /* b 0x25164 */
+    put32(e->p + MBF_CODE_OFF + 0x24F58u, 0x48000240u); /* b 0x25198 */
+}
+
+static void mbf_case(int corrupt, int real_sha_in)
+{
+    ch_buf b, out;
+    char sha[65];
+    mbf_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_coreres_map_body_patch(&b, MBF_M_LEN, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha,
+                                           &out);
+    g_hook_returned = 1;
+}
+
+static void case_mapbody_wrong_hash(void) { mbf_case(0, 1); }
+static void case_mapbody_wrong_stwu(void) { mbf_case(1, 0); }
+static void case_mapbody_wrong_this(void) { mbf_case(2, 0); }
+static void case_mapbody_wrong_site(void) { mbf_case(3, 0); }
+static void case_mapbody_wrong_next(void) { mbf_case(4, 0); }
+static void case_mapbody_wrong_resume(void) { mbf_case(5, 0); }
+static void case_mapbody_wrong_lang(void) { mbf_case(6, 0); }
+static void case_mapbody_wrong_lang2(void) { mbf_case(7, 0); }
+static void case_mapbody_wrong_good(void) { mbf_case(8, 0); }
+static void case_mapbody_wrong_bad(void) { mbf_case(9, 0); }
+static void case_mapbody_wrong_result(void) { mbf_case(0, 0); }
+
+/* The patched hooks, run from the patched fork: Validate's site with an accepted, a refused and an already
+ * refused fork, and the F-33 stub's good exit with a good map, a bad map and no map. */
+static int mbf_hooks(const ch_buf *out)
+{
+    static uint32_t code[(MBF_CODE_LEN + MBF_GROW) / 4u];
+    uint8_t stack[0x200], obj[0x80], res[0x200];
+    ppc_cpu c;
+    uint32_t i, k, fork_len;
+    int bad = 0;
+
+    for (i = 0; i < (MBF_CODE_LEN + MBF_GROW) / 4u; i++)
+        code[i] = get32(out->p + MBF_CODE_OFF + 4u * i);
+    for (k = 0; k < 6; k++) {
+        /* k: 0 good fork, 1 bad fork, 2 header already refused; 3 good 'lang', 4 bad 'lang', 5 no map */
+        uint32_t where, map_at = k < 3 ? 0 : 0x2C;
+        memset(stack, 0, sizeof stack);
+        memset(obj, 0, sizeof obj);
+        memset(res, 0, sizeof res);
+        fork_len = mb_build(res + map_at, NULL);
+        if (k == 1 || k == 4)
+            put32(res + map_at + 4, 0x7FFFFFFFu);
+        if (k >= 3)
+            put32(res + 0x28, k == 5 ? 0u : 1u);
+        put32(obj + 0x5C, 0x30000000u);
+        put32(obj + 0x60, fork_len);
+        put32(stack + 80, k == 2 ? 707u : 0u);
+        put32(stack + 168, 0x20000000u);
+        put32(stack + 316, 0x30000000u);
+        memset(&c, 0, sizeof c);
+        c.r[1] = 0x10000000u;
+        c.reg[0].base = 0x10000000u;
+        c.reg[0].len = sizeof stack;
+        c.reg[0].p = stack;
+        c.reg[1].base = 0x20000000u;
+        c.reg[1].len = sizeof obj;
+        c.reg[1].p = obj;
+        c.reg[2].base = 0x30000000u;
+        c.reg[2].len = map_at + fork_len;
+        c.reg[2].p = res;
+        c.n_reg = 3;
+        c.code = code;
+        c.n_code = (MBF_CODE_LEN + MBF_GROW) / 4u;
+        c.local_lo = MBF_BODY;
+        c.local_hi = MBF_BODY + 4u;
+        if (k < 3) {
+            c.stop[0] = 0x16EC8u;
+            where = ppc_run(&c, 0x16EC0u);
+            if (where != 0x16EC8u || get32(stack + 80) != (k == 0 ? 0u : 707u) ||
+                ((c.cr[1] & 2u) != 0) != (k == 0)) {
+                fprintf(stderr, "mapbody hooks: Validate case %u left at 0x%x with %u\n", (unsigned)k,
+                        (unsigned)where, (unsigned)get32(stack + 80));
+                bad++;
+            }
+        } else {
+            c.r[3] = 0x30000000u;
+            c.r[4] = map_at + fork_len;
+            c.stop[0] = 0xB490u;
+            c.stop[1] = 0x24F5Cu;
+            where = ppc_run(&c, 0x24F58u);
+            if (where != (k == 4 ? 0x24F5Cu : 0xB490u) || c.r[3] != 0x30000000u) {
+                fprintf(stderr, "mapbody hooks: 'lang' case %u left at 0x%x, r3 0x%x\n", (unsigned)k,
+                        (unsigned)where, (unsigned)c.r[3]);
+                bad++;
+            }
+        }
+    }
+    return bad;
+}
+
+static void case_mapbody_patch_ok(void)
+{
+    ch_buf b, e, out;
+    char sha_in[65], sha_out[65];
+    mbf_fork(&b, 0);
+    mbf_expected(&e, &b);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_coreres_map_body_patch(&b, MBF_M_LEN, sha_in, sha_out, &out);
+    if (out.len != e.len || memcmp(out.p, e.p, out.len) != 0) {
+        fprintf(stderr, "mapbody_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    if (mbf_hooks(&out))
+        return;
+    g_hook_returned = 1;
+}
+
+/* member 0 of the real input fork is 164,624 B (its cfrg entry); member 1 (448 B) follows it */
+static void case_mapbody_real_ok(void)
+{
+    ch_buf b, r, out;
+    if (!fbb20_read_pair("mapbody_real_ok", "/build/f35_38/cr.data", "/build/f35_38/CoreResources.b8.pef", &b, &r))
+        return;
+    ch_stage4b_test_coreres_map_body_patch(&b, 164624u, NULL, NULL, &out);
+    if (out.len != r.len || memcmp(out.p, r.p, out.len) != 0) {
+        fprintf(stderr, "mapbody_real_ok: result differs from CoreResources.b8.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ fontobjects_directory_check (F-37).
+ * A synthetic FontObjectsBundle data fork with the 72 old words and the checked anchors; the patched window is
+ * run by the interpreter with stand-ins for the Resource Manager and table cache calls. */
+#define FD_CODE_OFF 0x80u
+#define FD_CODE_LEN 0xE82Cu
+#define FD_LEN (FD_CODE_OFF + FD_CODE_LEN + 0x40u)
+#define FD_SITE 0x75ACu
+
+static const uint32_t fd_before[72] = {
+    0x38A1003Cu, 0x90A1005Cu, 0x38C1005Cu, 0x38E00001u, 0x90E60008u, 0x3900001Cu, 0x91060004u, 0x81210098u,
+    0x80690008u, 0x81410098u, 0x808A000Cu, 0x38A00000u, 0x4800719Du, 0x80410014u, 0x9061006Cu, 0x8081006Cu,
+    0x2C040000u, 0x41820014u, 0x80A1006Cu, 0x2C85FDA1u, 0x41860008u, 0x480000CCu, 0x38C1003Cu, 0xA0E60004u,
+    0x54E72036u, 0x38E7000Cu, 0x3901005Cu, 0x90E80004u, 0x81210098u, 0x80690000u, 0x80880004u, 0x4BFFCC55u,
+    0x60000000u, 0x90610070u, 0x80810070u, 0x28040000u, 0x40820008u, 0x4800008Cu, 0x80610070u, 0x4BFFDE7Du,
+    0x60000000u, 0x9061005Cu, 0x80810098u, 0x80640008u, 0x80A10098u, 0x8085000Cu, 0x38C1005Cu, 0x38A00000u,
+    0x4800710Du, 0x80410014u, 0x9061006Cu, 0x8081006Cu, 0x2C040000u, 0x41820028u, 0x80A1006Cu, 0x2C85FDA1u,
+    0x4186001Cu, 0x80C10098u, 0x80660000u, 0x80810070u, 0x4BFFCD1Du, 0x60000000u, 0x48000028u, 0x3861005Cu,
+    0x80A30004u, 0x38A50018u, 0x80810098u, 0x80640000u, 0x80810070u, 0x4BFFCF15u, 0x60000000u, 0x90610038u
+};
+static const uint32_t fd_after[72] = {
+    0x81210098u, 0x80690008u, 0x8089000Cu, 0x38A10068u, 0x48006F95u, 0x80410014u, 0x2C030000u, 0x40820104u,
+    0x81010068u, 0x2808000Cu, 0x418000F8u, 0x38A1003Cu, 0x90A1005Cu, 0x38E0001Cu, 0x90E10060u, 0x38E00001u,
+    0x90E10064u, 0x81210098u, 0x80690008u, 0x8089000Cu, 0x38A00000u, 0x38C1005Cu, 0x48007175u, 0x80410014u,
+    0x2C030000u, 0x4182000Cu, 0x2C03FDA1u, 0x408200B4u, 0x80A1003Cu, 0x2C050000u, 0x418200A8u, 0xA0E10040u,
+    0x28071000u, 0x4181009Cu, 0x54E72036u, 0x38E7000Cu, 0x81010068u, 0x7C074040u, 0x41810088u, 0x90E10060u,
+    0x81210098u, 0x80690000u, 0x7CE43B78u, 0x4BFFCC25u, 0x90610070u, 0x28030000u, 0x41820068u, 0x4BFFDE5Du,
+    0x9061005Cu, 0x81210098u, 0x80690008u, 0x8089000Cu, 0x38A00000u, 0x38C1005Cu, 0x480070F5u, 0x80410014u,
+    0x2C030000u, 0x41820020u, 0x2C03FDA1u, 0x41820018u, 0x81210098u, 0x80690000u, 0x80810070u, 0x4BFFCD11u,
+    0x48000020u, 0x81210098u, 0x80690000u, 0x80810070u, 0x80A10060u, 0x38A50018u, 0x4BFFCF11u, 0x90610038u
+};
+static const uint32_t fd_need[10][2] = {
+    { 0x7550u, 0x7C0802A6u }, { 0x7558u, 0x9421FF80u }, { 0x755Cu, 0x90610098u }, { 0x76CCu, 0x4BFFCB39u },
+    { 0x427Cu, 0x7C0802A6u }, { 0x54C4u, 0x7C0802A6u }, { 0x43B8u, 0x7C0802A6u }, { 0x45D4u, 0x7C0802A6u },
+    { 0xE550u, 0x8182FE20u }, { 0xE778u, 0x8182FDF8u }
+};
+
+/* corrupt: 0 none, 1 first window word, 2 last window word, 3.. fd_need[corrupt - 3] */
+static void fd_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, FD_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, FD_CODE_LEN, FD_CODE_LEN, FD_CODE_LEN, FD_CODE_OFF, 0);
+    for (i = 0; i + 4 <= FD_CODE_LEN; i += 4)
+        put32(p + FD_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    for (i = 0; i < 72; i++)
+        put32(p + FD_CODE_OFF + FD_SITE + 4 * i, fd_before[i]);
+    for (i = 0; i < 10; i++)
+        put32(p + FD_CODE_OFF + fd_need[i][0], fd_need[i][1]);
+    if (corrupt == 1)
+        p[FD_CODE_OFF + FD_SITE + 3] ^= 0x01;
+    else if (corrupt == 2)
+        p[FD_CODE_OFF + FD_SITE + 4 * 71 + 3] ^= 0x01;
+    else if (corrupt >= 3)
+        p[FD_CODE_OFF + fd_need[corrupt - 3][0] + 3] ^= 0x01;
+}
+
+static void fd_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    fd_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_fontobjects_directory_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_fontdir_wrong_hash(void) { fd_case(0, 1); }
+static void case_fontdir_wrong_first(void) { fd_case(1, 0); }
+static void case_fontdir_wrong_last(void) { fd_case(2, 0); }
+static void case_fontdir_wrong_leave(void) { fd_case(6, 0); }
+static void case_fontdir_wrong_glue(void) { fd_case(11, 0); }
+static void case_fontdir_wrong_result(void) { fd_case(0, 0); }
+
+static struct {
+    uint32_t size, numtables, version; /* the font resource */
+    uint32_t size_err, read_err1, read_err2, no_cache;
+    unsigned reads, news, inits, disposes;
+    uint32_t new_len, read_len2, init_len;
+} fd_mock;
+
+static void fd_call(ppc_cpu *c, uint32_t target)
+{
+    uint32_t r3 = 0, k;
+
+    switch (target) {
+    case 0xE550u: /* RMCGetResourceSize(ref0, ref1, &size) */
+        if (c->r[3] != 0x11111111u || c->r[4] != 0x22222222u)
+            c->fault = 1;
+        ppc_store(c, c->r[5], fd_mock.size);
+        r3 = fd_mock.size_err;
+        break;
+    case 0xE778u: { /* RMCReadResource(ref0, ref1, 0, iov) */
+        const uint32_t buf = ppc_load(c, c->r[6], 4), len = ppc_load(c, c->r[6] + 4, 4);
+        uint8_t hdr[28] = { 0 };
+        fd_mock.reads++;
+        if (c->r[3] != 0x11111111u || c->r[4] != 0x22222222u || c->r[5] != 0 || ppc_load(c, c->r[6] + 8, 4) != 1)
+            c->fault = 1;
+        put32(hdr, fd_mock.version);
+        put16(hdr + 4, fd_mock.numtables);
+        if (fd_mock.reads == 1) {
+            uint8_t *p = ppc_mem(c, buf, 28);
+            if (len != 28)
+                c->fault = 1;
+            if (p)
+                memcpy(p, hdr, fd_mock.size < 28 ? fd_mock.size : 28);
+            r3 = fd_mock.read_err1 ? fd_mock.read_err1 : fd_mock.size < 28 ? (uint32_t)-607 : 0;
+        } else {
+            fd_mock.read_len2 = len;
+            if (buf != 0x40000000u || len > fd_mock.size)
+                c->fault = 1;
+            r3 = fd_mock.read_err2;
+        }
+        break;
+    }
+    case 0x427Cu: /* TCNewDirectoryCache(font, length) */
+        fd_mock.news++;
+        fd_mock.new_len = c->r[4];
+        r3 = fd_mock.no_cache ? 0 : 0x50000000u;
+        if (c->r[3] != 0x33333333u)
+            c->fault = 1;
+        break;
+    case 0x54C4u: /* TCCacheToDirectory(cache) */
+        r3 = 0x40000000u;
+        if (c->r[3] != 0x50000000u)
+            c->fault = 1;
+        break;
+    case 0x45D4u: /* TCInitDirectoryCache(font, cache, length + 0x18) */
+        fd_mock.inits++;
+        fd_mock.init_len = c->r[5];
+        r3 = 0x60000000u;
+        if (c->r[3] != 0x33333333u || c->r[4] != 0x50000000u)
+            c->fault = 1;
+        break;
+    case 0x43B8u: /* TCDisposeDirectoryCache(font, cache) */
+        fd_mock.disposes++;
+        if (c->r[3] != 0x33333333u || c->r[4] != 0x50000000u)
+            c->fault = 1;
+        break;
+    default: c->fault = 1; break;
+    }
+    /* a callee may change every volatile register */
+    for (k = 4; k <= 12; k++)
+        c->r[k] = 0xBAD00000u + k;
+    c->r[0] = 0xBAD00000u;
+    c->ctr = 0xBADu;
+    c->cr[0] = c->cr[1] = 1;
+    c->r[3] = r3;
+}
+
+/* Run the patched window once; returns 56(r1), the function's result (0 = no directory), or 1 on a fault. */
+static uint32_t fd_run(const ch_buf *b)
+{
+    static uint32_t code[FD_CODE_LEN / 4u];
+    static uint8_t stack[0x100], rec[16];
+    ppc_cpu c;
+    uint32_t i;
+
+    for (i = 0; i < FD_CODE_LEN / 4u; i++)
+        code[i] = get32(b->p + FD_CODE_OFF + 4u * i);
+    memset(stack, 0xA5, sizeof stack);
+    put32(stack + 56, 0);
+    put32(stack + 152, 0x20000000u);
+    put32(rec, 0x33333333u);
+    put32(rec + 8, 0x11111111u);
+    put32(rec + 12, 0x22222222u);
+    fd_mock.reads = fd_mock.news = fd_mock.inits = fd_mock.disposes = 0;
+    memset(&c, 0, sizeof c);
+    c.r[1] = 0x10000000u;
+    c.reg[0].base = 0x10000000u;
+    c.reg[0].len = sizeof stack;
+    c.reg[0].p = stack;
+    c.reg[1].base = 0x20000000u;
+    c.reg[1].len = sizeof rec;
+    c.reg[1].p = rec;
+    c.n_reg = 2;
+    c.code = code;
+    c.n_code = FD_CODE_LEN / 4u;
+    c.call = fd_call;
+    c.stop[0] = 0x76CCu;
+    if (ppc_run(&c, FD_SITE) != 0x76CCu || c.fault)
+        return 1;
+    return get32(stack + 56);
+}
+
+/* one font: size, table count, version, then the expected result, cache requests, inits and disposes */
+static int fd_font(const ch_buf *b, const char *tag, uint32_t size, uint32_t numtables, uint32_t version,
+                   uint32_t result, unsigned news, unsigned inits, unsigned disposes)
+{
+    uint32_t got;
+    fd_mock.size = size;
+    fd_mock.numtables = numtables;
+    fd_mock.version = version;
+    got = fd_run(b);
+    if (got != result || fd_mock.news != news || fd_mock.inits != inits || fd_mock.disposes != disposes ||
+        (inits && (fd_mock.new_len != 12 + 16 * numtables || fd_mock.read_len2 != fd_mock.new_len ||
+                   fd_mock.init_len != fd_mock.new_len + 24))) {
+        fprintf(stderr, "fontdir %s: result 0x%x, %u new, %u init, %u dispose\n", tag, (unsigned)got,
+                fd_mock.news, fd_mock.inits, fd_mock.disposes);
+        return 1;
+    }
+    return 0;
+}
+
+static int fd_behaviour(const ch_buf *b)
+{
+    const uint32_t ttf = 0x00010000u, ok = 0x60000000u;
+    int bad = 0;
+
+    memset(&fd_mock, 0, sizeof fd_mock);
+    bad += fd_font(b, "good", 1000, 3, ttf, ok, 1, 1, 0);
+    bad += fd_font(b, "exact size", 60, 3, ttf, ok, 1, 1, 0);
+    bad += fd_font(b, "no tables, 12 bytes (short header read)", 12, 0, ttf, ok, 1, 1, 0);
+    bad += fd_font(b, "0x1000 tables", 12 + 16 * 0x1000, 0x1000, ttf, ok, 1, 1, 0);
+    bad += fd_font(b, "one byte short", 59, 3, ttf, 0, 0, 0, 0);
+    bad += fd_font(b, "empty", 0, 3, ttf, 0, 0, 0, 0);
+    bad += fd_font(b, "11 bytes", 11, 0, ttf, 0, 0, 0, 0);
+    bad += fd_font(b, "version 0", 1000, 3, 0, 0, 0, 0, 0);
+    bad += fd_font(b, "0x1001 tables", 0x100000u, 0x1001, ttf, 0, 0, 0, 0);
+    bad += fd_font(b, "0xFFFF tables", 1000, 0xFFFF, ttf, 0, 0, 0, 0);
+    fd_mock.size_err = (uint32_t)-192;
+    bad += fd_font(b, "no size", 1000, 3, ttf, 0, 0, 0, 0);
+    fd_mock.size_err = 0;
+    fd_mock.read_err1 = (uint32_t)-192;
+    bad += fd_font(b, "header read fails", 1000, 3, ttf, 0, 0, 0, 0);
+    fd_mock.read_err1 = 0;
+    fd_mock.no_cache = 1;
+    bad += fd_font(b, "no cache block", 1000, 3, ttf, 0, 1, 0, 0);
+    fd_mock.no_cache = 0;
+    fd_mock.read_err2 = (uint32_t)-192;
+    bad += fd_font(b, "directory read fails", 1000, 3, ttf, 0, 1, 0, 1);
+    fd_mock.read_err2 = (uint32_t)-607;
+    bad += fd_font(b, "directory read short", 1000, 3, ttf, ok, 1, 1, 0);
+    fd_mock.read_err2 = 0;
+    return bad;
+}
+
+static void case_fontdir_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    fd_fork(&b, 0);
+    fd_fork(&e, 0);
+    for (i = 0; i < 72; i++)
+        put32(e.p + FD_CODE_OFF + FD_SITE + 4 * i, fd_after[i]);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_fontobjects_directory_patch(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "fontdir_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    if (fd_behaviour(&b))
+        return;
+    g_hook_returned = 1;
+}
+
+static void case_fontdir_real_ok(void)
+{
+    ch_buf b, r;
+    if (!fbb20_read_pair("fontdir_real_ok", "/build/f35_38/fo.data", "/build/f35_38/FontObjectsBundle.b8.pef", &b, &r))
+        return;
+    ch_stage4b_test_fontobjects_directory_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "fontdir_real_ok: result differs from FontObjectsBundle.b8.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ patches_unimplemented_trap_set (FBB-14).
+ * A synthetic Patches data fork (the real length and code section place) with the 13 old words; the patched
+ * instructions are run by the interpreter. */
+#define TS_CODE_OFF 0x7B0u
+#define TS_CODE_LEN 0x25E0u
+#define TS_LEN 14724u
+
+static const uint32_t ts_at[13] = { 0x1294u, 0x133Cu, 0x1340u, 0x1344u, 0x1348u, 0x1394u, 0x1398u,
+                                    0x139Cu, 0x13A0u, 0x13A4u, 0x13A8u, 0x13ACu, 0x13B0u };
+static const uint32_t ts_before[13] = { 0x41810100u, 0x38600000u, 0x2C030000u, 0x41820008u, 0x48000090u,
+                                        0x38600000u, 0x2C030000u, 0x41820008u, 0x48000038u, 0x388200BCu,
+                                        0x30A4089Cu, 0x30E408A4u, 0x310408C0u };
+static const uint32_t ts_after[13] = { 0x418100B8u, 0x80610044u, 0x2C030003u, 0x40820008u, 0x4800004Cu,
+                                       0x80810040u, 0x38A00000u, 0x90A4000Cu, 0x98A40011u, 0xA0C40012u,
+                                       0x70C6FFDFu, 0xB0C40012u, 0x4BFFFF60u };
+
+/* corrupt: 0 none, else word ts_at[corrupt - 1] is wrong */
+static void ts_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, TS_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, TS_CODE_LEN, TS_CODE_LEN, TS_CODE_LEN, TS_CODE_OFF, 0);
+    for (i = 0; i + 4 <= TS_CODE_LEN; i += 4)
+        put32(p + TS_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    for (i = 0; i < 13; i++)
+        put32(p + TS_CODE_OFF + ts_at[i], ts_before[i]);
+    if (corrupt)
+        p[TS_CODE_OFF + ts_at[corrupt - 1] + 3] ^= 0x01;
+}
+
+static void ts_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    ts_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_patches_trap_set_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_trapset_wrong_hash(void) { ts_case(0, 1); }
+static void case_trapset_wrong_bgt(void) { ts_case(1, 0); }
+static void case_trapset_wrong_kind(void) { ts_case(2, 0); }
+static void case_trapset_wrong_kind_last(void) { ts_case(5, 0); }
+static void case_trapset_wrong_block(void) { ts_case(6, 0); }
+static void case_trapset_wrong_block_last(void) { ts_case(13, 0); }
+static void case_trapset_wrong_result(void) { ts_case(0, 0); }
+
+/* Run the patched code from `from` until one of the two stops; the kind is at 68(r1) and the routine
+ * descriptor's address at 64(r1). */
+static uint32_t ts_run(const ch_buf *b, uint32_t from, uint32_t stop0, uint32_t stop1, uint32_t kind,
+                       uint8_t desc[32])
+{
+    static uint32_t code[TS_CODE_LEN / 4u];
+    uint8_t stack[0x80];
+    ppc_cpu c;
+    uint32_t i, where;
+
+    for (i = 0; i < TS_CODE_LEN / 4u; i++)
+        code[i] = get32(b->p + TS_CODE_OFF + 4u * i);
+    memset(stack, 0, sizeof stack);
+    put32(stack + 64, 0x20000000u);
+    put32(stack + 68, kind);
+    memset(&c, 0, sizeof c);
+    c.r[1] = 0x10000000u;
+    c.reg[0].base = 0x10000000u;
+    c.reg[0].len = sizeof stack;
+    c.reg[0].p = stack;
+    c.reg[1].base = 0x20000000u;
+    c.reg[1].len = 32;
+    c.reg[1].p = desc;
+    c.n_reg = 2;
+    c.code = code;
+    c.n_code = TS_CODE_LEN / 4u;
+    c.stop[0] = stop0;
+    c.stop[1] = stop1;
+    where = ppc_run(&c, from);
+    return c.fault ? 0xFFFFFFFFu : where;
+}
+
+static int ts_behaviour(const ch_buf *b)
+{
+    uint8_t desc[32], want[32];
+    unsigned i;
+    int bad = 0;
+
+    for (i = 0; i < 32; i++)
+        desc[i] = want[i] = 0xFF;
+    memset(want + 12, 0, 4); /* procInfo */
+    want[17] = 0;            /* ISA */
+    want[19] = 0xDF;         /* flags: 0x20 cleared, the others kept */
+    if (ts_run(b, 0x1394u, 0x1310u, 0, 3, desc) != 0x1310u || memcmp(desc, want, 32) != 0) {
+        fprintf(stderr, "trapset: the reused block does not leave the expected descriptor\n");
+        bad++;
+    }
+    if (ts_run(b, 0x133Cu, 0x1394u, 0x134Cu, 3, desc) != 0x1394u) {
+        fprintf(stderr, "trapset: kind 3 does not reach the reused block\n");
+        bad++;
+    }
+    if (ts_run(b, 0x133Cu, 0x1394u, 0x134Cu, 4, desc) != 0x134Cu) {
+        fprintf(stderr, "trapset: kind 4 does not reach its assert\n");
+        bad++;
+    }
+    return bad;
+}
+
+static void case_trapset_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    ts_fork(&b, 0);
+    ts_fork(&e, 0);
+    for (i = 0; i < 13; i++)
+        put32(e.p + TS_CODE_OFF + ts_at[i], ts_after[i]);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_patches_trap_set_patch(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "trapset_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    if (ts_behaviour(&b))
+        return;
+    g_hook_returned = 1;
+}
+
+/* the input is the fork on the batch 7 goldens (scratch copy), the reference the finished FBB-14 library */
+static void case_trapset_real_ok(void)
+{
+    ch_buf b, r;
+    if (!fbb20_read_pair("trapset_real_ok", "/build/f35_38/pa.data", "/build/fbb14_b4/Patches.fix.pef", &b, &r))
+        return;
+    ch_stage4b_test_patches_trap_set_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "trapset_real_ok: result differs from Patches.fix.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ lowmem_hwcfgflags (FBB-14).
+ * A synthetic LowMem data fork: the code section at container offset 0x80, a word pattern, and the five old
+ * words at code+0xB78, written out independently of stage4b.c. */
+#define HW_CODE_OFF 0x80u
+#define HW_CODE_LEN 0x1000u
+#define HW_LEN 0x1100u
+
+static const uint32_t hw_before[5] = { 0x38600398u, 0x5463043Eu, 0x38800004u, 0x5484043Eu, 0x480132FDu };
+static const uint32_t hw_after[5] = { 0x3860EC00u, 0xB0600B22u, 0x60000000u, 0x60000000u, 0x60000000u };
+
+/* corrupt: 0 none, else old word corrupt - 1 is wrong */
+static void hw_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, HW_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, HW_CODE_LEN, HW_CODE_LEN, HW_CODE_LEN, HW_CODE_OFF, 0);
+    for (i = 0; i + 4 <= HW_CODE_LEN; i += 4)
+        put32(p + HW_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    for (i = 0; i < 5; i++)
+        put32(p + HW_CODE_OFF + 0xB78u + 4u * i, hw_before[i]);
+    if (corrupt)
+        p[HW_CODE_OFF + 0xB78u + 4u * (unsigned)(corrupt - 1) + 3] ^= 0x01;
+}
+
+static void hw_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    hw_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_lowmem_hwcfg_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_hwcfg_wrong_hash(void) { hw_case(0, 1); }
+static void case_hwcfg_wrong_word1(void) { hw_case(1, 0); }
+static void case_hwcfg_wrong_word2(void) { hw_case(2, 0); }
+static void case_hwcfg_wrong_word3(void) { hw_case(3, 0); }
+static void case_hwcfg_wrong_word4(void) { hw_case(4, 0); }
+static void case_hwcfg_wrong_call(void) { hw_case(5, 0); }
+static void case_hwcfg_wrong_result(void) { hw_case(0, 0); }
+
+/* exactly the five words change, the length does not */
+static void case_hwcfg_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i;
+    hw_fork(&b, 0);
+    hw_fork(&e, 0);
+    for (i = 0; i < 5; i++)
+        put32(e.p + HW_CODE_OFF + 0xB78u + 4u * i, hw_after[i]);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_lowmem_hwcfg_patch(&b, sha_in, sha_out);
+    if (b.len != HW_LEN || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "hwcfg_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* the D11E4 library itself (scratch copy), with the pinned hashes; the reference is the patched library */
+static void case_hwcfg_real_ok(void)
+{
+    ch_buf b, r;
+    if (!fbb20_read_pair("hwcfg_real_ok", "/build/f35_38/LowMem.d11e4.pef", "/build/f35_38/LowMem.op65.pef", &b, &r))
+        return;
+    ch_stage4b_test_lowmem_hwcfg_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "hwcfg_real_ok: result differs from LowMem.op65.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 static const tc_case g_cases[] = {
     { "104_header_past_end", 1, "header points outside the fork", case_104_header_past_end },
     { "111_type_list", 1, "type list out of range", case_111_type_list },
@@ -2647,6 +3589,47 @@ static const tc_case g_cases[] = {
     { "exactlen_wrong_result", 1, "FBB-20 CoreResources result is not the expected bytes", case_exactlen_wrong_result },
     { "exactlen_patch_ok", 0, NULL, case_exactlen_patch_ok },
     { "exactlen_real_ok", 0, NULL, case_exactlen_real_ok },
+    { "mapbody_wrong_hash", 1, "refusing the F-36 patch", case_mapbody_wrong_hash },
+    { "mapbody_wrong_stwu", 1, "unexpected CoreResources bytes at code+0x16d68", case_mapbody_wrong_stwu },
+    { "mapbody_wrong_this", 1, "unexpected CoreResources bytes at code+0x16d74", case_mapbody_wrong_this },
+    { "mapbody_wrong_site", 1, "unexpected CoreResources bytes at code+0x16ec0", case_mapbody_wrong_site },
+    { "mapbody_wrong_next", 1, "unexpected CoreResources bytes at code+0x16ec4", case_mapbody_wrong_next },
+    { "mapbody_wrong_resume", 1, "unexpected CoreResources bytes at code+0x16ec8", case_mapbody_wrong_resume },
+    { "mapbody_wrong_lang", 1, "unexpected CoreResources bytes at code+0x24f00", case_mapbody_wrong_lang },
+    { "mapbody_wrong_lang2", 1, "unexpected CoreResources bytes at code+0x24f04", case_mapbody_wrong_lang2 },
+    { "mapbody_wrong_good", 1, "unexpected CoreResources bytes at code+0x24f58", case_mapbody_wrong_good },
+    { "mapbody_wrong_bad", 1, "unexpected CoreResources bytes at code+0x24f5c", case_mapbody_wrong_bad },
+    { "mapbody_wrong_result", 1, "F-36 CoreResources result is not the expected bytes", case_mapbody_wrong_result },
+    { "fontdir_wrong_hash", 1, "refusing the F-37 patch", case_fontdir_wrong_hash },
+    { "fontdir_wrong_first", 1, "unexpected FontObjectsBundle bytes at code+0x75ac", case_fontdir_wrong_first },
+    { "fontdir_wrong_last", 1, "unexpected FontObjectsBundle bytes at code+0x76c8", case_fontdir_wrong_last },
+    { "fontdir_wrong_leave", 1, "unexpected FontObjectsBundle bytes at code+0x76cc", case_fontdir_wrong_leave },
+    { "fontdir_wrong_glue", 1, "unexpected FontObjectsBundle bytes at code+0xe550", case_fontdir_wrong_glue },
+    { "fontdir_wrong_result", 1, "F-37 FontObjectsBundle result is not the expected bytes", case_fontdir_wrong_result },
+    { "mapbody_rules_ok", 0, NULL, case_mapbody_rules_ok },
+    { "mapbody_equiv_ok", 0, NULL, case_mapbody_equiv_ok },
+    { "mapbody_patch_ok", 0, NULL, case_mapbody_patch_ok },
+    { "mapbody_real_ok", 0, NULL, case_mapbody_real_ok },
+    { "fontdir_patch_ok", 0, NULL, case_fontdir_patch_ok },
+    { "fontdir_real_ok", 0, NULL, case_fontdir_real_ok },
+    { "trapset_wrong_hash", 1, "refusing the FBB-14 patch", case_trapset_wrong_hash },
+    { "trapset_wrong_bgt", 1, "unexpected Patches bytes at code+0x1294", case_trapset_wrong_bgt },
+    { "trapset_wrong_kind", 1, "unexpected Patches bytes at code+0x133c", case_trapset_wrong_kind },
+    { "trapset_wrong_kind_last", 1, "unexpected Patches bytes at code+0x1348", case_trapset_wrong_kind_last },
+    { "trapset_wrong_block", 1, "unexpected Patches bytes at code+0x1394", case_trapset_wrong_block },
+    { "trapset_wrong_block_last", 1, "unexpected Patches bytes at code+0x13b0", case_trapset_wrong_block_last },
+    { "trapset_wrong_result", 1, "FBB-14 Patches result is not the expected bytes", case_trapset_wrong_result },
+    { "trapset_patch_ok", 0, NULL, case_trapset_patch_ok },
+    { "trapset_real_ok", 0, NULL, case_trapset_real_ok },
+    { "hwcfg_wrong_hash", 1, "refusing the HWCfgFlags patch", case_hwcfg_wrong_hash },
+    { "hwcfg_wrong_word1", 1, "unexpected LowMem bytes at code+0xb78", case_hwcfg_wrong_word1 },
+    { "hwcfg_wrong_word2", 1, "unexpected LowMem bytes at code+0xb7c", case_hwcfg_wrong_word2 },
+    { "hwcfg_wrong_word3", 1, "unexpected LowMem bytes at code+0xb80", case_hwcfg_wrong_word3 },
+    { "hwcfg_wrong_word4", 1, "unexpected LowMem bytes at code+0xb84", case_hwcfg_wrong_word4 },
+    { "hwcfg_wrong_call", 1, "unexpected LowMem bytes at code+0xb88", case_hwcfg_wrong_call },
+    { "hwcfg_wrong_result", 1, "HWCfgFlags LowMem result is not the expected bytes", case_hwcfg_wrong_result },
+    { "hwcfg_patch_ok", 0, NULL, case_hwcfg_patch_ok },
+    { "hwcfg_real_ok", 0, NULL, case_hwcfg_real_ok },
     { "aenull_wrong_hash", 1, "refusing the F-40 patch", case_aenull_wrong_hash },
     { "aenull_wrong_first", 1, "unexpected AppleEventsLib bytes at code+0x4ee8", case_aenull_wrong_first },
     { "aenull_wrong_last", 1, "unexpected AppleEventsLib bytes at code+0x4f64", case_aenull_wrong_last },

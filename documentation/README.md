@@ -52,6 +52,9 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-32](failures/F-32_aedatamodel-descriptor-check.md) | All current builds | VISE installers and the Finder's alias crash: `AEDataModel` takes a descriptor that is not its own (a B4 failure) | Cleared, promoted 2026-12-20 |
 | [F-33](failures/F-33_printer-utility-lang-resource.md) | All current builds | Apple Printer Utility: a program's own `'lang'` resource stops the resource server (a B4 failure) | Cleared, promoted 2026-12-19 |
 | [F-34](failures/F-34_macbench-fond-registration.md) | All current builds | MacBench: font registration follows a private `FOND` offset and the Finder dies; D11E4 also frees the record's copy too early (a B4 failure) | Cleared, promoted 2026-12-19 |
+| [F-35](failures/F-35_lang-resource-past-the-first-check.md) | all current builds | A damaged `'lang'` resource gets past F-33's check and brings the system down (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
+| [F-36](failures/F-36_resource-map-offsets.md) | all current builds | Damaged resource maps make the resource server panic (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
+| [F-37](failures/F-37_sfnt-table-directory.md) | all current builds | One damaged TrueType font stops every later font call (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
 | [F-39](failures/F-39_getdiraccess-not-implemented.md) | all current builds | `PBHGetDirAccess` answers "Not implemented" although D11E4 contains the working code (a B4 failure) | Cleared, promoted 2026-12-21 (batch 6) |
 | [F-40](failures/F-40_apple-event-empty-target.md) | all current builds | An Apple event cannot be created while its target address is still empty (a B4 failure) | Cleared, promoted 2026-12-22 (batch 7) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
@@ -67,6 +70,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-11](failures/FBB-11_macdraw-cancel-stack.md) | 68K runtime | MacDraw Cancel (released stack) | Cleared, promoted 2026-12-08 |
 | [FBB-12](failures/FBB-12_exception-exit-cleanup.md) | 68K runtime | Exception-exit cleanup ran once per boot (a B4 failure) | Fixed, promoted 2026-12-16 |
 | [FBB-13](failures/FBB-13_dead-stack-window-stays-drawn.md) | 68K runtime | A crashed program's stack-resident window stays drawn (a B4 failure) | Cleared, promoted 2026-12-20 |
+| [FBB-14](failures/FBB-14_quicktime-installer-aux-test.md) | 68K runtime | The QuickTime 2.5 installer takes Copland for A/UX and makes a system call that does not exist here (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
 | [FBB-15](failures/FBB-15_ctb-argument-order.md) | 68K runtime | GraphicConverter crashes at launch: Communications Toolbox arguments reach the Toolbox in the wrong order (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4) |
 | [FBB-16](failures/FBB-16_sound-queue-full-status-register.md) | 68K runtime | Speedometer crashes: the Sound Manager's queue-full path sets SR to 0; resource forks lengthened on disk (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); FBB-20 split off, cleared 2026-12-22 |
 | [FBB-17](failures/FBB-17_drawmenubar-showwindow-recursion.md) | 68K runtime | SimpleText crashes at launch: DrawMenuBar and its add-on's ShowWindow patch call each other (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); next: FBB-21 |
