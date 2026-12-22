@@ -150,10 +150,13 @@ static void Refused(const char *what)
     MakeOriginal();
 }
 
+/* Checked at compile time: a constant CHECK() is C4127 under MSVC /W4 /WX. A negative array size is the failure. */
+typedef char osdispatch_layout_check[(sizeof(OSDispatchRecord) == 20 &&
+                                      sizeof(OSDispatchDescriptor) == 12 + 52 * 20) ? 1 : -1];
+typedef char osdispatch_trap_index_check[(kOSDispatchTrapIndex == (0xA88F & 0x3FF)) ? 1 : -1];
+
 int main(void)
 {
-    CHECK(sizeof(OSDispatchRecord) == 20 && sizeof(OSDispatchDescriptor) == 12 + 52 * 20, "layout");
-    CHECK(kOSDispatchTrapIndex == (0xA88F & 0x3FF), "trap index");
     MakeOriginal();
 
     gNoTable = 1;
