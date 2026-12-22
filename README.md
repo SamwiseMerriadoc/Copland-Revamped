@@ -27,7 +27,7 @@ The downloads are not signed, so Windows and Mac OS X ask once before the first 
 | **Power Macintosh 7100/66 and 7100/80** | `pm7100` | 72 or 136 MB | **Full test suite on every release image.** |
 | Power Macintosh 7200, 8500 and 9500; Power Macintosh 6100, Performa 6110CD–6118CD and 8100 | `pm7200`, `pm8500`, `pm9500`, `pm6100`, `pm8100` | see the [Power Patcher's machine list](tools/power-patcher/README.md) | Start up to the Finder at their smallest and largest memory and report their own model and memory (2026-12-19). Not covered by the full test suite. |
 
-"Full test suite" means the Copland Stress Suite ([CST-01 to CST-15](documentation/testing/CST_Suite_Specification.md)) and the resource-file tests of the [whole-system suite](documentation/testing/B4_Whole_System_Test_Suite_Design.md). They run on all three machines before each update of the images. Latest pass: 2026-12-20.
+"Full test suite" means the Copland Stress Suite ([CST-01 to CST-15](documentation/testing/CST_Suite_Specification.md)) and the resource-file tests of the [whole-system suite](documentation/testing/B4_Whole_System_Test_Suite_Design.md). They run on all three machines before each update of the images. Latest pass of the stress suite on all three: 2026-12-21. The resource-file tests showed no new or changed failure that day; the ones they already found (F-35 to F-38) are still open.
 
 ### Other emulators
 
@@ -57,15 +57,15 @@ The Power Patcher can also write a disk for a BlueSCSI adapter in a real Power M
 
 **Patched Apple Copland D11E4 binaries (live emulation):**
 
-- **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-20. The Beige G3 now reports itself as a Power Mac G3 (Gestalt 510).
-- **Blue Box (classic 68K environment):** System 7.5.5-era programs are compared side by side with two native System 7.5.5 reference machines (DingusPPC Power Mac 7500 and QEMU Quadra 800). A crashing 68K program ends with the native "unexpectedly quit" alert, as on 7.5.5 ([F-24](documentation/failures/F-24_blue-box-68k-bus-error.md)). The seven programs of the comparison set — ClarisWorks, HyperCard, MacDraw Pro, Disinfectant, TattleTech, ResEdit and Lemmings — launch, work and quit on `pm7500` and `pmg3dt` with no task halts (2026-12-08); failures FBB-1 to FBB-11 are cleared ([failure ledger](documentation/failures/LEDGER.md)). Known differences that remain (HyperCard's System menu, a late Finder repaint) are carried into B4.
+- **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-21. The Beige G3 now reports itself as a Power Mac G3 (Gestalt 510).
+- **Blue Box (classic 68K environment):** System 7.5.5-era programs are compared side by side with two native System 7.5.5 reference machines (DingusPPC Power Mac 7500 and QEMU Quadra 800). A crashing 68K program ends with the native "unexpectedly quit" alert, as on 7.5.5 ([F-24](documentation/failures/F-24_blue-box-68k-bus-error.md)). The seven programs of the comparison set — ClarisWorks, HyperCard, MacDraw Pro, Disinfectant, TattleTech, ResEdit and Lemmings — launch, work and quit on `pm7500` and `pmg3dt` with no task halts (2026-12-08); failures FBB-1 to FBB-13 and FBB-15 to FBB-19 are cleared ([failure ledger](documentation/failures/LEDGER.md)). The latest fixes (2026-12-21) cover launch crashes in GraphicConverter, Speedometer and SimpleText, HyperCard's menu dividers, and MacDraw Pro on the 7100. SimpleText now starts but then hangs (FBB-21, open). One known difference remains: HyperCard's System menus are not in the images yet.
 - **More RAM (2026-12-07):** the images boot with up to 1024 MB (Power Mac 7500/7200/8500 image) and 768 MB (Beige G3 image), the machines' maximums ([F-28](documentation/failures/F-28_pci-boot-above-340mb.md), [F-29](documentation/failures/F-29_pci-high-ram-lock-ids.md)).
-- **In progress (B4):** more Power Mac models. The 6100, 7100, 8100, 7200, 7500, 8500 and 9500 families, including the Performa 611x, boot to the Finder and report their own machine type (2026-12-07). Known limitation: on a 6100 with two SIMM banks, a disk DMA transfer that crosses the banks aborts in the emulator, so the 6100/66 AV and DOS were verified at 32 MB.
-- **USB storage:** a USB mass-storage volume on the emulated OHCI card mounts on the Finder desktop (`pmg3dt`, 2026-12-08); copying, eject and `pm7500` are B4 work.
+- **More Power Mac models:** fourteen model setups of the 6100, 7100, 8100, 7200, 7500, 8500 and 9500 families, including the Performa 611x, boot to the Finder at their smallest and largest memory and report it exactly (2026-12-19). Known limitation: on a 6100 with two SIMM banks, a disk DMA transfer that crosses the banks aborts in the emulator, so the 6100/66 AV and DOS were verified at 32 MB.
+- **USB storage:** a USB mass-storage volume on the emulated OHCI card opens, copies files and can be put away, on `pmg3dt` and `pm7500` (2026-12-19, again 2026-12-20). The driver is not in the images yet; hot-plug and removable media remain.
 
 **The project's own code:**
 
-- **C99 PowerPC 601 PEF toolchain:** `elf2pef.py` v3.5 (CFM entry thunks, [ADR-0007](documentation/decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md)) builds **12** PEF libraries, among them `68kExceptionVectors` (68K exception handlers for the Blue Box), `GestaltHardware`, a rebuilt `BlockStorageServer`, `B2S_Drivers`, `BSUSBMassStorage` and `LocalDiagnostics`.
+- **C99 PowerPC 601 PEF toolchain:** `elf2pef`, now itself in C99 (CFM entry thunks, [ADR-0007](documentation/decisions/architecture-decision-records/ADR-0007-cfm-entry-thunks.md)), builds the project's PEF libraries, among them `68kExceptionVectors` (68K exception handlers for the Blue Box), `GestaltHardware`, a rebuilt `BlockStorageServer`, `B2S_Drivers`, `BSUSBMassStorage` and `LocalDiagnostics`.
 - **DingusPPC extensions** ([tools/scripts/dingusppc_copland.patch](tools/scripts/dingusppc_copland.patch)): Beige G3 boot fixes, a PCI OHCI USB controller, and the Power Mac 7100 memory layout and interrupt mode.
 - **ABI-shape stubs not yet live-replaced in NuKernel:** `PageAllocator`, `PoolAllocator`, `ServerMgr`, `ProcessServer`, `FrameBufferServer`, `DeviceManagerServer` and others remain freestanding C99 reconstructions pending live verification.
 
@@ -82,7 +82,7 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 | Beta B2-S | — | The beige Power Mac G3; the first drivers written by the project (USB storage) | Done, 2026-11-30 |
 | Beta B3 | Piedmont | System 7.5.5 programs run in the Blue Box as on a real Mac; the 15-stage stress suite | Done, 2026-12-08 |
 | **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, QuickDraw GX and OpenDoc** | **In progress since 2026-12-08** |
-| Gamma Dev | Cities of North Carolina (not yet named) | Networking, a universal motherboard expert, PearPC; ends with a full cleanup to shrink the system | Planned |
+| Gamma Dev | Cities of North Carolina (not yet named) | Networking, a universal motherboard expert, PearPC, HFS+ and modern disk formats; ends with a full cleanup to shrink the system | Planned |
 | Golden Master | — | The final stage: three closing gates | Planned |
 
 ### Beta B4 "Appalachia"
@@ -91,10 +91,11 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 - Fourteen model setups, from the Power Macintosh 6100 to the 9500, start up to the Finder at their smallest and largest memory.
 - The [Power Patcher](#download-the-power-patcher-preview) builds Copland disks for emulators and for BlueSCSI adapters.
 - End-user disks run without a debugger attached. A crash is written to a crash log, and the "Power Debugger" panel controls the settings.
-- A new whole-system test suite was designed. Its resource-file tests already run on every image update, and the failures they find are being fixed in batches ([failure ledger](documentation/failures/LEDGER.md)).
+- A new whole-system test suite was designed. Its resource-file tests already run on every image update.
+- Failures are fixed in batches: F-30 to F-34, FBB-12, FBB-13 and FBB-15 to FBB-19 are cleared so far ([failure ledger](documentation/failures/LEDGER.md)). The latest batch went into the images on 2026-12-21.
 
 **Still to do:**
-- Fix the open failures in the [failure ledger](documentation/failures/LEDGER.md).
+- Fix the open failures in the [failure ledger](documentation/failures/LEDGER.md): F-35 to F-38 (faults when certain resource files are opened), FBB-14 (the QuickTime 2.5 installer), FBB-20 (resource files made longer on disk) and FBB-21 (SimpleText hangs).
 - Put two of the project's own libraries in the images: `PageAllocator` (memory) and `B2S_Drivers` (USB storage and other drivers).
 - Prove that the Blue Box and the native system cannot reach each other's memory (isolation tests ISO-1 to ISO-6, [design](documentation/testing/B4_Isolation_and_Soak_Design.md)).
 - Build the rest of the whole-system test suite. Run 8-hour endurance tests on every machine.
@@ -108,6 +109,7 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 - **Networking first.** TCP/IP on the Power Mac 7500 model, using Apple's TCP/IP from the user's own Mac OS 7.5 or later install (never included here).
 - **GD1, the universal motherboard expert.** One editable, project-written motherboard driver for many Power Mac models, starting with the beige G3.
 - **GD1, PearPC.** Make Copland run on the PearPC emulator as well as DingusPPC.
+- **GD1, HFS+ system volume and modern disk formats.** Start and run Copland from an HFS+ disk, and read (not write) the disk formats of current Windows, Mac and Linux systems. A [study](documentation/research/findings/Modern_File_Systems_Study_2026-12-21.md) and a [plan](documentation/research/findings/HFSPlus_System_Volume_Plan_2026-12-21.md) exist; the work in Copland itself has not started.
 - **Closing gate: a full cleanup of the code.** Gamma Dev ends with a full cleanup of the code, to make the system as small as possible. The target is a Power Mac with the smallest memory it supports (32 MB today) and a hard disk of no more than 500 MB. Where a target cannot be met, the cleanup gets as close to it as it can ([details](documentation/mvp/roadmap.md#gamma-dev-closing-gate-footprint-cleanup)).
 
 **Golden Master closing gates.** The Golden Master is finished only when all three pass:
@@ -127,7 +129,7 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 
 ```bash
 make info     # Check installed CMake, GCC, the PowerPC cross-compiler and Python
-make check    # Build host libraries, run CTest and unit tests, build the 12 PEFs, lint, check docs
+make check    # Build host libraries, run CTest and unit tests, build the PEFs, lint, check docs
 make debug    # Build the Debug configuration
 make clean    # Remove build/ outputs
 ```
