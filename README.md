@@ -10,7 +10,7 @@ Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and repro
 
 The Power Patcher makes a Copland start-up disk for your Power Macintosh (through a BlueSCSI adapter) or for an emulator, from your own copy of the D11E4 release. It includes no Apple or Copland files: you need your own `Copland D11E4.sit` and your Macintosh's ROM.
 
-**[Windows](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Windows-x64.zip)** (10 or later, 64-bit) · **[Mac OS X](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Mac-OS-X-arm64.zip)** (15 or later, Apple silicon) · **[Linux](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Linux-x86_64.tar.gz)** (x86_64, GTK 4.10 or later)
+**[Windows](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Windows-x64.zip)** (10 or later, 64-bit) · **[Mac OS X](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Mac-OS-X-arm64.zip)** (15 or later, Apple silicon) · **[Mac OS X for Intel](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Mac-OS-X-x86_64.zip)** (11 or later, tested on 15 only) · **[Linux](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Linux-x86_64.tar.gz)** (x86_64, GTK 4.10 or later)
 
 The disk holds Copland only and starts by itself: no System 7 disk, no key to hold, nothing to type. On the Power Macintosh 7200, 7500, 8500, 9500 and the beige G3 it restarts the Mac once the first time and changes the Mac's Open Firmware start settings; [how to undo that](tools/power-patcher/README.md#the-disk-starts-by-itself).
 

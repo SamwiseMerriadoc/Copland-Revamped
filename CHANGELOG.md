@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-22** — Released **Power Patcher 0.4 (preview)** (`patcher-v0.4`, built from `e91938b`): its disks start by themselves, every fix up to B4 batch 11, and a download for Intel Macs · [release notes](tools/power-patcher/package/release_notes.md)
 - **2026-12-22** — Power Patcher: the disks it builds **start by themselves** (Copland only, no System 7.5 disk, no key, nothing typed): our own SCSI loader and `'boot'` 2 (`source/boot/selfstart/`), the release's SCSI Manager 4.3 driver and resources; `copland_play` types nothing for such a disk · [patcher README](tools/power-patcher/README.md#the-disk-starts-by-itself)
 - **2026-12-22** — **Hardware systems added to Beta B4's goals** (owner’s decisions): power management, sound drivers, plug-and-play and a redesign of the USB support, all in the form of D11E4’s own driver families. What D11E4 has and what is missing is in the [roadmap](documentation/mvp/roadmap.md#beta-b4-hardware-systems); nothing is built yet.
 - **2026-12-22** — **Nightly technical reports resume** (owner’s decision): one PDF per day of development in [`documentation/reports/`](documentation/reports/README.md), in the layout of the build study. A new workflow, `discord-pdf.yml`, posts PDFs added or changed under `documentation/` to the project's Discord channel for PDF documents. Rules 12 (typeface) and 13 (reports) added to `AGENTS.md`.
