@@ -1,0 +1,46 @@
+name: Discord PDF post
+
+# When a push to develop adds or changes a PDF anywhere under documentation/, post one Discord
+# message per file (the PDF as attachment). workflow_dispatch posts one named PDF at HEAD.
+# The posting script refuses to run live without the DISCORD_PDF_URL secret and never prints
+# it; DRY_RUN is never set here (live posts happen only on GitHub).
+
+on:
+  push:
+    branches: [ develop ]
+    paths:
+      - 'documentation/**.pdf'
+  workflow_dispatch:
+    inputs:
+      path:
+        description: 'PDF to post, e.g. documentation/research/findings/name.pdf'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discord-pdf
+  cancel-in-progress: false
+
+jobs:
+  post-pdfs:
+    if: github.repository == 'SamwiseMerriadoc/Copland-Revamped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Post PDFs to Discord
+        env:
+          DISCORD_PDF_URL: ${{ secrets.DISCORD_PDF_URL }}
+          IN_PATH: ${{ inputs.path }}
+          EV_BEFORE: ${{ github.event.before }}
+          EV_AFTER: ${{ github.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            tools/scripts/discord_post_pdfs.sh --file "$IN_PATH"
+          else
+            tools/scripts/discord_post_pdfs.sh "$EV_BEFORE" "$EV_AFTER"
+          fi

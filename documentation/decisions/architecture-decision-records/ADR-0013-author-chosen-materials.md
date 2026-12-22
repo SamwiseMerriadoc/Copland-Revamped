@@ -1,7 +1,7 @@
 # ADR-0013: Exception to Rule 3 for Author-Chosen Materials
 
 ## Status
-**Accepted (2026-12-22, owner decision).** No material is listed yet. Amends [ADR-0005](ADR-0005-asset-isolation.md) and rule 3 of [AGENTS.md](../../../AGENTS.md).
+**Accepted (2026-12-22, owner decision).** One material is listed. Amends [ADR-0005](ADR-0005-asset-isolation.md) and rule 3 of [AGENTS.md](../../../AGENTS.md).
 
 ## Context
 - Rule 3 says that public releases contain only derived patch recipes, C99 source and toolchain scripts, never copyrighted Apple binaries.
@@ -17,7 +17,7 @@
 
 | Material | Version | Source and SHA-256 | Decided | How it ships | License on redistribution |
 | --- | --- | --- | --- | --- | --- |
-| *none yet* | | | | | |
+| Apple's Chicago typeface, as a **subset inside the nightly report PDFs** in [`documentation/reports/`](../../reports/README.md). Nothing else: not the font files, and no other document. | TrueType, 1990-91; the bold and oblique styles are derived from it by the project | `Fonts/Chicago` of the D11E4 release; the font taken out of it: `f62cb439af50c09de2e31fd6bfa53ffb54c0fe35619f78bc8ae1abd8a2611496` | 2026-12-22 | Embedded in each PDF, only the characters that the document uses | Copyright notice in the font: Apple Computer, Type Solutions and The Font Bureau, 1990-91. No permission to redistribute is known |
 
 ## Alternatives
 - **Keep rule 3 without an exception:** each such program would have to come from the user's own copy. This stays possible for every material and needs no row here.
@@ -26,4 +26,4 @@
 ## Consequences
 - A release can contain software that others own. The owner carries that decision for each material, and the last column of the table keeps the license terms in view.
 - A listed material can be removed again by a new release. Copies already downloaded cannot be recalled.
-- `.gitignore` and the release checks stay as they are until the first material is listed; that change names the exact files.
+- `.gitignore` and the release checks stay as they are until a material is listed that ships as a file of its own; that change names the exact files. The typeface needs no change: it exists only inside the PDFs.

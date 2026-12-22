@@ -62,6 +62,18 @@ make debug      # Verify Debug configuration
 11. **Discord screenshots (owner decision, 2026-12-22).** At most one screenshot per run goes to Discord, and only if it shows software running (an installer or an installed program) or system info with both the amount of RAM and the exact machine.
     - Whoever commits screenshots looks at the picture first, then adds its row to `screenshots/discord_picks.csv`. Runs without a row are not posted.
     - What qualifies and how to check the list: [`screenshots/README.md`](screenshots/README.md#discord-posting).
+12. **Documentation typeface (owner decision, 2026-12-22).** Apple's Chicago is the primary typeface for documentation this project produces from now on: PDFs, web pages (status reports, dashboards) and any other document that carries its own typeface.
+    - **What it covers:** headings, body text, tables and chart labels. Code, hashes, file names and listings stay in a fixed-width face. Chicago has one weight, so headings use it plain and bold is derived from it.
+    - **Markdown** has no typeface of its own, so Markdown files do not change; a PDF or page made from one follows this rule.
+    - **Existing documents** are not redone because of this rule; they change when the owner asks or when they are next produced.
+    - **The font files are Apple's and are never committed (rule 3).** They are taken from the D11E4 release into the git-ignored `build/study_font/`. A document carries only a subset of the font. If a document that would carry it is to be committed to the repository, ask the owner first. Decided so far: the nightly reports of rule 13 carry it (2026-12-22, [ADR-0013](documentation/decisions/architecture-decision-records/ADR-0013-author-chosen-materials.md)).
+13. **Nightly technical report (owner decisions, 2026-12-15 and 2026-12-22).** Every night at about 23:55 local time a technical report on the day's work is written, published in this repository as a PDF, and posted to the project's Discord channel for PDF documents. The scheduled task is `copland-nightly-technical-review`.
+    - **When:** only if development took place since the previous report; at most one report per day.
+    - **Where:** `documentation/reports/Copland_Technical_Review_<YYYY-MM-DD>.pdf` ([about the reports](documentation/reports/README.md)). Only the PDF is committed.
+    - **Content:** rule 2 applies to every claim. Work that is not published yet is marked as such. No personal details, no paths of the owner's computer, and nothing that rule 3 keeps out.
+    - **Layout:** the layout of the project's build study, set in Apple's Chicago (rule 12). The owner decided on 2026-12-22 that these public PDFs carry the subset of it.
+    - **Commit and push:** as in rule 9, with the PDF alone in the commit. If other local commits wait to be published, the report waits and goes out with them.
+    - **Discord:** `.github/workflows/discord-pdf.yml` posts every PDF that a push to `develop` adds or changes under `documentation/`. The commit message's text becomes the summary in the post.
 
 ## 5. Numbered Permanent Project Rules
 `AGENTS.md` is the only rules file (owner decision D7, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). The rules below were kept until then in a separate workspace file, `COPLAND_PROJECT_RULES.md`, now retired; their text is unchanged, except Rule 14's `0x044c` wording, corrected by the owner on 2026-12-20. They keep their numbers because code, tests and skills cite them (for example the patchers' "Rule 15" refusals).
