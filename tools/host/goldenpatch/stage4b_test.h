@@ -159,6 +159,12 @@ void ch_stage4b_test_patches_trap_set_patch(ch_buf *fork, const char *sha_in_ove
  * ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the expected one. */
 void ch_stage4b_test_lowmem_hwcfg_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
+/* appleeventslib_handler_result_sign (FBB-21): the transform on a synthetic AppleEventsLib data fork (a PEF whose
+ * section 0 holds the two old words), patched IN PLACE. The overrides replace the pinned input and output SHA-256
+ * (NULL = the real ones). ch_die on a wrong input hash, a wrong old word, or a result whose hash is not the
+ * expected one. */
+void ch_stage4b_test_aelib_result_sign_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
 /* system_menus_add: add MENU -16473/-16472/-16471 to a synthetic System resource fork of logical
  * length rlen (the output has the same length). sha_override NULL uses the real System fork SHA-256.
  * ch_die on a wrong hash, an unexpected layout, existing MENU resources or growth beyond the slack. */

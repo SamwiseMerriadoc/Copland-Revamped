@@ -73,10 +73,11 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-14](failures/FBB-14_quicktime-installer-aux-test.md) | 68K runtime | The QuickTime 2.5 installer takes Copland for A/UX and makes a system call that does not exist here (a B4 failure) | Cleared, promoted 2026-12-22 (batch 8) |
 | [FBB-15](failures/FBB-15_ctb-argument-order.md) | 68K runtime | GraphicConverter crashes at launch: Communications Toolbox arguments reach the Toolbox in the wrong order (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4) |
 | [FBB-16](failures/FBB-16_sound-queue-full-status-register.md) | 68K runtime | Speedometer crashes: the Sound Manager's queue-full path sets SR to 0; resource forks lengthened on disk (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); FBB-20 split off, cleared 2026-12-22 |
-| [FBB-17](failures/FBB-17_drawmenubar-showwindow-recursion.md) | 68K runtime | SimpleText crashes at launch: DrawMenuBar and its add-on's ShowWindow patch call each other (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); next: FBB-21 |
+| [FBB-17](failures/FBB-17_drawmenubar-showwindow-recursion.md) | 68K runtime | SimpleText crashes at launch: DrawMenuBar and its add-on's ShowWindow patch call each other (a B4 failure) | Cleared, promoted 2026-12-21 (B4 batch 4); next: FBB-21, cleared 2026-12-22 |
 | [FBB-18](failures/FBB-18_hypercard-menu-dividers.md) | 68K runtime | HyperCard's menu dividers drawn as grey "-1", "-2", "-3" (a B4 failure) | Cleared, promoted 2026-12-21 |
 | [FBB-19](failures/FBB-19_memory-purge-debugger-break.md) | 68K runtime | MacDraw Pro sometimes quits after Save: a Memory Manager `Debugger()` diagnostic that nothing continues (a B4 failure) | Cleared; promoted 2026-12-21 (batch 5) |
 | [FBB-20](failures/FBB-20_resource-file-length-and-date.md) | 68K runtime | Open resource files grow to a full 4 KB page and get a new date although nothing changed (a B4 failure) | Cleared, promoted 2026-12-22 (batch 7) |
+| [FBB-21](failures/FBB-21_simpletext-not-handled-sign.md) | 68K runtime | SimpleText opens no window and answers nothing: "not handled" loses its sign, so its events are thrown away (a B4 failure) | Cleared, promoted 2026-12-22 (batch 9) |
 
 ## Testing
 

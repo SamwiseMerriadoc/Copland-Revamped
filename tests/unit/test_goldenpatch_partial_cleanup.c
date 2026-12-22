@@ -85,9 +85,11 @@
  * (B4 batch 7) after the gate (the previous golden 6c128f5b… is kept as *.pre_b4b7.img).
  * 2026-12-22: batch 8, F-35/F-36 (coreresources_map_body_check), F-37 (fontobjects_directory_check) and FBB-14
  * (patches_unimplemented_trap_set) and lowmem_hwcfgflags (73 numbered ops): FINAL hash from 6f0e4e59… (batch 7) to the
- * value below (as goldenpatch produced it on a scratch image); promoted 2026-12-22 (B4 batch 8). */
-#define PM7500_GOLDEN_SHA256 "21bbbf5e785e487a592608171613bad9b6926e6571ee311f6eca5c72012f364f"
-#define PM7500_OPS 73
+ * value below (as goldenpatch produced it on a scratch image); promoted 2026-12-22 (B4 batch 8).
+ * 2026-12-22 (B4 batch 9): appleeventslib_handler_result_sign (74 numbered ops): FINAL hash from 21bbbf5e… to the
+ * value below (as goldenpatch produced it on a scratch image); promoted 2026-12-22 08:00 (B4 batch 9). */
+#define PM7500_GOLDEN_SHA256 "e90a158b130484ede38afd429c761ad5c3ace8a9d72531b95a4e88b72300d8ba"
+#define PM7500_OPS 74
 
 static int file_exists(const char *path)
 {

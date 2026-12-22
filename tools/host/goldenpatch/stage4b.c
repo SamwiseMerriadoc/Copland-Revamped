@@ -18,7 +18,8 @@
  * (FBB-15), memory_purge_debugger_and_memazerr (FBB-19) and files_getdiraccess_enable (F-39), 2026-12-21; then fscommon_mapped_eof_growth and
  * coreresources_exact_length (FBB-20), 2026-12-21; then appleeventslib_null_target (F-40),
  * 2026-12-21; then coreresources_map_body_check (F-35, F-36) and fontobjects_directory_check (F-37),
- * 2026-12-22; then patches_unimplemented_trap_set (FBB-14) and lowmem_hwcfgflags (FBB-14), 2026-12-22. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
+ * 2026-12-22; then patches_unimplemented_trap_set (FBB-14) and lowmem_hwcfgflags (FBB-14), 2026-12-22; then appleeventslib_handler_result_sign
+ * (FBB-21), 2026-12-22. system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
  *
@@ -5811,6 +5812,79 @@ static void apply_appleeventslib_null_target(ch_buf *work, ch_hfs *v, const ch_s
     ch_buf_free(&old);
 }
 
+/* ------------------------------------------------------------------ appleeventslib_handler_result_sign (FBB-21).
+ * programs' 68K Apple event handlers: keep the sign of the 16-bit result.
+ * What D11E4 does: CallUniversalProc is told that a handler returns two bytes (an OSErr), and AppleEventsLib
+ * stores the whole register and later reloads it as a long, so a negative error comes out as a large positive
+ * number (errAEEventNotHandled, -1708, as 63828) and is not taken for the error it is.
+ * DEVIATION from D11E4: the two places that hand such a result back reload its low half word sign-extended:
+ * CAECallAppleEventHandler (code+0x1538) and CAEStubCoercionHandler (code+0x5B18). The other values that reach
+ * the second word are OSErr results of this library's own calls and of the Apple event data manager, so the
+ * sign extension does not change them. No other word of the fork changes and the length stays.
+ * Input data fork d7018bb1... (what appleeventslib_null_target leaves). */
+#define AESIGN_IN_SHA256 AENULL_OUT_SHA256
+#define AESIGN_OUT_SHA256 "1a017ddad5bcb1e625ddbf6e3fdca3653bb47e48a2c6fb2b1ea023b807c473b1"
+#define AESIGN_WORDS 2u
+
+static const uint32_t aesign_at[AESIGN_WORDS] = { 0x1538u, 0x5B18u };
+static const uint32_t aesign_old[AESIGN_WORDS] = {
+    0x8061004Cu, /* lwz r3,76(r1) */
+    0x80610048u  /* lwz r3,72(r1) */
+};
+static const uint32_t aesign_new[AESIGN_WORDS] = {
+    0xA861004Eu, /* lha r3,78(r1) */
+    0xA861004Au  /* lha r3,74(r1) */
+};
+
+/* Patch the AppleEventsLib data fork in place. sha_out NULL skips the result check (never in production). */
+static void aelib_result_sign_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    char sha[65];
+    size_t code_off, k;
+
+    if (fork->len < 40 + 28)
+        ch_die("AppleEventsLib is not the expected fork; refusing the FBB-21 patch");
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("AppleEventsLib is not what appleeventslib_null_target leaves; refusing the FBB-21 patch");
+    code_off = ch_rd32(fork->p + 40 + 20); /* section-0 container offset */
+    if (code_off + aesign_at[AESIGN_WORDS - 1] + 4 > fork->len)
+        ch_die("unexpected AppleEventsLib layout; refusing the FBB-21 patch");
+    for (k = 0; k < AESIGN_WORDS; k++)
+        if (ch_rd32(fork->p + code_off + aesign_at[k]) != aesign_old[k])
+            ch_die("unexpected AppleEventsLib bytes at code+0x%x", (unsigned)aesign_at[k]);
+    for (k = 0; k < AESIGN_WORDS; k++)
+        ch_wr32(fork->p + code_off + aesign_at[k], aesign_new[k]);
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the FBB-21 AppleEventsLib result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_aelib_result_sign_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    aelib_result_sign_fork(fork, sha_in_override ? sha_in_override : AESIGN_IN_SHA256,
+                           sha_out_override ? sha_out_override : AESIGN_OUT_SHA256);
+}
+#endif
+
+static void apply_appleeventslib_handler_result_sign(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                     const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, AELIB_PATH);
+    ch_buf old;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    aelib_result_sign_fork(&old, AESIGN_IN_SHA256, AESIGN_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, "AppleEventsLib");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
 /* op system_menus_add (B4 HyperCard difference C, owner 2026-12-20: "add them, test first").
  * Copland's System file has no MENU resources; 7.5.5's has the standard Apple, File and Edit menus,
  * IDs -16473, -16472, -16471. HyperCard asks for -16471 at start-up (one Menus.c:481 assert per
@@ -6562,6 +6636,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "fontobjects_directory_check", 0, apply_fontobjects_directory_check },
     { "patches_unimplemented_trap_set", 0, apply_patches_unimplemented_trap_set },
     { "lowmem_hwcfgflags", 0, apply_lowmem_hwcfgflags },
+    { "appleeventslib_handler_result_sign", 0, apply_appleeventslib_handler_result_sign },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook

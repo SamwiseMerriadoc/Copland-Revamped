@@ -3517,6 +3517,83 @@ static void case_hwcfg_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ appleeventslib_handler_result_sign (FBB-21).
+ * A synthetic AppleEventsLib data fork: the code section at container offset 0x80, a word pattern, and the two old
+ * words at code+0x1538 and code+0x5B18, written out independently of stage4b.c. */
+#define AS_CODE_OFF 0x80u
+#define AS_CODE_LEN 0x6000u
+#define AS_LEN 0x6100u
+
+/* corrupt: 0 none, else old word corrupt - 1 is wrong */
+static void as_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, AS_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, AS_CODE_LEN, AS_CODE_LEN, AS_CODE_LEN, AS_CODE_OFF, 0);
+    for (i = 0; i + 4 <= AS_CODE_LEN; i += 4)
+        put32(p + AS_CODE_OFF + i, 0x7C000000u + (uint32_t)i);
+    put32(p + AS_CODE_OFF + 0x1538u, 0x8061004Cu);
+    put32(p + AS_CODE_OFF + 0x5B18u, 0x80610048u);
+    if (corrupt)
+        p[AS_CODE_OFF + (corrupt == 1 ? 0x1538u : 0x5B18u) + 3] ^= 0x01;
+}
+
+static void as_case(int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+    as_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_aelib_result_sign_patch(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_aesign_wrong_hash(void) { as_case(0, 1); }
+static void case_aesign_wrong_word1(void) { as_case(1, 0); }
+static void case_aesign_wrong_word2(void) { as_case(2, 0); }
+static void case_aesign_wrong_result(void) { as_case(0, 0); }
+
+/* exactly the two words change, the length does not */
+static void case_aesign_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    as_fork(&b, 0);
+    as_fork(&e, 0);
+    put32(e.p + AS_CODE_OFF + 0x1538u, 0xA861004Eu);
+    put32(e.p + AS_CODE_OFF + 0x5B18u, 0xA861004Au);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_aelib_result_sign_patch(&b, sha_in, sha_out);
+    if (b.len != AS_LEN || memcmp(b.p, e.p, b.len) != 0) {
+        fprintf(stderr, "aesign_patch_ok: the patched fork differs from the expected one\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* the library as appleeventslib_null_target leaves it (scratch copy), with the pinned hashes; the reference is the
+ * patched library */
+static void case_aesign_real_ok(void)
+{
+    ch_buf b, r;
+    if (!fbb20_read_pair("aesign_real_ok", "/build/fbb21/AppleEventsLib.d7018bb1.pef",
+                         "/build/fbb21/AppleEventsLib.op66.pef", &b, &r))
+        return;
+    ch_stage4b_test_aelib_result_sign_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "aesign_real_ok: result differs from AppleEventsLib.op66.pef\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 static const tc_case g_cases[] = {
     { "104_header_past_end", 1, "header points outside the fork", case_104_header_past_end },
     { "111_type_list", 1, "type list out of range", case_111_type_list },
@@ -3630,6 +3707,12 @@ static const tc_case g_cases[] = {
     { "hwcfg_wrong_result", 1, "HWCfgFlags LowMem result is not the expected bytes", case_hwcfg_wrong_result },
     { "hwcfg_patch_ok", 0, NULL, case_hwcfg_patch_ok },
     { "hwcfg_real_ok", 0, NULL, case_hwcfg_real_ok },
+    { "aesign_wrong_hash", 1, "refusing the FBB-21 patch", case_aesign_wrong_hash },
+    { "aesign_wrong_word1", 1, "unexpected AppleEventsLib bytes at code+0x1538", case_aesign_wrong_word1 },
+    { "aesign_wrong_word2", 1, "unexpected AppleEventsLib bytes at code+0x5b18", case_aesign_wrong_word2 },
+    { "aesign_wrong_result", 1, "FBB-21 AppleEventsLib result is not the expected bytes", case_aesign_wrong_result },
+    { "aesign_patch_ok", 0, NULL, case_aesign_patch_ok },
+    { "aesign_real_ok", 0, NULL, case_aesign_real_ok },
     { "aenull_wrong_hash", 1, "refusing the F-40 patch", case_aenull_wrong_hash },
     { "aenull_wrong_first", 1, "unexpected AppleEventsLib bytes at code+0x4ee8", case_aenull_wrong_first },
     { "aenull_wrong_last", 1, "unexpected AppleEventsLib bytes at code+0x4f64", case_aenull_wrong_last },
