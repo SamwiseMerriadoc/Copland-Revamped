@@ -131,8 +131,10 @@ problem it solves, what it changes, and the builder's own log line as evidence.
 ### Step 2.4: boot-block check bypass
 
 * **Problem.** Copland's HFS boot blocks contain 68K code that tests bit 1 of low-memory byte
-  `$17B` before it opens the Mac OS Loader. The PDM ROM does not set that bit, so the boot code
-  takes the wrong branch.
+  `$17B` before it opens the Mac OS Loader. That bit is the **Caps Lock key** in the keyboard map:
+  Apple's own rule was "Caps Lock down starts Copland, Caps Lock up starts System 7". Without the
+  key, the boot code looks for a System 7 that this disk does not have. (Corrected 2026-12-22; this
+  report first called it a bit that the ROM does not set.)
 * **Change.** One instruction at boot-block offset `+0x1B0` is replaced: `673C` (a conditional
   branch) becomes `4E71` (68K `NOP`).
 * **Evidence** (`VERIFIED`, build log): `bootblock +0x1B0 673c -> 4e71`.

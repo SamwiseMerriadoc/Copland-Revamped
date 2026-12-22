@@ -431,7 +431,8 @@ static int kind_of(const char *p)
     int k = 0;
     /* the tracked build inputs of the patch step (goldenpatch, enduserpatch, mkcfmapp: C99 programs
      * beside this one, so no scripts are downloaded since 2026-12-19) */
-    if (g_str_has_prefix(p, "config/pef/canonical/") || g_str_has_prefix(p, "config/pict/"))
+    if (g_str_has_prefix(p, "config/pef/canonical/") || g_str_has_prefix(p, "config/pict/") ||
+        g_str_has_prefix(p, "config/boot/"))
         k |= 1;
     if (g_str_has_prefix(p, "documentation/") || g_str_has_suffix(p, ".md"))
         k |= 2;

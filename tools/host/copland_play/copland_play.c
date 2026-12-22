@@ -244,6 +244,9 @@ static char *g_sock_path, *g_errlog;
 
 static FILE *g_nub_log;
 static int g_sock = -1;
+static int g_selfstart;            /* the disk starts by itself: nothing is set or typed */
+static char *g_sock_path_b;        /* DingusPPC's socket after a guest restart */
+static struct stat g_sock_b_seen;  /* the one connected last */
 static pid_t g_child = -1;
 
 static ch_console_ring g_ring;
@@ -624,6 +627,30 @@ static int boot_pmg3dt(int keep_legacy_root)
 
 /* --------------------------------------------------------------- responder loop */
 
+/* A guest restart makes DingusPPC rebuild the machine: it listens on a new socket, "dingussocket_b",
+ * and never closes the old connection. A disk that starts by itself restarts the Mac once. */
+static int wait_socket(const char *path);
+
+static void follow_restart(void)
+{
+    struct stat st;
+    int fd;
+    if (stat(g_sock_path_b, &st) != 0 ||
+        (st.st_ino == g_sock_b_seen.st_ino && st.st_mtime == g_sock_b_seen.st_mtime &&
+         st.st_ctime == g_sock_b_seen.st_ctime))
+        return;
+    if ((fd = wait_socket(g_sock_path_b)) < 0)
+        return;
+    g_sock_b_seen = st;
+    close(g_sock);
+    g_sock = fd;
+    g_ctx.fd = fd;
+    g_eof = 0;
+    ch_tllnub_parser_init(&g_parser);
+    memset(&g_resp, 0, sizeof g_resp);
+    log_line("the emulated Mac restarted; serial socket reconnected");
+}
+
 /* Indefinite single-threaded loop: pump the serial line, answer every nub
  * notification per policy, log everything. Ends on Ctrl-C (g_stop), serial
  * EOF, emulator exit or a serial write error. */
@@ -639,8 +666,16 @@ static void responder_loop(void)
             shutdown_session("emulator exited", 0);
             return;
         }
+        if (g_selfstart)
+            follow_restart();
         {
             enum ch_drain_result dr = drain_sec(0.05, NULL, 1);
+            if (g_selfstart && (dr == CH_DRAIN_EOF || dr == CH_DRAIN_ERR || g_eof)) {
+                /* the old socket went away with the old machine: wait for the new one */
+                g_eof = 0;
+                usleep(100000);
+                continue;
+            }
             if (dr == CH_DRAIN_EOF || dr == CH_DRAIN_ERR || g_eof) {
                 shutdown_session(g_eof ? "serial write error" : "serial EOF (emulator closed)", 1);
                 return;
@@ -739,6 +774,29 @@ static int psmotherboard_accepts_gossamer(const char *img)
     }
     ch_hfs_free_catalog(files, n);
     ch_hfs_close(&v);
+    return ok;
+}
+
+/* 1 when the disk starts by itself: one of its Apple_Driver43 partitions begins with Power
+ * Patcher's loader (source/boot/selfstart/loader.s, "CLdr" at byte 4). Such a disk needs no boot
+ * words: on Open Firmware machines its 'boot' 2 stores the start settings and restarts once. */
+static int disk_starts_itself(const char *img)
+{
+    unsigned char map[64 * 512], head[8];
+    FILE *f = fopen(img, "rb");
+    int i, ok = 0;
+    if (!f)
+        return 0;
+    if (fread(map, 1, sizeof map, f) == sizeof map) {
+        for (i = 1; !ok && i < 64 && map[i * 512] == 'P' && map[i * 512 + 1] == 'M'; i++) {
+            const unsigned char *e = map + i * 512;
+            long start = (long)e[8] << 24 | (long)e[9] << 16 | (long)e[10] << 8 | e[11];
+            if (strncmp((const char *)e + 48, "Apple_Driver43", 32) == 0 && start >= 0 && start < 0x400000 &&
+                fseek(f, start * 512, SEEK_SET) == 0 && fread(head, 1, sizeof head, f) == sizeof head)
+                ok = memcmp(head + 4, "CLdr", 4) == 0;
+        }
+    }
+    fclose(f);
     return ok;
 }
 
@@ -971,7 +1029,8 @@ static void build_cmd(const machine_t *m, int ram)
     cmd[n++] = ch_xstrdup("--mon_id");
     cmd[n++] = ch_xstrdup("HiRes12-14in");
     cmd[n++] = ch_xstrdup("--swap-command-option");
-    if (m->kind != M_PM7100) { /* PDM boards carry no OF environment */
+    /* PDM boards carry no OF environment; a disk that starts by itself gets no settings */
+    if (m->kind != M_PM7100 && !g_selfstart) {
         cmd[n++] = ch_xstrdup("--setenv");
         cmd[n++] = ch_xstrdup("auto-boot?=false");
         cmd[n++] = ch_xstrdup("--setenv");
@@ -989,18 +1048,18 @@ static void build_cmd(const machine_t *m, int ram)
  * + 0.05 sleep), via a /tmp symlink because the workdir path can exceed the
  * sockaddr length; the symlink is removed after connecting). Returns the
  * connected non-blocking fd or -1. */
-static int wait_socket(void)
+static int wait_socket(const char *path)
 {
     char link[80];
     int i, fd = -1;
     snprintf(link, sizeof link, "/tmp/copland_play_sock_%ld.sock", (long)getpid());
     for (i = 0; i < 120 && fd < 0; i++) {
-        if (access(g_sock_path, F_OK) == 0) {
+        if (access(path, F_OK) == 0) {
             struct sockaddr_un addr;
             int s = socket(AF_UNIX, SOCK_STREAM, 0);
             if (s >= 0) {
                 unlink(link); /* stale symlink from a crashed run */
-                if (symlink(g_sock_path, link) == 0) {
+                if (symlink(path, link) == 0) {
                     memset(&addr, 0, sizeof addr);
                     addr.sun_family = AF_UNIX;
                     snprintf(addr.sun_path, sizeof addr.sun_path, "%s", link);
@@ -1058,6 +1117,10 @@ static void usage(FILE *out)
 "TaskHalted notifications propagate, so the system stays alive instead of\n"
 "halting for a debugger. Mouse and keyboard are yours — this tool never\n"
 "drives input. Ctrl-C (or closing the window) stops the session cleanly.\n"
+"\n"
+"A disk that starts by itself (one Power Patcher built) gets no emulator\n"
+"settings and no boot words; on Open Firmware machines it restarts once the\n"
+"first time.\n"
 "\n"
 "State lives in $XDG_DATA_HOME/copland-play (default ~/.local/share/...):\n"
 "  <machine>.img        persistent disk — your changes survive restarts\n"
@@ -1178,6 +1241,7 @@ int main(int argc, char **argv)
     if (ch_mkdirs(g_workdir) != 0)
         ch_die("cannot create %s: %s", g_workdir, strerror(errno));
     g_sock_path = ch_path_join(g_workdir, "dingussocket");
+    g_sock_path_b = ch_path_join(g_workdir, "dingussocket_b");
     g_errlog = ch_path_join(g_workdir, "emu_stderr.log");
 
     g_nub_log = fopen(g_nub_log_path, "a");
@@ -1281,10 +1345,37 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    g_selfstart = disk_starts_itself(g_img);
+    {
+        /* NVRAM and PRAM made for the other kind of disk would get in the way (auto-boot off), so
+         * they go when the kind changes; the marker file says what the last session used */
+        char *mark = ch_path_join(g_workdir, "selfstart");
+        if (g_selfstart != ch_path_exists(mark)) {
+            char *nv = ch_path_join(g_workdir, "nvram.bin");
+            char *pr = ch_path_join(g_workdir, "pram.bin");
+            unlink(nv);
+            unlink(pr);
+            free(nv);
+            free(pr);
+            if (g_selfstart) {
+                if (ch_write_file(mark, "", 0) != 0)
+                    ch_die("cannot write %s", mark);
+            } else {
+                unlink(mark);
+            }
+        }
+        free(mark);
+        if (g_selfstart)
+            log_line("the disk starts by itself: no settings, no boot words");
+    }
+    unlink(g_sock_path);
+    unlink(g_sock_path_b);
     /* Harness parity (copland_stress_env.py _seed_nvram_files): the seeds are
      * pm7500 Open Firmware NVRAM/PRAM files, and PDM boards have no OF to
      * read them, so pm7100 starts without them, as the verified 7100 boots do. */
-    if (m->kind != M_PM7100)
+    if (g_selfstart)
+        log_line("NVRAM/PRAM seeding skipped (the disk stores its own start settings)");
+    else if (m->kind != M_PM7100)
         seed_nvram_if_absent(g_workdir);
     else
         log_line("pm7100: NVRAM/PRAM seeding skipped (PDM, no Open Firmware; harness parity)");
@@ -1315,7 +1406,7 @@ int main(int argc, char **argv)
     spawn_child();
     log_line("emulator spawned (pid %ld); waiting for the serial socket", (long)g_child);
 
-    g_sock = wait_socket();
+    g_sock = wait_socket(g_sock_path);
     if (g_sock < 0) {
         log_line("serial socket %s never appeared (wait window elapsed)", g_sock_path);
         stop_child();
@@ -1339,7 +1430,11 @@ int main(int argc, char **argv)
     g_ctx.on_error = console_error;
 
     /* Boot words per machine (harness start_and_boot_desktop). */
-    if (m->kind == M_PM7500 || m->kind == M_PMG3DT) {
+    if (g_selfstart) {
+        if (stat(g_sock_path_b, &g_sock_b_seen) != 0)
+            memset(&g_sock_b_seen, 0, sizeof g_sock_b_seen);
+        log_line("no boot words typed");
+    } else if (m->kind == M_PM7500 || m->kind == M_PMG3DT) {
         int rc = (m->kind == M_PM7500) ? boot_pm7500() : boot_pmg3dt(keep_legacy_root);
         if (rc == CH_OF_PROMPT_TIMEOUT) {
             log_ring_tail(&g_ring, 2048);

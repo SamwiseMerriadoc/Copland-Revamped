@@ -46,8 +46,9 @@ typedef struct {
     gp_target target;
     int scsi_id;               /* BlueSCSI: the SCSI ID in the file name, 0..6 */
     const char *rom_path;      /* optional: the user's ROM file, checked against the machine */
-    const char *system7_image; /* NuBus machines: a System 7.5 hard-disk image (Apple's disk driver,
-                                * 'itlc' 0 and 'KCHR' 0 come from it; the project ships no Apple files) */
+    const char *system7_image; /* no longer needed or read; accepted, and the log says so */
+    int local_files;           /* developer: files_root is a checkout of one's own, not the downloaded
+                                * files, so a start program that was not tested is noted, not refused */
     int keep_work;             /* keep the temporary work folder (debugging) */
     int overwrite;             /* replace an existing output image */
 } gp_options;
@@ -85,10 +86,6 @@ typedef struct {
 /* 0 and *out filled, or -1 with a reason in why. No hashing here: gp_build() checks the content. */
 int gp_resolve_source(const char *path, gp_source *out, char *why, size_t whyn);
 
-/* A quick look at a System 7.5 hard-disk image: 0 when it has a driver map and Apple_Driver43
- * partitions, -1 with a reason. gp_build() does the full check. */
-int gp_check_system7_image(const char *path, char *why, size_t whyn);
-
 /* Best guess at the copland-os checkout from the executable's location (exe/../..). */
 char *gp_default_repo_root(const char *argv0);
 
@@ -106,7 +103,7 @@ const char *gp_bundle_ca_file(void);
  * "<user>" / "<host>". Every log line goes through this; front ends use it for displayed paths. */
 void gp_redact(const char *in, char *out, size_t outn);
 
-/* The program's version, e.g. "0.3-proto". */
+/* The program's version, e.g. "0.4-proto". */
 const char *gp_version(void);
 
 #endif

@@ -1,4 +1,4 @@
-# Power Patcher: publish a release with the three downloads. Started by hand only (Actions > Run
+# Power Patcher: publish a release with the four downloads. Started by hand only (Actions > Run
 # workflow), with the owner's approval: a release is public.
 #
 # It builds and tests the downloads with patcher-packages.yml (the same jobs as on the work
@@ -12,12 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the release (patcher-v<version>, for example patcher-v0.3)
+        description: Tag of the release (patcher-v<version>, for example patcher-v0.4)
         required: true
       title:
         description: Title of the release
         required: true
-        default: Power Patcher 0.3 (preview)
+        default: Power Patcher 0.4 (preview)
 
 permissions:
   contents: read
@@ -63,7 +63,8 @@ jobs:
             [ "$pin" = "$GITHUB_SHA" ] && [ "$src" = "$GITHUB_SHA" ] || { echo "FAIL: $1"; fail=1; }
           }
           check Windows dist/package-windows/Power-Patcher-Windows-x64.zip '*/power-patcher-cli.exe' '*/SOURCES.txt'
-          check "Mac OS X" dist/package-macos/Power-Patcher-Mac-OS-X-arm64.zip '*/power-patcher-cli' '*/SOURCES.txt'
+          check "Mac OS X (Apple silicon)" dist/package-macos-arm64/Power-Patcher-Mac-OS-X-arm64.zip '*/power-patcher-cli' '*/SOURCES.txt'
+          check "Mac OS X (Intel)" dist/package-macos-x86_64/Power-Patcher-Mac-OS-X-x86_64.zip '*/power-patcher-cli' '*/SOURCES.txt'
           check Linux dist/package-linux/Power-Patcher-Linux-x86_64.tar.gz '*/power-patcher-cli' '*/SOURCES.txt'
           exit $fail
 
@@ -81,9 +82,10 @@ jobs:
           TITLE: ${{ inputs.title }}
         run: |
           set -eu
-          case "$TAG" in patcher-v[0-9]*) ;; *) echo "the tag must look like patcher-v0.3"; exit 1 ;; esac
+          case "$TAG" in patcher-v[0-9]*) ;; *) echo "the tag must look like patcher-v0.4"; exit 1 ;; esac
           files="dist/package-windows/Power-Patcher-Windows-x64.zip
-                 dist/package-macos/Power-Patcher-Mac-OS-X-arm64.zip
+                 dist/package-macos-arm64/Power-Patcher-Mac-OS-X-arm64.zip
+                 dist/package-macos-x86_64/Power-Patcher-Mac-OS-X-x86_64.zip
                  dist/package-linux/Power-Patcher-Linux-x86_64.tar.gz
                  dist/hfsutils-3.2.6.tar.gz"
           for f in $files; do test -s "$f" || { echo "missing: $f"; exit 1; }; done

@@ -22,8 +22,18 @@ PIN_DEF := -DGP_PATCH_COMMIT=\"$(GP_PATCH_COMMIT)\"
 # libhfs's headers are for "hfs.h" only (-iquote): on a file system that ignores case (Mac OS X,
 # Windows) its block.h would otherwise answer the system's own <Block.h>
 CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter -iquote $(LIBHFS)
-CORE    := gp_core.c gp_fetch.c gp_sit.c sha256.c
-HDRS    := gp_core.h gp_fetch.h gp_sit.h sha256.h
+CORE    := gp_core.c gp_fetch.c gp_selfstart.c gp_sit.c sha256.c
+HDRS    := gp_core.h gp_fetch.h gp_selfstart.h gp_sit.h sha256.h
+# the beige G3's start script, built into the program as bytes (od and sed: no assembler, no Python)
+GEN     := $(OUT)/gen
+FS_H    := $(GEN)/gp_gossamer_fs.h
+CFLAGS  += -iquote $(GEN)
+HDRS    += $(FS_H)
+# the 68K programs a built disk starts with. The built bytes are tracked (config/boot/selfstart);
+# only `make selfstart` needs the assembler
+M68K    ?= m68k-linux-gnu-
+SS_SRC  := $(REPO)/source/boot/selfstart
+SS_OUT  := $(REPO)/config/boot/selfstart
 # the system-dependent parts: the program's file suffix, and what the window links besides GTK
 EXE      :=
 SYS_OBJ  :=
@@ -52,25 +62,44 @@ GIO_LIBS   := $(shell pkg-config --libs gio-2.0)
 # helper programs a build runs; the release puts them beside the program (found there first)
 HELPERS := goldenpatch enduserpatch mkcfmapp
 
-.PHONY: all gui libhfs helpers docs-zip clean test
+.PHONY: all gui libhfs helpers docs-zip clean test selfstart
 all: power-patcher-cli$(EXE)
+
+$(FS_H): $(REPO)/tools/boot/gossamer_selfstart.fs
+	mkdir -p $(GEN)
+	{ echo 'static const unsigned char GOSSAMER_FS[] = {'; od -An -v -tu1 $< | sed 's/[0-9][0-9]*/&,/g'; \
+	    echo '};'; } > $@.tmp
+	mv $@.tmp $@
+
+selfstart:
+	mkdir -p $(OUT)/selfstart $(SS_OUT)
+	$(M68K)as -m68020 -o $(OUT)/selfstart/loader.o $(SS_SRC)/loader.s
+	$(M68K)ld -Ttext=0 -e _start -o $(OUT)/selfstart/loader.elf $(OUT)/selfstart/loader.o
+	$(M68K)objcopy -O binary -j .text $(OUT)/selfstart/loader.elf $(SS_OUT)/SelfStartLoader.bin
+	$(M68K)as -m68020 -o $(OUT)/selfstart/boot2.o $(SS_SRC)/boot2.s
+	$(M68K)ld -Ttext=0 -e _start -o $(OUT)/selfstart/boot2.elf $(OUT)/selfstart/boot2.o
+	$(M68K)objcopy -O binary -j .text $(OUT)/selfstart/boot2.elf $(SS_OUT)/SelfStartBoot2.bin
 
 libhfs: $(LIBHFS)/libhfs.a
 $(LIBHFS)/libhfs.a:
 	sh ./fetch_libhfs.sh $(DEPS)
 
 power-patcher-cli$(EXE): gp_cli.c $(CORE) $(HDRS) $(SYS_OBJ) $(LIBHFS)/libhfs.a
-	$(CC) $(CFLAGS) $(PIN_DEF) $(GIO_CFLAGS) -o $@ gp_cli.c $(CORE) $(SYS_OBJ) $(LIBHFS)/libhfs.a $(GIO_LIBS)
+	$(CC) $(CFLAGS) $(PIN_DEF) $(GIO_CFLAGS) $(LDFLAGS) -o $@ gp_cli.c $(CORE) $(SYS_OBJ) $(LIBHFS)/libhfs.a $(GIO_LIBS)
 
 # the StuffIt reader's own test: a small archive written in memory, no Copland files needed
-test: gp_sit_test$(EXE)
+test: gp_sit_test$(EXE) gp_selfstart_test$(EXE)
 	./gp_sit_test$(EXE)
+	./gp_selfstart_test$(EXE) $(REPO)
 gp_sit_test$(EXE): gp_sit_test.c gp_sit.c gp_sit.h
 	$(CC) $(CFLAGS) -o $@ gp_sit_test.c
 
+gp_selfstart_test$(EXE): gp_selfstart_test.c gp_selfstart.c gp_selfstart.h sha256.c sha256.h $(FS_H)
+	$(CC) $(CFLAGS) -o $@ gp_selfstart_test.c gp_selfstart.c sha256.c
+
 gui: power-patcher$(EXE)
 power-patcher$(EXE): gp_gtk.c $(CORE) $(HDRS) $(SYS_OBJ) $(LIBHFS)/libhfs.a
-	$(CC) $(CFLAGS) $(PIN_DEF) -Wno-deprecated-declarations $(GUI_WARN) $(shell pkg-config --cflags gtk4) -o $@ gp_gtk.c $(CORE) \
+	$(CC) $(CFLAGS) $(PIN_DEF) -Wno-deprecated-declarations $(GUI_WARN) $(shell pkg-config --cflags gtk4) $(LDFLAGS) -o $@ gp_gtk.c $(CORE) \
 	    $(SYS_OBJ) $(LIBHFS)/libhfs.a $(shell pkg-config --libs gtk4) $(GUI_LIBS)
 
 gp_win_res.o: gp_win.rc gp_win.manifest
@@ -84,4 +113,5 @@ docs-zip:
 	sh ./make_docs_zip.sh $(REPO) $(OUT)
 
 clean:
-	rm -f power-patcher-cli$(EXE) power-patcher$(EXE) $(addsuffix $(EXE),$(HELPERS)) gp_win_res.o gp_sit_test$(EXE)
+	rm -f power-patcher-cli$(EXE) power-patcher$(EXE) $(addsuffix $(EXE),$(HELPERS)) gp_win_res.o gp_sit_test$(EXE) gp_selfstart_test$(EXE)
+	rm -f $(FS_H)

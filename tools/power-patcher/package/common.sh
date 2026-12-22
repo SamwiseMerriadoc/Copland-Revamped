@@ -23,6 +23,20 @@ Open the program, choose your files, your Macintosh and its memory, and press Bu
 needs them, the program downloads the project's patch files and documentation from GitHub
 ($REPO_URL); it connects at no other time.
 
+The disk starts by itself: it holds Copland only, you hold no key and type nothing. The first time,
+the Mac restarts once by itself.
+
+BEFORE YOU USE THE DISK IN A REAL MACINTOSH: on the 7200, 7500, 8500, 9500 and the beige G3 the
+disk changes settings in the Mac itself. At its first start it writes three Open Firmware settings
+(start automatically, the start script, the start command). To undo them, reset PRAM (hold
+Command-Option-P-R while the Mac starts), or type set-defaults and then reset-all in Open Firmware.
+A 7500 without the Copland disk then starts from its other disks as before (tested in an emulator
+only; not shown yet for the beige G3: reset PRAM there before you take the Copland disk away). If the Mac shows a floppy disk with a question mark although
+the disk is connected, reset PRAM. None of this has been tested on real hardware.
+
+In an emulator no start commands are needed; the beige G3 needs the project's emulator patch of the
+same version.
+
 $2
 
 This is a prototype: on Windows and Mac OS X it has not yet built a disk on a real computer of

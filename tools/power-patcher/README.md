@@ -1,4 +1,4 @@
-# Power Patcher prototype (version 0.3)
+# Power Patcher prototype (version 0.4)
 
 **Licence: GPL-2.0-or-later.** The prototype links GNU libhfs (hfsutils 3.2.6), so this
 directory is GPL, unlike the rest of the repository (MIT). The licence text is in
@@ -32,7 +32,6 @@ Golden Master. Acceptance is a boot to the Finder, not a CST run.
 | Machine | see the table below |
 | Memory | the machine's sizes. On PCI machines and the beige G3 it sets the early kernel pool size (`--ram-ceiling-mb`) |
 | Runs on | an emulator: `Copland_B4_EndUser_<machine>.img` (raw disk image). Real hardware with a BlueSCSI adapter: the same disk named `HD<id>0_512.hda` for the adapter's SD card, SCSI ID 0–6 |
-| System 7.5 disk | NuBus machines only: the user's own hard-disk image with System 7.5. Apple's disk driver and the `itlc` and `KCHR` resources are copied from it, because the project ships no Apple files |
 
 | ID | Machine | Memory (MB) |
 |---|---|---|
@@ -45,6 +44,37 @@ Golden Master. Acceptance is a boot to the Finder, not a CST run.
 | `pm6100` | Power Macintosh 6100 and Performa 6110CD–6118CD | 72, 136, 264 |
 | `pm8100` | Power Macintosh 8100 | 72, 136, 264 |
 
+## The disk starts by itself
+
+Copland is the only system on a disk the program builds: no System 7 disk is needed to build it or
+to start it, no key is held and nothing is typed. The first time, the Mac restarts once by itself.
+
+**Before you put such a disk in a real Power Macintosh:** on the Open Firmware machines (7200, 7500,
+8500, 9500 and the beige G3) the disk **changes settings in the Mac itself**. At its first start it
+writes three Open Firmware settings: start automatically, the start script and the start command (on
+the Power Surge machines also the address the loader is read to). To undo them, reset PRAM (hold
+Command-Option-P-R while the Mac starts), or type `set-defaults` and then `reset-all` in Open
+Firmware. With the settings in place and the Copland disk taken away, a Power Macintosh 7500 starts
+from its other disks as before (tested in the emulator); for the beige G3 that is not shown yet, so reset
+PRAM there before you take the Copland disk away.
+NuBus machines (6100, 7100, 8100) get no settings. If a Mac shows a floppy disk with a question mark
+although the disk is connected, reset PRAM (the ROM's own setting for the disk driver type must be
+in place). **None of this has been tested on real hardware.**
+
+In the emulator no start commands are typed any more. The beige G3 needs the emulator built with the
+project's patch file of the same version.
+
+What is on the disk for this, besides Copland:
+
+- our own SCSI loader (`source/boot/selfstart/loader.s`) and the SCSI Manager 4.3 driver of your own
+  release (`'MDVR'` 48 of its "Drive Setup"), in two driver partitions after the volume;
+- `'KCHR'` 0 and `'itlc'` 0 of the release's LocaleObjectsBundle in the System file;
+- on Open Firmware machines our `'boot'` 2 (`source/boot/selfstart/boot2.s`), which stores the
+  settings once. The start script of the 7200–9500 is Apple's `'ofpt'` 4177, read from your own
+  release; the beige G3's is our own (`tools/boot/gossamer_selfstart.fs`);
+- on NuBus machines the Mac OS Loader's own boot settings;
+- one change in the boot block.
+
 ## Patch files come from GitHub, on demand
 
 The program holds no patch files. It connects **only** when the user presses "Get Patch Files from
@@ -52,7 +82,7 @@ GitHub" (window) or passes `--fetch` (command line); never at start-up, never du
 afterwards. One connection:
 
 1. reads the newest commit of the repository's default branch (3 API calls, no account, no token);
-2. downloads the files a build needs (`config/pef/canonical/` and `config/pict/`; until 2026-12-19
+2. downloads the files a build needs (`config/pef/canonical/`, `config/pict/` and `config/boot/`; until 2026-12-19
    also the Python patch scripts) and every documentation file, each checked against its git blob
    id. **The patch files come from the commit the program was built from**, not from the newest
    one (since version 0.3): the three helper programs beside the program (`goldenpatch`,
@@ -91,8 +121,8 @@ and copies the documentation ZIP next to the disk image.
 5. end-user stages: debugger assert traps off, the hidden "Debugger Switch" in
    `Mac OS Folder:Extensions`, the "Power Debugger" control panel in `Mac OS Folder:Control Panels`
    (left out with a note when the downloaded files do not hold it);
-6. NuBus machines: Apple driver partitions and driver map, `itlc` and `KCHR`, the loader's `nvrm`
-   resource and the boot block, as the project's 7100 builder does;
+6. the machine stage, so that the disk starts by itself (see above), all of it from the release and
+   our own code;
 7. the output file for the chosen target;
 8. the documentation ZIP and the report `Copland_B4_EndUser_build.txt` (machine, memory, target,
    SHA-256, commit).
@@ -154,7 +184,8 @@ tools) must be beside the program or in the checkout's build. Python, hfsutils a
 longer needed (2026-12-19).
 
 ```sh
-make test       # the StuffIt reader's own test: an archive written in memory, no Copland files
+make test       # the StuffIt reader's and the self-start parts' own tests: no Copland files
+make selfstart  # only after a change to source/boot/selfstart: needs the m68k binutils
 ```
 
 ## Build (Mac OS X, Windows)
@@ -209,7 +240,8 @@ README for the user, the GPL (`COPYING`) and `SOURCES.txt`, which names the sour
 | Download | What it holds | Needs on the user's computer |
 |---|---|---|
 | `Power-Patcher-Windows-x64.zip` | the programs and, from MSYS2's UCRT64 packages, the 81 DLLs they load (GTK 4, GLib, GnuTLS and their libraries; each package's licence files in `licenses\`), GLib's TLS module and settings schemas; 27 MB, 66 MB unpacked | nothing (Windows 10 or later, 64-bit); not signed, so Windows asks once ("More info", "Run anyway") |
-| `Power-Patcher-Mac-OS-X-arm64.zip` | `Power Patcher.app`: the programs, Homebrew's GTK 4 and 51 libraries (`Contents/Frameworks`, made to load from there by `dylibbundler`), GLib's TLS module, settings schemas and Mozilla's list of trusted certificates (`Contents/Resources`); signed ad hoc only; 13 MB, 37 MB unpacked | Mac OS X 15 or later on Apple silicon; not signed by Apple, so it opens only after "Open Anyway" in System Settings > Privacy & Security |
+| `Power-Patcher-Mac-OS-X-arm64.zip` | `Power Patcher.app`: the programs, Homebrew's GTK 4 and 51 libraries (`Contents/Frameworks`, made to load from there by `dylibbundler`), GLib's TLS module, settings schemas and Mozilla's list of trusted certificates (`Contents/Resources`); each formula's licence files in `licenses/<formula>`; signed ad hoc only; 13 MB, 37 MB unpacked | Mac OS X 15 or later on Apple silicon; not signed by Apple, so it opens only after "Open Anyway" in System Settings > Privacy & Security |
+| `Power-Patcher-Mac-OS-X-x86_64.zip` | `Power Patcher.app` built for Intel Macs, with GTK 4.24.2 and GLib 2.90.1 from conda-forge (`package/conda-osx-64.txt`; TLS through OpenSSL) and each package's licence files in `licenses/<package>`; size and library count: see its build log | Mac OS X 11.0 or later on an Intel Mac: tested on Mac OS X 15; built to run from 11.0 on, not tested there (the build reads the figure from the libraries, `minos.log`); not signed, as above |
 | `Power-Patcher-Linux-x86_64.tar.gz` | the programs only; 0.3 MB | GTK 4.10 or later and glib-networking (desktop Fedora and Ubuntu have them); glibc 2.34 or later |
 
 - **The Mac OS X app and GLib:** GLib looks for its TLS module and schemas where Homebrew built it, so
@@ -221,7 +253,9 @@ README for the user, the GPL (`COPYING`) and `SOURCES.txt`, which names the sour
   `share\` beside its own DLLs, and GnuTLS uses the Windows certificate store.
 - `.github/workflows/patcher-packages.yml` builds the three on GitHub's machines (work branch, or
   started by hand) and then tries each download as a user gets it: unpacked into an empty folder,
-  on Windows with `C:\msys64` renamed and on Mac OS X with `/opt/homebrew` moved aside. The test
+  on Windows with `C:\msys64` renamed and on Mac OS X with `/opt/homebrew` moved aside (Apple silicon,
+  `macos-15`) or the conda-forge folders moved aside (Intel, `macos-15-intel`; Homebrew builds no Intel
+  GTK any more, so micromamba installs the locked packages there). The test
   fails if the machine list, the download from GitHub, the release check (an empty stand-in
   `Copland D11E4.sit`) or the window in light and dark is missing. The downloads are kept as
   artifacts.
@@ -242,7 +276,7 @@ README for the user, the GPL (`COPYING`) and `SOURCES.txt`, which names the sour
 ./power-patcher-cli --fetch          # connect once; then:
 ./power-patcher-cli --source "Copland D11E4.sit" --out ~/Copland --machine pm7500 --ram 128
 ./power-patcher-cli --source "Copland D11E4.sit" --out ~/Copland --machine pm7100 --ram 136 \
-    --target bluescsi --scsi-id 0 --system7 "System 7.5 HD.img"
+    --target bluescsi --scsi-id 0
 ./power-patcher-cli --list-machines
 ```
 
@@ -252,7 +286,7 @@ For testers: `GP_COLOR_SCHEME=light|dark` overrides the system scheme; `GP_FILES
 `GP_TEST_TRACE=1` writes what the window code does, with times, to the error output;
 `GP_TEST_FONT=<family>` sets the controls' font; `GP_TEST_GTK_RENDERER=1` leaves the choice of
 renderer to GTK on Mac OS X; `GP_TEST_OWN_TRIANGLE=1` draws the program's own "Details" triangle on
-Linux too. The window also takes `--rom --source --system7 --machine --ram --bluescsi --out
+Linux too. The window also takes `--rom --source --machine --ram --bluescsi --out
 --details`.
 
 ## What has been checked (2026-12-18 and 2026-12-19)
@@ -279,7 +313,7 @@ Linux too. The window also takes `--rom --source --system7 --machine --ram --blu
 | Windows: the window | VERIFIED on that machine: the system's title bar in light and dark (dark frame in dark mode), the machine menu with the accent colour as highlight (tested with purple), the 7100's rows, the system's file dialog, a change from light to dark while the program runs. The home folder is shown as `%USERPROFILE%` |
 | Windows: an image build | On Windows itself: UNKNOWN (GitHub's machines may not hold the release). Under Wine on Fedora: VERIFIED, see below |
 | The Windows build of the core under Wine on Fedora (not on Windows) | VERIFIED: 21 of 21 checks of the Windows layer pass (names redacted, real paths, non-ASCII file names, replacing a file, removing a folder tree, argument quoting, exit codes). The HFS volume it builds from the unpacked release lists the same 484 files and 39 folders as the Fedora build's, each with the same type, creator, fork sizes, fork checksums and Finder flags; 130 of 125,829,120 bytes differ. A first attempt failed on a 295-character path and passed through a shorter one |
-| Mac OS X and Windows: an image build, real hardware, Windows 10 and 11, older Mac OS X, Intel Macs, drag and drop | UNKNOWN: not tested on those systems. GitHub's machines hold no Copland release and no ROM, and none may be put there |
+| Mac OS X and Windows: an image build, real hardware, Windows 10 and 11, older Mac OS X, real Intel Macs, drag and drop | UNKNOWN: not tested on those systems. GitHub's machines hold no Copland release and no ROM, and none may be put there |
 | `goldenpatch --end-user` against the Python script it replaces (2026-12-19): the same fresh volume from this program, every memory size it offers (`pm7500`-family volume at 32, 64, 128, 256, 512, 768, 1024, 1280 MB; beige G3 volume at 32 to 768 MB, with its identity step; 7100-family volume at 256 MB) | VERIFIED: 15 of 15 images byte-identical (`cmp`) |
 | `goldenpatch` on the golden path after the change | VERIFIED: both machines' per-step lists equal the 2026-12-16 promotion gate's line for line, and both outputs are byte-identical to the current goldens (`02ecfbb1…`, `fae4d579…`) |
 | Fedora: `pm7500` (128 MB), beige G3 (128 MB), `pm7100` (72 MB) built with `goldenpatch` | VERIFIED: each starts up to the Finder in DingusPPC, the Extensions window shows the Debugger Switch, 0 debugger events (sessions `20261219_104334_v2_gp_pm7500`, `20261219_104537_v2_gp_pmg3dt`, `20261219_104740_v2_gp_pm7100`) |
@@ -291,12 +325,13 @@ Linux too. The window also takes `--rom --source --system7 --machine --ram --blu
 | The release `patcher-v0.2` (run 50520636366 of `patcher-release.yml` on `develop` at `08bc295`) | VERIFIED: published as "Golden Patcher 0.2 (preview)", not a pre-release, with the three downloads, `hfsutils-3.2.6.tar.gz` (SHA-256 checked) and `SHA256SUMS.txt`; each `releases/latest/download/<file>` link answers 200. Its first attempt stopped before publishing: on the Mac OS X machine GitHub's hourly limit for anonymous requests was used up (the program said so); the re-run of that job passed |
 | The Linux download (built on Ubuntu 24.04 by GitHub) on Fedora 45, unpacked into an empty folder with a fresh cache: download, then a `pm7500` 128 MB disk from the `.sit`; the window in light and dark building the same disk | VERIFIED: 49 patch steps, the disk starts up to the Finder in DingusPPC, 0 debugger events (session `20261219_121926_v2_pkg_linux_pm7500`) |
 | The Windows download under Wine on Fedora (not on Windows), unpacked into an empty folder with a fresh cache: download, then a `pm7500` 128 MB disk from the `.sit` | VERIFIED: 49 patch steps, the disk starts up to the Finder, 0 debugger events (session `20261219_122129_v2_pkg_wine_pm7500`) |
-| The downloads on Windows itself, on a Mac with a real release, on other Linux systems; Intel Macs; a download opened after the browser marked it (Gatekeeper, SmartScreen) | UNKNOWN: not tested |
+| The downloads on Windows itself, on a Mac with a real release, on other Linux systems; real Intel Macs; a download opened after the browser marked it (Gatekeeper, SmartScreen) | UNKNOWN: not tested |
 | Images from the `.sit` (new reader) and from unar's folder, built with a pinned clock (the clock is the only thing that changes between builds): `pm7500` 128 MB, beige G3 256 MB | VERIFIED: byte-identical (`9479fd44…`, `6ef660ee…`) |
 | `make test` (an archive written in memory: a folder, a stored fork, a Mac OS Roman name, method 13 with a built-in set and with codes in the stream, short and long matches) | VERIFIED on Fedora: the forks read back exactly, and 536 of 536 copies with one checked byte changed are refused |
 | Fedora: `pm7500` (128 MB), beige G3 (128 MB), `pm7100` (72 MB) built from the `.sit` with the new reader; and a `pm7500` (128 MB) built from the `.sit` as a Windows program under Wine on Fedora (not on Windows) | VERIFIED: each starts up to the Finder in DingusPPC, Debugger Switch in Extensions, 0 debugger events (sessions `20261219_113444_v2_sit_pm7500`, `20261219_113647_v2_sit_pmg3dt`, `20261219_113844_v2_sit_pm7100`, `20261219_113241_v2_sit_wine_pm7500`) |
 | Fedora after the port changes (2026-12-19) | VERIFIED: both programs compile without warnings; a `pm7500` build (128 MB) has the same step log as before, line for line; its image `74e10e7f50148795…` starts up to the Finder in DingusPPC, the Extensions window shows the Debugger Switch, 0 debugger events (session `20261219_015048_v2_ports_pm7500`); the window was viewed |
 | All systems: a message on the error output at start, "Trying to measure GtkApplicationWindow … for height of 613, but it needs at least 628" | Known, present since version 0.2; the window is laid out correctly |
+| Version 0.4 on Fedora (2026-12-22): `pm7500` (128 MB), beige G3 (128 MB), `pm7100` (136 MB) from the `.sit`, with the patches of B4 batch 11 | VERIFIED: each disk starts twice in a row up to the Finder in DingusPPC, from a machine with empty settings, with no key and nothing typed; after the first start the `pm7500` and the G3 hold the expected settings |
 | `pm7200`, `pm8500`, `pm9500`, `pm6100`, `pm8100` | UNKNOWN: built by the same paths, not boot-tested |
 | Other memory sizes | UNKNOWN: not boot-tested |
-| Real hardware with a BlueSCSI adapter | UNKNOWN: no real-hardware test yet. The PCI machines and the beige G3 also need Open Firmware start-up settings that the program does not set |
+| Real hardware with a BlueSCSI adapter | UNKNOWN: no real-hardware test yet, of the disk or of its start settings |

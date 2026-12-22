@@ -12,6 +12,8 @@ The Power Patcher makes a Copland start-up disk for your Power Macintosh (throug
 
 **[Windows](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Windows-x64.zip)** (10 or later, 64-bit) · **[Mac OS X](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Mac-OS-X-arm64.zip)** (15 or later, Apple silicon) · **[Linux](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases/latest/download/Power-Patcher-Linux-x86_64.tar.gz)** (x86_64, GTK 4.10 or later)
 
+The disk holds Copland only and starts by itself: no System 7 disk, no key to hold, nothing to type. On the Power Macintosh 7200, 7500, 8500, 9500 and the beige G3 it restarts the Mac once the first time and changes the Mac's Open Firmware start settings; [how to undo that](tools/power-patcher/README.md#the-disk-starts-by-itself).
+
 The downloads are not signed, so Windows and Mac OS X ask once before the first start; the README in each download says how. This is a preview: the Windows and Mac OS X downloads have not yet built a disk on a real Windows PC or Mac. [All releases](https://github.com/SamwiseMerriadoc/Copland-Revamped/releases) · [How the patcher works](tools/power-patcher/README.md)
 
 ## Emulator compatibility
@@ -46,7 +48,7 @@ Each of these was tried with this project's Copland images ([emulator study](doc
 
 ### Real Power Macintosh computers
 
-The Power Patcher can also write a disk for a BlueSCSI adapter in a real Power Macintosh. **That route has not yet been tested on a real computer.**
+The Power Patcher can also write a disk for a BlueSCSI adapter in a real Power Macintosh. **That route has not yet been tested on a real computer.** The disk changes start settings in an Open Firmware Mac: [read this first](tools/power-patcher/README.md#the-disk-starts-by-itself).
 
 ## Current Status
 

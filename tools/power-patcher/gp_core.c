@@ -22,9 +22,11 @@
  *   5. end-user stage: enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C
  *      option (b)); "Debugger Switch" in Extensions and the "Power Debugger" control panel
  *      (config/pef/canonical, packaged by the C99 mkcfmapp; owner decisions 2026-12-18)
- *   6. machine stage: NuBus machines (6100, 7100, 8100) get Apple's disk driver and 'itlc' 0 /
- *      'KCHR' 0 from the user's own System 7.5 disk, the loader's boot settings and the boot
- *      block changes (C port of the 7100 builder)
+ *   6. machine stage, so that the disk starts by itself (Copland only, no key held, nothing typed):
+ *      every machine gets 'itlc' 0 and 'KCHR' 0 in its System file, our own SCSI loader and the
+ *      release's SCSI Manager 4.3 driver ('MDVR' 48 of "Drive Setup") in two driver partitions, and a
+ *      boot block change; Open Firmware machines also get our 'boot' 2, which stores the start
+ *      settings once; NuBus machines (6100, 7100, 8100) get the loader's own boot settings instead
  *   7. the image under the name its target wants: Copland_B4_EndUser_<machine>.img, or
  *      HD<id>0_512.hda for a BlueSCSI adapter
  *   8. copy the documentation ZIP (if given) and write a build report
@@ -37,6 +39,8 @@
 
 #include "gp_core.h"
 #include "gp_sit.h"
+#include "gp_gossamer_fs.h" /* made from tools/boot/gossamer_selfstart.fs by the Makefile */
+#include "gp_selfstart.h"
 #include "sha256.h"
 
 #include <dirent.h>
@@ -95,7 +99,7 @@ extern char **environ;
 #endif
 time_t d_ltime(unsigned long); /* libhfs data.c (Mac time -> local time), used as hcopy does */
 
-#define GP_VERSION "0.3-proto"
+#define GP_VERSION "0.4-proto"
 const char *gp_version(void) { return GP_VERSION; }
 
 static const char SIT_SHA256[] = "db93f9bbdf4c68ca870244076cdb51f03d0d246545b7b5022dda4b5d35587ce3";
@@ -103,6 +107,13 @@ static const char SIT_SHA256[] = "db93f9bbdf4c68ca870244076cdb51f03d0d246545b7b5
  * pmg3dt and pm7100 (2026-12-18, Crash_Log_and_Power_Debugger_2026-12-18.md §5) */
 static const char DEBUGGER_SWITCH_SHA256[] = "65860c3d10c295d7ccc9b8a287d7db069447feb272520f7134eea007244316e5";
 static const char POWER_DEBUGGER_SHA256[] = "f9fbac1aa9a275ff9a1821a3abcbeb5ad72476668113b0a84dd839ae563603a8";
+/* the self-start parts: our two 68K programs (config/boot/selfstart), and two resources of the release
+ * that go on the disk as code, checked before anything is built */
+static const char LOADER_SHA256[] = "7e64e0ec90947ce302bb9d7f886066d25ae23ca323dde076c6e95e29a22d6b04";
+static const char BOOT2_CODE_SHA256[] = "50c7499e8920f07f904fbc57ffac722814638622610a5fe17bdecb00b0e77a03";
+static const char OFPT_4177_SHA256[] = "1367d9b9689d62d9ec0e9ecaad23b0d9f954320f530e23ae67882235cbe61edd";
+static const char MDVR_48_SHA256[] = "7e18868bf668c490f014784b8d6b3ba82c598be62c7443a4a6ba01747f24111e";
+static const char DRIVE_SETUP[] = "Drive Setup"; /* at the release's top level, outside DEBUG_REL */
 static const char DEBUG_REL[] =
     "Copland D11E4/MacOS8_D11E4_ Folder/Mac OS 8 Runtime SW/Mac OS 8 D11E4 (Debug)";
 static const char *const EXCLUDE_TOP[] = {"Installer", "Install Mac OS", "Optional Pieces",
@@ -531,6 +542,7 @@ typedef struct {
     size_t nf, cf;
     char **d;
     size_t nd, cd;
+    buf_t drive_setup; /* the resource fork of "Drive Setup" (not put on the volume) */
 } tree_t;
 
 static int excluded_top(const char *name)
@@ -767,6 +779,13 @@ static int sit_entry(void *ud, gp_sit_entry *e)
         memcpy(path + o, part, k + 1);
         o += k;
     }
+    if (e->depth == 1 && !e->is_dir && strcmp(path, DRIVE_SETUP) == 0) {
+        free(u->t->drive_setup.p);
+        u->t->drive_setup.p = e->rsrc;
+        u->t->drive_setup.n = e->rsrc_len;
+        e->rsrc = NULL;
+        return 0;
+    }
     if (strcmp(path, u->prefix) == 0) {
         u->found = 1;
         return 0;
@@ -844,6 +863,7 @@ static void tree_free(tree_t *t)
         free(t->d[i]);
     free(t->f);
     free(t->d);
+    free(t->drive_setup.p);
     memset(t, 0, sizeof *t);
 }
 
@@ -1852,124 +1872,7 @@ static int type_is(const unsigned char *pm, const char *type)
     return strncmp((const char *)pm + 48, type, 32) == 0;
 }
 
-int gp_check_system7_image(const char *path, char *why, size_t whyn)
-{
-    unsigned char hd[64 * 512];
-    FILE *f = fopen(path, "rb");
-    int i, drivers = 0;
-    if (!f || fread(hd, 1, sizeof hd, f) != sizeof hd) {
-        if (f)
-            fclose(f);
-        snprintf(why, whyn, "This file cannot be read as a hard-disk image.");
-        return -1;
-    }
-    fclose(f);
-    if (hd[0] != 'E' || hd[1] != 'R' || be16(hd + 2) != 512 || hd[512] != 'P' || hd[513] != 'M') {
-        snprintf(why, whyn, "This is not a Macintosh hard-disk image (no driver map or partition map).");
-        return -1;
-    }
-    for (i = 1; i < 64 && hd[i * 512] == 'P' && hd[i * 512 + 1] == 'M'; i++)
-        if (type_is(hd + i * 512, "Apple_Driver43"))
-            drivers++;
-    if (be16(hd + 16) == 0 || drivers == 0) {
-        snprintf(why, whyn, "This disk was not set up with Apple's disk driver (no Apple_Driver43 partition).");
-        return -1;
-    }
-    return 0;
-}
-
-/* 1. Append the System 7.5 disk's Apple_Driver43 partitions and list them in block 0 and the
- *    partition map. The HFS partition and everything before it stay as they are. */
-static int pdm_add_drivers(const logger *L, const char *img, const char *sys7)
-{
-    unsigned char hd[64 * 512], rd[64 * 512], *blk = NULL;
-    uint32_t remap_from[8], remap_to[8], cur;
-    FILE *fi = fopen(img, "r+b"), *fs = fopen(sys7, "rb");
-    int rc = -1, n_img = 0, n_new = 0, ndrv, i, k;
-    off_t end;
-    if (!fi || !fs || fread(hd, 1, sizeof hd, fi) != sizeof hd || fread(rd, 1, sizeof rd, fs) != sizeof rd) {
-        say(L, "ERROR: cannot read the disk images for the driver step");
-        goto out;
-    }
-    if (hd[0] != 'E' || hd[1] != 'R' || rd[0] != 'E' || rd[1] != 'R' || be16(rd + 2) != 512) {
-        say(L, "ERROR: no driver map in block 0");
-        goto out;
-    }
-    if (fseeko(fi, 0, SEEK_END) != 0 || (end = ftello(fi)) <= 0 || end % 512) {
-        say(L, "ERROR: the image's size is not a whole number of blocks");
-        goto out;
-    }
-    cur = (uint32_t)(end / 512);
-    while (n_img < 63 && hd[(n_img + 1) * 512] == 'P' && hd[(n_img + 1) * 512 + 1] == 'M')
-        n_img++;
-    for (i = 1; i < 64 && rd[i * 512] == 'P' && rd[i * 512 + 1] == 'M'; i++) {
-        const unsigned char *e = rd + i * 512;
-        uint32_t start = be32(e + 8), cnt = be32(e + 12);
-        unsigned char *ne;
-        if (!type_is(e, "Apple_Driver43"))
-            continue;
-        if (n_new == 8 || n_img + n_new + 1 > 63 || cnt == 0 || cnt > 4096) {
-            say(L, "ERROR: unexpected driver partitions on the System 7.5 disk");
-            goto out;
-        }
-        blk = realloc(blk, (size_t)cnt * 512);
-        if (!blk || fseeko(fs, (off_t)start * 512, SEEK_SET) != 0 || fread(blk, 512, cnt, fs) != cnt ||
-            fwrite(blk, 512, cnt, fi) != cnt) {
-            say(L, "ERROR: cannot copy a driver partition");
-            goto out;
-        }
-        ne = hd + (n_img + n_new + 1) * 512;
-        memcpy(ne, e, 512);
-        put32(ne + 8, cur);
-        remap_from[n_new] = start;
-        remap_to[n_new] = cur;
-        say(L, "  driver partition \"%.32s\": %lu blocks at block %lu", (const char *)e + 16, (unsigned long)cnt,
-            (unsigned long)cur);
-        cur += cnt;
-        n_new++;
-    }
-    if (n_new == 0) {
-        say(L, "ERROR: the System 7.5 disk has no Apple_Driver43 partition (it must be set up with Apple's driver)");
-        goto out;
-    }
-    for (i = 1; i <= n_img + n_new; i++)
-        put32(hd + i * 512 + 4, (uint32_t)(n_img + n_new));
-    ndrv = be16(rd + 16);
-    if (ndrv < 1 || ndrv > 8) {
-        say(L, "ERROR: unexpected driver map on the System 7.5 disk");
-        goto out;
-    }
-    put32(hd + 4, cur);
-    put16(hd + 16, (uint16_t)ndrv);
-    memset(hd + 18, 0, 512 - 18);
-    for (i = 0; i < ndrv; i++) {
-        uint32_t b = be32(rd + 18 + 8 * i);
-        for (k = 0; k < n_new && remap_from[k] != b; k++)
-            ;
-        if (k == n_new) {
-            say(L, "ERROR: a driver in the driver map is not in an Apple_Driver43 partition");
-            goto out;
-        }
-        put32(hd + 18 + 8 * i, remap_to[k]);
-        memcpy(hd + 22 + 8 * i, rd + 22 + 8 * i, 4); /* size in blocks, system type */
-    }
-    if (fseeko(fi, 0, SEEK_SET) != 0 || fwrite(hd, 1, sizeof hd, fi) != sizeof hd) {
-        say(L, "ERROR: cannot write the partition map");
-        goto out;
-    }
-    say(L, "  %d driver%s listed in block 0; the disk is now %lu blocks", ndrv, ndrv == 1 ? "" : "s",
-        (unsigned long)cur);
-    rc = 0;
-out:
-    free(blk);
-    if (fi && fclose(fi) != 0)
-        rc = -1;
-    if (fs)
-        fclose(fs);
-    return rc;
-}
-
-/* 3. 'nvrm' 0 of the Mac OS Loader gets the loader's own NuBus boot settings: nvramrc = 'ofpt' -15,
+/* NuBus machines: 'nvrm' 0 of the Mac OS Loader gets the loader's own NuBus boot settings: nvramrc = 'ofpt' -15,
  *    boot-command = 'ofpt' -14, load-base = 'ofpt' 131. Same length, edited in place in rs. */
 static uint16_t nv_sum(const unsigned char *p)
 {
@@ -2049,89 +1952,248 @@ static int pdm_loader_nvrm(const logger *L, buf_t *rs)
     return 0;
 }
 
-static int pdm_stage(const logger *L, const char *img, const char *sys7)
+/* What the machine stage puts on the disk, gathered and checked before the disk is built. */
+typedef struct {
+    buf_t loader;            /* our SCSI loader */
+    buf_t boot2;             /* 'boot' 2 with its settings table; empty for NuBus machines */
+    buf_t mdvr;              /* 'MDVR' 48 of the release's "Drive Setup" */
+    buf_t locale;            /* the resource fork of LocaleObjectsBundle, which lm points into */
+    resmap lm;
+    const res_t *kchr, *itlc;
+} selfstart_t;
+
+static void selfstart_free(selfstart_t *ss)
 {
-    static const char SYS[] = ":Mac OS Folder:System", LDR[] = ":Mac OS Folder:Mac OS Loader";
-    static const char *const WANT[2] = {"itlc", "KCHR"};
-    buf_t s7 = {0}, sys = {0}, ldr = {0}, nsys = {0};
-    resmap m7 = {0}, ms = {0};
-    hfsdirent e_sys, e_ldr, e7;
-    hfsvolent ve;
-    hfsvol *vol;
-    unsigned char hd[64 * 512], w[4];
-    FILE *f;
-    int rc = -1, i, added = 0, hfs_i = -1, prep_i = -1;
-    uint32_t bs;
+    free(ss->loader.p);
+    free(ss->boot2.p);
+    free(ss->mdvr.p);
+    free(ss->locale.p);
+    free(ss->lm.r);
+}
 
-    if (pdm_add_drivers(L, img, sys7) != 0)
+static int buf_copy(buf_t *to, const buf_t *from)
+{
+    free(to->p);
+    to->n = from->n;
+    if (!(to->p = malloc(from->n ? from->n : 1)))
         return -1;
+    memcpy(to->p, from->p, from->n);
+    return 0;
+}
 
-    /* 2. the System file gets 'itlc' 0 and 'KCHR' 0 of the System 7.5 System (the NuBus ROM's
-     *    InitResources needs them) */
-    vol = hfs_mount(sys7, 1, HFS_MODE_RDONLY);
-    if (!vol || hfs_vstat(vol, &ve) != 0 || !ve.blessed || hfs_setcwd(vol, ve.blessed) != 0 ||
-        hfs_get_fork(vol, "System", 1, &s7, &e7) != 0) {
-        say(L, "ERROR: no System file in a blessed System Folder on the System 7.5 disk%s%s",
-            hfs_error ? ": " : "", hfs_error ? hfs_error : "");
-        if (vol)
-            hfs_umount(vol);
+/* The unpacked release keeps "Drive Setup" three folders above the Debug folder; unar -k visible
+ * writes its resource fork beside it as an AppleDouble file. */
+static int drive_setup_from_folder(const logger *L, tree_t *t, const char *debug_dir)
+{
+    char path[PATH_MAX];
+    unsigned char finfo[16];
+    buf_t f = {0};
+    snprintf(path, sizeof path, "%s/../../../%s.rsrc", debug_dir, DRIVE_SETUP);
+    if (read_file(path, &f) != 0 || appledouble(&f, &t->drive_setup, finfo) != 0) {
+        say(L, "ERROR: \"Drive Setup\" is missing: the disk driver comes from it. Choose Copland D11E4.sit, "
+               "or the whole release unpacked with `unar -k visible`");
+        free(f.p);
         return -1;
     }
-    hfs_umount(vol);
-    if (res_parse(&s7, &m7) != 0) {
-        say(L, "ERROR: the System 7.5 System file's resources cannot be read");
-        goto out;
+    free(f.p);
+    return 0;
+}
+
+static int load_code(const logger *L, const char *root, int local_files, const char *name, const char *sha,
+                     buf_t *out)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/config/boot/selfstart/%s", root, name);
+    if (read_file(path, out) != 0 || out->n == 0) {
+        say(L, "ERROR: the patch files in %s are incomplete (get them from GitHub again)", root);
+        return -1;
+    }
+    switch (gp_ss_check_code(out->p, out->n, sha, local_files)) {
+    case 0:
+        return 0;
+    case 1:
+        say(L, "  NOTE: %s is not the build this program was tested with", name);
+        return 0;
+    default:
+        say(L, "ERROR: %s is not the build this program was tested with (get the patch files from GitHub again)",
+            name);
+        return -1;
+    }
+}
+
+static int selfstart_load(const logger *L, tree_t *t, const char *root, int local_files, gp_family family,
+                          selfstart_t *ss)
+{
+    static const unsigned char BOOT_COMMAND[] = "BootMacOS\rbye";
+    const gp_file *bundle = find_file(t, "Mac OS Folder/System Libraries/LocaleObjectsBundle");
+    const gp_file *ldr = find_file(t, "Mac OS Folder/Mac OS Loader");
+    unsigned char script[sizeof GOSSAMER_FS];
+    buf_t code = {0}, r, ofpt;
+    gp_ss_set sets[2];
+    char hex[65], why[256];
+    size_t n;
+    int rc;
+
+    if (load_code(L, root, local_files, "SelfStartLoader.bin", LOADER_SHA256, &ss->loader) != 0)
+        return -1;
+    if (t->drive_setup.n == 0 || find_resource(&t->drive_setup, "MDVR", 48, &r) != 0) {
+        say(L, "ERROR: the release's \"Drive Setup\" holds no 'MDVR' 48 (the disk driver)");
+        return -1;
+    }
+    sha256_hex(r.p, r.n, hex);
+    if (strcmp(hex, MDVR_48_SHA256) != 0) {
+        say(L, "ERROR: the disk driver in \"Drive Setup\" is not the original one");
+        return -1;
+    }
+    if (buf_copy(&ss->mdvr, &r) != 0)
+        return -1;
+    if (!bundle || buf_copy(&ss->locale, &bundle->rsrc) != 0 || res_parse(&ss->locale, &ss->lm) != 0 ||
+        !(ss->kchr = res_find(&ss->lm, "KCHR", 0)) || !(ss->itlc = res_find(&ss->lm, "itlc", 0))) {
+        say(L, "ERROR: the release's LocaleObjectsBundle holds no 'KCHR' 0 and 'itlc' 0");
+        return -1;
+    }
+    if (family == GP_FAMILY_PDM)
+        return 0;
+
+    /* 'boot' 2: our code and the two sets of start settings, Open Firmware 1.0.5's and 2.0f1's */
+    if (!ldr || find_resource(&ldr->rsrc, "ofpt", 4177, &ofpt) != 0) {
+        say(L, "ERROR: Mac OS Loader has no 'ofpt' 4177 (Apple's start script)");
+        return -1;
+    }
+    sha256_hex(ofpt.p, ofpt.n, hex);
+    if (strcmp(hex, OFPT_4177_SHA256) != 0) {
+        say(L, "ERROR: Mac OS Loader 'ofpt' 4177 is not the original start script");
+        return -1;
+    }
+    memset(sets, 0, sizeof sets);
+    sets[0].mask = GP_SS_AUTO_BOOT | GP_SS_USE_NVRAMRC;
+    sets[0].value = GP_SS_AUTO_BOOT | GP_SS_USE_NVRAMRC;
+    sets[0].has_load_base = 1;
+    sets[0].load_base = 0x600000;
+    sets[0].nvramrc = ofpt.p;
+    sets[0].nvramrc_len = (long)ofpt.n;
+    sets[0].boot_command = BOOT_COMMAND;
+    sets[0].boot_command_len = sizeof BOOT_COMMAND - 1;
+    n = gp_ss_forth_text(GOSSAMER_FS, sizeof GOSSAMER_FS, script, &sets[1].has_load_base, &sets[1].load_base);
+    sets[1].mask = GP_SS_AUTO_BOOT | GP_SS_USE_NVRAMRC;
+    sets[1].value = GP_SS_AUTO_BOOT; /* the G3 needs no nvramrc: switched off, and emptied */
+    sets[1].nvramrc = script;
+    sets[1].nvramrc_len = 0;
+    sets[1].boot_command = script;
+    sets[1].boot_command_len = (long)n;
+    if (load_code(L, root, local_files, "SelfStartBoot2.bin", BOOT2_CODE_SHA256, &code) != 0) {
+        free(code.p);
+        return -1;
+    }
+    rc = gp_ss_boot2(code.p, code.n, sets, &ss->boot2.p, &ss->boot2.n, why, sizeof why);
+    free(code.p);
+    if (rc != 0)
+        say(L, "ERROR: %s", why);
+    return rc;
+}
+
+/* (1) the System file gets 'KCHR' 0 and 'itlc' 0 (the ROM's InitResources needs them), Open Firmware
+ * machines also 'boot' 2; NuBus machines' Mac OS Loader gets its boot settings. */
+static int machine_volume(const logger *L, const char *img, gp_family family, const selfstart_t *ss)
+{
+    static const char SYS[] = ":Mac OS Folder:System", LDR[] = ":Mac OS Folder:Mac OS Loader";
+    buf_t sys = {0}, ldr = {0}, nsys = {0};
+    resmap ms = {0};
+    hfsdirent e_sys, e_ldr;
+    hfsvol *vol;
+    res_t add[3];
+    int rc = -1, n_add = 0, i;
+
+    add[n_add] = *ss->kchr;
+    add[n_add++].attrs &= ~0x04u; /* not preloaded */
+    add[n_add] = *ss->itlc;
+    add[n_add++].attrs &= ~0x04u;
+    if (ss->boot2.n) {
+        memset(&add[n_add], 0, sizeof add[n_add]);
+        memcpy(add[n_add].type, "boot", 4);
+        add[n_add].id = 2;
+        add[n_add].attrs = 0x50; /* system heap, locked */
+        add[n_add].data = ss->boot2.p;
+        add[n_add].len = (uint32_t)ss->boot2.n;
+        n_add++;
     }
     if (!(vol = hfs_mount(img, 1, HFS_MODE_RDWR))) {
         say(L, "ERROR: libhfs mount %s: %s", img, hfs_error ? hfs_error : "?");
+        return -1;
+    }
+    if (hfs_get_fork(vol, SYS, 1, &sys, &e_sys) != 0 || res_parse(&sys, &ms) != 0) {
+        say(L, "ERROR: cannot read the System file from the new image");
         goto out;
     }
-    if (hfs_get_fork(vol, SYS, 1, &sys, &e_sys) != 0 || res_parse(&sys, &ms) != 0 ||
-        hfs_get_fork(vol, LDR, 1, &ldr, &e_ldr) != 0) {
-        say(L, "ERROR: cannot read System or Mac OS Loader from the new image");
-        hfs_umount(vol);
-        goto out;
-    }
-    for (i = 0; i < 2; i++) {
-        const res_t *src = res_find(&m7, WANT[i], 0);
-        if (res_find(&ms, WANT[i], 0)) {
-            say(L, "  System already has '%s' 0", WANT[i]);
-            continue;
-        }
-        if (!src) {
-            say(L, "ERROR: the System 7.5 System file has no '%s' 0", WANT[i]);
-            hfs_umount(vol);
+    for (i = 0; i < n_add; i++) {
+        res_t *r;
+        char type[5] = "";
+        memcpy(type, add[i].type, 4);
+        if (res_find(&ms, type, add[i].id)) {
+            say(L, "ERROR: the System file already has '%s' %d", type, add[i].id);
             goto out;
         }
-        ms.r = realloc(ms.r, (ms.n + 1) * sizeof *ms.r);
-        ms.r[ms.n] = *src;
-        ms.r[ms.n].attrs &= ~0x04u; /* not preloaded */
-        ms.n++;
-        added++;
-        say(L, "  System: added '%s' 0 (%lu B) from the System 7.5 disk", WANT[i], (unsigned long)src->len);
+        if (!(r = realloc(ms.r, (ms.n + 1) * sizeof *ms.r)))
+            goto out;
+        ms.r = r;
+        ms.r[ms.n++] = add[i];
+        say(L, "  System: added '%s' %d (%lu B)", type, add[i].id, (unsigned long)add[i].len);
     }
-    if (added && (res_build(&ms, &nsys) != 0 || hfs_put_fork(vol, SYS, 1, &nsys, &e_sys) != 0)) {
+    if (res_build(&ms, &nsys) != 0) {
+        say(L, "ERROR: cannot build the System file's resources");
+        goto out;
+    }
+    memcpy(nsys.p + 16, sys.p + 16, 240); /* the fork's reserved bytes, as they were */
+    if (hfs_put_fork(vol, SYS, 1, &nsys, &e_sys) != 0) {
         say(L, "ERROR: cannot write the System file's resources: %s", hfs_error ? hfs_error : "?");
-        hfs_umount(vol);
         goto out;
     }
-    if (pdm_loader_nvrm(L, &ldr) != 0 || hfs_put_fork(vol, LDR, 1, &ldr, &e_ldr) != 0) {
+    if (family == GP_FAMILY_PDM &&
+        (hfs_get_fork(vol, LDR, 1, &ldr, &e_ldr) != 0 || pdm_loader_nvrm(L, &ldr) != 0 ||
+         hfs_put_fork(vol, LDR, 1, &ldr, &e_ldr) != 0)) {
         say(L, "ERROR: cannot update the Mac OS Loader");
-        hfs_umount(vol);
         goto out;
     }
-    if (hfs_umount(vol) != 0) {
+    rc = 0;
+out:
+    if (hfs_umount(vol) != 0 && rc == 0) {
         say(L, "ERROR: libhfs unmount: %s", hfs_error ? hfs_error : "?");
-        goto out;
+        rc = -1;
     }
+    free(sys.p);
+    free(ldr.p);
+    free(nsys.p);
+    free(ms.r);
+    return rc;
+}
 
-    /* 4. boot blocks: no test of low-memory $17B bit 1 (HFS boot block +0x1B0: 673C -> 4E71)
-     * 5. partition map: MacOSPrep pmBootSize 0x121D -> 0x121E (takes in the boot script's NUL) */
+static int machine_stage(const logger *L, const char *img, gp_family family, const selfstart_t *ss)
+{
+    unsigned char hd[64 * 512], w[4];
+    uint32_t loader_at = 0, mdvr_at = 0, bs;
+    FILE *f;
+    char why[256];
+    int i, hfs_i = -1, prep_i = -1;
+
+    if (machine_volume(L, img, family, ss) != 0)
+        return -1;
+
+    /* (2) the two driver partitions after the volume */
+    if (gp_ss_add_drivers(img, ss->loader.p, ss->loader.n, ss->mdvr.p, ss->mdvr.n, &loader_at, &mdvr_at, why,
+                          sizeof why) != 0) {
+        say(L, "ERROR: %s", why);
+        return -1;
+    }
+    say(L, "  driver partitions: our loader at block %lu, the SCSI Manager 4.3 driver at block %lu",
+        (unsigned long)loader_at, (unsigned long)mdvr_at);
+
+    /* (3) boot blocks: no test of low-memory $17B bit 1 (HFS boot block +0x1B0: 673C -> 4E71)
+     * (4) NuBus: MacOSPrep pmBootSize 0x121D -> 0x121E (takes in the boot script's NUL) */
     if (!(f = fopen(img, "r+b")) || fread(hd, 1, sizeof hd, f) != sizeof hd) {
         say(L, "ERROR: cannot reopen the new image");
         if (f)
             fclose(f);
-        goto out;
+        return -1;
     }
     for (i = 1; i < 64 && hd[i * 512] == 'P' && hd[i * 512 + 1] == 'M'; i++) {
         if (hfs_i < 0 && type_is(hd + i * 512, "Apple_HFS"))
@@ -2141,40 +2203,38 @@ static int pdm_stage(const logger *L, const char *img, const char *sys7)
     }
     if (hfs_i < 0 || prep_i < 0) {
         say(L, "ERROR: the new image has no Apple_HFS or Apple_MacOSPrep partition");
-        fclose(f);
-        goto out;
+        goto bad;
     }
     if (fseeko(f, (off_t)be32(hd + hfs_i * 512 + 8) * 512 + 0x1B0, SEEK_SET) != 0 || fread(w, 1, 2, f) != 2 ||
         !((w[0] == 0x67 && w[1] == 0x3C) || (w[0] == 0x4E && w[1] == 0x71))) {
         say(L, "ERROR: boot block +0x1B0 is not as expected");
-        fclose(f);
-        goto out;
-    }
-    bs = be32(hd + prep_i * 512 + 96);
-    if (bs != 0x121D && bs != 0x121E) {
-        say(L, "ERROR: MacOSPrep pmBootSize is 0x%lx, expected 0x121D", (unsigned long)bs);
-        fclose(f);
-        goto out;
+        goto bad;
     }
     w[0] = 0x4E;
     w[1] = 0x71;
-    put32(hd + prep_i * 512 + 96, 0x121E);
-    if (fseeko(f, (off_t)be32(hd + hfs_i * 512 + 8) * 512 + 0x1B0, SEEK_SET) != 0 || fwrite(w, 1, 2, f) != 2 ||
-        fseeko(f, (off_t)prep_i * 512, SEEK_SET) != 0 || fwrite(hd + prep_i * 512, 1, 512, f) != 512 ||
-        fclose(f) != 0) {
-        say(L, "ERROR: cannot write the boot block changes");
-        goto out;
+    if (fseeko(f, (off_t)be32(hd + hfs_i * 512 + 8) * 512 + 0x1B0, SEEK_SET) != 0 || fwrite(w, 1, 2, f) != 2)
+        goto cannot;
+    if (family == GP_FAMILY_PDM) {
+        bs = be32(hd + prep_i * 512 + 96);
+        if (bs != 0x121D && bs != 0x121E) {
+            say(L, "ERROR: MacOSPrep pmBootSize is 0x%lx, expected 0x121D", (unsigned long)bs);
+            goto bad;
+        }
+        put32(hd + prep_i * 512 + 96, 0x121E);
+        if (fseeko(f, (off_t)prep_i * 512, SEEK_SET) != 0 || fwrite(hd + prep_i * 512, 1, 512, f) != 512)
+            goto cannot;
     }
-    say(L, "  boot block +0x1B0 -> 4E71; MacOSPrep pmBootSize -> 0x121E");
-    rc = 0;
-out:
-    free(s7.p);
-    free(sys.p);
-    free(ldr.p);
-    free(nsys.p);
-    free(m7.r);
-    free(ms.r);
-    return rc;
+    if (fclose(f) != 0) {
+        say(L, "ERROR: cannot write the boot block changes");
+        return -1;
+    }
+    say(L, "  boot block +0x1B0 -> 4E71%s", family == GP_FAMILY_PDM ? "; MacOSPrep pmBootSize -> 0x121E" : "");
+    return 0;
+cannot:
+    say(L, "ERROR: cannot write the boot block changes");
+bad:
+    fclose(f);
+    return -1;
 }
 
 /* ---------------------------------------------------------------------------------------- build */
@@ -2252,6 +2312,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     int rc = -1, have_rom = 0, have_pd, ceiling;
     time_t now = time(NULL);
     struct stat st;
+    selfstart_t ss = {0};
     FILE *rf;
 
     say(&L, "Power Patcher prototype %s", GP_VERSION);
@@ -2271,16 +2332,8 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         say(&L, "ERROR: Copland D11E4: %s", why);
         return -1;
     }
-    if (M->family == GP_FAMILY_PDM) {
-        if (!opt->system7_image || !opt->system7_image[0]) {
-            say(&L, "ERROR: the %s needs a System 7.5 hard-disk image (Apple's disk driver comes from it)", M->name);
-            return -1;
-        }
-        if (gp_check_system7_image(opt->system7_image, why, sizeof why) != 0) {
-            say(&L, "ERROR: System 7.5 disk: %s", why);
-            return -1;
-        }
-    }
+    if (opt->system7_image && opt->system7_image[0])
+        say(&L, "NOTE: a System 7.5 disk is no longer needed (not used)");
     if (!opt->files_root || !realpath(opt->files_root, root)) {
         say(&L, "ERROR: the patch files are not here yet (get them from GitHub first)");
         return -1;
@@ -2358,7 +2411,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         free(sit.p);
     } else {
         say(&L, "[1/8] Reading the unpacked release in %s", src.path);
-        if (walk(&L, &t, src.path, "") != 0)
+        if (walk(&L, &t, src.path, "") != 0 || drive_setup_from_folder(&L, &t, src.path) != 0)
             goto done;
     }
     qsort(t.f, t.nf, sizeof *t.f, cmp_file);
@@ -2375,6 +2428,9 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
                 goto done;
         }
     }
+
+    if (selfstart_load(&L, &t, root, opt->local_files, M->family, &ss) != 0)
+        goto done;
 
     /* 2. Alpha + B2 (+ the beige G3's own patches) */
     say(&L, "[2/8] Alpha and B2 patches");
@@ -2486,13 +2542,9 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     }
 
     /* 6. what the machine itself needs */
-    say(&L, "[6/8] Machine stage");
-    if (M->family == GP_FAMILY_PDM) {
-        if (pdm_stage(&L, b3, opt->system7_image) != 0)
-            goto done;
-    } else {
-        say(&L, "  nothing to add for this machine");
-    }
+    say(&L, "[6/8] Machine stage: the disk starts by itself");
+    if (machine_stage(&L, b3, M->family, &ss) != 0)
+        goto done;
 
     /* 6b. the catalog clean-up, the last write to the volume (owner-approved 2026-12-20): libhfs
      *     wrote each fork's start block into the unused filStBlk/filRStBlk fields of the catalog
@@ -2571,23 +2623,28 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
                         "applied at the next start-up)  %.16s\n", pdhex);
         else
             fprintf(rf, "  (these patch files hold no Power Debugger control panel)\n");
+        fprintf(rf, "  self-start: our SCSI loader and the release's SCSI Manager 4.3 driver in two driver partitions; "
+                    "'KCHR' 0 and 'itlc' 0 in the System file; boot block change\n");
         if (M->family == GP_FAMILY_PDM)
-            fprintf(rf, "  NuBus machine: Apple's disk driver and 'itlc' 0 / 'KCHR' 0 taken from the user's System 7.5 "
-                        "disk; loader boot settings; boot block changes\n");
+            fprintf(rf, "  NuBus machine: the loader's own boot settings\n");
+        else
+            fprintf(rf, "  Open Firmware machine: 'boot' 2 stores the start settings once\n");
         fprintf(rf, "\nhow to use it\n");
         if (opt->target == GP_TARGET_BLUESCSI) {
             fprintf(rf, "  Copy %s to the root folder of the BlueSCSI's SD card. The name gives the SCSI ID (%d),\n"
                         "  the unit (0) and the block size (512).\n", outname, opt->scsi_id);
-            fprintf(rf, "  Real hardware has not been verified by the project yet.%s\n",
-                    M->family == GP_FAMILY_PDM
-                        ? " This same disk starts a 7100 in the emulator."
-                        : " On this machine Open Firmware must also be told to start from the disk;\n"
-                          "  this program does not set that.");
+            fprintf(rf, "  Real hardware has not been verified by the project yet.\n");
         } else {
             fprintf(rf, "  DingusPPC (the project's patched build): machine %s, memory %s\n", M->id, ramargs);
             if (!M->primary)
                 fprintf(rf, "  This model reuses the %s image.\n", family_name(M->family));
         }
+        fprintf(rf, "  The disk starts by itself: no key is held and nothing is typed.\n");
+        if (M->family != GP_FAMILY_PDM)
+            fprintf(rf, "  The first time, the Mac restarts once by itself: the disk then writes three Open Firmware\n"
+                        "  settings (start automatically, the start script, the start command). To undo them,\n"
+                        "  reset PRAM (Command-Option-P-R at startup), or type set-defaults and reset-all in Open\n"
+                        "  Firmware. If a question-mark floppy shows although the disk is connected, reset PRAM.\n");
         fclose(rf);
         say(&L, "  wrote %s", report);
     }
@@ -2595,6 +2652,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     rc = 0;
 
 done:
+    selfstart_free(&ss);
     tree_free(&t);
     free(ldr_rsrc_copy.p);
     if (!work[0])

@@ -59,3 +59,5 @@ DISPLAY=:0 ./build/tools/host/copland_play --machine pm7500   # or pmg3dt / pm71
 - **Evidence captures:** desktop screenshots taken from a play session for the logs go under
   `screenshots/<YYYY-MM-DD>/<HHMMSS>_play_<machine>/` and are indexed in `screenshots/index.csv`
   (see `screenshots/README.md`); the session log belongs in `build/logs/` as usual.
+
+A disk that starts by itself (one the Power Patcher built, put in place of the persistent image) gets no emulator settings and no boot words: on Open Firmware machines the disk stores the start settings and restarts once, and the tool follows the restart. NVRAM and PRAM are not seeded for it.

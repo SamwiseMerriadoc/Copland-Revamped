@@ -29,6 +29,7 @@ jobs:
       GP_PATCH_COMMIT: ${{ github.sha }}
     defaults:
       run:
+        shell: bash # with pipefail: "command | tee log" fails when the command does
         working-directory: tools/power-patcher
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +39,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q build-essential pkg-config libgtk-4-dev glib-networking cmake dpkg-dev
           pkg-config --modversion gtk4 glib-2.0
-          ldd --version | head -1
+          ldd --version | sed -n 1p
 
       - name: Build, test, helper programs
         run: |
@@ -210,24 +211,102 @@ jobs:
           path: ${{ runner.temp }}/pkg
           if-no-files-found: warn
 
+  # One job for each kind of Mac. The program is built for the machine it runs on. The libraries
+  # come from Homebrew on Apple silicon; on Intel, where Homebrew builds no GTK any more, from
+  # conda-forge (package/conda-osx-64.txt). macos-15-intel is GitHub's Intel machine; GitHub
+  # retires the macOS 15 images on 2027-11-29 (actions/runner-images issue 15456).
   macos:
-    name: Mac OS X (macOS 15, Apple silicon)
-    runs-on: macos-15
+    name: Mac OS X (macOS 15, ${{ matrix.cpu }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, cpu: Apple silicon, runner: macos-15 }
+          - { arch: x86_64, cpu: Intel, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     # the patch files the program downloads are those of this commit (see GP_PATCH_COMMIT in the Makefile)
     env:
       GP_PATCH_COMMIT: ${{ github.sha }}
     defaults:
       run:
+        shell: bash # with pipefail: "command | tee log" fails when the command does
         working-directory: tools/power-patcher
     steps:
       - uses: actions/checkout@v4
 
-      - name: Packages (Homebrew)
+      - name: Packages (Homebrew, Apple silicon)
+        if: matrix.arch == 'arm64'
         run: |
           brew install gtk4 glib-networking dylibbundler
           sw_vers
           pkg-config --modversion gtk4 glib-2.0
+
+      - name: Packages (conda-forge, locked; Intel)
+        if: matrix.arch == 'x86_64'
+        env:
+          MICROMAMBA_VERSION: 2.10.0-0
+          MICROMAMBA_SHA256: 7145a006d7885546b4e3fdfb5115eafa8a8a19b7e11f3d1fdb7ae3ac25bae2dc
+        run: |
+          mm="$RUNNER_TEMP/micromamba"
+          conda="$RUNNER_TEMP/conda"
+          curl -fsSL --retry 3 -o "$mm" \
+              "https://github.com/mamba-org/micromamba-releases/releases/download/$MICROMAMBA_VERSION/micromamba-osx-64"
+          echo "$MICROMAMBA_SHA256  $mm" | shasum -a 256 -c -
+          chmod +x "$mm"
+          "$mm" create --yes --no-rc --no-env -r "$RUNNER_TEMP/mamba" -p "$conda" -f package/conda-osx-64.txt
+          # the lock's checksums, checked here too against the archives micromamba kept; it keeps
+          # each in a folder named after its address: pkgs/https/conda.anaconda.org/conda-forge/...
+          sed -n 's|^https://\([^#]*\)#sha256:\([0-9a-f]\{64\}\)$|\2  https/\1|p' package/conda-osx-64.txt > "$RUNNER_TEMP/lock.sha256"
+          (cd "$RUNNER_TEMP/mamba/pkgs" && shasum -a 256 -c "$RUNNER_TEMP/lock.sha256" > "$RUNNER_TEMP/lock_check.log") ||
+              { cat "$RUNNER_TEMP/lock_check.log"; exit 1; }
+          locked=$(grep -c '^https://' package/conda-osx-64.txt)
+          checked=$(grep -c ': OK$' "$RUNNER_TEMP/lock_check.log")
+          echo "checksums: $checked of $locked packages"
+          [ "$checked" -eq "$locked" ] || { echo "FAIL: not every locked package was checked"; exit 1; }
+          echo "$conda/bin" >> "$GITHUB_PATH"
+          {
+            echo "PP_CONDA=$conda"
+            echo "PP_PKGS=$RUNNER_TEMP/mamba/pkgs"
+            echo "PKG_CONFIG_PATH="
+            echo "PKG_CONFIG_LIBDIR=$conda/lib/pkgconfig:$conda/share/pkgconfig"
+            # room in the programs for the longer library names package_macos.sh writes
+            echo "LDFLAGS=-Wl,-headerpad_max_install_names"
+          } >> "$GITHUB_ENV"
+          # our programs, the helpers and libhfs are built for the oldest system the libraries run
+          # on: the highest they ask for. A call newer than that, unguarded, is then an error.
+          . ./package/minos_macos.sh
+          target=$(for f in "$conda"/lib/*.dylib "$conda"/lib/gio/modules/*.so; do file_minos "$f"; done | highest)
+          [ -n "$target" ] || { echo "FAIL: the libraries state no oldest system"; exit 1; }
+          echo "oldest Mac OS X of the libraries: $target"
+          {
+            echo "MACOSX_DEPLOYMENT_TARGET=$target"
+            echo "CC=cc -Werror=unguarded-availability"
+          } >> "$GITHUB_ENV"
+          sw_vers
+          export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$conda/lib/pkgconfig:$conda/share/pkgconfig"
+          "$conda/bin/pkg-config" --modversion gtk4 glib-2.0
+          if ! "$conda/bin/pkg-config" --cflags --libs gtk4 gio-2.0; then
+            # name every missing .pc file at once, following Requires and Requires.private
+            todo="gtk4 gio-2.0" seen=" "
+            while [ -n "$todo" ]; do
+              set -- $todo
+              name=$1
+              shift
+              todo="$*"
+              case "$seen" in *" $name "*) continue ;; esac
+              seen="$seen$name "
+              pc="$conda/lib/pkgconfig/$name.pc"
+              [ -f "$pc" ] || pc="$conda/share/pkgconfig/$name.pc"
+              if [ ! -f "$pc" ]; then
+                echo "missing: $name.pc"
+                continue
+              fi
+              todo="$todo $(sed -n 's/^Requires[.a-z]*://p' "$pc" |
+                  sed 's/[<>=!][<>=!]*[[:space:]]*[^[:space:],]*//g' | tr ',\n' '  ')"
+            done
+            exit 1
+          fi
 
       - name: Build, test, helper programs
         run: |
@@ -241,7 +320,9 @@ jobs:
           ls -la power-patcher power-patcher-cli goldenpatch enduserpatch mkcfmapp
 
       - name: Package
-        run: sh package/package_macos.sh "$RUNNER_TEMP/pkg" 2>&1 | tee "$RUNNER_TEMP/pkg/package.log"
+        run: |
+          sh package/package_macos.sh "$RUNNER_TEMP/pkg" 2>&1 | tee "$RUNNER_TEMP/pkg/package.log"
+          test -s "$RUNNER_TEMP/pkg/Power-Patcher-Mac-OS-X-${{ matrix.arch }}.zip" || { echo "FAIL: no download was written"; exit 1; }
 
       - name: Try the download, with Homebrew moved aside
         working-directory: ${{ runner.temp }}
@@ -264,11 +345,21 @@ jobs:
               }
           }
           EOF
-          swiftc -O -o winid winid.swift
-          mkdir try && ditto -x -k "$P/Power-Patcher-Mac-OS-X-arm64.zip" try
+          env -u MACOSX_DEPLOYMENT_TARGET swiftc -O -o winid winid.swift # a test tool of this machine
+          mkdir try && ditto -x -k "$P/Power-Patcher-Mac-OS-X-${{ matrix.arch }}.zip" try
           app="$PWD/try/Power Patcher/Power Patcher.app"
-          sudo mv /opt/homebrew /opt/homebrew.off
-          echo "Homebrew moved: $(test -e /opt/homebrew && echo no || echo yes)"
+          signed=yes
+          codesign --verify --deep --strict "$app" || signed=no
+          # the build's libraries out of reach: Homebrew on Apple silicon, the conda folders on Intel
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            away=/opt/homebrew
+          else
+            away="$RUNNER_TEMP/conda $RUNNER_TEMP/mamba"
+          fi
+          for d in $away; do
+            sudo mv "$d" "$d.off" || { echo "FAIL: could not move $d"; exit 1; }
+          done
+          echo "Moved aside: $away"
           "$app/Contents/MacOS/power-patcher-cli" --list-machines > "$P/try_list_machines.txt" 2>&1 || echo "exit $?" >> "$P/try_list_machines.txt"
           head -4 "$P/try_list_machines.txt"
           "$app/Contents/MacOS/power-patcher-cli" --fetch > "$P/try_fetch.log" 2>&1 || echo "exit $?" >> "$P/try_fetch.log"
@@ -295,9 +386,10 @@ jobs:
           defaults write -g AppleInterfaceStyle -string Dark
           shot try_mac_dark
           defaults delete -g AppleInterfaceStyle 2>/dev/null || true
-          sudo mv /opt/homebrew.off /opt/homebrew
+          for d in $away; do sudo mv "$d.off" "$d"; done
           ls -la "$P"
           fail=0
+          [ "$signed" = yes ] || { echo "FAIL: the signature of the unpacked app"; fail=1; }
           grep -q '^pm7500' "$P/try_list_machines.txt" || { echo "FAIL: the machine list"; fail=1; }
           grep -q 'Patch files are up to date' "$P/try_fetch.log" || { echo "FAIL: the download from GitHub"; fail=1; }
           grep -q 'not the original Copland D11E4.sit' "$P/try_fake_release.log" || { echo "FAIL: the release check"; fail=1; }
@@ -307,6 +399,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: package-macos
+          name: package-macos-${{ matrix.arch }}
           path: ${{ runner.temp }}/pkg
           if-no-files-found: warn

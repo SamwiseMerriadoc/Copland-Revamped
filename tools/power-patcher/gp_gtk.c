@@ -42,15 +42,14 @@ typedef struct {
     GtkApplication *gapp;
     GtkWidget *win, *root;
     GtkWidget *rom_status, *src_status, *rom_icon, *src_icon;
-    GtkWidget *machine_dd, *ram_dd, *emu_radio, *real_radio, *scsi_label, *scsi_dd, *sys7_label, *sys7_box,
-        *sys7_field, *sys7_note, *outcome;
+    GtkWidget *machine_dd, *ram_dd, *emu_radio, *real_radio, *scsi_label, *scsi_dd, *outcome;
     GtkWidget *files_status, *fetch_btn, *progress, *docs_check;
     GtkWidget *out_field, *status, *build_btn, *expander, *log_view;
     GtkTextBuffer *log;
     GtkCssProvider *css;
     GCancellable *cancel;
     GDBusConnection *bus;
-    char *rom_path, *src_path, *sys7_path, *out_dir, *cache_dir, *dev_files;
+    char *rom_path, *src_path, *out_dir, *cache_dir, *dev_files;
     gp_rom_info rom;
     gp_source src;
     gp_snapshot snap;
@@ -720,18 +719,16 @@ static void refresh(App *a)
     /* the machine */
     gtk_widget_set_visible(a->scsi_label, tgt == GP_TARGET_BLUESCSI);
     gtk_widget_set_visible(a->scsi_dd, tgt == GP_TARGET_BLUESCSI);
-    gtk_widget_set_visible(a->sys7_label, pdm);
-    gtk_widget_set_visible(a->sys7_box, pdm);
-    gtk_widget_set_visible(a->sys7_note, pdm);
-    p = a->sys7_path ? shown_path(a->sys7_path) : g_strdup("Not chosen yet");
-    gtk_label_set_text(GTK_LABEL(a->sys7_field), p);
-    g_free(p);
     gp_output_name(m, tgt, (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(a->scsi_dd)), name, sizeof name);
     if (tgt == GP_TARGET_BLUESCSI)
-        t = g_strdup_printf("You get \xE2\x80\x9C%s\xE2\x80\x9D, a disk for the BlueSCSI\xE2\x80\x99s SD card. "
-                            "Real hardware has not been verified yet.", name);
+        t = g_strdup_printf("You get \xE2\x80\x9C%s\xE2\x80\x9D, a disk for the BlueSCSI\xE2\x80\x99s SD card. %s "
+                            "Never tried on a real Mac.", name,
+                            pdm ? "It starts by itself."
+                                : "Its first start saves start settings in the Mac and restarts it once; "
+                                  "resetting PRAM undoes that.");
     else
-        t = g_strdup_printf("You get \xE2\x80\x9C%s\xE2\x80\x9D, a standard disk image for the emulator.", name);
+        t = g_strdup_printf("You get \xE2\x80\x9C%s\xE2\x80\x9D, a standard disk image for the emulator. "
+                            "It starts by itself%s.", name, pdm ? "" : "; the first time, it restarts once");
     gtk_label_set_text(GTK_LABEL(a->outcome), t);
     g_free(t);
 
@@ -760,8 +757,6 @@ static void refresh(App *a)
 
     if (!a->have_src)
         need = "Drop your Copland D11E4 folder to begin.";
-    else if (pdm && !a->sys7_path)
-        need = "This machine needs your System 7.5 disk image.";
     else if (!files_root(a))
         need = "Get the patch files from GitHub.";
     ready = !need && !a->busy;
@@ -830,8 +825,8 @@ static void on_choice_changed(GObject *o, GParamSpec *ps, gpointer ud)
 static void on_radio_toggled(GtkCheckButton *b, gpointer ud) { refresh(ud); }
 
 /* ------------------------------------------------------------------ files: drop, browse, sort */
-/* Whatever is dropped or chosen goes where it belongs: a 4 MB ROM, the D11E4 folder or archive,
- * or a System 7.5 disk image. */
+/* Whatever is dropped or chosen goes where it belongs: a 4 MB ROM, or the D11E4 folder or
+ * archive. */
 static void take_path(App *a, const char *path)
 {
     gp_rom_info rom;
@@ -857,13 +852,9 @@ static void take_path(App *a, const char *path)
         set_status(a, "", FALSE);
         if (rom.machine && !gp_rom_fits(&rom, current_machine(a)))
             select_machine(a, rom.machine);
-    } else if (gp_check_system7_image(path, why, sizeof why) == 0) {
-        g_free(a->sys7_path);
-        a->sys7_path = g_strdup(path);
-        set_status(a, "", FALSE);
     } else {
         char *base = g_path_get_basename(path);
-        msg = g_strdup_printf("\xE2\x80\x9C%s\xE2\x80\x9D is not a ROM file, the D11E4 release or a System 7.5 disk.", base);
+        msg = g_strdup_printf("\xE2\x80\x9C%s\xE2\x80\x9D is not a ROM file or the D11E4 release.", base);
         set_status(a, msg, TRUE);
         g_free(msg);
         g_free(base);
@@ -927,7 +918,6 @@ static void browse(App *a, const char *title, gboolean folder)
 static void on_choose_rom(GtkButton *b, gpointer ud) { browse(ud, "Choose your Macintosh ROM file", FALSE); }
 static void on_choose_src_folder(GtkButton *b, gpointer ud) { browse(ud, "Choose the Copland D11E4 folder", TRUE); }
 static void on_choose_src_file(GtkButton *b, gpointer ud) { browse(ud, "Choose \"Copland D11E4.sit\"", FALSE); }
-static void on_choose_sys7(GtkButton *b, gpointer ud) { browse(ud, "Choose your System 7.5 hard-disk image", FALSE); }
 
 static void on_out_chosen(GObject *src, GAsyncResult *res, gpointer ud)
 {
@@ -1064,7 +1054,7 @@ static void on_fetch(GtkButton *b, gpointer ud)
 typedef struct {
     App *a;
     gp_options o;
-    char *source, *out, *files, *commit, *docs, *rom, *sys7, name[64];
+    char *source, *out, *files, *commit, *docs, *rom, name[64];
     int rc;
 } BuildJob;
 
@@ -1086,7 +1076,6 @@ static gboolean build_done(gpointer p)
     g_free(j->commit);
     g_free(j->docs);
     g_free(j->rom);
-    g_free(j->sys7);
     g_free(j);
     refresh(a);
     return G_SOURCE_REMOVE;
@@ -1111,18 +1100,17 @@ static void start_build(App *a, gboolean overwrite)
     j->docs = !a->dev_files && a->have_snap && gtk_check_button_get_active(GTK_CHECK_BUTTON(a->docs_check))
                   ? g_strdup(a->snap.docs_zip) : NULL;
     j->rom = g_strdup(a->rom_path);
-    j->sys7 = g_strdup(a->sys7_path);
     j->o.source_path = j->source;
     j->o.out_dir = j->out;
     j->o.files_root = j->files;
     j->o.files_commit = j->commit;
+    j->o.local_files = a->dev_files != NULL;
     j->o.docs_zip = j->docs;
     j->o.machine = current_machine(a);
     j->o.ram_mb = current_ram(a);
     j->o.target = current_target(a);
     j->o.scsi_id = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(a->scsi_dd));
     j->o.rom_path = j->rom;
-    j->o.system7_image = j->o.machine->family == GP_FAMILY_PDM ? j->sys7 : NULL;
     j->o.overwrite = overwrite;
     gp_output_name(j->o.machine, j->o.target, j->o.scsi_id, j->name, sizeof j->name);
     a->busy = TRUE;
@@ -1289,18 +1277,6 @@ static void build_window(App *a)
     gtk_widget_set_halign(a->scsi_dd, GTK_ALIGN_START);
     gtk_grid_attach(GTK_GRID(grid), a->scsi_label, 0, r, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), a->scsi_dd, 1, r++, 1, 1);
-    a->sys7_label = label_new("System 7.5 disk:", NULL, 1);
-    a->sys7_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_append(GTK_BOX(a->sys7_box), field_new(&a->sys7_field));
-    gtk_box_append(GTK_BOX(a->sys7_box), button_new("Choose\xE2\x80\xA6", G_CALLBACK(on_choose_sys7), a));
-    gtk_grid_attach(GTK_GRID(grid), a->sys7_label, 0, r, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), a->sys7_box, 1, r++, 1, 1);
-    a->sys7_note = label_new("A hard-disk image with System 7.5 installed. Apple\xE2\x80\x99s disk driver is copied from "
-                             "it, because the project ships no Apple files.", "caption", 0);
-    gtk_label_set_wrap(GTK_LABEL(a->sys7_note), TRUE);
-    gtk_label_set_width_chars(GTK_LABEL(a->sys7_note), 60);
-    gtk_label_set_max_width_chars(GTK_LABEL(a->sys7_note), 68);
-    gtk_grid_attach(GTK_GRID(grid), a->sys7_note, 1, r++, 1, 1);
     a->outcome = label_new("", "caption", 0);
     gtk_label_set_wrap(GTK_LABEL(a->outcome), TRUE);
     gtk_label_set_width_chars(GTK_LABEL(a->outcome), 60);
@@ -1398,8 +1374,8 @@ static void build_window(App *a)
 /* Start-up settings, for testers: GP_COLOR_SCHEME=light|dark overrides the system scheme;
  * GP_FILES_ROOT=<copland-os checkout> takes the patch files from there (developer);
  * GP_TEST_TITLEBAR=1 draws GTK's standard title bar where no window manager draws one;
- * arguments: --rom F  --source P  --system7 F  --machine ID  --ram MB  --bluescsi  --out DIR  --details */
-static char *arg_rom, *arg_source, *arg_sys7, *arg_machine, *arg_out;
+ * arguments: --rom F  --source P  --machine ID  --ram MB  --bluescsi  --out DIR  --details */
+static char *arg_rom, *arg_source, *arg_machine, *arg_out;
 static int arg_ram, arg_bluescsi, arg_details;
 
 static void on_activate(GtkApplication *gapp, gpointer ud)
@@ -1446,8 +1422,6 @@ static void on_activate(GtkApplication *gapp, gpointer ud)
         take_path(a, arg_rom);
     if (arg_source)
         take_path(a, arg_source);
-    if (arg_sys7)
-        take_path(a, arg_sys7);
     if (arg_ram)
         fill_ram(a, arg_ram);
     if (arg_bluescsi)
@@ -1480,7 +1454,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--rom")) arg_rom = argv[++i];
         else if (!strcmp(argv[i], "--out")) arg_out = argv[++i];
         else if (!strcmp(argv[i], "--source")) arg_source = argv[++i];
-        else if (!strcmp(argv[i], "--system7")) arg_sys7 = argv[++i];
+        else if (!strcmp(argv[i], "--system7")) i++; /* no longer needed: accepted and ignored */
         else if (!strcmp(argv[i], "--machine")) arg_machine = argv[++i];
         else if (!strcmp(argv[i], "--ram")) arg_ram = atoi(argv[++i]);
     }

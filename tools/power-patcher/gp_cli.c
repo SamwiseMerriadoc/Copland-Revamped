@@ -20,14 +20,15 @@ static void usage(void)
     fprintf(stderr, "Power Patcher %s\n\n", gp_version());
     fputs("usage: power-patcher-cli --source <Copland D11E4.sit or folder> --out <folder> --machine <id>\n"
           "           [--ram <MB>] [--target emulator|bluescsi] [--scsi-id <0-6>] [--rom <file>]\n"
-          "           [--system7 <System 7.5 disk image>] [--fetch] [--cache <folder>] [--files <folder>]\n"
+          "           [--fetch] [--cache <folder>] [--files <folder>]\n"
           "           [--no-docs] [--overwrite] [--keep-work]\n"
           "       power-patcher-cli --list-machines\n"
           "       power-patcher-cli --version\n"
           "       power-patcher-cli --fetch [--cache <folder>]\n\n"
           "  --fetch    connect to GitHub now and bring the patch files and the documentation up to date.\n"
           "             Without it the program never connects; a build then uses the files of the last --fetch.\n"
-          "  --files    developer option: take the patch files from this copland-os checkout instead.\n",
+          "  --files    developer option: take the patch files from this copland-os checkout instead.\n"
+          "  --system7  no longer needed: accepted and ignored.\n",
           stderr);
 }
 
@@ -79,7 +80,7 @@ int main(int argc, char **argv)
             printf("%-8s %s\n         memory (MB):", m[k].id, m[k].name);
             for (j = 0; j < nr; j++)
                 printf(" %d", r[j]);
-            printf("%s\n", m[k].family == GP_FAMILY_PDM ? "   needs --system7" : "");
+            printf("\n");
         }
         return 0;
     }
@@ -106,6 +107,7 @@ int main(int argc, char **argv)
     o.ram_mb = ram ? ram : (o.machine->family == GP_FAMILY_PDM ? 136 : 128);
     if (files) {
         o.files_root = files;
+        o.local_files = 1;
     } else {
         if (!have_snap && gp_snapshot_load(cache, &snap) != 0) {
             fputs("The patch files are not on this computer yet. Run again with --fetch to get them from GitHub.\n",

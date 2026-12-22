@@ -4,6 +4,7 @@ goldenpatch
 enduserpatch
 mkcfmapp
 gp_sit_test
+gp_selfstart_test
 compile_flags.txt
 *.exe
 gp_win_res.o
