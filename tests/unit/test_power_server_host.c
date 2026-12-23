@@ -5,6 +5,8 @@
 #ifdef _MSC_VER
 /* flexible array member, function address as data pointer, unreachable return */
 #pragma warning(disable : 4054 4152 4200 4702)
+/* adminObject in PowerServerMain: set by CreateObject and read only when that call succeeded */
+#pragma warning(disable : 4701)
 #endif
 #include <setjmp.h>
 #include <stdint.h>
