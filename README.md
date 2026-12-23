@@ -29,7 +29,7 @@ The downloads are not signed, so Windows and Mac OS X ask once before the first 
 | **Power Macintosh 7100/66 and 7100/80** | `pm7100` | 72 or 136 MB | **Full test suite on every release image.** |
 | Power Macintosh 7200, 8500 and 9500; Power Macintosh 6100, Performa 6110CD–6118CD and 8100 | `pm7200`, `pm8500`, `pm9500`, `pm6100`, `pm8100` | see the [Power Patcher's machine list](tools/power-patcher/README.md) | Start up to the Finder at their smallest and largest memory and report their own model and memory (2026-12-19). Not covered by the full test suite. |
 
-"Full test suite" means the Copland Stress Suite ([CST-01 to CST-15](documentation/testing/CST_Suite_Specification.md)) and the resource-file tests of the [whole-system suite](documentation/testing/B4_Whole_System_Test_Suite_Design.md). They run on all three machines before each update of the images. Latest pass of the stress suite on all three: 2026-12-21. The resource-file tests showed no new or changed failure that day; the ones they already found (F-35 to F-38) are still open.
+"Full test suite" means the Copland Stress Suite ([CST-01 to CST-15](documentation/testing/CST_Suite_Specification.md)) and the resource-file tests of the [whole-system suite](documentation/testing/B4_Whole_System_Test_Suite_Design.md). They run on all three machines before each update of the images. Latest pass of the stress suite on all three: 2026-12-22. The resource-file tests passed completely that day for the first time, 126 of 126 files on all three machines.
 
 ### Other emulators
 
@@ -59,11 +59,12 @@ The Power Patcher can also write a disk for a BlueSCSI adapter in a real Power M
 
 **Patched Apple Copland D11E4 binaries (live emulation):**
 
-- **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-21. The Beige G3 now reports itself as a Power Mac G3 (Gestalt 510).
-- **Blue Box (classic 68K environment):** System 7.5.5-era programs are compared side by side with two native System 7.5.5 reference machines (DingusPPC Power Mac 7500 and QEMU Quadra 800). A crashing 68K program ends with the native "unexpectedly quit" alert, as on 7.5.5 ([F-24](documentation/failures/F-24_blue-box-68k-bus-error.md)). The seven programs of the comparison set — ClarisWorks, HyperCard, MacDraw Pro, Disinfectant, TattleTech, ResEdit and Lemmings — launch, work and quit on `pm7500` and `pmg3dt` with no task halts (2026-12-08); failures FBB-1 to FBB-13 and FBB-15 to FBB-19 are cleared ([failure ledger](documentation/failures/LEDGER.md)). The latest fixes (2026-12-21) cover launch crashes in GraphicConverter, Speedometer and SimpleText, HyperCard's menu dividers, and MacDraw Pro on the 7100. SimpleText now starts but then hangs (FBB-21, open). One known difference remains: HyperCard's System menus are not in the images yet.
+- **Three emulated machines boot Copland to the Finder** and pass the full B3 Copland Stress Suite (CST-01…15, [specification](documentation/testing/CST_Suite_Specification.md)) with 0 unexpected faults: Power Mac 7500 (`pm7500`, Open Firmware 1.0.5), Beige G3 (`pmg3dt`, Open Firmware 2.0f1) and Power Mac 7100/80 (`pm7100`, no Open Firmware). Latest full pass on all three: 2026-12-22. The Power Mac 7100 now also starts Copland a second time from the same disk; that start used to stop at the blinking floppy ([F-46](documentation/failures/F-46_pm7100-second-start.md)). The Beige G3 now reports itself as a Power Mac G3 (Gestalt 510).
+- **Blue Box (classic 68K environment):** System 7.5.5-era programs are compared side by side with two native System 7.5.5 reference machines (DingusPPC Power Mac 7500 and QEMU Quadra 800). A crashing 68K program ends with the native "unexpectedly quit" alert, as on 7.5.5 ([F-24](documentation/failures/F-24_blue-box-68k-bus-error.md)). The seven programs of the comparison set — ClarisWorks, HyperCard, MacDraw Pro, Disinfectant, TattleTech, ResEdit and Lemmings — launch, work and quit on `pm7500` and `pmg3dt` with no task halts (2026-12-08); failures FBB-1 to FBB-23 are cleared ([failure ledger](documentation/failures/LEDGER.md)). The latest fixes (2026-12-22): SimpleText opens its window, types, saves and quits; resource files keep their length and date; and system calls that QuickTime installers make no longer end in a fatal error. Known differences remain: HyperCard's System menus are not in the images yet, and the QuickTime 2.5 installer starts but then stops with a "disk error" message.
+- **Damaged files (2026-12-22):** damaged resource files, fonts and compressed resources are refused or ignored instead of bringing the system down ([F-35](documentation/failures/F-35_lang-resource-past-the-first-check.md) to [F-38](documentation/failures/F-38_compressed-resources-without-limits.md)).
 - **More RAM (2026-12-07):** the images boot with up to 1024 MB (Power Mac 7500/7200/8500 image) and 768 MB (Beige G3 image), the machines' maximums ([F-28](documentation/failures/F-28_pci-boot-above-340mb.md), [F-29](documentation/failures/F-29_pci-high-ram-lock-ids.md)).
 - **More Power Mac models:** fourteen model setups of the 6100, 7100, 8100, 7200, 7500, 8500 and 9500 families, including the Performa 611x, boot to the Finder at their smallest and largest memory and report it exactly (2026-12-19). Known limitation: on a 6100 with two SIMM banks, a disk DMA transfer that crosses the banks aborts in the emulator, so the 6100/66 AV and DOS were verified at 32 MB.
-- **USB storage:** a USB mass-storage volume on the emulated OHCI card opens, copies files and can be put away, on `pmg3dt` and `pm7500` (2026-12-19, again 2026-12-20). The driver is not in the images yet; hot-plug and removable media remain.
+- **USB storage:** a USB mass-storage volume on the emulated OHCI card opens, copies files and can be put away, on `pmg3dt` and `pm7500` (2026-12-19, again 2026-12-20). This is a demonstration: it works only with the project's emulated card, not with a real USB card. The driver is not in the images, and a redesign is planned ([roadmap](documentation/mvp/roadmap.md#beta-b4-hardware-systems)).
 
 **The project's own code:**
 
@@ -83,7 +84,7 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 | Beta B2 | Outer Banks | Runs on four PowerPC processors (601, 604, 604e, 750); survives the first stress tests | Done, 2026-11-22 |
 | Beta B2-S | — | The beige Power Mac G3; the first drivers written by the project (USB storage) | Done, 2026-11-30 |
 | Beta B3 | Piedmont | System 7.5.5 programs run in the Blue Box as on a real Mac; the 15-stage stress suite | Done, 2026-12-08 |
-| **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, QuickDraw GX and OpenDoc** | **In progress since 2026-12-08** |
+| **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, power management, sound, plug-and-play and USB, QuickDraw GX and OpenDoc** | **In progress since 2026-12-08** |
 | Gamma Dev | Cities of North Carolina (not yet named) | Networking, a universal motherboard expert, PearPC, HFS+ and modern disk formats; ends with a full cleanup to shrink the system | Planned |
 | Golden Master | — | The final stage: three closing gates | Planned |
 
@@ -91,13 +92,13 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 
 **Done so far:**
 - Fourteen model setups, from the Power Macintosh 6100 to the 9500, start up to the Finder at their smallest and largest memory.
-- The [Power Patcher](#download-the-power-patcher-preview) builds Copland disks for emulators and for BlueSCSI adapters.
+- The [Power Patcher](#download-the-power-patcher-preview) builds Copland disks for emulators and for BlueSCSI adapters. Since version 0.4 (2026-12-22) its disks hold Copland only and start by themselves.
 - End-user disks run without a debugger attached. A crash is written to a crash log, and the "Power Debugger" panel controls the settings.
-- A new whole-system test suite was designed. Its resource-file tests already run on every image update.
-- Failures are fixed in batches: F-30 to F-34, FBB-12, FBB-13 and FBB-15 to FBB-19 are cleared so far ([failure ledger](documentation/failures/LEDGER.md)). The latest batch went into the images on 2026-12-21.
+- A new whole-system test suite was designed. Its resource-file tests already run on every image update, and since 2026-12-22 they pass completely.
+- Failures are fixed in batches: F-30 to F-46 and FBB-12 to FBB-23 are cleared ([failure ledger](documentation/failures/LEDGER.md)). The latest batch, the eleventh, went into the images on 2026-12-22. In the ledger, only F-03 is not cleared: Copland does not start with 16 MB of memory, so 32 MB is the minimum.
 
 **Still to do:**
-- Fix the open failures in the [failure ledger](documentation/failures/LEDGER.md): F-35 to F-38 (faults when certain resource files are opened), FBB-14 (the QuickTime 2.5 installer), FBB-20 (resource files made longer on disk) and FBB-21 (SimpleText hangs).
+- Four hardware systems, built like Copland's own driver families: power management, sound drivers, plug-and-play, and a redesign of the USB support. They were added to the plan on 2026-12-22 ([details](documentation/mvp/roadmap.md#beta-b4-hardware-systems)).
 - Put two of the project's own libraries in the images: `PageAllocator` (memory) and `B2S_Drivers` (USB storage and other drivers).
 - Prove that the Blue Box and the native system cannot reach each other's memory (isolation tests ISO-1 to ISO-6, [design](documentation/testing/B4_Isolation_and_Soak_Design.md)).
 - Build the rest of the whole-system test suite. Run 8-hour endurance tests on every machine.
