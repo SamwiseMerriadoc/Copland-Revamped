@@ -61,7 +61,14 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/CodeFragmentServer.pef \
 	$(PEF_DIR)/GestaltHardware.pef \
 	$(PEF_DIR)/DebuggerSwitch.pef \
+	$(PEF_DIR)/AwacsGCPlugIn.pef \
+	$(PEF_DIR)/SoundFPI.pef \
 	$(PEF_DIR)/PowerDebugger.pef \
+	$(PEF_DIR)/InputDevices.pef \
+	$(PEF_DIR)/Power.pef \
+	$(PEF_DIR)/PowerServer.pef \
+	$(PEF_DIR)/SoundsMonitors.pef \
+	$(PEF_DIR)/SoundsMonitorsStartup.pef \
 	$(PEF_DIR)/CarbonLib.pef \
 	$(PEF_DIR)/CarbonNetworking.pef \
 	$(PEF_DIR)/templates/ExamplePanel.pef \
@@ -184,6 +191,18 @@ $(PEF_DIR)/ResourceDecompressLimits.bin: $(PEF_DIR)/resource_decompress_limits.p
 		-Wl,--build-id=none -Wl,--orphan-handling=error $(CURDIR)/$< -o $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf
 	$(PPC_CC:gcc=objcopy) -O binary $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf $(CURDIR)/$@
 
+# AwacsGCPlugIn: our own sound output plug-in (AWACS/Screamer volume and mute; Power Mac 7500, Beige G3).
+$(PEF_DIR)/awacs_plugin.ppc.o: source/copland/drivers/awacs_plugin.c include/copland/awacs_codec.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/AwacsGCPlugIn.pef: $(PEF_DIR)/awacs_plugin.ppc.o config/pef/awacs_plugin.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/awacs_plugin.json
+
+# SoundFPI: our own sound family interface library (D11E4's five output calls plus the output settings).
+$(PEF_DIR)/sound_family_interface.ppc.o: source/copland/system/sound_family_interface.c include/copland/sound_family.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/SoundFPI.pef: $(PEF_DIR)/sound_family_interface.ppc.o config/pef/sound_family_interface.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/sound_family_interface.json
+
 # DebuggerSwitch: faceless end-user 'appe' (owner decision 2026-12-18; Study C addendum).
 $(PEF_DIR)/debugger_switch.ppc.o: source/copland/system/debugger_switch.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
@@ -211,6 +230,18 @@ $(PEF_DIR)/power_debugger.ppc.o: source/copland/system/power_debugger.c | $(PEF_
 $(PEF_DIR)/PowerDebugger.pef: $(PEF_DIR)/power_debugger.ppc.o config/pef/power_debugger.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/power_debugger.json
 
+# SoundsMonitors: the "Sounds & Monitors" control panel. No automatic inlining or block copying, for size
+# (-Os would call register save routines); it provides no memcpy and needs no jump table.
+$(PEF_DIR)/sounds_monitors.ppc.o: source/copland/system/sounds_monitors.c source/copland/system/display_bw.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-inline-functions -fno-inline-small-functions -fno-reorder-blocks -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/SoundsMonitors.pef: $(PEF_DIR)/sounds_monitors.ppc.o config/pef/sounds_monitors.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/sounds_monitors.json
+# Its start-up program (type 'appe'): sets Black & White again where the display has no 1-bit mode.
+$(PEF_DIR)/sounds_monitors_startup.ppc.o: source/copland/system/sounds_monitors_startup.c source/copland/system/display_bw.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/SoundsMonitorsStartup.pef: $(PEF_DIR)/sounds_monitors_startup.ppc.o config/pef/sounds_monitors_startup.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/sounds_monitors_startup.json
+
 # CarbonLib: Carbon proof of concept (owner decision 2026-12-18: long-term item, PoC now). Most Carbon
 # names are re-exports of D11E4 libraries ("reexports", a C99-only elf2pef key).
 $(PEF_DIR)/carbonlib.ppc.o: source/copland/system/carbonlib.c | $(PEF_DIR)
@@ -222,6 +253,24 @@ $(PEF_DIR)/carbon_networking.ppc.o: source/copland/system/carbon_networking.c | 
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/CarbonNetworking.pef: $(PEF_DIR)/carbon_networking.ppc.o config/pef/carbon_networking.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/carbon_networking.json
+
+# Power management: the Power library and PowerServer, D11E4's two fragments rewritten. Each file's
+# data fork is replaced by the new PEF; the resource fork ('cfrg': whole data fork) stays.
+$(PEF_DIR)/power_library.ppc.o: source/copland/system/power_library.c include/copland/power_management.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/Power.pef: $(PEF_DIR)/power_library.ppc.o config/pef/power_library.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/power_library.json
+$(PEF_DIR)/power_server.ppc.o: source/copland/system/power_server.c include/copland/power_management.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/PowerServer.pef: $(PEF_DIR)/power_server.ppc.o config/pef/power_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/power_server.json
+
+# InputDevices, D11E4's library rewritten, plus the user activity notice to the power server.
+# (-fno-reorder-blocks: smallest code without the out-of-line register routines -Os would need)
+$(PEF_DIR)/input_devices_library.ppc.o: source/copland/system/input_devices_library.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-reorder-blocks -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/InputDevices.pef: $(PEF_DIR)/input_devices_library.ppc.o config/pef/input_devices_library.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/input_devices_library.json
 
 $(PEF_DIR)/pool_allocator.ppc.o: source/copland/kernel/pool_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@

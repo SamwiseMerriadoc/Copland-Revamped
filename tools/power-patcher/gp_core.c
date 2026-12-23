@@ -17,7 +17,7 @@
  *      HFS with Mac OS Loader 'boot' 1 boot blocks), P4 blessing of "Mac OS Folder"
  *   4. B3: the C99 goldenpatch in its end-user mode (--end-user, since 2026-12-19; before, the
  *      Python b2s_golden_patcher.py) with the full B3 set: --finder-menu-title Appalachia
- *      --classic-compat --blue-box-68k-vectors --gestalt-hardware --block-storage-server, and
+ *      --classic-compat --blue-box-68k-vectors --gestalt-hardware --block-storage-server --system-files, and
  *      --ram-ceiling-mb for the user's memory (F-28); beige G3: --gossamer-identity
  *   5. end-user stage: enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C
  *      option (b)); "Debugger Switch" in Extensions and the "Power Debugger" control panel
@@ -2300,7 +2300,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     logger L = {fn, ud};
     const gp_machine *M = opt->machine;
     char work[PATH_MAX] = "", hex[65], srchex[65] = "", why[256];
-    char root[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX], goldenpatch[PATH_MAX];
+    char root[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX], sysdir[PATH_MAX], goldenpatch[PATH_MAX];
     char enduser[PATH_MAX], mkcfmapp[PATH_MAX], dswpef[PATH_MAX], dswbin[PATH_MAX], pdpef[PATH_MAX], pdbin[PATH_MAX];
     char outname[64], outimg[PATH_MAX], b2[PATH_MAX], hfs[PATH_MAX], b3[PATH_MAX], report[PATH_MAX];
     char commit[128] = "unknown", ramarg[16], ramargs[160], dswhex[65], pdhex[65] = "";
@@ -2342,6 +2342,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     snprintf(pef, sizeof pef, "%s/config/pef/canonical/68kExceptionVectors.pef", root);
     snprintf(gpef, sizeof gpef, "%s/config/pef/canonical/GestaltHardware.pef", root);
     snprintf(bpef, sizeof bpef, "%s/config/pef/canonical/BlockStorageServer.pef", root);
+    snprintf(sysdir, sizeof sysdir, "%s/config/pef/canonical", root);
     snprintf(dswpef, sizeof dswpef, "%s/config/pef/canonical/DebuggerSwitch.pef", root);
     snprintf(pdpef, sizeof pdpef, "%s/config/pef/canonical/PowerDebugger.pef", root);
     if (!file_exists(pef) || !file_exists(gpef) || !file_exists(bpef) ||
@@ -2490,7 +2491,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
          * its identity install runs in goldenpatch (--gossamer-identity). */
         char *argv[] = {goldenpatch, "--end-user", "--files-root", root, "--src", b2, "--out", b3,
                         "--finder-menu-title", "Appalachia", "--classic-compat", "--blue-box-68k-vectors", pef,
-                        "--gestalt-hardware", gpef, "--block-storage-server", bpef, "--ram-ceiling-mb", ramarg,
+                        "--gestalt-hardware", gpef, "--block-storage-server", bpef, "--system-files", sysdir, "--ram-ceiling-mb", ramarg,
                         M->family == GP_FAMILY_GOSSAMER ? "--gossamer-identity" : NULL, NULL};
         unsigned steps = 0;
         if (run_collected(&L, argv, &steps) != 0) {

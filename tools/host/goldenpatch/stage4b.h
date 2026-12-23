@@ -25,6 +25,7 @@ typedef struct {
     const char *vectors_pef;    /* --blue-box-68k-vectors (canonical) */
     const char *gestalt_pef;    /* --gestalt-hardware (canonical) */
     const char *bss_pef;        /* --block-storage-server (canonical) */
+    const char *system_dir;     /* --system-files: the folder with the project's own power, sound and panel PEFs */
     long long ram_ceiling_mb;   /* effective ceiling (explicit value or machine default) */
     int gossamer;
     /* End-user mode (goldenpatch --end-user; zero on the golden path): a volume the end-user

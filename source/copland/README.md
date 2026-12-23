@@ -7,7 +7,7 @@ manifest for each is in `config/pef/`.
 |---|---|
 | `kernel/` | `page_allocator`, `pool_allocator`, `copland_local_diag` |
 | `drivers/` | `block_storage_server_d11e4`, `bs_usb_mass_storage`, `b2s_drivers`, `device_manager_server`, `framebuffer_server` |
-| `system/` | `server_mgr`, `process_server`, `gestalt_hardware`, `debugger_switch`, `power_debugger`, `carbonlib`, `carbon_networking`, `blue_box_68k_exception_vectors`, and the three below |
+| `system/` | `server_mgr`, `process_server`, `gestalt_hardware`, `debugger_switch`, `power_debugger`, `sounds_monitors`, `sounds_monitors_startup`, `carbonlib`, `carbon_networking`, `blue_box_68k_exception_vectors`, and the three below |
 
 ## Built but not shipped
 

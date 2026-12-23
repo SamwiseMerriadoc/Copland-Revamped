@@ -1,0 +1,46 @@
+{
+  "elf": "build/pef/power_server.ppc.o",
+  "out_pef": "build/pef/PowerServer.pef",
+  "main": "PowerServerMain",
+  "imports": {
+    "DebugAssert": "Debugger",
+    "AMPGetMessageType": "AdminMessagePort",
+    "AMPSetMessageType": "AdminMessagePort",
+    "CreatePort": "Kernel",
+    "DeletePort": "Kernel",
+    "CreateObject": "Kernel",
+    "CreateKernelQueue": "Kernel",
+    "WaitOnKernelQueue": "Kernel",
+    "ReceiveMessageAsync": "Kernel",
+    "ReplyToMessage": "Kernel",
+    "ReplyToMessageAndReceive": "Kernel",
+    "SendMessageSync": "Kernel",
+    "SendMessageAsync": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "SetTimer": "Kernel",
+    "CancelTimer": "Kernel",
+    "BlockZero": "Kernel",
+    "UpTime": "Timing",
+    "AddDurationToAbsolute": "Timing",
+    "AbsoluteToTicks": "Timing",
+    "RegCreateEntry": "NameRegistryLib",
+    "RegCreateProperty": "NameRegistryLib",
+    "RegEntryRefIsEqual": "NameRegistryLib",
+    "RegGetPropertySize": "NameRegistryLib",
+    "RegGetProperty": "NameRegistryLib",
+    "DevNRegisterInterestIn": "DeviceNotification",
+    "DFMReportInitStatus": "DriverFamilyMatching",
+    "CFragPrepareFragment": "CodeFragments",
+    "PoolAllocateDefault": "Pools",
+    "PoolDeallocate": "Pools"
+  },
+  "import_stack_words": {
+    "CreateTask": 1,
+    "SendMessageAsync": 2,
+    "ReplyToMessageAndReceive": 3
+  },
+  "exports": [
+    "TheFamilyDescription"
+  ]
+}

@@ -74,6 +74,22 @@ if(COPLAND_BUILD_TESTS)
     )
     add_test(NAME integration_usb_storage_os COMMAND test_usb_storage_os_integration)
 
+    # Power management: the library and PowerServer, compiled as they are against a fake kernel.
+    foreach(part library server)
+        add_executable(test_power_${part}_host tests/unit/test_power_${part}_host.c)
+        target_include_directories(test_power_${part}_host PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include/copland
+        )
+        add_test(NAME unit_power_${part}_host COMMAND test_power_${part}_host)
+    endforeach()
+
+    # InputDevices library, compiled as it is against a fake kernel.
+    add_executable(test_input_devices_library_host tests/unit/test_input_devices_library_host.c)
+    target_include_directories(test_input_devices_library_host PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/copland
+    )
+    add_test(NAME unit_input_devices_library_host COMMAND test_input_devices_library_host)
+
     add_executable(test_coplandhost tests/unit/test_coplandhost.c)
     target_link_libraries(test_coplandhost PRIVATE coplandhost)
     add_test(NAME unit_coplandhost COMMAND test_coplandhost)
@@ -208,6 +224,11 @@ if(COPLAND_BUILD_TESTS)
     target_include_directories(test_resource_decompress_limits PRIVATE include/copland)
     add_test(NAME unit_resource_decompress_limits COMMAND test_resource_decompress_limits)
 
+    # "Sounds & Monitors" control panel: its pure logic (volume steps, mode list, 15-second rule,
+    # preferences text), built for the host. Asset-free.
+    add_executable(test_sounds_monitors_host tests/unit/test_sounds_monitors_host.c)
+    add_test(NAME unit_sounds_monitors_host COMMAND test_sounds_monitors_host)
+
     # _OSDispatch completed descriptor (FBB-22, 2026-12-22): InstallOSDispatchFrontEnd() and what it uses, compiled
     # from the library source against a fake trap table, with C models of both record searches. Asset-free.
     set(osd_dir ${CMAKE_CURRENT_BINARY_DIR}/osdispatch_test)
@@ -253,9 +274,10 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (6bf1206f… = sha256sum,
-    # the pm7500 image of B4 batch 11 (F-41 to F-45, F-38 and F-46, 2026-12-22; promotion pending the gate); the previous pins start
-    # with 93b7166b…, the B4 batch-10 golden of 2026-12-22 (FBB-22, FBB-23, F-39), followed by e90a158b…, the
+    # at configure time; on this machine it runs against the tracked golden (c8dacc91… = sha256sum,
+    # the pm7500 image of B4 batch 12 (power, sound, F-48 to F-53 and F-55 to F-57, 2026-12-23); the previous pins start
+    # with 6bf1206f…, the B4 batch-11 golden of 2026-12-22 (F-41 to F-45, F-38 and F-46), kept as *.pre_b4b12.img,
+    # followed by 93b7166b…, the B4 batch-10 golden of 2026-12-22 (FBB-22, FBB-23, F-39), followed by e90a158b…, the
     # B4 batch-9 golden of 2026-12-22 (FBB-21), kept as *.pre_b4b10.img, followed by 21bbbf5e…, the
     # B4 batch-8 golden of 2026-12-22 (F-35, F-36, F-37, FBB-14), followed by 6f0e4e59…, the
     # B4 batch-7 golden of 2026-12-22 (FBB-20, F-40), followed by 6c128f5b…, the
@@ -274,7 +296,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         6bf1206f66eba4ff9b2685eaa2b8309f2b993e666c23f21054aeafaa145713f5)
+                         c8dacc910b6a174b053aaff96f8363e5e4be2f3d806395178c9a8942c0ac5875)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -430,6 +452,63 @@ if(COPLAND_BUILD_TESTS)
         f46_start_wrong_last
         f46_start_wrong_result
         f46_start_twice
+        qdtext_wrong_hash
+        qdtext_wrong_first
+        qdtext_wrong_end
+        qdtext_wrong_after
+        qdtext_wrong_result
+        qdtext_twice
+        themebw_wrong_hash
+        themebw_wrong_count
+        themebw_compressed
+        themebw_overrun
+        themebw_short
+        themebw_wrong_result
+        themebw_twice
+        framerings_wrong_hash
+        framerings_wrong_first
+        framerings_wrong_last
+        framerings_wrong_result
+        framerings_twice
+        dispprefs_wrong_hash
+        dispprefs_wrong_first
+        dispprefs_wrong_site
+        dispprefs_wrong_last
+        dispprefs_short_code
+        dispprefs_wrong_result
+        dispprefs_twice
+        asyncrec_wrong_hash
+        asyncrec_wrong_first
+        asyncrec_wrong_last
+        asyncrec_wrong_result
+        asyncrec_twice
+        nvdirect_wrong_hash
+        nvdirect_wrong_first
+        nvdirect_wrong_last
+        nvdirect_wrong_result
+        nvdirect_twice
+        sfoutput_wrong_hash
+        sfoutput_wrong_first
+        sfoutput_wrong_last
+        sfoutput_wrong_result
+        sfoutput_twice
+        sbvolume_wrong_hash
+        sbvolume_wrong_shape
+        gxdepth_wrong_hash
+        gxdepth_wrong_first
+        gxdepth_wrong_last
+        gxdepth_wrong_result
+        gxdepth_twice
+        setsyncs_wrong_hash
+        setsyncs_wrong_first
+        setsyncs_wrong_last
+        setsyncs_wrong_result
+        setsyncs_twice
+        itemtitle_wrong_hash
+        itemtitle_wrong_first
+        itemtitle_wrong_last
+        itemtitle_short_code
+        itemtitle_wrong_result
         sharedrec_wrong_hash
         sharedrec_wrong_reload
         sharedrec_wrong_call
@@ -468,6 +547,40 @@ if(COPLAND_BUILD_TESTS)
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
         set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
     endforeach()
+    # sound_component_volume refusals that need the scratch copies of SoundBundle's forks (not in the
+    # repository): registered only where they exist, since a skipped case cannot "fail as expected".
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/snd/SoundBundle.data")
+        foreach(gp_case sbvolume_wrong_word sbvolume_wrong_cfrg sbvolume_wrong_result sbvolume_twice)
+            add_test(NAME unit_goldenpatch_rsrc_${gp_case}
+                     COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
+            set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
+        endforeach()
+    endif()
+    # The install operations on the B2 source disk (not in the repository): registered only where it exists.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img")
+        foreach(gp_case powerinst_twice powerinst_no_dir powerinst_wrong_pef panelinst_twice panelinst_wrong_pef
+                        soundinst_unpatched sfoutput_without_soundfpi sbvolume_without_soundfpi)
+            add_test(NAME unit_goldenpatch_rsrc_${gp_case}
+                     COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
+            set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
+        endforeach()
+        foreach(gp_case powerinst_ok panelinst_ok)
+            add_test(NAME unit_goldenpatch_rsrc_${gp_case}
+                     COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
+        endforeach()
+    endif()
+    add_test(NAME unit_goldenpatch_rsrc_onefinder_wrong_hash
+             COMMAND test_goldenpatch_rsrc_guard --child onefinder_wrong_hash)
+    set_tests_properties(unit_goldenpatch_rsrc_onefinder_wrong_hash PROPERTIES WILL_FAIL TRUE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/b12ops/SystemProcess.data")
+        foreach(gp_case onefinder_wrong_word onefinder_twice)
+            add_test(NAME unit_goldenpatch_rsrc_${gp_case}
+                     COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
+            set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
+        endforeach()
+    endif()
+    add_test(NAME unit_goldenpatch_rsrc_onefinder_real_ok
+             COMMAND test_goldenpatch_rsrc_guard --child onefinder_real_ok)
     add_test(NAME unit_goldenpatch_rsrc_positive_rename_ok
              COMMAND test_goldenpatch_rsrc_guard --child positive_rename_ok)
     add_test(NAME unit_goldenpatch_rsrc_pad_ok COMMAND test_goldenpatch_rsrc_guard --child pad_ok)
@@ -475,7 +588,7 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
              COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
-    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok)
+    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok setsyncs_patch_ok setsyncs_real_ok itemtitle_patch_ok itemtitle_real_ok gxdepth_patch_ok gxdepth_real_ok nvdirect_patch_ok nvdirect_real_ok sfoutput_patch_ok sfoutput_real_ok sbvolume_real_ok asyncrec_patch_ok asyncrec_real_ok dispprefs_patch_ok dispprefs_real_ok qdtext_real_ok themebw_patch_ok themebw_real_ok framerings_patch_ok framerings_real_ok)
         add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
     endforeach()
@@ -508,7 +621,8 @@ if(COPLAND_BUILD_TESTS)
             GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
             GOLDENPATCH_TEST_BSS_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/BlockStorageServer.pef"
             GOLDENPATCH_TEST_VECTORS_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/68kExceptionVectors.pef"
-            GOLDENPATCH_TEST_GESTALT_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/GestaltHardware.pef")
+            GOLDENPATCH_TEST_GESTALT_PEF="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/GestaltHardware.pef"
+            GOLDENPATCH_TEST_SYSTEM_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical")
         target_link_libraries(test_goldenpatch_moved_file PRIVATE coplandhost)
         target_include_directories(test_goldenpatch_moved_file PRIVATE "${RDL_GEN_DIR}")
         add_test(NAME unit_goldenpatch_moved_file
@@ -613,6 +727,16 @@ if(COPLAND_BUILD_TESTS)
     add_executable(test_tllnub tests/unit/test_tllnub.c)
     target_link_libraries(test_tllnub PRIVATE coplandhost)
     add_test(NAME unit_tllnub COMMAND test_tllnub)
+
+    # awacs_plugin: volume and mute arithmetic of the AWACS / Screamer sound plug-in (header only).
+    add_executable(test_awacs_codec tests/unit/test_awacs_codec.c)
+    add_test(NAME unit_awacs_codec COMMAND test_awacs_codec)
+
+    # SoundFPI: the messages and kept settings of the sound family interface, against stand-ins.
+    add_executable(test_sound_family_interface tests/unit/test_sound_family_interface.c
+                   source/copland/system/sound_family_interface.c)
+    target_include_directories(test_sound_family_interface PRIVATE include/copland)
+    add_test(NAME unit_sound_family_interface COMMAND test_sound_family_interface)
 
     # OF prompt-wait contract (2026-12-13 review of b9a4989): socketpair stubs
     # for the drain/prompt logic now in libcoplandhost — pattern after a delay,

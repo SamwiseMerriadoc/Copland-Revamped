@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-elf2pef.py v3.5 — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
+elf2pef.py v3.6 — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) Packager
 (originated in Alpha Milestone A1 as v2.1; v3.0 added the CFM trampoline in Beta B1; v3.1 replaced
 the SysV saved-LR rewriter with CFM entry thunks and made unmapped imports / unknown relocations errors;
 v3.2 forwards argument words 9..16 for imports declared in the manifest's "import_stack_words";
 v3.3 addresses data TOC-relatively with full @ha/@l arithmetic, lifting the 32 KiB data limit;
 v3.4 supports data imports (manifest "data_imports"; see the relocation pass);
-v3.5 gives function pointers in data internal TVects (see the R_PPC_ADDR32 pass))
+v3.5 gives function pointers in data internal TVects (see the R_PPC_ADDR32 pass);
+v3.6 relocates internal TVects that do not follow the exported ones, and checks the emitted
+relocations against the ELF input before writing (check_relocations))
 Converts a big-endian PowerPC 32-bit ELF relocatable object (.o) + import map into a
 spec-compliant Apple PEF container with:
   - sec 0 (Code): PowerPC .text (unmodified SysV bodies) + CFM cross-TOC import glue stubs
@@ -121,6 +123,76 @@ def check_register_only_args(code: bytearray, fstart: int, fsize: int, fname: st
         if ra == 1 and (op == 14 or 32 <= op <= 47) and disp >= frame + 8:
             raise RuntimeError(f"{fname}: accesses caller frame at {disp}(r1) (frame {frame}): stack-passed "
                                f"arguments/varargs cannot be bridged by the CFM entry thunk")
+
+
+def check_relocations(shdrs, syms, sec1_map, sec1, code, reloc_ops, imp_slots, tvect_offsets):
+    """Decode the emitted relocation instructions and hold them against the ELF input: every import
+    slot, both words of every TVect and every R_PPC_ADDR32 of a data section must be relocated with
+    the right section base, nothing else may be, and a function pointer must reach the TVect of the
+    function the ELF names."""
+    def fail(msg):
+        raise RuntimeError(f"relocation self-check: {msg}")
+
+    def word(buf, off):
+        return struct.unpack(">I", buf[off:off+4])[0]
+
+    kind = {}                # data offset -> 'C'ode, 'D'ata or 'I'mport
+    ops = iter(struct.unpack(f">{len(reloc_ops) // 2}H", bytes(reloc_ops)))
+    pos = 0
+    for op in ops:
+        if op & 0xFC00 == 0xA000:                          # RelocSetPosition
+            pos = ((op & 0x3FF) << 16) | next(ops)
+            continue
+        k = {0x4000: "C", 0x4200: "D", 0x4A00: "I"}.get(op & 0xFE00)
+        if k is None:
+            fail(f"unexpected instruction {op:#06x}")
+        for _ in range((op & 0x1FF) + 1):
+            if pos + 4 > len(sec1) or pos in kind:
+                fail(f"data+{pos:#x} is relocated twice or lies outside the section")
+            kind[pos] = k
+            pos += 4
+    for slot in imp_slots:
+        if kind.get(slot) != "I":
+            fail(f"import slot at data+{slot:#x} is not relocated")
+    for tv in tvect_offsets:
+        if kind.get(tv) != "C" or kind.get(tv + 4) != "D":
+            fail(f"transition vector at data+{tv:#x} is not relocated")
+    want = len(imp_slots) + 2 * len(tvect_offsets)
+    text_idx = next(s["idx"] for s in reversed(shdrs) if s["name"] == ".text")
+    for s in shdrs:              # the ELF's own tables, not the grouping used to build
+        if s["type"] not in (4, 9) or s["info"] >= len(shdrs):
+            continue
+        t = shdrs[s["info"]]
+        if not t["flags"] & 0x2 or t["name"] == ".eh_frame":
+            continue
+        if s["type"] != 4:
+            fail(f"{s['name']}: SHT_REL relocations are not supported")
+        if t["name"] == ".text":  # resolved in the code, no loader relocation
+            if t["idx"] != text_idx:
+                fail(f"{s['name']} belongs to a .text section that is not laid out")
+            continue
+        if s["size"] >= 12 and t["idx"] not in sec1_map:
+            fail(f"{s['name']} belongs to a {t['name']} section that is not laid out")
+        for i in range(0, s["size"] - 11, 12):
+            off, info, addend = struct.unpack(">IIi", s["bytes"][i:i+12])
+            sym = syms[info >> 8]
+            at = sec1_map[t["idx"]] + off
+            want += 1
+            if kind.get(at) != "D":
+                fail(f"{t['name']}+{off:#x} ({sym['name']}) is not relocated")
+            v = word(sec1, at)
+            if sym["shndx"] == text_idx:
+                if kind.get(v) != "C":
+                    fail(f"{t['name']}+{off:#x} does not point at a transition vector")
+                thunk = word(sec1, v)
+                fofs = sym["value"] + addend
+                if (word(code, thunk + 12) - 0x48000001) & 0x03FFFFFC != (fofs - (thunk + 12)) & 0x03FFFFFC:
+                    fail(f"{t['name']}+{off:#x} points at the transition vector of another function than "
+                         f".text+{fofs:#x} (two functions with one name?)")
+            elif sym["shndx"] not in sec1_map or v != (sec1_map[sym["shndx"]] + sym["value"] + addend) & 0xFFFFFFFF:
+                fail(f"{t['name']}+{off:#x} does not point at {sym['name']!r}")
+    if len(kind) != want:
+        fail(f"{len(kind)} words relocated, {want} expected")
 
 
 def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: list, entry_syms: dict | None = None,
@@ -467,9 +539,16 @@ def build_pef(elf_path: Path, lib_import_map: dict, out_pef: Path, export_list: 
         if imp_syms_ordered:
             # RelocImportRun: 0100101 + 9-bit (count-1)
             reloc_ops.extend(struct.pack(">H", 0x4A00 | ((len(imp_syms_ordered) - 1) & 0x1FF)))
-        for _ in tvect_offsets:
+        # The internal TVects start at a 16-byte boundary, so they need not follow the others.
+        at = toc_base + 4 * len(imp_syms_ordered)
+        for tv in tvect_offsets:
+            if tv != at:
+                reloc_ops.extend(struct.pack(">HH", 0xA000 | ((tv >> 16) & 0x3FF), tv & 0xFFFF))
             # Each TVect is [code_ptr, data_ptr] -> RelocBySectC (0x4000) + RelocBySectD (0x4200)
             reloc_ops.extend(struct.pack(">HH", 0x4000, 0x4200))
+            at = tv + 8
+
+    check_relocations(shdrs, syms, sec1_map, sec1, code, reloc_ops, list(imp_toc_slot.values()), tvect_offsets)
 
     reloc_hdr_tbl = bytearray()
     if reloc_ops:

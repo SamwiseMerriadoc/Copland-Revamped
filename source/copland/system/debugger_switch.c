@@ -43,7 +43,7 @@
  *
  * It never ends during the start: every path that ends it first waits until the Finder runs and five seconds
  * more (three minutes at most for the Finder), as sounds_monitors_startup.c does. A background program that
- * ends at once during the start disturbs the Finder on the G3 and the Power Mac 7100: an empty 'appe' raised
+ * ends at once during the start disturbs the Finder on the G3 and the Power Mac 7100 (F-55): an empty 'appe' raised
  * assertions and the Finder crashed (runs g_e1 and g_e2, 2026-12-22); this program with "log=0" gave a data
  * access exception in the Finder's task (runs r2 and r3 *_l0n, 2026-12-22). The nub call stays before the wait.
  * --------------------------------------------------------------------------------------------------- */

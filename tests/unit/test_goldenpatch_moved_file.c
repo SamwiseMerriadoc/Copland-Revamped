@@ -436,7 +436,7 @@ static void extract_forks(ch_buf *img, ch_hfs *v, const char *suffix, ch_buf *d_
  * fork data in place with no zero fill, so the bytes past each fork's logical end are whatever the
  * blocks held before and legitimately differ by location: the comparison covers the logical
  * length only. */
-#define MAX_ADDED 3
+#define MAX_ADDED 8
 
 static void extract_added(ch_buf *img, ch_hfs *v, ch_buf *out)
 {
@@ -580,8 +580,8 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
      * install through op 53 add_keepsake), gossamer = 66 numbered ops (same installs plus
      * gossamer_identity; expand is numbered there). The hook must run the whole list, not
      * silently apply nothing. (50/63 until 2026-12-19, when B4 batch 1 added two library
-     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20; 59/72 with the batch-3 interfacelib_newgestaltvalue and draglib_tegethiliteregion ops; 60/73 with menus_divider_leading_hyphen, FBB-18; 63/76 with soundbundle_queue_full_interrupts, menus_showmenu_once and commtoolbox_c_order_glue, FBB-16/17/15; 64/77 with memory_purge_debugger_and_memazerr, FBB-19, 2026-12-21; 65/78 with files_getdiraccess_enable, F-39, 2026-12-21; 67/80 with fscommon_mapped_eof_growth and coreresources_exact_length, FBB-20, 2026-12-21; 68/81 with appleeventslib_null_target, F-40, 2026-12-21; 71/84 with coreresources_map_body_check, fontobjects_directory_check and patches_unimplemented_trap_set, F-35/36, F-37 and FBB-14, 2026-12-22; 72/85 with lowmem_hwcfgflags, FBB-14, 2026-12-22; 73/86 with appleeventslib_handler_result_sign, FBB-21, 2026-12-22; 74/87 with emulator_ostrap_spelling_retry, FBB-23, 2026-12-22; 75/88 with patches_shared_record_copy, FBB-22, 2026-12-22; 80/93 with windows_context_layer_type, windows_float_wdef_class, resources_rejoin_chain_priority, privateinterfacelib_fragregisterfilelibs and appleeventslib_desc_info_owner, F-41 to F-45, 2026-12-22; 81/94 with resources_decompress_limits, F-38, 2026-12-22; 82/95 with finder_keep_start_folder, F-46, 2026-12-22.) */
-    const int expect_ops = gossamer ? 95 : 82;
+     * fixes: F-31, F-33; 53/66 with F-34; 54/67 with F-30; 55/68 with F-32; 57/70 with the About and CoreMenu ops; system_menus_add deferred 2026-12-20; 59/72 with the batch-3 interfacelib_newgestaltvalue and draglib_tegethiliteregion ops; 60/73 with menus_divider_leading_hyphen, FBB-18; 63/76 with soundbundle_queue_full_interrupts, menus_showmenu_once and commtoolbox_c_order_glue, FBB-16/17/15; 64/77 with memory_purge_debugger_and_memazerr, FBB-19, 2026-12-21; 65/78 with files_getdiraccess_enable, F-39, 2026-12-21; 67/80 with fscommon_mapped_eof_growth and coreresources_exact_length, FBB-20, 2026-12-21; 68/81 with appleeventslib_null_target, F-40, 2026-12-21; 71/84 with coreresources_map_body_check, fontobjects_directory_check and patches_unimplemented_trap_set, F-35/36, F-37 and FBB-14, 2026-12-22; 72/85 with lowmem_hwcfgflags, FBB-14, 2026-12-22; 73/86 with appleeventslib_handler_result_sign, FBB-21, 2026-12-22; 74/87 with emulator_ostrap_spelling_retry, FBB-23, 2026-12-22; 75/88 with patches_shared_record_copy, FBB-22, 2026-12-22; 80/93 with windows_context_layer_type, windows_float_wdef_class, resources_rejoin_chain_priority, privateinterfacelib_fragregisterfilelibs and appleeventslib_desc_info_owner, F-41 to F-45, 2026-12-22; 81/94 with resources_decompress_limits, F-38, 2026-12-22; 82/95 with finder_keep_start_folder, F-46, 2026-12-22; 91/104 with fbufati_setsyncs_crtc, menus_item_title_release, gx_reset_public_entry_depth, nvram_heathrow_direct, files_async_record_release, displays_apply_saved_prefs, quickdrawtext_narrow_glyphs, theme_bw_picture_lists and appearancebundle_frame_rings; 93/106 with sound_family_output_info and sound_component_volume (B4 batch 12 merge); 96/109 with power_family_install, sound_output_install and sounds_monitors_install; 97/110 with systemprocess_one_finder, F-55, 2026-12-22.) */
+    const int expect_ops = gossamer ? 110 : 97;
 
     printf("=== machine=%s (gossamer=%d) ===\n", gossamer ? "gossamer" : "pm7500", gossamer);
     build_stage4a(src, &work, &v2, geom_tmp, &op, gossamer);
@@ -595,6 +595,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     in.bss_pef = GOLDENPATCH_TEST_BSS_PEF; /* canonical PEFs, paths from CMake */
     in.vectors_pef = GOLDENPATCH_TEST_VECTORS_PEF;
     in.gestalt_pef = GOLDENPATCH_TEST_GESTALT_PEF;
+    in.system_dir = GOLDENPATCH_TEST_SYSTEM_DIR;
     in.ram_ceiling_mb = gossamer ? 768 : 1024; /* the machine default goldenpatch.c accepts (frozen F28_DEFAULT_CEILING) */
     {
         int op_n = op; /* seed with the post-4a reference number (15 pm7500 / 27 gossamer) */
@@ -706,6 +707,7 @@ static void print_coverage_note(void)
     printf("    dialogs_classic_focus, quickdraw_gqg_guard, navigation_default_location,\n");
     printf("    navigation_putname_select, fscommon_trash_closed_buffers, fontobjects_keep_family_set,\n");
     printf("    interrupt_wrappers_full_context, inputdevices_name_from_record, devices_refnum0_badunit,\n");
+    printf("    sound_family_output_info, sound_component_volume,\n");
     printf("    kernelcore_evnt_max, early_pool_for_ceiling, gestalt_hardware_hook, block_storage_server,\n");
     printf("    add_vectors_file, add_gestalt_library, add_keepsake (the files they add are compared\n");
     printf("    by logical fork content: their siblings are relocated and their blocks land elsewhere)\n");

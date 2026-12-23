@@ -19,47 +19,18 @@
  * MacRoman; every caller passes ASCII), and type/creator must be exactly 4 characters.
  */
 #include "coplandhost/buf.h"
+#include "coplandhost/cfmapp.h"
 #include "coplandhost/rsrc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* cfrg header (after the 32-byte resource header) and member prefix, as in make_cfm_app.py */
-static const uint8_t CFRG_HEADER[32] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-                                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
-static const uint8_t CFRG_MEMBER_PREFIX[40] = {
-    'p', 'w', 'p', 'c', 0, 0, 0, 0,          /* architecture, reservedA/B, updateLevel */
-    0, 0, 0, 0, 0, 0, 0, 0,                  /* currentVersion, oldDefVersion */
-    0, 1, 0, 0, 0, 0, 1, 1,                  /* appStackSize 64 KiB, appSubdirID 0, usage 1, where 1 */
-    0, 0, 0, 0, 0, 0, 0, 0,                  /* offset 0, length 0 (whole fork) */
-    0, 0, 0, 0, 0, 0, 0, 0};                 /* uWhere1, uWhere2, extensionCount 0 */
-
 static void usage(void)
 {
     fprintf(stderr, "usage: mkcfmapp PEF --name NAME --out FILE [--type APPL] [--creator CSTS] [--size-kb 2048]"
                     " [--size-flags 0x58E0] [--library]\n");
     exit(2);
-}
-
-static void cfrg_resource(const char *name, int library, ch_buf *out)
-{
-    size_t nlen = strlen(name);
-    size_t size = sizeof CFRG_MEMBER_PREFIX + 2 + 1 + nlen;
-    size += (4 - size % 4) % 4;
-    uint8_t member[sizeof CFRG_MEMBER_PREFIX];
-    memcpy(member, CFRG_MEMBER_PREFIX, sizeof member);
-    if (library) {
-        memset(member + 16, 0, 4);              /* uUsage1: no application stack size */
-        member[22] = 0;                         /* usage 0: kImportLibraryCFrag */
-    }
-    ch_buf_init(out);
-    ch_buf_put(out, CFRG_HEADER, sizeof CFRG_HEADER);
-    ch_buf_put(out, member, sizeof member);
-    ch_buf_u16(out, (uint16_t)size);
-    ch_buf_u8(out, (uint8_t)nlen);
-    ch_buf_put(out, name, nlen);
-    ch_buf_zero(out, size - (sizeof CFRG_MEMBER_PREFIX + 2 + 1 + nlen));
 }
 
 static int ascii(const char *s)
@@ -135,15 +106,8 @@ int main(int argc, char **argv)
     if (pef.len < 12 || memcmp(pef.p, "Joy!peffpwpc", 12) != 0)
         ch_die("input is not a PowerPC PEF container");
 
-    ch_buf cfrg, size, rsrc, mb;
-    cfrg_resource(name, library, &cfrg);
-    ch_buf_init(&size);
-    uint32_t bytes = (uint32_t)size_kb * 1024u;
-    ch_buf_u16(&size, (uint16_t)size_flags);
-    ch_buf_u32(&size, bytes);
-    ch_buf_u32(&size, bytes);
-    ch_resource res[2] = {{{'c', 'f', 'r', 'g'}, 0, cfrg.p, cfrg.len}, {{'S', 'I', 'Z', 'E'}, -1, size.p, size.len}};
-    ch_rsrc_build(res, library ? 1 : 2, &rsrc);       /* a library has no SIZE resource */
+    ch_buf rsrc, mb;
+    ch_cfmapp_rsrc(name, library, (uint32_t)size_kb, (uint16_t)size_flags, &rsrc);
     if (ch_macbinary2(name, type, creator, pef.p, pef.len, rsrc.p, rsrc.len, &mb) != 0)
         ch_die("Mac file name must be 1..31 bytes");
 

@@ -45,6 +45,8 @@
 #define CDR_DIR_THREAD 3u
 #define FILE_DATA_LEN 102u      /* packed catalog file record data */
 #define ROOT_FOLDER_ID 2u
+#define DIR_DATA_LEN 70u        /* packed catalog folder record data */
+#define THREAD_DATA_LEN 46u     /* packed catalog thread record data */
 
 /* Mac OS HFS catalog name ordering (Mac Roman; the case- and diacritic-folding order that catalog
  * keys sort by). Names compare by this weight, byte by byte. */
@@ -803,37 +805,12 @@ uint32_t ch_hcopy_child_folder(const ch_buf *ct, uint32_t parent, const char *na
 
 /* ---- entry point ------------------------------------------------------------------------------- */
 
-void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
+/* hmount: mount read-write and open the catalog held in *ct. */
+static void vol_mount(hc_vol *volp, hc_tree *cat, ch_buf *img, const ch_hfs *v, ch_buf *ct, uint8_t *m)
 {
     hc_vol vol;
-    hc_tree cat;
-    hc_node n;
-    ch_buf ct, xt;
-    hc_fork dfork, rfork;
-    uint8_t record[38 + FILE_DATA_LEN], ls_mod[4], *d, *m;
-    unsigned keylen, vn_len;
-    uint32_t cnid, folder_md, thd_par;
-    char thd_name[32];
-    size_t offs[16], n_offs, last = 0, i, name_len = strlen(f->name);
-    uint64_t mdb_off = v->hfs_base + 1024, alt_off;
+    ch_buf xt;
 
-    if (name_len == 0 || name_len > 31 || strchr(f->name, ':'))
-        ch_die("%s: invalid HFS file name", f->label);
-    if (mdb_off + NODE_SZ > img->len)
-        ch_die("image too small for its MDB");
-    m = img->p + mdb_off;
-    if (ch_rd16(m) != 0x4244)
-        ch_die("not an HFS volume");
-
-    /* The frozen tool saves the folder dirMdDat and drLsMod before running hfsutils. */
-    ch_buf_init(&ct);
-    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
-    if (!folder_mddat_offsets(&ct, f->folder_id, offs, sizeof(offs) / sizeof(offs[0]), &last))
-        ch_die("folder record of %s not found", f->label);
-    folder_md = ch_rd32(ct.p + last + 14);
-    memcpy(ls_mod, m + 6, 4);
-
-    /* hmount + hcopy: mount read-write */
     memset(&vol, 0, sizeof(vol));
     vol.img = img;
     vol.v = v;
@@ -862,14 +839,103 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
         ch_die("volume is software-locked");
     vol.atrb = (uint16_t)(vol.atrb & ~ATRB_HLOCKED);
 
-    tree_open(&cat, &ct);
+    tree_open(cat, ct);
     ch_buf_init(&xt);
     ch_hfs_read_fork_buf(v, img, v->xt_exts, v->xt_fl_sz, &xt);
     if (xt.len < NODE_SZ || ch_rd16(xt.p + 14) + 1u > ch_rd32(xt.p + 40))
         ch_die("extents B*-tree would have to grow (not supported)");
     ch_buf_free(&xt);
-    if (cat.depth + 1u > cat.free)
+    if (cat->depth + 1u > cat->free)
         ch_die("catalog B*-tree would have to grow (not supported)");
+
+    *volp = vol;
+}
+
+/* dirVal of folder_id + 1; dies if the folder or its thread record is not as expected. */
+static void folder_add_child(hc_tree *cat, uint32_t folder_id)
+{
+    hc_node n;
+    uint8_t *d;
+    uint32_t thd_par;
+    char thd_name[32];
+
+    tree_find(cat, folder_id, "", &n); /* the folder's thread record */
+    d = rec_data(&n, 15);
+    if (d[0] != CDR_DIR_THREAD)
+        ch_die("bad thread record");
+    thd_par = ch_rd32(d + 10);
+    {
+        const uint8_t *nm = d + 14;
+        unsigned len = (unsigned)(nm[0] > 0 && nm[0] < 32 ? nm[0] : 0);
+        (void)rec_data(&n, 15 + len);
+        memcpy(thd_name, nm + 1, len);
+        thd_name[len] = 0;
+    }
+    tree_find(cat, thd_par, thd_name, &n);
+    d = rec_data(&n, 18);
+    if (d[0] != CDR_DIR)
+        ch_die("can't find parent directory");
+    ch_wr16(d + 4, (uint16_t)(ch_rd16(d + 4) + 1)); /* dirVal; dirMdDat is restored below */
+    node_put(cat, &n);
+}
+
+/* humount: the MDB is rewritten in full. */
+static void vol_unmount(hc_vol *volp, uint8_t *m)
+{
+    hc_vol vol = *volp;
+    unsigned vn_len;
+    size_t i;
+
+    vol.atrb = (uint16_t)(vol.atrb | ATRB_UMOUNTED);
+    ch_wr16(m + 10, vol.atrb);
+    ch_wr16(m + 12, vol.nmfls);
+    ch_wr16(m + 16, vol.allocptr);
+    ch_wr32(m + 30, vol.nxtcnid);
+    ch_wr16(m + 34, vol.freebks);
+    vn_len = m[36];
+    if (vn_len == 0 || vn_len >= 28)
+        vn_len = 0;
+    for (i = 0; i < vn_len; i++)
+        if (m[37 + i] == 0)
+            break;
+    vn_len = (unsigned)i;
+    m[36] = (uint8_t)vn_len;
+    memset(m + 37 + vn_len, 0, 27 - vn_len);
+    ch_wr32(m + 70, vol.wrcnt);
+    ch_wr32(m + 84, vol.filcnt);
+    memset(m + 162, 0, NODE_SZ - 162);
+
+}
+
+void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
+{
+    hc_vol vol;
+    hc_tree cat;
+    ch_buf ct;
+    hc_fork dfork, rfork;
+    uint8_t record[38 + FILE_DATA_LEN], ls_mod[4], *d, *m;
+    unsigned keylen;
+    uint32_t cnid, folder_md;
+    size_t offs[16], n_offs, last = 0, i, name_len = strlen(f->name);
+    uint64_t mdb_off = v->hfs_base + 1024, alt_off;
+
+    if (name_len == 0 || name_len > 31 || strchr(f->name, ':'))
+        ch_die("%s: invalid HFS file name", f->label);
+    if (mdb_off + NODE_SZ > img->len)
+        ch_die("image too small for its MDB");
+    m = img->p + mdb_off;
+    if (ch_rd16(m) != 0x4244)
+        ch_die("not an HFS volume");
+
+    /* The frozen tool saves the folder dirMdDat and drLsMod before running hfsutils. */
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
+    if (!folder_mddat_offsets(&ct, f->folder_id, offs, sizeof(offs) / sizeof(offs[0]), &last))
+        ch_die("folder record of %s not found", f->label);
+    folder_md = ch_rd32(ct.p + last + 14);
+    memcpy(ls_mod, m + 6, 4);
+
+    vol_mount(&vol, &cat, img, v, &ct, m);
 
     /* hfs_create: new CNID, catalog record, folder valence. The record goes in with its final
      * contents (the later rewrite changes only its data, in place). */
@@ -909,45 +975,10 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
     vol.filcnt++;
     if (f->folder_id == ROOT_FOLDER_ID)
         vol.nmfls++;
-    tree_find(&cat, f->folder_id, "", &n); /* the folder's thread record */
-    d = rec_data(&n, 15);
-    if (d[0] != CDR_DIR_THREAD)
-        ch_die("bad thread record");
-    thd_par = ch_rd32(d + 10);
-    {
-        const uint8_t *nm = d + 14;
-        unsigned len = (unsigned)(nm[0] > 0 && nm[0] < 32 ? nm[0] : 0);
-        (void)rec_data(&n, 15 + len);
-        memcpy(thd_name, nm + 1, len);
-        thd_name[len] = 0;
-    }
-    tree_find(&cat, thd_par, thd_name, &n);
-    d = rec_data(&n, 18);
-    if (d[0] != CDR_DIR)
-        ch_die("can't find parent directory");
-    ch_wr16(d + 4, (uint16_t)(ch_rd16(d + 4) + 1)); /* dirVal; dirMdDat is restored below */
-    node_put(&cat, &n);
+    folder_add_child(&cat, f->folder_id);
     tree_close(&cat);
 
-    /* humount: the MDB is rewritten in full */
-    vol.atrb = (uint16_t)(vol.atrb | ATRB_UMOUNTED);
-    ch_wr16(m + 10, vol.atrb);
-    ch_wr16(m + 12, vol.nmfls);
-    ch_wr16(m + 16, vol.allocptr);
-    ch_wr32(m + 30, vol.nxtcnid);
-    ch_wr16(m + 34, vol.freebks);
-    vn_len = m[36];
-    if (vn_len == 0 || vn_len >= 28)
-        vn_len = 0;
-    for (i = 0; i < vn_len; i++)
-        if (m[37 + i] == 0)
-            break;
-    vn_len = (unsigned)i;
-    m[36] = (uint8_t)vn_len;
-    memset(m + 37 + vn_len, 0, 27 - vn_len);
-    ch_wr32(m + 70, vol.wrcnt);
-    ch_wr32(m + 84, vol.filcnt);
-    memset(m + 162, 0, NODE_SZ - 162);
+    vol_unmount(&vol, m);
 
     /* the frozen restore: folder dirMdDat, then drLsMod (primary, and the alternate MDB if HFS) */
     n_offs = folder_mddat_offsets(&ct, f->folder_id, offs, sizeof(offs) / sizeof(offs[0]), NULL);
@@ -960,4 +991,74 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
     if (alt_off + 10 <= img->len && img->p[alt_off] == 'B' && img->p[alt_off + 1] == 'D')
         memcpy(img->p + alt_off + 6, ls_mod, 4);
     memcpy(v->mdb, m, sizeof(v->mdb));
+}
+
+uint32_t ch_hcopy_add_folder(ch_buf *img, ch_hfs *v, uint32_t parent_id, const char *name, uint32_t cr_dat,
+                             uint32_t md_dat)
+{
+    hc_vol vol;
+    hc_tree cat;
+    ch_buf ct;
+    uint8_t record[38 + DIR_DATA_LEN], ls_mod[4], *d, *m;
+    unsigned keylen;
+    uint32_t cnid, parent_md;
+    size_t offs[16], n_offs, last = 0, i, name_len = strlen(name);
+    uint64_t mdb_off = v->hfs_base + 1024, alt_off;
+
+    if (name_len == 0 || name_len > 31 || strchr(name, ':'))
+        ch_die("%s: invalid HFS folder name", name);
+    if (mdb_off + NODE_SZ > img->len)
+        ch_die("image too small for its MDB");
+    m = img->p + mdb_off;
+    if (ch_rd16(m) != 0x4244)
+        ch_die("not an HFS volume");
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
+    if (!folder_mddat_offsets(&ct, parent_id, offs, sizeof(offs) / sizeof(offs[0]), &last))
+        ch_die("folder record of the parent of %s not found", name);
+    parent_md = ch_rd32(ct.p + last + 14);
+    memcpy(ls_mod, m + 6, 4);
+
+    vol_mount(&vol, &cat, img, v, &ct, m);
+    if (cat.depth + 2u > cat.free) /* two records, each may split a path of nodes */
+        ch_die("catalog B*-tree would have to grow (not supported)");
+    vol_dirty(&vol);
+    cnid = vol.nxtcnid++;
+
+    keylen = key_make(record, parent_id, name);
+    d = record + keylen;
+    memset(d, 0, DIR_DATA_LEN);
+    d[0] = CDR_DIR;
+    ch_wr32(d + 6, cnid);
+    ch_wr32(d + 10, cr_dat);
+    ch_wr32(d + 14, md_dat);
+    tree_insert(&cat, record, keylen + DIR_DATA_LEN);
+
+    keylen = key_make(record, cnid, "");
+    d = record + keylen;
+    memset(d, 0, THREAD_DATA_LEN);
+    d[0] = CDR_DIR_THREAD;
+    ch_wr32(d + 10, parent_id);
+    d[14] = (uint8_t)name_len;
+    memcpy(d + 15, name, name_len);
+    tree_insert(&cat, record, keylen + THREAD_DATA_LEN);
+
+    ch_wr32(m + 88, ch_rd32(m + 88) + 1); /* drDirCnt */
+    if (parent_id == ROOT_FOLDER_ID)
+        ch_wr16(m + 82, (uint16_t)(ch_rd16(m + 82) + 1)); /* drNmRtDirs */
+    folder_add_child(&cat, parent_id);
+    tree_close(&cat);
+    vol_unmount(&vol, m);
+
+    n_offs = folder_mddat_offsets(&ct, parent_id, offs, sizeof(offs) / sizeof(offs[0]), NULL);
+    for (i = 0; i < n_offs; i++)
+        ch_wr32(ct.p + offs[i] + 14, parent_md);
+    ch_hfs_write_fork(v, img, v->ct_exts, ct.p, ct.len);
+    ch_buf_free(&ct);
+    memcpy(m + 6, ls_mod, 4);
+    alt_off = v->hfs_base + (uint64_t)v->hfs_part_secs * 512 - 1024;
+    if (alt_off + 10 <= img->len && img->p[alt_off] == 'B' && img->p[alt_off + 1] == 'D')
+        memcpy(img->p + alt_off + 6, ls_mod, 4);
+    memcpy(v->mdb, m, sizeof(v->mdb));
+    return cnid;
 }

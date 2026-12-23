@@ -1,0 +1,32 @@
+{
+  "elf": "build/pef/awacs_plugin.ppc.o",
+  "out_pef": "build/pef/AwacsGCPlugIn.pef",
+  "import_stack_words": {
+    "CreateArea": 2
+  },
+  "imports": {
+    "DebugStr": "Debugger",
+    "SetBufferedDBDMAPhysicalAddress": "DBDMA",
+    "OpenDBDMAChannel": "DBDMA",
+    "EnableBufferedDMABuffer": "DBDMA",
+    "StopDBDMA": "DBDMA",
+    "GetInterruptFunctions": "Interrupts",
+    "InstallInterruptFunctions": "Interrupts",
+    "PrepareMemoryForIO": "Kernel",
+    "CurrentAddressSpaceID": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "CreateArea": "Kernel",
+    "BlockZeroUncached": "Kernel",
+    "BlockMoveDataUncached": "Kernel",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "SynchronizeIO": "DriverSupport",
+    "SoundFamilyDataPlayed": "SoundFamily"
+  },
+  "exports": [
+    "SoundPlugInGetInfo",
+    "SoundPlugInInit",
+    "SoundPlugInPlayData",
+    "SoundPlugInSetInfo",
+    "TheDriverDescription"
+  ]
+}

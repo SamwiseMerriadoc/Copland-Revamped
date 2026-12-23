@@ -22,7 +22,11 @@
  * (FBB-21), 2026-12-22; then emulator_ostrap_spelling_retry (FBB-23) and patches_shared_record_copy (FBB-22), 2026-12-22; then windows_context_layer_type (F-41),
  * windows_float_wdef_class (F-45), resources_rejoin_chain_priority (F-42),
  * privateinterfacelib_fragregisterfilelibs (F-43) and appleeventslib_desc_info_owner (F-44 step 1), 2026-12-22; then resources_decompress_limits (F-38)
- * and finder_keep_start_folder (F-46), 2026-12-22.
+ * and finder_keep_start_folder (F-46), 2026-12-22; then fbufati_setsyncs_crtc (F-50), menus_item_title_release
+ * (F-49), gx_reset_public_entry_depth (F-48) and nvram_heathrow_direct (F-51), 2026-12-22; then
+ * files_async_record_release (F-52), 2026-12-22; then displays_apply_saved_prefs (F-53: saved display settings
+ * are applied at start), 2026-12-22; then quickdrawtext_narrow_glyphs (F-56), theme_bw_picture_lists and
+ * appearancebundle_frame_rings (F-57), drawing below 256 colours, 2026-12-22.
  * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
@@ -52,6 +56,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "coplandhost/cfmapp.h"
 #include "coplandhost/buf.h"
 #include "coplandhost/sha256.h"
 #include "coplandhost/hfs.h"
@@ -7248,6 +7253,1437 @@ static void apply_finder_keep_start_folder(ch_buf *work, ch_hfs *v, const ch_sta
                      STARTFOLDER_OUT_SHA256, startfolder_words, N_WORDS(startfolder_words));
 }
 
+/* ------------------------------------------------------------------ fbufati_setsyncs_crtc.
+ * The display driver's set-sync control call keeps the state at card+0xCC and calls HALSetSyncs(card, state)
+ * (code+0x3308; also from ProgramCrtc after every mode set). D11E4's body only reaches the external DAC of the
+ * older ATI cards, so a Rage (Beige G3) never goes dark. DEVIATION from D11E4: the routine first writes the
+ * low byte of CRTC_GEN_CNTL (register base at card+0xF4, register 0x1C): HSYNC_DIS (bit 2) and VSYNC_DIS
+ * (bit 3) follow state bits 0 and 1, DISPLAY_DIS (bit 6) is set if either is set; composite (state bit 2)
+ * is ignored. Then it branches to DAC_Programming (code+0x3494) with the arguments the old body passed.
+ * The 15 words of the old body; no frame, and no traceback table follows it. ProgramCrtc's own
+ * read-modify-write of the register keeps these three bits. */
+#define FBUFATI_PATH ":Hardware Support:FBufATIPlugin"
+#define FBUFATI_SETSYNCS_IN_SHA256 "ac55bfafd8827b86504f4ba0c5e4ea2164cb0a28399f8aed465b64aad38c99b0"
+#define FBUFATI_SETSYNCS_OUT_SHA256 "91fd04ce24ad768592dc70de5496c6b7da8069ab331019006ee6073164ddbfe1"
+
+static const ch_word_patch setsyncs_words[] = {
+    { 0x03308u, 0x7C0802A6u, 0x80E300F4u }, /* lwz r7,244(r3) */
+    { 0x0330Cu, 0x90010008u, 0x548507BEu }, /* clrlwi r5,r4,30 */
+    { 0x03310u, 0x9421FFC0u, 0x88C7001Cu }, /* lbz r6,28(r7) */
+    { 0x03314u, 0x90610058u, 0x70C600B3u }, /* andi. r6,r6,0xB3 */
+    { 0x03318u, 0x9081005Cu, 0x50A6173Au }, /* rlwimi r6,r5,2,28,29 */
+    { 0x0331Cu, 0x80610058u, 0x2C050000u }, /* cmpwi r5,0 */
+    { 0x03320u, 0x3880FFFFu, 0x41820008u }, /* beq +8 */
+    { 0x03324u, 0x80C1005Cu, 0x60C60040u }, /* ori r6,r6,0x40 */
+    { 0x03328u, 0x54C507BEu, 0x98C7001Cu }, /* stb r6,28(r7) */
+    { 0x0332Cu, 0x48000169u, 0x7C0006ACu }, /* eieio */
+    { 0x03330u, 0x60000000u, 0x3880FFFFu }, /* li r4,-1 */
+    { 0x03334u, 0x80010048u, 0x48000160u }, /* b DAC_Programming */
+    { 0x03338u, 0x38210040u, 0x60000000u },
+    { 0x0333Cu, 0x7C0803A6u, 0x60000000u },
+    { 0x03340u, 0x4E800020u, 0x60000000u },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_fbufati_setsyncs_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "FBufATIPlugin", "set-sync", sha_in_override ? sha_in_override : FBUFATI_SETSYNCS_IN_SHA256,
+                    sha_out_override ? sha_out_override : FBUFATI_SETSYNCS_OUT_SHA256, setsyncs_words,
+                    N_WORDS(setsyncs_words));
+}
+#endif
+
+static void apply_fbufati_setsyncs_crtc(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, FBUFATI_PATH, "FBufATIPlugin", "set-sync", FBUFATI_SETSYNCS_IN_SHA256,
+                     FBUFATI_SETSYNCS_OUT_SHA256, setsyncs_words, N_WORDS(setsyncs_words));
+}
+
+/* ------------------------------------------------------------------ menus_item_title_release.
+ * A non-classic menu item record is 0x28 bytes (array at aux+0x14, records 0..count, record 0 = the menu title).
+ * Its first field is an HIImagingObjects image that the item owns (only InitializeImageRef, code+0x7E64, creates
+ * it). D11E4's _eDeleteMenuItem (code+0x76BC) moves the later records over a deleted one and _eDisposeMenu
+ * (code+0x13360) frees the array, both without releasing that image: memory grows while the Finder rebuilds
+ * three items on every idle pass. DEVIATION from D11E4:
+ *   - InitializeImageRef clears the slot after a successful release, and with type 0 stops there and returns 0
+ *     (its two old callers pass 'txto'); its release-error assert is gone, the callers assert on the result.
+ *   - _eDeleteMenuItem calls InitializeImageRef(env, record, 0, -) before the BlockMoveData, in place of the
+ *     GetVariableSize error assert. The index test at code+0x7984 is now unsigned, so a negative index takes
+ *     the existing out-of-range return instead of reading in front of the array.
+ *   - _eDisposeMenu does the same for records count..0 (skipped when there is no array) before it disposes the
+ *     collection and the array; its asserts for a missing array or collection are gone.
+ * The Environment is a zeroed local; no frame changes, no growth. 72 words of the Menus member; the other
+ * fields are flags, IDs, a submenu reference and a caller-owned icon suite (+4). */
+#define MENUS_ITEMTITLE_IN_SHA256 MENUSBUNDLE_SM_OUT_SHA256
+#define MENUS_ITEMTITLE_OUT_SHA256 "312119d4e5fa315edbef2e8441d0e5109b0f63b2d90714dc8a12517ed55ea0ea"
+
+static const ch_word_patch itemtitle_words[] = {
+    { 0x07E8Cu, 0x418200B0u, 0x4182007Cu },
+    { 0x07EF4u, 0x80810040u, 0x2C030000u },
+    { 0x07EF8u, 0x2C040000u, 0x40820128u },
+    { 0x07EFCu, 0x40820008u, 0x80A1006Cu },
+    { 0x07F00u, 0x4800003Cu, 0x38000000u },
+    { 0x07F04u, 0x38C2056Cu, 0x90050000u },
+    { 0x07F08u, 0x30A62600u, 0x80010070u },
+    { 0x07F0Cu, 0x80E2FF7Cu, 0x2C000000u },
+    { 0x07F10u, 0x30C72610u, 0x4082002Cu },
+    { 0x07F14u, 0x31072644u, 0x38600000u },
+    { 0x07F18u, 0x38603F2Au, 0x4800010Cu },
+    { 0x07F1Cu, 0x3C633F2Au, 0x60000000u },
+    { 0x07F20u, 0x38802000u, 0x60000000u },
+    { 0x07F24u, 0x38E00000u, 0x60000000u },
+    { 0x07F28u, 0x39200E38u, 0x60000000u },
+    { 0x07F2Cu, 0x7CEA3B78u, 0x60000000u },
+    { 0x07F30u, 0x4800FA8Du, 0x60000000u },
+    { 0x07F34u, 0x80410014u, 0x60000000u },
+    { 0x07F38u, 0x480000E8u, 0x60000000u },
+    { 0x07984u, 0x7C052000u, 0x7C052040u },
+    { 0x07AFCu, 0x9061006Cu, 0x38800000u },
+    { 0x07B00u, 0x8081006Cu, 0x90810050u },
+    { 0x07B04u, 0x2C040000u, 0x90810054u },
+    { 0x07B08u, 0x40820008u, 0x90810058u },
+    { 0x07B0Cu, 0x48000034u, 0x9081005Cu },
+    { 0x07B10u, 0x38C2056Cu, 0xA8A100AEu },
+    { 0x07B14u, 0x30A62538u, 0x1CA50028u },
+    { 0x07B18u, 0x31062548u, 0x80C10038u },
+    { 0x07B1Cu, 0x38603F2Au, 0x80860014u },
+    { 0x07B20u, 0x3C633F2Au, 0x7C842A14u },
+    { 0x07B24u, 0x38802000u, 0x38610050u },
+    { 0x07B28u, 0x38C00000u, 0x38A00000u },
+    { 0x07B2Cu, 0x7CC73378u, 0x48000339u },
+    { 0x07B30u, 0x39200DD9u, 0x38610050u },
+    { 0x07B34u, 0x7CCA3378u, 0x4800F691u },
+    { 0x07B38u, 0x4800FE85u, 0x80410014u },
+    { 0x07B3Cu, 0x80410014u, 0x60000000u },
+    { 0x13520u, 0x41820008u, 0x41820048u },
+    { 0x13524u, 0x48000034u, 0xA0A30028u },
+    { 0x13528u, 0x38C24344u, 0x90A10058u },
+    { 0x1352Cu, 0x30A60290u, 0x80A10038u },
+    { 0x13530u, 0x310602ACu, 0x80850014u },
+    { 0x13534u, 0x38603F2Au, 0x80A10058u },
+    { 0x13538u, 0x3C633F2Au, 0x1CA50028u },
+    { 0x1353Cu, 0x38802000u, 0x7C842A14u },
+    { 0x13540u, 0x38C00000u, 0x3861003Cu },
+    { 0x13544u, 0x7CC73378u, 0x38A00000u },
+    { 0x13548u, 0x39200275u, 0x4BFF491Du },
+    { 0x1354Cu, 0x7CCA3378u, 0x80610058u },
+    { 0x13550u, 0x4800446Du, 0x3463FFFFu },
+    { 0x13554u, 0x80410014u, 0x90610058u },
+    { 0x13558u, 0x80610038u, 0x4080FFD4u },
+    { 0x1355Cu, 0x80830010u, 0x3861003Cu },
+    { 0x13560u, 0x28040000u, 0x48003C65u },
+    { 0x13564u, 0x41820008u, 0x80410014u },
+    { 0x13568u, 0x48000034u, 0x80610038u },
+    { 0x1356Cu, 0x38C24344u, 0x80630010u },
+    { 0x13570u, 0x30A602B8u, 0x48003D2Du },
+    { 0x13574u, 0x310602D8u, 0x80410014u },
+    { 0x13578u, 0x38603F2Au, 0x60000000u },
+    { 0x1357Cu, 0x3C633F2Au, 0x60000000u },
+    { 0x13580u, 0x38802000u, 0x60000000u },
+    { 0x13584u, 0x38C00000u, 0x60000000u },
+    { 0x13588u, 0x7CC73378u, 0x60000000u },
+    { 0x1358Cu, 0x39200276u, 0x60000000u },
+    { 0x13590u, 0x7CCA3378u, 0x60000000u },
+    { 0x13594u, 0x48004429u, 0x60000000u },
+    { 0x13598u, 0x80410014u, 0x60000000u },
+    { 0x1359Cu, 0x80810038u, 0x60000000u },
+    { 0x135A0u, 0x80640010u, 0x60000000u },
+    { 0x135A4u, 0x48003CF9u, 0x60000000u },
+    { 0x135A8u, 0x80410014u, 0x60000000u },
+};
+
+static void menus_itemtitle_fork(const ch_buf *old, size_t m_off, size_t m_len, const char *sha_in,
+                                 const char *sha_out, ch_buf *out)
+{
+    char sha[65];
+    uint32_t code_off, code_len;
+    size_t k;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("MenusBundle is not the known input; refusing the item title patch");
+    if (m_off + m_len > old->len || m_len < 68)
+        ch_die("Menus member runs past the end of the data fork");
+    code_off = ch_rd32(old->p + m_off + 40 + 20); /* section-0 container offset */
+    code_len = ch_rd32(old->p + m_off + 40 + 16); /* section-0 container length */
+    for (k = 0; k < N_WORDS(itemtitle_words); k++) {
+        const ch_word_patch *w = &itemtitle_words[k];
+        if ((size_t)code_off + w->off + 4 > m_len || w->off + 4u > code_len)
+            ch_die("unexpected Menus bytes at code+0x%x (past the code section)", (unsigned)w->off);
+        if (ch_rd32(old->p + m_off + code_off + w->off) != w->old_w)
+            ch_die("unexpected Menus bytes at code+0x%x", (unsigned)w->off);
+    }
+    ch_buf_init(out);
+    ch_buf_put(out, old->p, old->len);
+    for (k = 0; k < N_WORDS(itemtitle_words); k++)
+        ch_wr32(out->p + m_off + code_off + itemtitle_words[k].off, itemtitle_words[k].new_w);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the item title MenusBundle result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_menus_item_title_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                            const char *sha_in_override, const char *sha_out_override, ch_buf *out)
+{
+    menus_itemtitle_fork(fork, m_off, m_len, sha_in_override ? sha_in_override : MENUS_ITEMTITLE_IN_SHA256,
+                         sha_out_override ? sha_out_override : MENUS_ITEMTITLE_OUT_SHA256, out);
+}
+#endif
+
+static void apply_menus_item_title_release(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, MENUSBUNDLE_PATH);
+    ch_buf old, rsrc, new;
+    ch_menus_member *members;
+    size_t n_members;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (strcmp(sha, MENUSBUNDLE_SM_RSRC_SHA256) != 0)
+        ch_die("MenusBundle's resource fork is not D11E4 + ops 29-30; refusing the item title patch");
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    if (n_members <= MENUS_MEMBER)
+        ch_die("MenusBundle has no Menus cfrg member");
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    menus_itemtitle_fork(&old, members[MENUS_MEMBER].off, members[MENUS_MEMBER].ln, MENUS_ITEMTITLE_IN_SHA256,
+                         MENUS_ITEMTITLE_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    ch_buf_free(&rsrc);
+    install_d_fork(work, v, ent, "MenusBundle", &new, ct);
+    ch_buf_free(&new);
+    free(members);
+}
+
+/* ------------------------------------------------------------------ gx_reset_public_entry_depth.
+ * ResetPublicEntry(code+0x3F68C), a leaf that QuickDraw GX's public routines call after a non-zero error
+ * recovery value. It returns 1 for value 1 (abort: the caller returns without DoPublicExit) and 0 otherwise
+ * (retry: the body runs again and ends with DoPublicExit). D11E4 stores the public-entry depth the wrong way
+ * round: 1 on abort, 0 on retry. DEVIATION from D11E4: the depth is (value != 1); the return value is the same.
+ * The three words after the new blr are unreachable and left as they were. */
+#define GXCG_PATH ":System Libraries:GXCoreGraphics"
+#define GXCG_DEPTH_IN_SHA256 "798cef2fbd3586166cbe69f1e4eb7a8fcdc607bf42e21ae97460ec7600818cde"
+#define GXCG_DEPTH_OUT_SHA256 "a59ab5f4faacbd355d18498c804e83e248fff686d37f793c27582cae093c34cf"
+
+static const ch_word_patch gxdepth_words[] = {
+    { 0x3F6D8u, 0x80A10018u, 0x80A10018u },
+    { 0x3F6DCu, 0x2C850001u, 0x80E2FFECu },
+    { 0x3F6E0u, 0x40860020u, 0x81070000u },
+    { 0x3F6E4u, 0x80E2FFECu, 0x81480010u },
+    { 0x3F6E8u, 0x81070000u, 0x68A30001u },
+    { 0x3F6ECu, 0x81480010u, 0x7C630034u },
+    { 0x3F6F0u, 0x39600001u, 0x5463D97Eu },
+    { 0x3F6F4u, 0x916A0030u, 0x686B0001u },
+    { 0x3F6F8u, 0x5563063Eu, 0x916A0030u },
+    { 0x3F6FCu, 0x4E800020u, 0x4E800020u },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_gx_reset_entry_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "GXCoreGraphics", "GX entry depth", sha_in_override ? sha_in_override : GXCG_DEPTH_IN_SHA256,
+                    sha_out_override ? sha_out_override : GXCG_DEPTH_OUT_SHA256, gxdepth_words,
+                    N_WORDS(gxdepth_words));
+}
+#endif
+
+static void apply_gx_reset_public_entry_depth(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, GXCG_PATH, "GXCoreGraphics", "GX entry depth", GXCG_DEPTH_IN_SHA256,
+                     GXCG_DEPTH_OUT_SHA256, gxdepth_words, N_WORDS(gxdepth_words));
+}
+
+/* ------------------------------------------------------------------ nvram_heathrow_direct.
+ * NVRAMPluginInit (code+0x0) sets the addressing flag at globals+4: 1 = direct (byte n at base + n*0x10, one
+ * base from the nvram node's "AAPL,address"), 0 = Grand Central's banked pair of addresses. D11E4 picks direct
+ * only for root "compatible" == "AAPL,e407". The Beige G3's Heathrow needs it too: with the banked scheme the
+ * bank number lands in NVRAM byte 0, the server's read-back fails and the caller of a parameter memory write
+ * waits for ever. DEVIATION from D11E4: direct if the sixth character of "compatible" is 'e' or 'G'
+ * ("AAPL,e..." / "AAPL,G..."), and the string buffer (r1+80..103) is offered as 24 bytes instead of 20, which
+ * holds "AAPL,Gossamer\0MacRISC\0". The CStrCmp import is no longer called. */
+#define NVRAMPLUGIN_PATH ":Hardware Support:NVRAMCudaPluginGrC"
+#define NVRAMPLUGIN_IN_SHA256 "cfd30f65c33d1e1bef4b90f038f6db060843d61fd3c2b5fe469d356609671b9f"
+#define NVRAMPLUGIN_OUT_SHA256 "ac40cd358f9f8b35d4555b9f59cec05ce37dba30a1b7a3836ee82e62e149d7a0"
+
+static const ch_word_patch nvramdirect_words[] = {
+    { 0x0005Cu, 0x38800014u, 0x38800018u },
+    { 0x000A0u, 0x388200B8u, 0x88610055u },
+    { 0x000A4u, 0x30840020u, 0x38C20190u },
+    { 0x000A8u, 0x38610050u, 0x38E00001u },
+    { 0x000ACu, 0x48000979u, 0x2C030065u },
+    { 0x000B0u, 0x80410014u, 0x41820010u },
+    { 0x000B4u, 0x2C030000u, 0x2C030047u },
+    { 0x000B8u, 0x40820014u, 0x41820008u },
+    { 0x000BCu, 0x38820190u, 0x38E00000u },
+    { 0x000C0u, 0x38A00001u, 0x90E60004u },
+    { 0x000C4u, 0x90A40004u, 0x60000000u },
+    { 0x000C8u, 0x48000010u, 0x60000000u },
+    { 0x000CCu, 0x38C20190u, 0x60000000u },
+    { 0x000D0u, 0x38E00000u, 0x60000000u },
+    { 0x000D4u, 0x90E60004u, 0x60000000u },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_nvram_heathrow_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "NVRAMCudaPluginGrC", "NVRAM addressing",
+                    sha_in_override ? sha_in_override : NVRAMPLUGIN_IN_SHA256,
+                    sha_out_override ? sha_out_override : NVRAMPLUGIN_OUT_SHA256, nvramdirect_words,
+                    N_WORDS(nvramdirect_words));
+}
+#endif
+
+static void apply_nvram_heathrow_direct(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, NVRAMPLUGIN_PATH, "NVRAMCudaPluginGrC", "NVRAM addressing",
+                     NVRAMPLUGIN_IN_SHA256, NVRAMPLUGIN_OUT_SHA256, nvramdirect_words, N_WORDS(nvramdirect_words));
+}
+
+/* ------------------------------------------------------------------ files_async_record_release.
+ * Every _ePB...Async routine allocates a 24-byte request record (MMemoryAllocateDefault) and nothing frees it.
+ * Record: +0 queue link, +4 type, +8 implementation, +12 parameter block, +16 completion glue, +20 result,
+ * +22 flags (bit 0 synchronous: the record is on the caller's stack; bit 1 asynchronous: allocated).
+ * DEVIATION from D11E4:
+ *   - IORequestProcess (code+0x19E58) no longer posts to the cooperative interrupt queue. Asynchronous with a
+ *     completion routine: it sets +16 and +4 and returns. Otherwise it sets +16 = 0, then stores the result.
+ *   - IORequestAsyncTaskHandler (+0x19C5C), after it has removed the record from the queue: bit 0 signals the
+ *     waiter as before. Otherwise it releases the queue lock and, only with bit 1 set, posts the record (+16
+ *     non-zero) or frees it (+16 zero). Its asserts are written more compactly; the one after QHdrDequeue is gone.
+ *   - IORequestPerContextCompletionRoutine (+0x1A058) frees the record after the completion routine returns.
+ *     Neither the record nor the parameter block is read afterwards.
+ *   - IORequestIssue (+0x19A0C), queue not empty: the flags are copied to r1+62 before QHdrEnqueue and tested
+ *     there, because the handler can now free the record before the caller continues. Its EndLockedSection
+ *     assert in that branch is gone.
+ * No frame changes, no growth. The free runs on the program's handler task or cooperative interrupt task; the
+ * record is a small block of D11E4's DefaultAllocator, whose small-block lists are updated atomically. */
+#define FILES_ASYNCREC_IN_SHA256 GETDIRACCESS_OUT_SHA256
+#define FILES_ASYNCREC_OUT_SHA256 "a263e53f4f037166273fd4847ec26e0a2ca90dce61b55d69da154ff78bd57a27"
+
+static const ch_word_patch asyncrec_words[] = {
+    { 0x19B48u, 0x8082FFD4u, 0xA0830016u },
+    { 0x19B4Cu, 0x4800C275u, 0xB081003Eu },
+    { 0x19B50u, 0x80410014u, 0x8082FFD4u },
+    { 0x19B54u, 0x90610038u, 0x4800C26Du },
+    { 0x19B58u, 0x80810038u, 0x80410014u },
+    { 0x19B5Cu, 0x2C040000u, 0x2C030000u },
+    { 0x19B80u, 0x90610038u, 0x60000000u },
+    { 0x19B84u, 0x80810038u, 0x60000000u },
+    { 0x19B88u, 0x2C040000u, 0x60000000u },
+    { 0x19B8Cu, 0x41820014u, 0x60000000u },
+    { 0x19B90u, 0x8062FF70u, 0x60000000u },
+    { 0x19B94u, 0x306300E8u, 0x60000000u },
+    { 0x19B98u, 0x4800C091u, 0x60000000u },
+    { 0x19B9Cu, 0x80410014u, 0x60000000u },
+    { 0x19BA0u, 0x80610058u, 0xA081003Eu },
+    { 0x19BA4u, 0xA0830016u, 0x60000000u },
+    { 0x19C98u, 0x9061003Cu, 0x2C030000u },
+    { 0x19C9Cu, 0x8081003Cu, 0x41820014u },
+    { 0x19CA0u, 0x2C040000u, 0x8062FF70u },
+    { 0x19CA4u, 0x41820014u, 0x30630188u },
+    { 0x19CA8u, 0x8062FF70u, 0x4800BF81u },
+    { 0x19CACu, 0x30630188u, 0x80410014u },
+    { 0x19CB0u, 0x4800BF79u, 0x8082FFD8u },
+    { 0x19CB4u, 0x80410014u, 0x80640000u },
+    { 0x19CB8u, 0x8082FFD8u, 0x38800002u },
+    { 0x19CBCu, 0x80640000u, 0x4800B925u },
+    { 0x19CC0u, 0x38800002u, 0x80410014u },
+    { 0x19CC4u, 0x4800B91Du, 0x2C030000u },
+    { 0x19CC8u, 0x80410014u, 0x41820014u },
+    { 0x19CCCu, 0x9061003Cu, 0x8062FF70u },
+    { 0x19CD0u, 0x8081003Cu, 0x306301C4u },
+    { 0x19CD4u, 0x2C040000u, 0x4800BF55u },
+    { 0x19CD8u, 0x41820014u, 0x80410014u },
+    { 0x19CDCu, 0x8062FF70u, 0x8062FFD0u },
+    { 0x19CE0u, 0x306301C4u, 0x4800B919u },
+    { 0x19CE4u, 0x4800BF45u, 0x80410014u },
+    { 0x19CE8u, 0x80410014u, 0x2C030000u },
+    { 0x19CECu, 0x8062FFD0u, 0x41820014u },
+    { 0x19CF0u, 0x4800B909u, 0x8062FF70u },
+    { 0x19CF4u, 0x80410014u, 0x30630200u },
+    { 0x19CF8u, 0x9061003Cu, 0x4800BF31u },
+    { 0x19CFCu, 0x8081003Cu, 0x80410014u },
+    { 0x19D00u, 0x2C040000u, 0x8062FFD4u },
+    { 0x19D04u, 0x41820014u, 0x80830002u },
+    { 0x19D08u, 0x8062FF70u, 0x90810040u },
+    { 0x19D0Cu, 0x30630200u, 0x8062FFD0u },
+    { 0x19D10u, 0x4800BF19u, 0x4800BB59u },
+    { 0x19D18u, 0x8062FFD4u, 0x2C030000u },
+    { 0x19D1Cu, 0x80830002u, 0x41820014u },
+    { 0x19D20u, 0x90810040u, 0x8062FF70u },
+    { 0x19D24u, 0x8062FFD0u, 0x30630224u },
+    { 0x19D28u, 0x4800BB41u, 0x4800BF01u },
+    { 0x19D30u, 0x9061003Cu, 0x80610040u },
+    { 0x19D34u, 0x8081003Cu, 0x2C030000u },
+    { 0x19D38u, 0x2C040000u, 0x4182FF3Cu },
+    { 0x19D3Cu, 0x41820014u, 0x4800011Du },
+    { 0x19D40u, 0x8062FF70u, 0x8062FFD0u },
+    { 0x19D44u, 0x30630224u, 0x4800B8B5u },
+    { 0x19D48u, 0x4800BEE1u, 0x80410014u },
+    { 0x19D4Cu, 0x80410014u, 0x2C030000u },
+    { 0x19D50u, 0x80610040u, 0x41820014u },
+    { 0x19D54u, 0x2C030000u, 0x8062FF70u },
+    { 0x19D58u, 0x4182FF1Cu, 0x3063024Cu },
+    { 0x19D5Cu, 0x80610040u, 0x4800BECDu },
+    { 0x19D60u, 0x480000F9u, 0x80410014u },
+    { 0x19D64u, 0x60000000u, 0x80610040u },
+    { 0x19D68u, 0x8062FFD0u, 0x8082FFD4u },
+    { 0x19D6Cu, 0x4800B88Du, 0x4800BB75u },
+    { 0x19D74u, 0x9061003Cu, 0x80610040u },
+    { 0x19D78u, 0x8081003Cu, 0xA0830016u },
+    { 0x19D7Cu, 0x2C040000u, 0x548507FFu },
+    { 0x19D80u, 0x41820014u, 0x41820034u },
+    { 0x19D84u, 0x8062FF70u, 0x80A2FFD8u },
+    { 0x19D88u, 0x3063024Cu, 0x80650000u },
+    { 0x19D8Cu, 0x4800BE9Du, 0x38800001u },
+    { 0x19D90u, 0x80410014u, 0x4800B8C9u },
+    { 0x19D94u, 0x80610040u, 0x80410014u },
+    { 0x19D98u, 0x8082FFD4u, 0x2C030000u },
+    { 0x19D9Cu, 0x4800BB45u, 0x41820014u },
+    { 0x19DA0u, 0x80410014u, 0x8062FF70u },
+    { 0x19DA4u, 0x9061003Cu, 0x30630298u },
+    { 0x19DA8u, 0x8081003Cu, 0x4800BE81u },
+    { 0x19DACu, 0x2C040000u, 0x80410014u },
+    { 0x19DB0u, 0x41820014u, 0x4BFFFF50u },
+    { 0x19DB4u, 0x8062FF70u, 0x8062FFD0u },
+    { 0x19DB8u, 0x30630270u, 0x4800BAB1u },
+    { 0x19DBCu, 0x4800BE6Du, 0x80410014u },
+    { 0x19DC0u, 0x80410014u, 0x80610040u },
+    { 0x19DC4u, 0x80610040u, 0xA0830016u },
+    { 0x19DC8u, 0xA0830016u, 0x548407BDu },
+    { 0x19DCCu, 0x548407FFu, 0x4182FF10u },
+    { 0x19DD0u, 0x4182FF48u, 0x80A30010u },
+    { 0x19DD4u, 0x80A2FFD8u, 0x2C050000u },
+    { 0x19DD8u, 0x80650000u, 0x4182003Cu },
+    { 0x19DDCu, 0x38800001u, 0x4800BB7Du },
+    { 0x19DE0u, 0x4800B879u, 0x80410014u },
+    { 0x19DE4u, 0x80410014u, 0x80810040u },
+    { 0x19DE8u, 0x9061003Cu, 0x38A00000u },
+    { 0x19DECu, 0x8081003Cu, 0x38C00000u },
+    { 0x19DF0u, 0x2C040000u, 0x4800BA31u },
+    { 0x19DF4u, 0x4182FF24u, 0x80410014u },
+    { 0x19DF8u, 0x8062FF70u, 0x2C030000u },
+    { 0x19DFCu, 0x30630298u, 0x41820014u },
+    { 0x19E00u, 0x4800BE29u, 0x8062FF70u },
+    { 0x19E04u, 0x80410014u, 0x30630368u },
+    { 0x19E08u, 0x4BFFFF10u, 0x4800BE21u },
+    { 0x19E0Cu, 0x4BFFFF0Cu, 0x80410014u },
+    { 0x19E10u, 0x4BFFFE64u, 0x4BFFFECCu },
+    { 0x19E14u, 0x4BFFFF04u, 0x48000ED9u },
+    { 0x19E18u, 0x4BFFFE5Cu, 0x4BFFFEC4u },
+    { 0x19ED8u, 0x548407BDu, 0x80C3000Cu },
+    { 0x19EDCu, 0x41820070u, 0x548407BDu },
+    { 0x19EE0u, 0x80A10058u, 0x41820024u },
+    { 0x19EE4u, 0x80C5000Cu, 0x80E6000Cu },
+    { 0x19EE8u, 0x80E6000Cu, 0x2C070000u },
+    { 0x19EECu, 0x2C870000u, 0x41820018u },
+    { 0x19EF0u, 0x4186005Cu, 0x3902029Cu },
+    { 0x19EF4u, 0x3902029Cu, 0x91030010u },
+    { 0x19EF8u, 0x81210058u, 0x39600005u },
+    { 0x19EFCu, 0x91090010u, 0xB1630004u },
+    { 0x19F00u, 0x81410058u, 0x48000060u },
+    { 0x19F04u, 0x39600005u, 0x38000000u },
+    { 0x19F08u, 0xB16A0004u, 0x90030010u },
+    { 0x19F0Cu, 0x4800BA4Du, 0xA8830014u },
+    { 0x19F10u, 0x80410014u, 0xB0860010u },
+    { 0x19F14u, 0x80810058u, 0x4800004Cu },
+    { 0x19F18u, 0x38A00000u, 0x60000000u },
+    { 0x19F1Cu, 0x7CA62B78u, 0x60000000u },
+    { 0x19F20u, 0x4800B901u, 0x60000000u },
+    { 0x19F24u, 0x80410014u, 0x60000000u },
+    { 0x19F28u, 0x90610038u, 0x60000000u },
+    { 0x19F2Cu, 0x80810038u, 0x60000000u },
+    { 0x19F30u, 0x2C040000u, 0x60000000u },
+    { 0x19F34u, 0x4182002Cu, 0x60000000u },
+    { 0x19F38u, 0x8062FF70u, 0x60000000u },
+    { 0x19F3Cu, 0x30630368u, 0x60000000u },
+    { 0x19F40u, 0x4800BCE9u, 0x60000000u },
+    { 0x19F44u, 0x80410014u, 0x60000000u },
+    { 0x19F48u, 0x48000018u, 0x60000000u },
+    { 0x19F4Cu, 0x80610058u, 0x60000000u },
+    { 0x19F50u, 0xA8830014u, 0x60000000u },
+    { 0x19F54u, 0x80A10058u, 0x60000000u },
+    { 0x19F58u, 0x80C5000Cu, 0x60000000u },
+    { 0x19F5Cu, 0xB0860010u, 0x60000000u },
+    { 0x1A06Cu, 0x806100A8u, 0xA8830014u },
+    { 0x1A070u, 0xA8830014u, 0x80C3000Cu },
+    { 0x1A074u, 0x80A100A8u, 0xB0860010u },
+    { 0x1A078u, 0x80C5000Cu, 0x3BE10038u },
+    { 0x1A07Cu, 0xB0860010u, 0x7FE4FB78u },
+    { 0x1A080u, 0x38810038u, 0x38604F0Fu },
+    { 0x1A084u, 0x38604F0Fu, 0x4800C085u },
+    { 0x1A088u, 0x7C9F2378u, 0x80410014u },
+    { 0x1A08Cu, 0x4800C07Du, 0x80A100A8u },
+    { 0x1A090u, 0x80410014u, 0x80A5000Cu },
+    { 0x1A094u, 0x808100A8u, 0x8065000Cu },
+    { 0x1A098u, 0x80A4000Cu, 0x38809802u },
+    { 0x1A09Cu, 0x8065000Cu, 0x3C840001u },
+    { 0x1A0A0u, 0x80C100A8u, 0x4800C081u },
+    { 0x1A0A4u, 0x80A6000Cu, 0x80410014u },
+    { 0x1A0A8u, 0x38809802u, 0x7FE4FB78u },
+    { 0x1A0ACu, 0x3C840001u, 0x38604F0Fu },
+    { 0x1A0B0u, 0x4800C071u, 0x4800C089u },
+    { 0x1A0B8u, 0x7FE4FB78u, 0x806100A8u },
+    { 0x1A0BCu, 0x38604F0Fu, 0x48000C31u },
+    { 0x1A0C0u, 0x4800C079u, 0x38210090u },
+    { 0x1A0C4u, 0x80410014u, 0x80010008u },
+    { 0x1A0C8u, 0x38210090u, 0x7C0803A6u },
+    { 0x1A0CCu, 0x80010008u, 0x83E1FFFCu },
+    { 0x1A0D0u, 0x7C0803A6u, 0x4E800020u },
+    { 0x1A0D4u, 0x83E1FFFCu, 0x60000000u },
+    { 0x1A0D8u, 0x4E800020u, 0x60000000u },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_files_async_record_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "Files", "async record", sha_in_override ? sha_in_override : FILES_ASYNCREC_IN_SHA256,
+                    sha_out_override ? sha_out_override : FILES_ASYNCREC_OUT_SHA256, asyncrec_words,
+                    N_WORDS(asyncrec_words));
+}
+#endif
+
+static void apply_files_async_record_release(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, FILES_PATH, "Files", "async record", FILES_ASYNCREC_IN_SHA256,
+                     FILES_ASYNCREC_OUT_SHA256, asyncrec_words, N_WORDS(asyncrec_words));
+}
+
+/* ------------------------------------------------------------------ displays_apply_saved_prefs (F-53).
+ * Saved display settings were not applied at the next start. _eDMInstallDisplayManager (DisplayLib) sets byte
+ * +37 of the Display Manager globals to 1 (code+0xCEC li r7,1; code+0xCF0 stb r7,37(r6)). While it is 1,
+ * DM_InternalMakeDisplaysMatchScrn (+0x12BB0, +0x12D04) throws the saved mode away and skips the gray/colour
+ * step. Only DMFinalInit can clear it, and only if byte +150 is 2, which nothing in the library sets.
+ * DEVIATION from D11E4: the byte is stored as 0, so the saved "Display Preferences" are applied at start.
+ * One word changes; the four around it are checked and left as they are. DisplayLib is a cfrg member of the
+ * Displays library's data fork, so the offsets below are relative to the member's code section. */
+#define DISPLAYS_PATH ":System Libraries:Displays"
+#define DISPLAYS_MEMBER_OFF 0xEE0u
+#define DISPLAYS_PREFS_IN_SHA256 "d52a8781822d6617f0190c5cef547b6f185d5d6f4df765e13fad7125146fe9a0"
+#define DISPLAYS_PREFS_OUT_SHA256 "33992789388e26a15994291518aa5a9f9e321114e74d8e6c2f5fb4ee14fa82e7"
+#define DISPLAYS_PREFS_RSRC_SHA256 "3293b6c8bc7dacd2e2706f12063bb19fb047400de2c07962b4e342990442ecef"
+
+static const ch_word_patch dispprefs_words[] = {
+    { 0x00CE8u, 0x80C1004Cu, 0x80C1004Cu },
+    { 0x00CECu, 0x38E00001u, 0x38E00000u },
+    { 0x00CF0u, 0x98E60025u, 0x98E60025u },
+    { 0x00CF4u, 0x48000004u, 0x48000004u },
+    { 0x00CF8u, 0x81010048u, 0x81010048u },
+};
+
+static void displays_prefs_fork(const ch_buf *old, size_t m_off, size_t m_len, const char *sha_in,
+                                const char *sha_out, ch_buf *out)
+{
+    char sha[65];
+    uint32_t code_off, code_len;
+    size_t k;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("Displays is not the known input; refusing the saved display settings patch");
+    if (m_off + m_len > old->len || m_len < 68)
+        ch_die("DisplayLib member runs past the end of the data fork");
+    code_off = ch_rd32(old->p + m_off + 40 + 20); /* section-0 container offset */
+    code_len = ch_rd32(old->p + m_off + 40 + 16); /* section-0 container length */
+    for (k = 0; k < N_WORDS(dispprefs_words); k++) {
+        const ch_word_patch *w = &dispprefs_words[k];
+        if ((size_t)code_off + w->off + 4 > m_len || w->off + 4u > code_len)
+            ch_die("unexpected DisplayLib bytes at code+0x%x (past the code section)", (unsigned)w->off);
+        if (ch_rd32(old->p + m_off + code_off + w->off) != w->old_w)
+            ch_die("unexpected DisplayLib bytes at code+0x%x", (unsigned)w->off);
+    }
+    ch_buf_init(out);
+    ch_buf_put(out, old->p, old->len);
+    for (k = 0; k < N_WORDS(dispprefs_words); k++)
+        ch_wr32(out->p + m_off + code_off + dispprefs_words[k].off, dispprefs_words[k].new_w);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the saved display settings result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_displays_prefs_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                          const char *sha_in_override, const char *sha_out_override, ch_buf *out)
+{
+    displays_prefs_fork(fork, m_off, m_len, sha_in_override ? sha_in_override : DISPLAYS_PREFS_IN_SHA256,
+                        sha_out_override ? sha_out_override : DISPLAYS_PREFS_OUT_SHA256, out);
+}
+#endif
+
+static void apply_displays_apply_saved_prefs(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, DISPLAYS_PATH);
+    ch_buf old, rsrc, new;
+    ch_menus_member *members;
+    size_t n_members, i;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (strcmp(sha, DISPLAYS_PREFS_RSRC_SHA256) != 0)
+        ch_die("Displays' resource fork is not the known input; refusing the saved display settings patch");
+    n_members = cfrg_members(rsrc.p, rsrc.len, &members);
+    for (i = 0; i < n_members && members[i].off != DISPLAYS_MEMBER_OFF; i++)
+        ;
+    if (i == n_members)
+        ch_die("Displays has no DisplayLib cfrg member at 0x%x", (unsigned)DISPLAYS_MEMBER_OFF);
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    displays_prefs_fork(&old, members[i].off, members[i].ln, DISPLAYS_PREFS_IN_SHA256, DISPLAYS_PREFS_OUT_SHA256,
+                        &new);
+    ch_buf_free(&old);
+    ch_buf_free(&rsrc);
+    install_d_fork(work, v, ent, "Displays", &new, ct);
+    ch_buf_free(&new);
+    free(members);
+}
+
+/* ------------------------------------------------------------------ quickdrawtext_narrow_glyphs (F-56).
+ * Text drawn over its background (srcOr) was garbled on 2- and 4-bit screens; copy mode was correct. A 1-bit
+ * glyph at most 8 pixels wide has ONE byte per row; TBMonoTo1 and TBMonoTo8 (QuickdrawText) have a branch for
+ * that, TBMonoTo2And4 has none, so its four drawing routines read a halfword and advance by 2: rows 1, 3, 5,
+ * ... and then the next glyph's bytes.
+ * DEVIATION from D11E4: the four routines are replaced by our own leaf routines inside their old space (the
+ * traceback tables stay). Each takes the same arguments (r3 destination, r4 source, r5 row bytes, r6 shift,
+ * r7 rows) and reads the glyph width where TBMonoTo2And4 keeps it (112(r1) on entry; it is their only caller):
+ * for a width of 8 or less it reads one byte per row into the upper half of the halfword and advances by 1.
+ * No read beyond the last row. The old code is checked by the file's hash and is not copied here. */
+#define QDTEXT_PATH ":System Libraries:QuickdrawText"
+#define QDTEXT_CODE_OFF 0xB30u
+#define QDTEXT_IN_SHA256 "fd36bf042f5d66f0f0c7fe16155b3346fe305a8efc5ece7f604c497d41b6be9b"
+#define QDTEXT_OUT_SHA256 "c5ac9c87e20ed9e84e4d1b5372407fd3691f7bc04a40d0c853eec411cf0c627d"
+
+static const uint32_t qdtext_new_words[] = {
+    0x2C070000u, 0x4C810020u, 0x81010070u, 0x7CE903A6u, 0x28880008u, 0x41850014u,
+    0x89240000u, 0x38840001u, 0x5529402Eu, 0x4800000Cu, 0xA1240000u, 0x38840002u,
+    0x7D293430u, 0x8142FFF8u, 0x814A0000u, 0x814A0000u, 0x552BCDFCu, 0x552C0DFCu,
+    0x7D6A5A2Eu, 0x7D8A622Eu, 0x556B801Eu, 0x7D6B6214u, 0x80030000u, 0x7C005B78u,
+    0x90030000u, 0x7C632A14u, 0x4200FFACu, 0x4E800020u, 0x2C070000u, 0x4C810020u,
+    0x81010070u, 0x7CE903A6u, 0x28880008u, 0x41850014u, 0x89240000u, 0x38840001u,
+    0x5529402Eu, 0x4800000Cu, 0xA1240000u, 0x38840002u, 0x5529801Eu, 0x7D293430u,
+    0x8142FFF8u, 0x814A0000u, 0x814A0000u, 0x552B4DFCu, 0x552C8DFCu, 0x7D6A5A2Eu,
+    0x7D8A622Eu, 0x556B801Eu, 0x7D6B6214u, 0x80030000u, 0x7C005B78u, 0x90030000u,
+    0x552BCDFCu, 0x552C0DFCu, 0x7D6A5A2Eu, 0x7D8A622Eu, 0x556B801Eu, 0x7D6B6214u,
+    0x80030004u, 0x7C005B78u, 0x90030004u, 0x7C632A14u, 0x4200FF84u, 0x4E800020u,
+    0x2C070000u, 0x4C810020u, 0x81010070u, 0x7CE903A6u, 0x28880008u, 0x41850014u,
+    0x89240000u, 0x38840001u, 0x5529402Eu, 0x4800000Cu, 0xA1240000u, 0x38840002u,
+    0x7D293430u, 0x8142FFF8u, 0x814A0000u, 0x814A0004u, 0x552BD5BAu, 0x7D6A582Eu,
+    0x80030000u, 0x7C005B78u, 0x90030000u, 0x552B15BAu, 0x7D6A582Eu, 0x80030004u,
+    0x7C005B78u, 0x90030004u, 0x7C632A14u, 0x4200FFA8u, 0x4E800020u, 0x2C070000u,
+    0x4C810020u, 0x81010070u, 0x7CE903A6u, 0x28880008u, 0x41850014u, 0x89240000u,
+    0x38840001u, 0x5529402Eu, 0x4800000Cu, 0xA1240000u, 0x38840002u, 0x5529801Eu,
+    0x7D293430u, 0x8142FFF8u, 0x814A0000u, 0x814A0004u, 0x552B55BAu, 0x7D6A582Eu,
+    0x80030000u, 0x7C005B78u, 0x90030000u, 0x552B95BAu, 0x7D6A582Eu, 0x80030004u,
+    0x7C005B78u, 0x90030004u, 0x552BD5BAu, 0x7D6A582Eu, 0x80030008u, 0x7C005B78u,
+    0x90030008u, 0x552B15BAu, 0x7D6A582Eu, 0x8003000Cu, 0x7C005B78u, 0x9003000Cu,
+    0x7C632A14u, 0x4200FF7Cu, 0x4E800020u,
+};
+
+static const struct {
+    uint32_t off, len, first_old, new_at, new_n; /* code offset, old length, first old word, part of the array */
+} qdtext_routines[] = {
+    { 0x31F8u, 0x00C8u, 0x9421FFC0u,   0u,  28u }, /* WordFast2 */
+    { 0x3088u, 0x0150u, 0x9421FFB0u,  28u,  38u }, /* BigWordFast2 */
+    { 0x3B3Cu, 0x00DCu, 0x9421FFC0u,  66u,  29u }, /* WordFast4 */
+    { 0x39B4u, 0x0168u, 0x9421FFC0u,  95u,  40u }, /* BigWordFast4 */
+};
+
+static void qdtext_fork(const ch_buf *old, const char *sha_in, const char *sha_out, ch_buf *out)
+{
+    char sha[65];
+    size_t r;
+    uint32_t i;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("QuickdrawText is not the known input; refusing the narrow glyph patch");
+    for (r = 0; r < N_WORDS(qdtext_routines); r++) {
+        size_t at = QDTEXT_CODE_OFF + qdtext_routines[r].off, len = qdtext_routines[r].len;
+        if (at + len + 4 > old->len || ch_rd32(old->p + at) != qdtext_routines[r].first_old ||
+            ch_rd32(old->p + at + len - 4) != 0x4E800020u /* blr */ || ch_rd32(old->p + at + len) != 0)
+            ch_die("unexpected QuickdrawText bytes at code+0x%x", (unsigned)qdtext_routines[r].off);
+    }
+    ch_buf_init(out);
+    ch_buf_put(out, old->p, old->len);
+    for (r = 0; r < N_WORDS(qdtext_routines); r++) {
+        uint8_t *p = out->p + QDTEXT_CODE_OFF + qdtext_routines[r].off;
+        for (i = 0; i < qdtext_routines[r].len / 4u; i++)
+            ch_wr32(p + 4u * i, i < qdtext_routines[r].new_n ? qdtext_new_words[qdtext_routines[r].new_at + i]
+                                                           : 0x60000000u /* nop */);
+    }
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the narrow glyph result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_qdtext_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                  ch_buf *out)
+{
+    qdtext_fork(fork, sha_in_override ? sha_in_override : QDTEXT_IN_SHA256,
+                sha_out_override ? sha_out_override : QDTEXT_OUT_SHA256, out);
+}
+#endif
+
+static void apply_quickdrawtext_narrow_glyphs(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, QDTEXT_PATH);
+    ch_buf old, new;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    qdtext_fork(&old, QDTEXT_IN_SHA256, QDTEXT_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "QuickdrawText", &new, ct);
+    ch_buf_free(&new);
+}
+
+/* ------------------------------------------------------------------ theme_bw_picture_lists (F-57).
+ * Below 8 bits buttons, check boxes, arrows, the close box and corners were white. Each 'pxm#' list of a theme
+ * has a depth limit at +14 (8 in all of them): below it AppearanceBundle draws the list's black-and-white
+ * bitmaps, from it on the colour pictures. In "Default Theme" 86 of 92 lists, in "Z Theme" 26 of 100, have
+ * blank bitmaps only.
+ * DEVIATION from D11E4: in exactly those lists the limit is 1, so the pictures are drawn at every depth. Lists
+ * with a real bitmap stay as they are. Layout: flags u32 (bit 0: one mask for all), rect, depth u16, limit
+ * u16, 6 bytes, count u16 at +22, then from +24 the masks, the bitmaps and the pictures. */
+#define THEME_DEFAULT_PATH ":Themes:Default Theme"
+#define THEME_Z_PATH ":Themes:Z Theme"
+#define THEME_OLD_LIMIT 8u
+#define THEME_NEW_LIMIT 1u
+
+typedef struct {
+    const char *sha_in, *sha_out;
+} theme_pin;
+
+/* "Default Theme" of a --gossamer build has 1,125 zero bytes more at its end than that of a plain build; the
+ * first 109,467 bytes (the whole resource fork up to the end of its map) are the same, so both are accepted. */
+static const theme_pin theme_default_pins[] = {
+    { "df0e6cdcea3c0bf28225963301c46137310caa132007e2c88727d85e666a9965",
+      "a91241f774d3d2621ed56639c8835f870c63f266ce4c91a20c941d6acf44061b" },
+    { "0cc9a656dfd775575b2020bdbab27af30b043e8640c13abdf78b6d2e9de891c6",
+      "78494636a9400594508ea30a67304db483c120872b56f901c0b8177ffc457408" },
+};
+static const theme_pin theme_z_pins[] = {
+    { "ea6542161df3c757e5a90ad89776677d168377a0c1ad0773c45a3a1eb01e8be7",
+      "a39176240e7a56e39caf38ad8a56732311a6ad406858f9a022a041100d787f3c" },
+};
+#define THEME_DEFAULT_LISTS 86u
+#define THEME_Z_LISTS 26u
+
+/* Set the limit of every all-blank list of the resource fork p[0..len) in place; returns how many. */
+static unsigned theme_limit_blank_lists(uint8_t *p, size_t len)
+{
+    uint32_t data_off, map_off, map_len, type_list, n_types, t, k;
+    unsigned changed = 0;
+    const uint8_t *map;
+
+    if (len < 16)
+        ch_die("theme resource fork is too short");
+    data_off = ch_rd32(p);
+    map_off = ch_rd32(p + 4);
+    map_len = ch_rd32(p + 12);
+    if (map_off > len || map_len > len - map_off || map_len < 30 || data_off > len)
+        ch_die("theme resource map is out of range");
+    map = p + map_off;
+    type_list = ch_rd16(map + 24);
+    if (type_list + 2u > map_len)
+        ch_die("theme resource type list is out of range");
+    n_types = (ch_rd16(map + type_list) + 1u) & 0xFFFFu;
+    for (t = 0; t < n_types; t++) {
+        const uint8_t *te;
+        uint32_t n_res, refs;
+        if (type_list + 2u + 8u * (t + 1u) > map_len)
+            ch_die("theme resource type list is out of range");
+        te = map + type_list + 2u + 8u * t;
+        if (ch_rd32(te) != 0x70786D23u /* 'pxm#' */)
+            continue;
+        n_res = ch_rd16(te + 4) + 1u;
+        refs = type_list + ch_rd16(te + 6);
+        for (k = 0; k < n_res; k++) {
+            const uint8_t *re;
+            uint8_t *d;
+            uint32_t at, n, w, h, count, masks, row, first, size, i;
+            if (refs + 12u * (k + 1u) > map_len)
+                ch_die("theme reference list is out of range");
+            re = map + refs + 12u * k;
+            at = data_off + (ch_rd32(re + 4) & 0xFFFFFFu);
+            if ((re[4] & 1u) != 0 || at > len || len - at < 4)
+                ch_die("theme 'pxm#' resource is compressed or out of range");
+            n = ch_rd32(p + at);
+            if (n < 24 || n > len - at - 4)
+                ch_die("theme 'pxm#' resource runs past the fork");
+            d = p + at + 4;
+            h = (uint32_t)(ch_rd16(d + 8) - ch_rd16(d + 4)) & 0xFFFFu;
+            w = (uint32_t)(ch_rd16(d + 10) - ch_rd16(d + 6)) & 0xFFFFu;
+            count = ch_rd16(d + 22);
+            masks = (d[3] & 1u) != 0 ? 1u : count;
+            if (w > 1024u || h > 1024u || count > 1024u)
+                ch_die("theme 'pxm#' list has an impossible size");
+            row = (w + 15u) / 16u * 2u;
+            first = 24u + row * h * masks; /* the black-and-white bitmaps */
+            size = row * h * count;
+            if (first > n || size > n - first)
+                ch_die("theme 'pxm#' list is shorter than its bitmaps");
+            for (i = 0; i < size && d[first + i] == 0; i++)
+                ;
+            if (i != size || ch_rd16(d + 14) != THEME_OLD_LIMIT)
+                continue;
+            d[14] = 0;
+            d[15] = THEME_NEW_LIMIT;
+            changed++;
+        }
+    }
+    return changed;
+}
+
+static void theme_fork(const ch_buf *old, const theme_pin *pins, size_t n_pins, unsigned want, const char *name,
+                       ch_buf *out)
+{
+    char sha[65];
+    size_t i;
+    unsigned changed;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    for (i = 0; i < n_pins && strcmp(sha, pins[i].sha_in) != 0; i++)
+        ;
+    if (i == n_pins)
+        ch_die("%s is not the known input; refusing the theme picture list patch", name);
+    ch_buf_init(out);
+    ch_buf_put(out, old->p, old->len);
+    changed = theme_limit_blank_lists(out->p, out->len);
+    if (changed != want)
+        ch_die("%s: %u picture lists with blank bitmaps, expected %u", name, changed, want);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, pins[i].sha_out) != 0)
+        ch_die("the theme picture list result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_theme_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                 unsigned want, int z_theme, ch_buf *out)
+{
+    theme_pin pin;
+    if (sha_in_override) {
+        pin.sha_in = sha_in_override;
+        pin.sha_out = sha_out_override;
+        theme_fork(fork, &pin, 1, want, "theme", out);
+    } else if (z_theme) {
+        theme_fork(fork, theme_z_pins, N_WORDS(theme_z_pins), THEME_Z_LISTS, "Z Theme", out);
+    } else {
+        theme_fork(fork, theme_default_pins, N_WORDS(theme_default_pins), THEME_DEFAULT_LISTS, "Default Theme", out);
+    }
+}
+#endif
+
+static void install_theme(ch_buf *work, ch_hfs *v, const ch_hfs_file *ent, const theme_pin *pins, size_t n_pins,
+                          unsigned want, const char *name)
+{
+    ch_buf old, new;
+
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &old);
+    theme_fork(&old, pins, n_pins, want, name, &new);
+    ch_buf_free(&old);
+    pad_to_physical(&new, ent->r_py_len, name); /* the length stays; no catalog change */
+    ch_hfs_write_fork(v, work, ent->r_exts, new.p, new.len);
+    ch_buf_free(&new);
+}
+
+static void apply_theme_bw_picture_lists(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    install_theme(work, v, ch_hfs_find(files, n_files, THEME_DEFAULT_PATH), theme_default_pins,
+                  N_WORDS(theme_default_pins), THEME_DEFAULT_LISTS, "Default Theme");
+    install_theme(work, v, ch_hfs_find(files, n_files, THEME_Z_PATH), theme_z_pins, N_WORDS(theme_z_pins),
+                  THEME_Z_LISTS, "Z Theme");
+}
+
+/* ------------------------------------------------------------------ appearancebundle_frame_rings (F-57).
+ * In black and white (1 bit) pop-ups and push buttons had no frame. FrameLoop (AppearanceBundle) draws the
+ * SECOND ring description of a 'frme' resource at depth 1, and that description has 0 rings in all 76 frames
+ * of "Default Theme" (one frame of "Z Theme" has rings there).
+ * DEVIATION from D11E4: at depth 1 the second description is used only when its ring count (+6) is not 0,
+ * else the colour rings. Twelve words at code+0xA554, rewritten in place; r12 holds the first description
+ * and r10 the ring size there. */
+#define APPBUNDLE_PATH ":System Libraries:AppearanceBundle"
+#define APPBUNDLE_FRAME_IN_SHA256 "bfc41aef9f81b736597a9ebe93c64bb98a5c5b3ab8ad4d320cac003cb8961122"
+#define APPBUNDLE_FRAME_OUT_SHA256 "e03b7132b838e64d259d87b175455f67141e37a38eae52d3aa3418369e71ba68"
+#define APPBUNDLE_CODE_OFF 0x1950u
+
+static const ch_word_patch frame_words[] = {
+    { 0x0A554u, 0xA06100FAu, 0xA06100FAu },
+    { 0x0A558u, 0x2F830001u, 0x2F830001u },
+    { 0x0A55Cu, 0x409E0028u, 0x409E0028u },
+    { 0x0A560u, 0x8081005Cu, 0xA10C0006u },
+    { 0x0A564u, 0x38840008u, 0x7D0A41D6u },
+    { 0x0A568u, 0x38840000u, 0x7C8C4214u },
+    { 0x0A56Cu, 0x80A1005Cu, 0xA0A4000Eu },
+    { 0x0A570u, 0xA1050006u, 0x2F850000u },
+    { 0x0A574u, 0x80C10058u, 0x419E0010u },
+    { 0x0A578u, 0x7D0641D6u, 0x38840008u },
+    { 0x0A57Cu, 0x7C844214u, 0x9081005Cu },
+    { 0x0A580u, 0x9081005Cu, 0x60000000u },
+};
+
+static void frame_fork(const ch_buf *old, const char *sha_in, const char *sha_out, ch_buf *out)
+{
+    char sha[65];
+    size_t k;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("AppearanceBundle is not the known input; refusing the frame ring patch");
+    for (k = 0; k < N_WORDS(frame_words); k++)
+        if (APPBUNDLE_CODE_OFF + (size_t)frame_words[k].off + 4 > old->len ||
+            ch_rd32(old->p + APPBUNDLE_CODE_OFF + frame_words[k].off) != frame_words[k].old_w)
+            ch_die("unexpected AppearanceBundle bytes at code+0x%x", (unsigned)frame_words[k].off);
+    ch_buf_init(out);
+    ch_buf_put(out, old->p, old->len);
+    for (k = 0; k < N_WORDS(frame_words); k++)
+        ch_wr32(out->p + APPBUNDLE_CODE_OFF + frame_words[k].off, frame_words[k].new_w);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the frame ring result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_frame_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                 ch_buf *out)
+{
+    frame_fork(fork, sha_in_override ? sha_in_override : APPBUNDLE_FRAME_IN_SHA256,
+               sha_out_override ? sha_out_override : APPBUNDLE_FRAME_OUT_SHA256, out);
+}
+#endif
+
+static void apply_appearancebundle_frame_rings(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                               const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, APPBUNDLE_PATH);
+    ch_buf old, new;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    frame_fork(&old, APPBUNDLE_FRAME_IN_SHA256, APPBUNDLE_FRAME_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "AppearanceBundle", &new, ct);
+    ch_buf_free(&new);
+}
+
+#define SOUNDFPI_PATH ":System Libraries:SoundFPI"
+#define SOUNDFPI_OWN_SHA256 "8ea82567560979a970fe18126f24f5d29fca16bd273a27618ceeda395031e2c6"
+
+/* The data fork of the file at path has the SHA-256 want; otherwise ch_die with why. */
+static void require_data_fork(const ch_buf *work, ch_hfs *v, const ch_hfs_file *files, size_t n_files,
+                              const char *path, const char *want, const char *why)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, path);
+    ch_buf old;
+    char sha[65];
+
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_sha256_hex(old.p, old.len, sha);
+    ch_buf_free(&old);
+    if (strcmp(sha, want) != 0)
+        ch_die("%s", why);
+}
+
+/* ------------------------------------------------------------------ sound_family_output_info.
+ * SoundFamilyServer (code+0x1728) takes messages to the object in the registry's "SoundOutObjectID": word 0 = 0
+ * opens the output; any other word 0 is a debugger stop and -50 (code+0x1888..0x18A4). DEVIATION from D11E4:
+ * any other word 0 calls the sound plug-in's SoundPlugInSetInfo (record+0x18) in the server's task with
+ * word 1 (the selector) and the address of word 2 (the value), and replies with its result. The record is
+ * the message's refCon (r1+76); r8 still points at the message contents. The call goes through the
+ * fragment's own pointer glue (code+0x1E64), the one InstallPlugIn calls SoundPlugInInit with. The size
+ * argument is not set: no D11E4 sound driver reads it. */
+#define SOUNDFAMILY_PATH ":Hardware Support:SoundFamily"
+#define SOUNDFAMILY_IN_SHA256 "5060e30fbe8237a84328f2cae96a28225d109c185d1dfbe6ed5388402575a3a8"
+#define SOUNDFAMILY_OUT_SHA256 "cfd5100fade1c1cd1fff73ba6284e90ae849b2e846245da102238cacfdd1bc92"
+
+static const ch_word_patch soundfamily_words[] = {
+    { 0x01888u, 0x38A0FFCEu, 0x80C1004Cu }, /* lwz r6,76(r1): the plug-in's record */
+    { 0x0188Cu, 0x90A1009Cu, 0x80680004u }, /* lwz r3,4(r8): selector */
+    { 0x01890u, 0x8062FFDCu, 0x38880008u }, /* addi r4,r8,8: address of the value */
+    { 0x01894u, 0x30630D1Cu, 0x81860018u }, /* lwz r12,24(r6): SoundPlugInSetInfo */
+    { 0x01898u, 0x4800026Du, 0x480005CDu }, /* bl the pointer glue */
+    { 0x0189Cu, 0x80410014u, 0x80410014u }, /* lwz r2,20(r1) */
+    { 0x018A0u, 0x48000018u, 0x9061009Cu }, /* stw r3,156(r1): the reply status */
+    { 0x018A4u, 0x48000014u, 0x48000014u }, /* b to the reply */
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_sound_family_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "SoundFamily", "sound output setting",
+                    sha_in_override ? sha_in_override : SOUNDFAMILY_IN_SHA256,
+                    sha_out_override ? sha_out_override : SOUNDFAMILY_OUT_SHA256, soundfamily_words,
+                    N_WORDS(soundfamily_words));
+}
+#endif
+
+static void apply_sound_family_output_info(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    require_data_fork(work, v, files, n_files, SOUNDFPI_PATH, SOUNDFPI_OWN_SHA256,
+                      "SoundFPI is not the project's library; the three sound operations go together");
+    apply_word_patch(work, v, files, n_files, SOUNDFAMILY_PATH, "SoundFamily", "sound output setting",
+                     SOUNDFAMILY_IN_SHA256, SOUNDFAMILY_OUT_SHA256, soundfamily_words, N_WORDS(soundfamily_words));
+}
+
+/* ------------------------------------------------------------------ sound_component_volume.
+ * SoundBundle's output device component keeps the main volume ('hvol') in its own storage and drops the mute,
+ * so neither reaches the sound chip and the value is gone when the component closes. DEVIATION from D11E4:
+ * __SoundComponentGetInfo (code+0xDEF0) reads 'hvol' and 'hmut' with SoundFamilyGetOutputInfo, and
+ * __SoundComponentSetInfo (code+0xE454) passes them to SoundFamilySetOutputInfo ('hvol' is still kept at
+ * storage+0x38). Both calls are new imports from SoundFPI (our library). Their results are not passed on: a
+ * non-zero result of these component routines is a debugger stop, and the read gives the default when it
+ * fails. Every other selector runs the unchanged code.
+ *
+ * SoundBundle's data fork holds two fragments, listed in its 'cfrg' resource: "Sound" (the first 0x28A40 bytes,
+ * the one patched) and "SoundLib" behind it. "Sound" grows, so "SoundLib" moves up unchanged and the two cfrg
+ * numbers that name the boundary are rewritten.
+ *
+ * The new code is appended to the code section: four short stubs and two import glues. The data section's new
+ * slots are more than 32 KB from the TOC base (data+0x38C), so the glues take two instructions to load one.
+ * Stack: r1+116 = the info pointer or value, r1+104 = the component's storage, r1+64 is free in
+ * __SoundComponentGetInfo's frame. e340 is a dead word behind the new branch at e33c; it serves as the
+ * near target for the conditional branch of the 'hmut' case at e49c. */
+#define SOUNDBUNDLE_VOLUME_IN_SHA256 "0d58394c43bb44198c07714e7954ab13246814136c70861e902f7f0a4f8e1477"
+#define SOUNDBUNDLE_VOLUME_OUT_SHA256 "89b6d352d9f31c4cb7ec9fd5f1cfbec01ef1fe862e5f79293b3ab4d01ab9c241"
+#define SB_TOC 0x38Cu
+#define SB_SOUND_LENGTH 0x28A40u /* "Sound": data fork offset 0, this long */
+#define SB_LIB_LENGTH 0x930u     /* "SoundLib" behind it */
+
+static void sb_glue(ch_buf *c, uint32_t slot)
+{
+    uint32_t disp = slot - SB_TOC;
+
+    ch_buf_u32(c, 0x3D820000u | (((disp + 0x8000u) >> 16) & 0xFFFFu)); /* addis r12,r2,hi */
+    ch_buf_u32(c, ch_ppc_lwz(12, (int)(disp & 0xFFFFu), 12));
+    ch_buf_u32(c, ch_ppc_stw(2, 20, 1));
+    ch_buf_u32(c, ch_ppc_lwz(0, 0, 12));
+    ch_buf_u32(c, ch_ppc_lwz(2, 4, 12));
+    ch_buf_u32(c, 0x7C0903A6u); /* mtctr r0 */
+    ch_buf_u32(c, 0x4E800420u); /* bctr */
+}
+
+static void sb_selector(ch_buf *c, uint32_t selector)
+{
+    ch_buf_u32(c, 0x3C600000u | (selector >> 16));     /* lis r3,hi */
+    ch_buf_u32(c, 0x60630000u | (selector & 0xFFFFu)); /* ori r3,r3,lo */
+}
+
+/* The two places in the cfrg member records that hold (offset, length): each must occur exactly once. */
+static void sb_cfrg_set(ch_buf *rsrc, uint32_t offset, uint32_t length, uint32_t new_offset, uint32_t new_length)
+{
+    size_t i, at = 0, n = 0;
+
+    for (i = 0; i + 8 <= rsrc->len; i += 2) {
+        if (ch_rd32(rsrc->p + i) == offset && ch_rd32(rsrc->p + i + 4) == length) {
+            at = i;
+            n++;
+        }
+    }
+    if (n != 1)
+        ch_die("SoundBundle's cfrg resource is not the known one; refusing the sound volume patch");
+    ch_wr32(rsrc->p + at, new_offset);
+    ch_wr32(rsrc->p + at + 4, new_length);
+}
+
+static void sound_component_volume_fork(const ch_buf *old, ch_buf *rsrc, const char *sha_in, const char *sha_out,
+                                        ch_buf *out)
+{
+    ch_buf grown;
+    uint32_t sound_length;
+    static const struct { uint32_t off, word; } site[] = {
+        { 0xE33Cu, 0x81810068u }, { 0xE340u, 0x816C0038u }, { 0xE3C4u, 0x81410074u },
+        { 0xE73Cu, 0x81410074u }, { 0xE49Cu, 0x418202D8u },
+    };
+    ch_buf last, a, b, c;
+    uint32_t get_slot = 0, set_slot = 0, code_off, base, s1, s2, s3, s4, gg, gs, at, w;
+    char sha[65];
+    size_t i;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("SoundBundle is not the known input; refusing the sound volume patch");
+    if (old->len != SB_SOUND_LENGTH + SB_LIB_LENGTH)
+        ch_die("SoundBundle's data fork is not two known fragments; refusing the sound volume patch");
+    ch_pef_loader_last(old->p, SB_SOUND_LENGTH, &last);
+    ch_pef_append_import(last.p, last.len, "SoundFPI", "SoundFamilyGetOutputInfo", CH_PEF_TVECT_SYMBOL, 0, &a,
+                         &get_slot, NULL);
+    ch_pef_append_import(a.p, a.len, "SoundFPI", "SoundFamilySetOutputInfo", CH_PEF_TVECT_SYMBOL, 0, &b,
+                         &set_slot, NULL);
+    code_off = ch_rd32(b.p + 40 + 20);
+    base = ch_rd32(b.p + 40 + 16); /* code section size before the growth */
+    for (i = 0; i < sizeof site / sizeof site[0]; i++) {
+        if (site[i].off + 4 > base || ch_rd32(b.p + code_off + site[i].off) != site[i].word)
+            ch_die("unexpected SoundBundle bytes at code+0x%x", (unsigned)site[i].off);
+    }
+
+    s1 = base;            /* 6 words */
+    s2 = s1 + 6u * 4u;    /* 9 words */
+    s3 = s2 + 9u * 4u;    /* 8 words */
+    s4 = s3 + 8u * 4u;    /* 6 words */
+    gg = s4 + 6u * 4u;    /* 7 words */
+    gs = gg + 7u * 4u;    /* 7 words */
+    ch_buf_init(&c);
+    at = s1; /* read the volume into *info */
+    sb_selector(&c, 0x68766F6Cu); /* 'hvol' */
+    ch_buf_u32(&c, ch_ppc_lwz(4, 116, 1));
+    ch_buf_u32(&c, ch_ppc_branch(at + 12, gg, 1));
+    ch_buf_u32(&c, ch_ppc_lwz(2, 20, 1));
+    ch_buf_u32(&c, ch_ppc_branch(at + 20, 0xE3F8u, 0));
+    at = s2; /* read the mute into *(short *)info */
+    sb_selector(&c, 0x686D7574u); /* 'hmut' */
+    ch_buf_u32(&c, ch_ppc_addi(4, 1, 64));
+    ch_buf_u32(&c, ch_ppc_branch(at + 12, gg, 1));
+    ch_buf_u32(&c, ch_ppc_lwz(2, 20, 1));
+    ch_buf_u32(&c, ch_ppc_lwz(3, 64, 1));
+    ch_buf_u32(&c, ch_ppc_lwz(4, 116, 1));
+    ch_buf_u32(&c, 0xB0640000u); /* sth r3,0(r4) */
+    ch_buf_u32(&c, ch_ppc_branch(at + 32, 0xE3F8u, 0));
+    at = s3; /* keep the volume as before, then set it */
+    ch_buf_u32(&c, ch_ppc_lwz(4, 116, 1));
+    ch_buf_u32(&c, ch_ppc_lwz(11, 104, 1));
+    ch_buf_u32(&c, ch_ppc_stw(4, 56, 11));
+    sb_selector(&c, 0x68766F6Cu);
+    ch_buf_u32(&c, ch_ppc_branch(at + 20, gs, 1));
+    ch_buf_u32(&c, ch_ppc_lwz(2, 20, 1));
+    ch_buf_u32(&c, ch_ppc_branch(at + 28, 0xE774u, 0));
+    at = s4; /* set the mute */
+    sb_selector(&c, 0x686D7574u);
+    ch_buf_u32(&c, ch_ppc_lwz(4, 116, 1));
+    ch_buf_u32(&c, ch_ppc_branch(at + 12, gs, 1));
+    ch_buf_u32(&c, ch_ppc_lwz(2, 20, 1));
+    ch_buf_u32(&c, ch_ppc_branch(at + 20, 0xE774u, 0));
+    sb_glue(&c, get_slot);
+    sb_glue(&c, set_slot);
+
+    ch_pef_grow_code_section(b.p, b.len, c.p, c.len, &grown, &w);
+    if (w != base)
+        ch_die("SoundBundle code section grew at an unexpected offset");
+    sound_length = ((uint32_t)grown.len + 15u) & ~15u;
+    ch_buf_init(out);
+    ch_buf_put(out, grown.p, grown.len);
+    ch_buf_zero(out, sound_length - grown.len);
+    ch_buf_put(out, old->p + SB_SOUND_LENGTH, SB_LIB_LENGTH);
+    sb_cfrg_set(rsrc, 0, SB_SOUND_LENGTH, 0, sound_length);
+    sb_cfrg_set(rsrc, SB_SOUND_LENGTH, SB_LIB_LENGTH, sound_length, SB_LIB_LENGTH);
+    code_off = ch_rd32(out->p + 40 + 20);
+    ch_wr32(out->p + code_off + 0xE33Cu, ch_ppc_branch(0xE33Cu, s1, 0));
+    ch_wr32(out->p + code_off + 0xE340u, ch_ppc_branch(0xE340u, s4, 0));
+    ch_wr32(out->p + code_off + 0xE3C4u, ch_ppc_branch(0xE3C4u, s2, 0));
+    ch_wr32(out->p + code_off + 0xE73Cu, ch_ppc_branch(0xE73Cu, s3, 0));
+    ch_wr32(out->p + code_off + 0xE49Cu, 0x41820000u | ((0xE340u - 0xE49Cu) & 0xFFFCu)); /* beq */
+
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("SoundBundle after the sound volume patch is not the expected bytes (sha256 %s)", sha);
+    ch_buf_free(&last);
+    ch_buf_free(&a);
+    ch_buf_free(&b);
+    ch_buf_free(&c);
+    ch_buf_free(&grown);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_sound_component_patch(const ch_buf *fork, ch_buf *rsrc, const char *sha_in_override,
+                                           const char *sha_out_override, ch_buf *out)
+{
+    sound_component_volume_fork(fork, rsrc, sha_in_override ? sha_in_override : SOUNDBUNDLE_VOLUME_IN_SHA256,
+                                sha_out_override ? sha_out_override : SOUNDBUNDLE_VOLUME_OUT_SHA256, out);
+}
+#endif
+
+static void apply_sound_component_volume(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, SOUNDBUNDLE_PATH);
+    ch_buf old, rsrc, new_pef;
+
+    (void)in;
+    require_data_fork(work, v, files, n_files, SOUNDFPI_PATH, SOUNDFPI_OWN_SHA256,
+                      "SoundFPI is not the project's library; the three sound operations go together");
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    sound_component_volume_fork(&old, &rsrc, SOUNDBUNDLE_VOLUME_IN_SHA256, SOUNDBUNDLE_VOLUME_OUT_SHA256, &new_pef);
+    install_d_fork(work, v, ent, "SoundBundle", &new_pef, ct);
+    pad_to_physical(&rsrc, ent->r_py_len, "SoundBundle resource fork");
+    ch_hfs_write_fork(v, work, ent->r_exts, rsrc.p, rsrc.len);
+    ch_buf_free(&rsrc);
+    ch_buf_free(&old);
+    ch_buf_free(&new_pef);
+}
+
+/* ------------------------------------------------------------------ our own files (B4 batch 12).
+ * Three installs put the project's own power, sound output and "Sounds & Monitors" files on the disk. The PEFs
+ * are read from --system-files (config/pef/canonical) and pinned by SHA-256. */
+typedef struct {
+    const char *path;       /* catalog path suffix of the D11E4 file whose data fork is replaced */
+    const char *name;       /* for messages */
+    const char *d11e4_sha;  /* its data fork before the replacement */
+    const char *pef;        /* file name below --system-files */
+    const char *pef_sha;
+} ch_own_fork;
+
+static const ch_own_fork power_forks[] = {
+    { ":Hardware Support:PowerServer", "PowerServer",
+      "1ee35a40937308177af7c5f7336ccaa045fdf432b47cfb6a470b190c4efd1ef9", "PowerServer.pef",
+      "25203678da8df53c61410861b5ff0d485c273bee40654537ef5ecbe26b6c78c5" },
+    { ":System Libraries:Power", "Power", "e2af269719f2f00adacc49312459cb8a3e2a7fc857a80f50df7f72baf13003fd",
+      "Power.pef", "db67cfa7d580761d8d1b971cd69f5a082e08f8b1fe2ec9b5eb20a76ef51ac3f8" },
+    { ":System Libraries:InputDevices", "InputDevices",
+      "a48786189f8a585b7086d6c40202852009590f9cddac1ba475af0201d661951d", "InputDevices.pef",
+      "678597bafe1c7b85c01882de2874de2aa224d9f6e81194a35fb86854d1a7f236" },
+};
+
+static const ch_own_fork sound_forks[] = {
+    { ":Hardware Support:AwacsGCPlugIn", "AwacsGCPlugIn",
+      "4f4aaec1f8b38d5fe66105331f75e1437e1bfd75b5d2b494664a7e6c9256e73b", "AwacsGCPlugIn.pef",
+      "9026ca44951e5155104f072ba7e37daa56957c9df5129a989e13beba5f81cbed" },
+    { SOUNDFPI_PATH, "SoundFPI", "e5523cc21bca781287074dcff2c3cae8f7361603bb989309bc21156ed1615312",
+      "SoundFPI.pef", SOUNDFPI_OWN_SHA256 },
+};
+
+/* Read <--system-files>/name; ch_die unless it is the pinned PEF. */
+static void read_own_pef(const ch_stage4b_inputs *in, const char *name, const char *sha_want, ch_buf *out)
+{
+    size_t n;
+    char *path, sha[65];
+
+    if (!in->system_dir)
+        ch_die("--system-files DIR is required (the project's power, sound and panel files)");
+    n = strlen(in->system_dir) + strlen(name) + 2;
+    path = ch_xmalloc(n);
+    snprintf(path, n, "%s/%s", in->system_dir, name);
+    if (ch_read_file(path, out) != 0)
+        ch_die("cannot read %s", path);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_want) != 0)
+        ch_die("%s does not match its pinned hash (%.16s...)", path, sha_want);
+    free(path);
+}
+
+/* Every fork is checked before the first one is written. The resource forks stay: each 'cfrg' names the
+ * whole data fork. */
+static void install_own_forks(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                              size_t n_files, ch_buf *ct, const ch_own_fork *forks, size_t n)
+{
+    char why[160];
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        snprintf(why, sizeof why, "%s is not the D11E4 original; refusing to replace it", forks[i].name);
+        require_data_fork(work, v, files, n_files, forks[i].path, forks[i].d11e4_sha, why);
+    }
+    for (i = 0; i < n; i++) {
+        ch_buf pef;
+        read_own_pef(in, forks[i].pef, forks[i].pef_sha, &pef);
+        install_d_fork(work, v, ch_hfs_find(files, n_files, forks[i].path), forks[i].name, &pef, ct);
+        ch_buf_free(&pef);
+    }
+}
+
+static void apply_power_family_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    install_own_forks(work, v, in, files, n_files, ct, power_forks, sizeof power_forks / sizeof power_forks[0]);
+}
+
+/* The three sound operations go together: our SoundFPI exports the two routines that the patched SoundBundle
+ * imports. This one refuses a disk the other two cannot take; they refuse a disk without our SoundFPI. */
+static void apply_sound_output_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    require_data_fork(work, v, files, n_files, SOUNDFAMILY_PATH, SOUNDFAMILY_IN_SHA256,
+                      "SoundFamily cannot take the sound output setting patch; refusing the sound install");
+    require_data_fork(work, v, files, n_files, SOUNDBUNDLE_PATH, SOUNDBUNDLE_VOLUME_IN_SHA256,
+                      "SoundBundle cannot take the sound volume patch; refusing the sound install");
+    install_own_forks(work, v, in, files, n_files, ct, sound_forks, sizeof sound_forks / sizeof sound_forks[0]);
+}
+
+#define PANEL_NAME "Sounds & Monitors"
+#define PANEL_STARTUP_NAME "Sounds & Monitors Startup"
+
+typedef struct {
+    const char *folder; /* in "Mac OS Folder" */
+    const char *name;
+    const char *type;
+    const char *pef;
+    const char *pef_sha;
+    uint32_t size_kb;
+    uint16_t size_flags;
+} ch_own_program;
+
+static const ch_own_program panel_programs[2] = {
+    { "Control Panels", PANEL_NAME, "APPL", "SoundsMonitors.pef",
+      "3cb552c9989b18b373acaff557ee98be79fa2116aecb410fe68b38c531acef90", 512, 0x58E0u },
+    { "Extensions", PANEL_STARTUP_NAME, "appe", "SoundsMonitorsStartup.pef",
+      "3a1ac98a72c4aa554cd20fdf72dea81705c916cc0ea081b02a15ea3d360239d0", 256, 0x1480u },
+};
+
+/* Two new files, with the forks mkcfmapp writes and the dates of "Mac OS Folder". "Control Panels" is
+ * created when the disk has none (a disk built from the release). */
+static void apply_sounds_monitors_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    uint32_t system, cr_dat, md_dat;
+    size_t rec, i;
+
+    if (has_file(files, n_files, ":Mac OS Folder:Control Panels:" PANEL_NAME) ||
+        has_file(files, n_files, ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME))
+        ch_die("\"" PANEL_NAME "\" is already on the disk; refusing to install it again");
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    if (system == 0)
+        ch_die("the disk has no \"Mac OS Folder\"");
+    rec = ch_hcopy_folder_record(ct, system);
+    cr_dat = ch_rd32(ct->p + rec + 10);
+    md_dat = ch_rd32(ct->p + rec + 14);
+    for (i = 0; i < 2; i++) {
+        const ch_own_program *prog = &panel_programs[i];
+        ch_buf now, pef, rsrc;
+        uint32_t folder;
+        ch_hcopy_file f;
+
+        ch_buf_init(&now); /* the catalog as the previous step left it */
+        ch_hfs_read_fork_buf(v, work, v->ct_exts, v->ct_fl_sz, &now);
+        folder = ch_hcopy_child_folder(&now, system, prog->folder);
+        ch_buf_free(&now);
+        if (folder == 0)
+            folder = ch_hcopy_add_folder(work, v, system, prog->folder, cr_dat, md_dat);
+        read_own_pef(in, prog->pef, prog->pef_sha, &pef);
+        ch_cfmapp_rsrc(prog->name, 0, prog->size_kb, prog->size_flags, &rsrc);
+        memset(&f, 0, sizeof f);
+        f.folder_id = folder;
+        f.name = prog->name;
+        f.type = (const uint8_t *)prog->type;
+        f.creator = (const uint8_t *)"SMon";
+        f.data = pef.p;
+        f.data_len = pef.len;
+        f.rsrc = rsrc.p;
+        f.rsrc_len = rsrc.len;
+        f.cr_dat = cr_dat;
+        f.md_dat = md_dat;
+        f.label = prog->name;
+        ch_hcopy_add_file(work, v, &f);
+        ch_buf_free(&pef);
+        ch_buf_free(&rsrc);
+    }
+}
+
+/* ------------------------------------------------------------------ systemprocess_one_finder (F-55).
+ * A program that ends before the Finder has installed itself makes the program list ask SystemProcess for a
+ * Finder ('sys ' 'fndr'); LaunchFinderApp (code+0xF8) started a second one without looking. It now keeps the
+ * process serial number of its last successful launch and returns noErr without launching while
+ * GetProcessInformation (new import from Processes) still knows that process. A Finder that has ended is
+ * launched again. The number is kept in 8 new zero bytes at data+1432; the new import's slot is data+1428
+ * (TOC = data+0x54). Two branches lead to 48 appended words:
+ *   code+0xF8  (mflr r0): number 0,0, or unknown to GetProcessInformation: go on at code+0xFC; else blr, r3 = 0
+ *   code+0x29C (sth r3,128(r1), LaunchApplication's result): after noErr keep launchProcessSN, the field at +20
+ *              of the parameter block at 244(r1); go on at code+0x2A0 */
+#define SYSTEMPROCESS_PATH ":System Libraries:SystemProcess"
+#define SYSTEMPROCESS_IN_SHA256 "ced0f8a73da37c33d49264faff89d706cfe5bccdd7a74a52757c20e3be6580af"
+#define SYSTEMPROCESS_OUT_SHA256 "102fa6389ffa8b76fd521095f450815624f1e449c8a189ac2f92c4bac8a53dba"
+#define SP_CODE_LEN 0x918u
+#define SP_SLOT 1428u
+#define SP_DATA_TOTAL 1440u /* the import's slot grows the section to 1432; 8 bytes more */
+#define SP_GO 37            /* word of the branch back to code+0xFC */
+#define SP_KEEP 38          /* first word reached from code+0x29C */
+#define SP_BACK 45          /* word of the branch back to code+0x2A0 */
+
+static const uint32_t sp_words[48] = {
+    0x81620544u, 0x81820548u, 0x7D606379u, 0x41820084u, 0x7C0802A6u, 0x90010008u, 0x9421FF70u, 0x90610078u,
+    0x9081007Cu, 0x90A10080u, 0x90C10084u, 0x38000000u, 0x3980003Cu, 0x91810038u, 0x9001003Cu, 0x90010070u,
+    0x38620544u, 0x38810038u, 0x81820540u, 0x90410014u, 0x800C0000u, 0x804C0004u, 0x7C0903A6u, 0x4E800421u,
+    0x80410014u, 0x7C600735u, 0x80610078u, 0x8081007Cu, 0x80A10080u, 0x80C10084u, 0x38210090u, 0x80010008u,
+    0x7C0803A6u, 0x4082000Cu, 0x38600000u, 0x4E800020u, 0x7C0802A6u, 0x00000000u, 0xB0610080u, 0x7C600735u,
+    0x40820014u, 0x81610108u, 0x8181010Cu, 0x91620544u, 0x91820548u, 0x00000000u, 0x60000000u, 0x60000000u,
+};
+
+static void systemprocess_one_finder_fork(const ch_buf *old, const char *sha_in, const char *sha_out, ch_buf *out)
+{
+    ch_buf imp, c, grown;
+    uint32_t slot = 0, code_off, at = 0, i;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("SystemProcess is not the known input; refusing the one-Finder patch");
+    ch_pef_append_import(old->p, old->len, "Processes", "GetProcessInformation", CH_PEF_TVECT_SYMBOL, 0, &imp,
+                         &slot, NULL);
+    code_off = ch_rd32(imp.p + 40 + 20);
+    if (slot != SP_SLOT || ch_rd32(imp.p + 40 + 16) != SP_CODE_LEN ||
+        ch_rd32(imp.p + 40 + 28 + 8) != SP_SLOT + 4u || ch_rd32(imp.p + code_off + 0xF8u) != 0x7C0802A6u ||
+        ch_rd32(imp.p + code_off + 0x29Cu) != 0xB0610080u)
+        ch_die("unexpected SystemProcess layout; refusing the one-Finder patch");
+    ch_wr32(imp.p + 40 + 28 + 8, SP_DATA_TOTAL);
+    ch_buf_init(&c);
+    for (i = 0; i < 48u; i++) {
+        uint32_t word = sp_words[i];
+        if (i == SP_GO)
+            word = ch_ppc_branch(SP_CODE_LEN + 4u * i, 0xFCu, 0);
+        else if (i == SP_BACK)
+            word = ch_ppc_branch(SP_CODE_LEN + 4u * i, 0x2A0u, 0);
+        ch_buf_u32(&c, word);
+    }
+    ch_pef_grow_code_section(imp.p, imp.len, c.p, c.len, &grown, &at);
+    if (at != SP_CODE_LEN)
+        ch_die("SystemProcess code section grew at an unexpected offset");
+    code_off = ch_rd32(grown.p + 40 + 20);
+    ch_wr32(grown.p + code_off + 0xF8u, ch_ppc_branch(0xF8u, SP_CODE_LEN, 0));
+    ch_wr32(grown.p + code_off + 0x29Cu, ch_ppc_branch(0x29Cu, SP_CODE_LEN + 4u * SP_KEEP, 0));
+    ch_buf_init(out);
+    ch_buf_put(out, grown.p, grown.len);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("SystemProcess after the one-Finder patch is not the expected bytes (sha256 %s)", sha);
+    ch_buf_free(&imp);
+    ch_buf_free(&c);
+    ch_buf_free(&grown);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_one_finder_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                      ch_buf *out)
+{
+    systemprocess_one_finder_fork(fork, sha_in_override ? sha_in_override : SYSTEMPROCESS_IN_SHA256,
+                                  sha_out_override ? sha_out_override : SYSTEMPROCESS_OUT_SHA256, out);
+}
+#endif
+
+static void apply_systemprocess_one_finder(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, SYSTEMPROCESS_PATH);
+    ch_buf old, new_pef;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    systemprocess_one_finder_fork(&old, SYSTEMPROCESS_IN_SHA256, SYSTEMPROCESS_OUT_SHA256, &new_pef);
+    install_d_fork(work, v, ent, "SystemProcess", &new_pef, ct);
+    ch_buf_free(&old);
+    ch_buf_free(&new_pef);
+}
+
 typedef void (*ch_stage4b_fn)(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                               const ch_hfs_file *files, size_t n_files, ch_buf *ct);
 
@@ -7321,6 +8757,20 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "appleeventslib_desc_info_owner", 0, apply_appleeventslib_desc_info_owner },
     { "resources_decompress_limits", 0, apply_resources_decompress_limits },
     { "finder_keep_start_folder", 0, apply_finder_keep_start_folder },
+    { "fbufati_setsyncs_crtc", 0, apply_fbufati_setsyncs_crtc },
+    { "menus_item_title_release", 0, apply_menus_item_title_release },
+    { "gx_reset_public_entry_depth", 0, apply_gx_reset_public_entry_depth },
+    { "nvram_heathrow_direct", 0, apply_nvram_heathrow_direct },
+    { "files_async_record_release", 0, apply_files_async_record_release },
+    { "displays_apply_saved_prefs", 0, apply_displays_apply_saved_prefs },
+    { "quickdrawtext_narrow_glyphs", 0, apply_quickdrawtext_narrow_glyphs },
+    { "theme_bw_picture_lists", 0, apply_theme_bw_picture_lists },
+    { "appearancebundle_frame_rings", 0, apply_appearancebundle_frame_rings },
+    { "systemprocess_one_finder", 0, apply_systemprocess_one_finder },
+    { "power_family_install", 0, apply_power_family_install },
+    { "sound_output_install", 0, apply_sound_output_install },
+    { "sound_family_output_info", 0, apply_sound_family_output_info },
+    { "sound_component_volume", 0, apply_sound_component_volume },
     /* system_menus_add (B4 difference C) is DEFERRED by the owner, 2026-12-20 ("Defer, keep it built"):
      * its HyperCard dialog path (AddColor dialogs, Color Tools stack) is not yet tested, so the golden
      * build does not run it. The function apply_system_menus_add and its unit-test hook
@@ -7334,6 +8784,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "add_vectors_file", 0, apply_add_vectors_file },
     { "add_gestalt_library", 0, apply_add_gestalt_library },
     { "add_keepsake", 0, apply_add_keepsake },
+    { "sounds_monitors_install", 0, apply_sounds_monitors_install },
 };
 static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b_ops[0];
 
@@ -7343,6 +8794,26 @@ static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b
  * not-yet-ported op (that op is NOT run), 0 if every applicable op ran. *op advances by one per op
  * actually run. print_sha: 1 emits the per-op "OP nn name sha256" checkpoint line (production);
  * 0 produces no output (test hook). */
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_run_op(const char *name, ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in)
+{
+    size_t i, n_files;
+    ch_buf ct;
+    ch_hfs_file *files = NULL;
+
+    for (i = 0; i < ch_stage4b_ops_n && strcmp(ch_stage4b_ops[i].name, name) != 0; i++)
+        ;
+    if (i == ch_stage4b_ops_n)
+        ch_die("no operation %s", name);
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(v, work, v->ct_exts, v->ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    ch_stage4b_ops[i].fn(work, v, in, files, n_files, &ct);
+    ch_hfs_free_catalog(files, n_files);
+    ch_buf_free(&ct);
+}
+#endif
+
 static int stage4b_run(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, int *op, int print_sha)
 {
     size_t i;
@@ -7408,6 +8879,8 @@ const char *const ch_stage4b_test_added_files[] = {
     ":System Libraries:68kEnvironment:" BLUE_BOX_VECTORS_LIB,
     ":System Libraries:" GESTALT_HARDWARE_LIB,
     ":Mac OS Folder:Preferences:ColorSync\xE2\x84\xA2 Profiles:" KEEPSAKE_NAME,
+    ":Mac OS Folder:Control Panels:" PANEL_NAME,
+    ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME,
 };
 const size_t ch_stage4b_test_n_added_files =
     sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];

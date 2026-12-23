@@ -4102,6 +4102,813 @@ static void case_f46_start_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ fbufati_setsyncs_crtc and menus_item_title_release:
+ * the old and new words written out independently of stage4b.c. The real cases run on scratch copies of the two
+ * data forks (skipped when those are not there). */
+static const uint32_t sync_at[] = {
+    0x00003308u, 0x0000330Cu, 0x00003310u, 0x00003314u, 0x00003318u, 0x0000331Cu,
+    0x00003320u, 0x00003324u, 0x00003328u, 0x0000332Cu, 0x00003330u, 0x00003334u,
+    0x00003338u, 0x0000333Cu, 0x00003340u,
+};
+static const uint32_t sync_before[] = {
+    0x7C0802A6u, 0x90010008u, 0x9421FFC0u, 0x90610058u, 0x9081005Cu, 0x80610058u,
+    0x3880FFFFu, 0x80C1005Cu, 0x54C507BEu, 0x48000169u, 0x60000000u, 0x80010048u,
+    0x38210040u, 0x7C0803A6u, 0x4E800020u,
+};
+static const uint32_t sync_after[] = {
+    0x80E300F4u, 0x548507BEu, 0x88C7001Cu, 0x70C600B3u, 0x50A6173Au, 0x2C050000u,
+    0x41820008u, 0x60C60040u, 0x98C7001Cu, 0x7C0006ACu, 0x3880FFFFu, 0x48000160u,
+    0x60000000u, 0x60000000u, 0x60000000u,
+};
+static const b11_op b11_sync = { sync_at, sync_before, sync_after, sizeof sync_at / sizeof sync_at[0],
+    ch_stage4b_test_fbufati_setsyncs_patch };
+
+static void case_setsyncs_wrong_hash(void) { b11_case(&b11_sync, 0, 1); }
+static void case_setsyncs_wrong_first(void) { b11_case(&b11_sync, 1, 0); }
+static void case_setsyncs_wrong_last(void) { b11_case(&b11_sync, 15, 0); }
+static void case_setsyncs_wrong_result(void) { b11_case(&b11_sync, 0, 0); }
+static void case_setsyncs_twice(void) { b11_twice(&b11_sync); }
+static void case_setsyncs_patch_ok(void) { b11_patch_ok(&b11_sync); }
+
+static void case_setsyncs_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("setsyncs_real_ok", "/build/b12ops/FBufATIPlugin.data", "/build/b12ops/FBufATIPlugin.data",
+                         &b, &r))
+        return;
+    ch_stage4b_test_fbufati_setsyncs_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static const uint32_t it_at[] = {
+    0x00007E8Cu, 0x00007EF4u, 0x00007EF8u, 0x00007EFCu, 0x00007F00u, 0x00007F04u,
+    0x00007F08u, 0x00007F0Cu, 0x00007F10u, 0x00007F14u, 0x00007F18u, 0x00007F1Cu,
+    0x00007F20u, 0x00007F24u, 0x00007F28u, 0x00007F2Cu, 0x00007F30u, 0x00007F34u,
+    0x00007F38u, 0x00007984u, 0x00007AFCu, 0x00007B00u, 0x00007B04u, 0x00007B08u,
+    0x00007B0Cu, 0x00007B10u, 0x00007B14u, 0x00007B18u, 0x00007B1Cu, 0x00007B20u,
+    0x00007B24u, 0x00007B28u, 0x00007B2Cu, 0x00007B30u, 0x00007B34u, 0x00007B38u,
+    0x00007B3Cu, 0x00013520u, 0x00013524u, 0x00013528u, 0x0001352Cu, 0x00013530u,
+    0x00013534u, 0x00013538u, 0x0001353Cu, 0x00013540u, 0x00013544u, 0x00013548u,
+    0x0001354Cu, 0x00013550u, 0x00013554u, 0x00013558u, 0x0001355Cu, 0x00013560u,
+    0x00013564u, 0x00013568u, 0x0001356Cu, 0x00013570u, 0x00013574u, 0x00013578u,
+    0x0001357Cu, 0x00013580u, 0x00013584u, 0x00013588u, 0x0001358Cu, 0x00013590u,
+    0x00013594u, 0x00013598u, 0x0001359Cu, 0x000135A0u, 0x000135A4u, 0x000135A8u,
+};
+static const uint32_t it_before[] = {
+    0x418200B0u, 0x80810040u, 0x2C040000u, 0x40820008u, 0x4800003Cu, 0x38C2056Cu,
+    0x30A62600u, 0x80E2FF7Cu, 0x30C72610u, 0x31072644u, 0x38603F2Au, 0x3C633F2Au,
+    0x38802000u, 0x38E00000u, 0x39200E38u, 0x7CEA3B78u, 0x4800FA8Du, 0x80410014u,
+    0x480000E8u, 0x7C052000u, 0x9061006Cu, 0x8081006Cu, 0x2C040000u, 0x40820008u,
+    0x48000034u, 0x38C2056Cu, 0x30A62538u, 0x31062548u, 0x38603F2Au, 0x3C633F2Au,
+    0x38802000u, 0x38C00000u, 0x7CC73378u, 0x39200DD9u, 0x7CCA3378u, 0x4800FE85u,
+    0x80410014u, 0x41820008u, 0x48000034u, 0x38C24344u, 0x30A60290u, 0x310602ACu,
+    0x38603F2Au, 0x3C633F2Au, 0x38802000u, 0x38C00000u, 0x7CC73378u, 0x39200275u,
+    0x7CCA3378u, 0x4800446Du, 0x80410014u, 0x80610038u, 0x80830010u, 0x28040000u,
+    0x41820008u, 0x48000034u, 0x38C24344u, 0x30A602B8u, 0x310602D8u, 0x38603F2Au,
+    0x3C633F2Au, 0x38802000u, 0x38C00000u, 0x7CC73378u, 0x39200276u, 0x7CCA3378u,
+    0x48004429u, 0x80410014u, 0x80810038u, 0x80640010u, 0x48003CF9u, 0x80410014u,
+};
+static const uint32_t it_after[] = {
+    0x4182007Cu, 0x2C030000u, 0x40820128u, 0x80A1006Cu, 0x38000000u, 0x90050000u,
+    0x80010070u, 0x2C000000u, 0x4082002Cu, 0x38600000u, 0x4800010Cu, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x7C052040u, 0x38800000u, 0x90810050u, 0x90810054u, 0x90810058u,
+    0x9081005Cu, 0xA8A100AEu, 0x1CA50028u, 0x80C10038u, 0x80860014u, 0x7C842A14u,
+    0x38610050u, 0x38A00000u, 0x48000339u, 0x38610050u, 0x4800F691u, 0x80410014u,
+    0x60000000u, 0x41820048u, 0xA0A30028u, 0x90A10058u, 0x80A10038u, 0x80850014u,
+    0x80A10058u, 0x1CA50028u, 0x7C842A14u, 0x3861003Cu, 0x38A00000u, 0x4BFF491Du,
+    0x80610058u, 0x3463FFFFu, 0x90610058u, 0x4080FFD4u, 0x3861003Cu, 0x48003C65u,
+    0x80410014u, 0x80610038u, 0x80630010u, 0x48003D2Du, 0x80410014u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+};
+#define IT_WORDS (sizeof it_at / sizeof it_at[0])
+#define IT_M_OFF 0x40u
+#define IT_CODE_OFF 0x80u
+#define IT_CODE_LEN 0x13700u
+#define IT_M_LEN (IT_CODE_OFF + IT_CODE_LEN)
+
+/* A data fork with a Menus-like member at IT_M_OFF. corrupt: 0 none, else old word corrupt - 1 is wrong. */
+static void it_fork(ch_buf *b, int corrupt, uint32_t code_len, int after)
+{
+    uint8_t *m;
+    uint32_t i;
+    size_t k;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, IT_M_OFF + IT_M_LEN + 0x40u);
+    m = b->p + IT_M_OFF;
+    memcpy(m, "Joy!peffpwpc", 12);
+    put16(m + 32, 2);
+    put16(m + 34, 2);
+    ae_sechdr(m + 40, code_len, code_len, code_len, IT_CODE_OFF, 0);
+    for (i = 0; i + 4 <= IT_CODE_LEN; i += 4)
+        put32(m + IT_CODE_OFF + i, 0x7C000000u + i);
+    for (k = 0; k < IT_WORDS; k++)
+        put32(m + IT_CODE_OFF + it_at[k], after ? it_after[k] : it_before[k]);
+    if (corrupt)
+        m[IT_CODE_OFF + it_at[corrupt - 1] + 3] ^= 0x01;
+}
+
+static void it_run(int corrupt, uint32_t code_len, int real_sha)
+{
+    ch_buf b, out;
+    char sha[65];
+
+    it_fork(&b, corrupt, code_len, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_menus_item_title_patch(&b, IT_M_OFF, IT_M_LEN, real_sha ? NULL : sha, real_sha ? NULL : sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_itemtitle_wrong_hash(void) { it_run(0, IT_CODE_LEN, 1); }
+static void case_itemtitle_wrong_first(void) { it_run(1, IT_CODE_LEN, 0); }
+static void case_itemtitle_wrong_last(void) { it_run((int)IT_WORDS, IT_CODE_LEN, 0); }
+static void case_itemtitle_short_code(void) { it_run(0, 0x7000u, 0); }
+static void case_itemtitle_wrong_result(void) { it_run(0, IT_CODE_LEN, 0); }
+
+/* success: the output equals the fork built with the new words, and the input is untouched */
+static void case_itemtitle_patch_ok(void)
+{
+    ch_buf b, e, b0, out;
+    char sha_in[65], sha_out[65];
+
+    it_fork(&b, 0, IT_CODE_LEN, 0);
+    it_fork(&b0, 0, IT_CODE_LEN, 0);
+    it_fork(&e, 0, IT_CODE_LEN, 1);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_menus_item_title_patch(&b, IT_M_OFF, IT_M_LEN, sha_in, sha_out, &out);
+    if (out.len != e.len || memcmp(out.p, e.p, e.len) != 0 || memcmp(b.p, b0.p, b.len) != 0) {
+        fprintf(stderr, "itemtitle_patch_ok: the patched fork or the input differs\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* the real Menus member of the batch 11 MenusBundle (offset 0x1F0, length 0x1FFF0) */
+static void case_itemtitle_real_ok(void)
+{
+    ch_buf b, r, out;
+
+    if (!fbb20_read_pair("itemtitle_real_ok", "/build/b12ops/MenusBundle.data", "/build/b12ops/MenusBundle.data",
+                         &b, &r))
+        return;
+    ch_stage4b_test_menus_item_title_patch(&b, 0x1F0u, 0x1FFF0u, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ gx_reset_public_entry_depth */
+static const uint32_t gxd_at[] = {
+    0x0003F6D8u, 0x0003F6DCu, 0x0003F6E0u, 0x0003F6E4u, 0x0003F6E8u, 0x0003F6ECu,
+    0x0003F6F0u, 0x0003F6F4u, 0x0003F6F8u, 0x0003F6FCu,
+};
+static const uint32_t gxd_before[] = {
+    0x80A10018u, 0x2C850001u, 0x40860020u, 0x80E2FFECu, 0x81070000u, 0x81480010u,
+    0x39600001u, 0x916A0030u, 0x5563063Eu, 0x4E800020u,
+};
+static const uint32_t gxd_after[] = {
+    0x80A10018u, 0x80E2FFECu, 0x81070000u, 0x81480010u, 0x68A30001u, 0x7C630034u,
+    0x5463D97Eu, 0x686B0001u, 0x916A0030u, 0x4E800020u,
+};
+static const b11_op b11_gxd = { gxd_at, gxd_before, gxd_after, sizeof gxd_at / sizeof gxd_at[0],
+    ch_stage4b_test_gx_reset_entry_patch };
+
+static void case_gxdepth_wrong_hash(void) { b11_case(&b11_gxd, 0, 1); }
+static void case_gxdepth_wrong_first(void) { b11_case(&b11_gxd, 1, 0); }
+static void case_gxdepth_wrong_last(void) { b11_case(&b11_gxd, 10, 0); }
+static void case_gxdepth_wrong_result(void) { b11_case(&b11_gxd, 0, 0); }
+static void case_gxdepth_twice(void) { b11_twice(&b11_gxd); }
+static void case_gxdepth_patch_ok(void) { b11_patch_ok(&b11_gxd); }
+
+static void case_gxdepth_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("gxdepth_real_ok", "/build/b12ops/GXCoreGraphics.data", "/build/b12ops/GXCoreGraphics.data",
+                         &b, &r))
+        return;
+    ch_stage4b_test_gx_reset_entry_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ nvram_heathrow_direct */
+static const uint32_t nvd_at[] = {
+    0x0000005Cu, 0x000000A0u, 0x000000A4u, 0x000000A8u, 0x000000ACu, 0x000000B0u,
+    0x000000B4u, 0x000000B8u, 0x000000BCu, 0x000000C0u, 0x000000C4u, 0x000000C8u,
+    0x000000CCu, 0x000000D0u, 0x000000D4u,
+};
+static const uint32_t nvd_before[] = {
+    0x38800014u, 0x388200B8u, 0x30840020u, 0x38610050u, 0x48000979u, 0x80410014u,
+    0x2C030000u, 0x40820014u, 0x38820190u, 0x38A00001u, 0x90A40004u, 0x48000010u,
+    0x38C20190u, 0x38E00000u, 0x90E60004u,
+};
+static const uint32_t nvd_after[] = {
+    0x38800018u, 0x88610055u, 0x38C20190u, 0x38E00001u, 0x2C030065u, 0x41820010u,
+    0x2C030047u, 0x41820008u, 0x38E00000u, 0x90E60004u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u,
+};
+static const b11_op b11_nvd = { nvd_at, nvd_before, nvd_after, sizeof nvd_at / sizeof nvd_at[0],
+    ch_stage4b_test_nvram_heathrow_patch };
+
+static void case_nvdirect_wrong_hash(void) { b11_case(&b11_nvd, 0, 1); }
+static void case_nvdirect_wrong_first(void) { b11_case(&b11_nvd, 1, 0); }
+static void case_nvdirect_wrong_last(void) { b11_case(&b11_nvd, 15, 0); }
+static void case_nvdirect_wrong_result(void) { b11_case(&b11_nvd, 0, 0); }
+static void case_nvdirect_twice(void) { b11_twice(&b11_nvd); }
+static void case_nvdirect_patch_ok(void) { b11_patch_ok(&b11_nvd); }
+
+static void case_nvdirect_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("nvdirect_real_ok", "/build/b12ops/NVRAMCudaPluginGrC.data",
+                         "/build/b12ops/NVRAMCudaPluginGrC.data", &b, &r))
+        return;
+    ch_stage4b_test_nvram_heathrow_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ files_async_record_release */
+static const uint32_t far_at[] = {
+    0x00019B48u, 0x00019B4Cu, 0x00019B50u, 0x00019B54u, 0x00019B58u, 0x00019B5Cu,
+    0x00019B80u, 0x00019B84u, 0x00019B88u, 0x00019B8Cu, 0x00019B90u, 0x00019B94u,
+    0x00019B98u, 0x00019B9Cu, 0x00019BA0u, 0x00019BA4u, 0x00019C98u, 0x00019C9Cu,
+    0x00019CA0u, 0x00019CA4u, 0x00019CA8u, 0x00019CACu, 0x00019CB0u, 0x00019CB4u,
+    0x00019CB8u, 0x00019CBCu, 0x00019CC0u, 0x00019CC4u, 0x00019CC8u, 0x00019CCCu,
+    0x00019CD0u, 0x00019CD4u, 0x00019CD8u, 0x00019CDCu, 0x00019CE0u, 0x00019CE4u,
+    0x00019CE8u, 0x00019CECu, 0x00019CF0u, 0x00019CF4u, 0x00019CF8u, 0x00019CFCu,
+    0x00019D00u, 0x00019D04u, 0x00019D08u, 0x00019D0Cu, 0x00019D10u, 0x00019D18u,
+    0x00019D1Cu, 0x00019D20u, 0x00019D24u, 0x00019D28u, 0x00019D30u, 0x00019D34u,
+    0x00019D38u, 0x00019D3Cu, 0x00019D40u, 0x00019D44u, 0x00019D48u, 0x00019D4Cu,
+    0x00019D50u, 0x00019D54u, 0x00019D58u, 0x00019D5Cu, 0x00019D60u, 0x00019D64u,
+    0x00019D68u, 0x00019D6Cu, 0x00019D74u, 0x00019D78u, 0x00019D7Cu, 0x00019D80u,
+    0x00019D84u, 0x00019D88u, 0x00019D8Cu, 0x00019D90u, 0x00019D94u, 0x00019D98u,
+    0x00019D9Cu, 0x00019DA0u, 0x00019DA4u, 0x00019DA8u, 0x00019DACu, 0x00019DB0u,
+    0x00019DB4u, 0x00019DB8u, 0x00019DBCu, 0x00019DC0u, 0x00019DC4u, 0x00019DC8u,
+    0x00019DCCu, 0x00019DD0u, 0x00019DD4u, 0x00019DD8u, 0x00019DDCu, 0x00019DE0u,
+    0x00019DE4u, 0x00019DE8u, 0x00019DECu, 0x00019DF0u, 0x00019DF4u, 0x00019DF8u,
+    0x00019DFCu, 0x00019E00u, 0x00019E04u, 0x00019E08u, 0x00019E0Cu, 0x00019E10u,
+    0x00019E14u, 0x00019E18u, 0x00019ED8u, 0x00019EDCu, 0x00019EE0u, 0x00019EE4u,
+    0x00019EE8u, 0x00019EECu, 0x00019EF0u, 0x00019EF4u, 0x00019EF8u, 0x00019EFCu,
+    0x00019F00u, 0x00019F04u, 0x00019F08u, 0x00019F0Cu, 0x00019F10u, 0x00019F14u,
+    0x00019F18u, 0x00019F1Cu, 0x00019F20u, 0x00019F24u, 0x00019F28u, 0x00019F2Cu,
+    0x00019F30u, 0x00019F34u, 0x00019F38u, 0x00019F3Cu, 0x00019F40u, 0x00019F44u,
+    0x00019F48u, 0x00019F4Cu, 0x00019F50u, 0x00019F54u, 0x00019F58u, 0x00019F5Cu,
+    0x0001A06Cu, 0x0001A070u, 0x0001A074u, 0x0001A078u, 0x0001A07Cu, 0x0001A080u,
+    0x0001A084u, 0x0001A088u, 0x0001A08Cu, 0x0001A090u, 0x0001A094u, 0x0001A098u,
+    0x0001A09Cu, 0x0001A0A0u, 0x0001A0A4u, 0x0001A0A8u, 0x0001A0ACu, 0x0001A0B0u,
+    0x0001A0B8u, 0x0001A0BCu, 0x0001A0C0u, 0x0001A0C4u, 0x0001A0C8u, 0x0001A0CCu,
+    0x0001A0D0u, 0x0001A0D4u, 0x0001A0D8u,
+};
+static const uint32_t far_before[] = {
+    0x8082FFD4u, 0x4800C275u, 0x80410014u, 0x90610038u, 0x80810038u, 0x2C040000u,
+    0x90610038u, 0x80810038u, 0x2C040000u, 0x41820014u, 0x8062FF70u, 0x306300E8u,
+    0x4800C091u, 0x80410014u, 0x80610058u, 0xA0830016u, 0x9061003Cu, 0x8081003Cu,
+    0x2C040000u, 0x41820014u, 0x8062FF70u, 0x30630188u, 0x4800BF79u, 0x80410014u,
+    0x8082FFD8u, 0x80640000u, 0x38800002u, 0x4800B91Du, 0x80410014u, 0x9061003Cu,
+    0x8081003Cu, 0x2C040000u, 0x41820014u, 0x8062FF70u, 0x306301C4u, 0x4800BF45u,
+    0x80410014u, 0x8062FFD0u, 0x4800B909u, 0x80410014u, 0x9061003Cu, 0x8081003Cu,
+    0x2C040000u, 0x41820014u, 0x8062FF70u, 0x30630200u, 0x4800BF19u, 0x8062FFD4u,
+    0x80830002u, 0x90810040u, 0x8062FFD0u, 0x4800BB41u, 0x9061003Cu, 0x8081003Cu,
+    0x2C040000u, 0x41820014u, 0x8062FF70u, 0x30630224u, 0x4800BEE1u, 0x80410014u,
+    0x80610040u, 0x2C030000u, 0x4182FF1Cu, 0x80610040u, 0x480000F9u, 0x60000000u,
+    0x8062FFD0u, 0x4800B88Du, 0x9061003Cu, 0x8081003Cu, 0x2C040000u, 0x41820014u,
+    0x8062FF70u, 0x3063024Cu, 0x4800BE9Du, 0x80410014u, 0x80610040u, 0x8082FFD4u,
+    0x4800BB45u, 0x80410014u, 0x9061003Cu, 0x8081003Cu, 0x2C040000u, 0x41820014u,
+    0x8062FF70u, 0x30630270u, 0x4800BE6Du, 0x80410014u, 0x80610040u, 0xA0830016u,
+    0x548407FFu, 0x4182FF48u, 0x80A2FFD8u, 0x80650000u, 0x38800001u, 0x4800B879u,
+    0x80410014u, 0x9061003Cu, 0x8081003Cu, 0x2C040000u, 0x4182FF24u, 0x8062FF70u,
+    0x30630298u, 0x4800BE29u, 0x80410014u, 0x4BFFFF10u, 0x4BFFFF0Cu, 0x4BFFFE64u,
+    0x4BFFFF04u, 0x4BFFFE5Cu, 0x548407BDu, 0x41820070u, 0x80A10058u, 0x80C5000Cu,
+    0x80E6000Cu, 0x2C870000u, 0x4186005Cu, 0x3902029Cu, 0x81210058u, 0x91090010u,
+    0x81410058u, 0x39600005u, 0xB16A0004u, 0x4800BA4Du, 0x80410014u, 0x80810058u,
+    0x38A00000u, 0x7CA62B78u, 0x4800B901u, 0x80410014u, 0x90610038u, 0x80810038u,
+    0x2C040000u, 0x4182002Cu, 0x8062FF70u, 0x30630368u, 0x4800BCE9u, 0x80410014u,
+    0x48000018u, 0x80610058u, 0xA8830014u, 0x80A10058u, 0x80C5000Cu, 0xB0860010u,
+    0x806100A8u, 0xA8830014u, 0x80A100A8u, 0x80C5000Cu, 0xB0860010u, 0x38810038u,
+    0x38604F0Fu, 0x7C9F2378u, 0x4800C07Du, 0x80410014u, 0x808100A8u, 0x80A4000Cu,
+    0x8065000Cu, 0x80C100A8u, 0x80A6000Cu, 0x38809802u, 0x3C840001u, 0x4800C071u,
+    0x7FE4FB78u, 0x38604F0Fu, 0x4800C079u, 0x80410014u, 0x38210090u, 0x80010008u,
+    0x7C0803A6u, 0x83E1FFFCu, 0x4E800020u,
+};
+static const uint32_t far_after[] = {
+    0xA0830016u, 0xB081003Eu, 0x8082FFD4u, 0x4800C26Du, 0x80410014u, 0x2C030000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0xA081003Eu, 0x60000000u, 0x2C030000u, 0x41820014u,
+    0x8062FF70u, 0x30630188u, 0x4800BF81u, 0x80410014u, 0x8082FFD8u, 0x80640000u,
+    0x38800002u, 0x4800B925u, 0x80410014u, 0x2C030000u, 0x41820014u, 0x8062FF70u,
+    0x306301C4u, 0x4800BF55u, 0x80410014u, 0x8062FFD0u, 0x4800B919u, 0x80410014u,
+    0x2C030000u, 0x41820014u, 0x8062FF70u, 0x30630200u, 0x4800BF31u, 0x80410014u,
+    0x8062FFD4u, 0x80830002u, 0x90810040u, 0x8062FFD0u, 0x4800BB59u, 0x2C030000u,
+    0x41820014u, 0x8062FF70u, 0x30630224u, 0x4800BF01u, 0x80610040u, 0x2C030000u,
+    0x4182FF3Cu, 0x4800011Du, 0x8062FFD0u, 0x4800B8B5u, 0x80410014u, 0x2C030000u,
+    0x41820014u, 0x8062FF70u, 0x3063024Cu, 0x4800BECDu, 0x80410014u, 0x80610040u,
+    0x8082FFD4u, 0x4800BB75u, 0x80610040u, 0xA0830016u, 0x548507FFu, 0x41820034u,
+    0x80A2FFD8u, 0x80650000u, 0x38800001u, 0x4800B8C9u, 0x80410014u, 0x2C030000u,
+    0x41820014u, 0x8062FF70u, 0x30630298u, 0x4800BE81u, 0x80410014u, 0x4BFFFF50u,
+    0x8062FFD0u, 0x4800BAB1u, 0x80410014u, 0x80610040u, 0xA0830016u, 0x548407BDu,
+    0x4182FF10u, 0x80A30010u, 0x2C050000u, 0x4182003Cu, 0x4800BB7Du, 0x80410014u,
+    0x80810040u, 0x38A00000u, 0x38C00000u, 0x4800BA31u, 0x80410014u, 0x2C030000u,
+    0x41820014u, 0x8062FF70u, 0x30630368u, 0x4800BE21u, 0x80410014u, 0x4BFFFECCu,
+    0x48000ED9u, 0x4BFFFEC4u, 0x80C3000Cu, 0x548407BDu, 0x41820024u, 0x80E6000Cu,
+    0x2C070000u, 0x41820018u, 0x3902029Cu, 0x91030010u, 0x39600005u, 0xB1630004u,
+    0x48000060u, 0x38000000u, 0x90030010u, 0xA8830014u, 0xB0860010u, 0x4800004Cu,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u,
+    0xA8830014u, 0x80C3000Cu, 0xB0860010u, 0x3BE10038u, 0x7FE4FB78u, 0x38604F0Fu,
+    0x4800C085u, 0x80410014u, 0x80A100A8u, 0x80A5000Cu, 0x8065000Cu, 0x38809802u,
+    0x3C840001u, 0x4800C081u, 0x80410014u, 0x7FE4FB78u, 0x38604F0Fu, 0x4800C089u,
+    0x806100A8u, 0x48000C31u, 0x38210090u, 0x80010008u, 0x7C0803A6u, 0x83E1FFFCu,
+    0x4E800020u, 0x60000000u, 0x60000000u,
+};
+static const b11_op b11_far = { far_at, far_before, far_after, sizeof far_at / sizeof far_at[0],
+    ch_stage4b_test_files_async_record_patch };
+
+static void case_asyncrec_wrong_hash(void) { b11_case(&b11_far, 0, 1); }
+static void case_asyncrec_wrong_first(void) { b11_case(&b11_far, 1, 0); }
+static void case_asyncrec_wrong_last(void) { b11_case(&b11_far, (int)(sizeof far_at / sizeof far_at[0]), 0); }
+static void case_asyncrec_wrong_result(void) { b11_case(&b11_far, 0, 0); }
+static void case_asyncrec_twice(void) { b11_twice(&b11_far); }
+static void case_asyncrec_patch_ok(void) { b11_patch_ok(&b11_far); }
+
+static void case_asyncrec_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("asyncrec_real_ok", "/build/b12ops/Files.data", "/build/b12ops/Files.data", &b, &r))
+        return;
+    ch_stage4b_test_files_async_record_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ displays_apply_saved_prefs (F-53) */
+static const uint32_t dp_at[] = {
+    0x00000CE8u, 0x00000CECu, 0x00000CF0u, 0x00000CF4u, 0x00000CF8u,
+};
+static const uint32_t dp_before[] = {
+    0x80C1004Cu, 0x38E00001u, 0x98E60025u, 0x48000004u, 0x81010048u,
+};
+static const uint32_t dp_after[] = {
+    0x80C1004Cu, 0x38E00000u, 0x98E60025u, 0x48000004u, 0x81010048u,
+};
+#define DP_M_OFF 0x40u
+#define DP_CODE_OFF 0x80u
+#define DP_CODE_LEN 0xE00u
+#define DP_M_LEN (DP_CODE_OFF + DP_CODE_LEN)
+
+/* A data fork with a DisplayLib-like member at DP_M_OFF. corrupt: 0 none, else old word corrupt - 1 is wrong. */
+static void dp_fork(ch_buf *b, int corrupt, uint32_t code_len, int after)
+{
+    uint8_t *m;
+    uint32_t i;
+    size_t k;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, DP_M_OFF + DP_M_LEN + 0x40u);
+    m = b->p + DP_M_OFF;
+    memcpy(m, "Joy!peffpwpc", 12);
+    put16(m + 32, 2);
+    put16(m + 34, 2);
+    ae_sechdr(m + 40, code_len, code_len, code_len, DP_CODE_OFF, 0);
+    for (i = 0; i + 4 <= DP_CODE_LEN; i += 4)
+        put32(m + DP_CODE_OFF + i, 0x7C000000u + i);
+    for (k = 0; k < 5; k++)
+        put32(m + DP_CODE_OFF + dp_at[k], after ? dp_after[k] : dp_before[k]);
+    if (corrupt)
+        m[DP_CODE_OFF + dp_at[corrupt - 1] + 3] ^= 0x02;
+}
+
+static void dp_run(int corrupt, uint32_t code_len, int real_sha)
+{
+    ch_buf b, out;
+    char sha[65];
+
+    dp_fork(&b, corrupt, code_len, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_displays_prefs_patch(&b, DP_M_OFF, DP_M_LEN, real_sha ? NULL : sha, real_sha ? NULL : sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_dispprefs_wrong_hash(void) { dp_run(0, DP_CODE_LEN, 1); }
+static void case_dispprefs_wrong_first(void) { dp_run(1, DP_CODE_LEN, 0); }
+static void case_dispprefs_wrong_site(void) { dp_run(2, DP_CODE_LEN, 0); }
+static void case_dispprefs_wrong_last(void) { dp_run(5, DP_CODE_LEN, 0); }
+static void case_dispprefs_short_code(void) { dp_run(0, 0xCF0u, 0); }
+static void case_dispprefs_wrong_result(void) { dp_run(0, DP_CODE_LEN, 0); }
+
+/* a second run: the patched fork is refused by its hash */
+static void case_dispprefs_twice(void)
+{
+    ch_buf b, e, out, again;
+    char sha_in[65], sha_out[65];
+
+    dp_fork(&b, 0, DP_CODE_LEN, 0);
+    dp_fork(&e, 0, DP_CODE_LEN, 1);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_displays_prefs_patch(&b, DP_M_OFF, DP_M_LEN, sha_in, sha_out, &out);
+    ch_stage4b_test_displays_prefs_patch(&out, DP_M_OFF, DP_M_LEN, sha_in, sha_out, &again);
+    g_hook_returned = 1;
+}
+
+/* success: the output equals the fork built with the new words, and the input is untouched */
+static void case_dispprefs_patch_ok(void)
+{
+    ch_buf b, b0, e, out;
+    char sha_in[65], sha_out[65];
+
+    dp_fork(&b, 0, DP_CODE_LEN, 0);
+    dp_fork(&b0, 0, DP_CODE_LEN, 0);
+    dp_fork(&e, 0, DP_CODE_LEN, 1);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_displays_prefs_patch(&b, DP_M_OFF, DP_M_LEN, sha_in, sha_out, &out);
+    if (out.len != e.len || memcmp(out.p, e.p, e.len) != 0 || memcmp(b.p, b0.p, b.len) != 0) {
+        fprintf(stderr, "dispprefs_patch_ok: the patched fork or the input differs\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* the real DisplayLib member of D11E4's Displays library (offset 0xEE0) */
+static void case_dispprefs_real_ok(void)
+{
+    ch_buf b, r, out;
+
+    if (!fbb20_read_pair("dispprefs_real_ok", "/build/b12ops/Displays.data", "/build/b12ops/Displays.data", &b, &r))
+        return;
+    ch_stage4b_test_displays_prefs_patch(&b, 0xEE0u, b.len - 0xEE0u, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ drawing below 256 colours (F-56, F-57) */
+static const uint32_t qd_at[] = { 0x31F8u, 0x3088u, 0x3B3Cu, 0x39B4u };
+static const uint32_t qd_len[] = { 0x0C8u, 0x150u, 0x0DCu, 0x168u };
+static const uint32_t qd_first[] = { 0x9421FFC0u, 0x9421FFB0u, 0x9421FFC0u, 0x9421FFC0u };
+#define QD_CODE 0xB30u
+#define QD_FILE (QD_CODE + 0x3C40u)
+
+/* The four routines at their places: first word, blr as the last one, a zero word behind. corrupt: 0 none,
+ * 1 first word, 2 blr, 3 the word behind (of the last routine). */
+static void qd_fork(ch_buf *b, int corrupt)
+{
+    size_t r;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, QD_FILE);
+    for (r = 0; r < 4; r++) {
+        put32(b->p + QD_CODE + qd_at[r], qd_first[r]);
+        put32(b->p + QD_CODE + qd_at[r] + qd_len[r] - 4, 0x4E800020u);
+    }
+    if (corrupt == 1)
+        put32(b->p + QD_CODE + qd_at[3], 0x60000000u);
+    if (corrupt == 2)
+        put32(b->p + QD_CODE + qd_at[3] + qd_len[3] - 4, 0x60000000u);
+    if (corrupt == 3)
+        put32(b->p + QD_CODE + qd_at[3] + qd_len[3], 1u);
+}
+
+static void qd_run(int corrupt)
+{
+    ch_buf b, out;
+    char sha[65];
+
+    qd_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_qdtext_patch(&b, sha, sha, &out);
+    g_hook_returned = 1;
+}
+static void case_qdtext_wrong_first(void) { qd_run(1); }
+static void case_qdtext_wrong_end(void) { qd_run(2); }
+static void case_qdtext_wrong_after(void) { qd_run(3); }
+static void case_qdtext_wrong_result(void) { qd_run(0); }
+static void case_qdtext_wrong_hash(void)
+{
+    ch_buf b, out;
+
+    qd_fork(&b, 0);
+    ch_stage4b_test_qdtext_patch(&b, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* the real library: only the four routines change, their tails are nops; a second run is refused */
+static void case_qdtext_real_ok(void)
+{
+    ch_buf b, r, out;
+    size_t i, k, outside = 0;
+
+    if (!fbb20_read_pair("qdtext_real_ok", "/build/b12ops/QuickdrawText_pm7500.data",
+                         "/build/b12ops/QuickdrawText_pm7500.data", &b, &r))
+        return;
+    ch_stage4b_test_qdtext_patch(&b, NULL, NULL, &out);
+    for (i = 0; i < b.len; i++) {
+        for (k = 0; k < 4 && !(i >= QD_CODE + qd_at[k] && i < QD_CODE + qd_at[k] + qd_len[k]); k++)
+            ;
+        if (k == 4 && out.p[i] != b.p[i])
+            outside++;
+    }
+    if (out.len != b.len || outside != 0 || ch_rd32(out.p + QD_CODE + qd_at[0] + qd_len[0] - 4) != 0x60000000u) {
+        fprintf(stderr, "qdtext_real_ok: unexpected output\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+static void case_qdtext_twice(void)
+{
+    ch_buf b, r, out, again;
+
+    if (!fbb20_read_pair("qdtext_twice", "/build/b12ops/QuickdrawText_pm7500.data",
+                         "/build/b12ops/QuickdrawText_pm7500.data", &b, &r)) {
+        fprintf(stderr, "refusing the narrow glyph patch (skipped)\n");
+        exit(1);
+    }
+    ch_stage4b_test_qdtext_patch(&b, NULL, NULL, &out);
+    ch_stage4b_test_qdtext_patch(&out, NULL, NULL, &again);
+    g_hook_returned = 1;
+}
+
+/* A theme resource fork with two 16 x 2 'pxm#' lists of one picture: the first with a blank bitmap, the
+ * second with one dot. */
+#define TH_N 36u /* 24 + mask 4 + bitmap 4 + picture 4 */
+#define TH_DATA 16u
+#define TH_DLEN (2u * (4u + TH_N))
+#define TH_MAP (TH_DATA + TH_DLEN)
+#define TH_MLEN (28u + 2u + 8u + 2u * 12u)
+
+static void th_fork(ch_buf *b, unsigned first_limit, int compressed, uint32_t res_len)
+{
+    uint8_t *map;
+    unsigned k;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, TH_MAP + TH_MLEN);
+    put32(b->p, TH_DATA);
+    put32(b->p + 4, TH_MAP);
+    put32(b->p + 8, TH_DLEN);
+    put32(b->p + 12, TH_MLEN);
+    map = b->p + TH_MAP;
+    put16(map + 24, 28);                    /* type list */
+    put16(map + 28, 0);                     /* one type */
+    memcpy(map + 30, "pxm#", 4);
+    put16(map + 34, 1);                     /* two resources */
+    put16(map + 36, 10);                    /* references, from the type list */
+    for (k = 0; k < 2; k++) {
+        uint8_t *d = b->p + TH_DATA + k * (4u + TH_N);
+        uint8_t *re = map + 38 + 12 * k;
+        put32(d, k ? TH_N : res_len);
+        d += 4;
+        put16(d + 8, 2);                    /* rect 0, 0, 2, 16 */
+        put16(d + 10, 16);
+        put16(d + 12, 4);
+        put16(d + 14, k ? 8 : first_limit);
+        put16(d + 22, 1);
+        d[24] = 0xFF;                       /* mask */
+        d[32] = 0x12;                       /* picture */
+        if (k)
+            d[28] = 0x80;                   /* the bitmap of the second list */
+        put16(re, 128 + k);
+        put32(re + 4, k * (4u + TH_N));
+        if (compressed)
+            re[4] = 1;
+    }
+}
+
+static void th_run(unsigned want, int compressed, uint32_t res_len, int real_sha)
+{
+    ch_buf b, out;
+    char sha[65];
+
+    th_fork(&b, 8, compressed, res_len);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_theme_patch(&b, real_sha ? NULL : sha, sha, want, 0, &out);
+    g_hook_returned = 1;
+}
+static void case_themebw_wrong_hash(void) { th_run(1, 0, TH_N, 1); }
+static void case_themebw_wrong_count(void) { th_run(2, 0, TH_N, 0); }
+static void case_themebw_compressed(void) { th_run(1, 1, TH_N, 0); }
+static void case_themebw_overrun(void) { th_run(1, 0, 0x4000u, 0); }
+static void case_themebw_short(void) { th_run(1, 0, 30u, 0); }
+static void case_themebw_wrong_result(void) { th_run(1, 0, TH_N, 0); }
+
+/* only the blank list's limit changes; a second run finds nothing to change */
+static void case_themebw_patch_ok(void)
+{
+    ch_buf b, b0, e, out;
+    char sha_in[65], sha_out[65];
+
+    th_fork(&b, 8, 0, TH_N);
+    th_fork(&b0, 8, 0, TH_N);
+    th_fork(&e, 1, 0, TH_N);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_theme_patch(&b, sha_in, sha_out, 1, 0, &out);
+    if (out.len != e.len || memcmp(out.p, e.p, e.len) != 0 || memcmp(b.p, b0.p, b.len) != 0) {
+        fprintf(stderr, "themebw_patch_ok: the patched fork or the input differs\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+static void case_themebw_twice(void)
+{
+    ch_buf e, out;
+    char sha[65];
+
+    th_fork(&e, 1, 0, TH_N);
+    ch_sha256_hex(e.p, e.len, sha);
+    ch_stage4b_test_theme_patch(&e, sha, sha, 1, 0, &out); /* 0 lists left, 1 expected */
+    g_hook_returned = 1;
+}
+
+static void case_themebw_real_ok(void)
+{
+    static const char *const f[3] = { "/build/b12ops/Default_Theme_pm7500.rsrc",
+                                      "/build/b12ops/Default_Theme_pm7100.rsrc",
+                                      "/build/b12ops/Z_Theme_pm7500.rsrc" };
+    static const unsigned want[3] = { 86, 86, 26 };
+    int k;
+
+    for (k = 0; k < 3; k++) {
+        ch_buf b, r, out;
+        size_t i, changed = 0;
+        if (!fbb20_read_pair("themebw_real_ok", f[k], f[k], &b, &r))
+            return;
+        ch_stage4b_test_theme_patch(&b, NULL, NULL, 0, k == 2, &out);
+        for (i = 0; i < b.len; i++)
+            changed += b.p[i] != out.p[i];
+        if (out.len != b.len || changed != want[k]) {
+            fprintf(stderr, "themebw_real_ok: %zu bytes changed\n", changed);
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
+/* AppearanceBundle: the twelve words at code+0xA554. corrupt: 0 none, else word corrupt - 1 is wrong. */
+static const uint32_t fr_before[] = {
+    0xA06100FAu, 0x2F830001u, 0x409E0028u, 0x8081005Cu, 0x38840008u, 0x38840000u, 0x80A1005Cu, 0xA1050006u, 0x80C10058u, 0x7D0641D6u, 0x7C844214u, 0x9081005Cu,
+};
+static const uint32_t fr_after[] = {
+    0xA06100FAu, 0x2F830001u, 0x409E0028u, 0xA10C0006u, 0x7D0A41D6u, 0x7C8C4214u, 0xA0A4000Eu, 0x2F850000u, 0x419E0010u, 0x38840008u, 0x9081005Cu, 0x60000000u,
+};
+#define FR_CODE 0x1950u
+#define FR_AT 0xA554u
+static void fr_fork(ch_buf *b, const uint32_t *words, int corrupt)
+{
+    int k;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, FR_CODE + FR_AT + 0x40u);
+    for (k = 0; k < 12; k++)
+        put32(b->p + FR_CODE + FR_AT + 4 * k, words[k]);
+    if (corrupt)
+        b->p[FR_CODE + FR_AT + 4 * (corrupt - 1) + 3] ^= 0x04;
+}
+static void fr_run(int corrupt)
+{
+    ch_buf b, out;
+    char sha[65];
+
+    fr_fork(&b, fr_before, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_frame_patch(&b, sha, sha, &out);
+    g_hook_returned = 1;
+}
+static void case_framerings_wrong_first(void) { fr_run(1); }
+static void case_framerings_wrong_last(void) { fr_run(12); }
+static void case_framerings_wrong_result(void) { fr_run(0); }
+static void case_framerings_wrong_hash(void)
+{
+    ch_buf b, out;
+
+    fr_fork(&b, fr_before, 0);
+    ch_stage4b_test_frame_patch(&b, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+static void case_framerings_patch_ok(void)
+{
+    ch_buf b, e, out;
+    char sha_in[65], sha_out[65];
+
+    fr_fork(&b, fr_before, 0);
+    fr_fork(&e, fr_after, 0);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_frame_patch(&b, sha_in, sha_out, &out);
+    if (out.len != e.len || memcmp(out.p, e.p, e.len) != 0) {
+        fprintf(stderr, "framerings_patch_ok: the patched fork differs\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+static void case_framerings_twice(void)
+{
+    ch_buf e, out;
+    char sha[65];
+
+    fr_fork(&e, fr_after, 0);
+    ch_sha256_hex(e.p, e.len, sha);
+    ch_stage4b_test_frame_patch(&e, sha, sha, &out);
+    g_hook_returned = 1;
+}
+static void case_framerings_real_ok(void)
+{
+    ch_buf b, r, out;
+
+    if (!fbb20_read_pair("framerings_real_ok", "/build/b12ops/AB_pm7500.data", "/build/b12ops/AB_pm7500.data", &b,
+                         &r))
+        return;
+    ch_stage4b_test_frame_patch(&b, NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ sound_family_output_info */
+static const uint32_t sfoi_at[] = {
+    0x00001888u, 0x0000188Cu, 0x00001890u, 0x00001894u, 0x00001898u, 0x0000189Cu, 0x000018A0u, 0x000018A4u,
+};
+static const uint32_t sfoi_before[] = {
+    0x38A0FFCEu, 0x90A1009Cu, 0x8062FFDCu, 0x30630D1Cu, 0x4800026Du, 0x80410014u, 0x48000018u, 0x48000014u,
+};
+static const uint32_t sfoi_after[] = {
+    0x80C1004Cu, 0x80680004u, 0x38880008u, 0x81860018u, 0x480005CDu, 0x80410014u, 0x9061009Cu, 0x48000014u,
+};
+static const b11_op b11_sfoi = { sfoi_at, sfoi_before, sfoi_after, sizeof sfoi_at / sizeof sfoi_at[0],
+    ch_stage4b_test_sound_family_patch };
+
+static void case_sfoutput_wrong_hash(void) { b11_case(&b11_sfoi, 0, 1); }
+static void case_sfoutput_wrong_first(void) { b11_case(&b11_sfoi, 1, 0); }
+static void case_sfoutput_wrong_last(void) { b11_case(&b11_sfoi, 8, 0); }
+static void case_sfoutput_wrong_result(void) { b11_case(&b11_sfoi, 0, 0); }
+static void case_sfoutput_twice(void) { b11_twice(&b11_sfoi); }
+static void case_sfoutput_patch_ok(void) { b11_patch_ok(&b11_sfoi); }
+
+static void case_sfoutput_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("sfoutput_real_ok", "/build/snd/SoundFamily.data", "/build/snd/SoundFamily.data", &b, &r))
+        return;
+    ch_stage4b_test_sound_family_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ sound_component_volume.
+ * The wrong-hash and wrong-shape cases run on made-up bytes; the others need copies of SoundBundle's two
+ * forks under build/snd (not in the repository) and are skipped without them. */
+static void sbv_made_up(int override)
+{
+    ch_buf d, r, out;
+    char sha[65];
+
+    ch_buf_init(&d);
+    ch_buf_zero(&d, 0x1000);
+    ch_buf_init(&r);
+    ch_buf_zero(&r, 0x100);
+    ch_sha256_hex(d.p, d.len, sha);
+    ch_stage4b_test_sound_component_patch(&d, &r, override ? sha : NULL, NULL, &out);
+    g_hook_returned = 1;
+}
+
+static void case_sbvolume_wrong_hash(void) { sbv_made_up(0); }
+static void case_sbvolume_wrong_shape(void) { sbv_made_up(1); }
+
+/* mode 0 the patch itself, 1 a changed word, 2 a changed cfrg number, 3 an unexpected result, 4 twice */
+static void sbv_real(const char *name, int mode)
+{
+    ch_buf d, r, out, again;
+    char sha[65];
+    size_t i;
+
+    if (!fbb20_read_pair(name, "/build/snd/SoundBundle.data", "/build/snd/SoundBundle.rsrc", &d, &r))
+        return;
+    if (mode == 1) {
+        /* the code section's container offset is in section header 0 */
+        d.p[ch_rd32(d.p + 40 + 20) + 0xE73Cu + 3] ^= 0x01;
+    }
+    if (mode == 2) {
+        for (i = 0; i + 4 <= r.len; i += 2)
+            if (ch_rd32(r.p + i) == 0x930u)
+                r.p[i + 3] ^= 0x01;
+    }
+    ch_sha256_hex(d.p, d.len, sha);
+    ch_stage4b_test_sound_component_patch(&d, &r, mode == 1 ? sha : NULL, mode == 3 ? sha : NULL, &out);
+    if (mode == 4)
+        ch_stage4b_test_sound_component_patch(&out, &r, NULL, NULL, &again);
+    if (out.len < 0x930u || memcmp(out.p + out.len - 0x930u, d.p + d.len - 0x930u, 0x930u) != 0) {
+        fprintf(stderr, "sbvolume: the second fragment changed\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+static void case_sbvolume_wrong_word(void) { sbv_real("sbvolume_wrong_word", 1); }
+static void case_sbvolume_wrong_cfrg(void) { sbv_real("sbvolume_wrong_cfrg", 2); }
+static void case_sbvolume_wrong_result(void) { sbv_real("sbvolume_wrong_result", 3); }
+static void case_sbvolume_twice(void) { sbv_real("sbvolume_twice", 4); }
+static void case_sbvolume_real_ok(void) { sbv_real("sbvolume_real_ok", 0); }
+
 /* ------------------------------------------------------------------ lowmem_hwcfgflags (FBB-14).
  * A synthetic LowMem data fork: the code section at container offset 0x80, a word pattern, and the five old
  * words at code+0xB78, written out independently of stage4b.c. */
@@ -4386,6 +5193,92 @@ static void case_spell_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ the three install operations of B4 batch 12,
+ * on a copy in memory of the B2 source disk (the cases are registered only where that asset exists). */
+#define INSTALL_ASSET "/assets/disk-images/copland_b2_outer_banks.img"
+
+static void install_run(const char *op, const char *system_dir, int times)
+{
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    int i;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = system_dir;
+    for (i = 0; i < times; i++)
+        ch_stage4b_test_run_op(op, &img, &v, &in);
+    g_hook_returned = 1;
+}
+
+#define OWN_DIR GOLDENPATCH_SOURCE_ROOT "/config/pef/canonical"
+
+/* A folder whose file name is not the pinned one. */
+static const char *bad_dir(const char *name)
+{
+    static const char junk[] = "Joy!peffpwpc";
+    char path[128];
+
+    if (ch_mkdirs("gp_bad_system_files") != 0)
+        ch_die("cannot create the folder of the wrong file");
+    snprintf(path, sizeof path, "gp_bad_system_files/%s", name);
+    if (ch_write_file(path, (const uint8_t *)junk, sizeof junk) != 0)
+        ch_die("cannot write %s", path);
+    return "gp_bad_system_files";
+}
+
+static void case_powerinst_ok(void) { install_run("power_family_install", OWN_DIR, 1); }
+static void case_powerinst_twice(void) { install_run("power_family_install", OWN_DIR, 2); }
+static void case_powerinst_no_dir(void) { install_run("power_family_install", NULL, 1); }
+static void case_powerinst_wrong_pef(void) { install_run("power_family_install", bad_dir("PowerServer.pef"), 1); }
+static void case_panelinst_ok(void) { install_run("sounds_monitors_install", OWN_DIR, 1); }
+static void case_panelinst_twice(void) { install_run("sounds_monitors_install", OWN_DIR, 2); }
+static void case_panelinst_wrong_pef(void)
+{
+    install_run("sounds_monitors_install", bad_dir("SoundsMonitors.pef"), 1);
+}
+static void case_soundinst_unpatched(void) { install_run("sound_output_install", OWN_DIR, 1); }
+static void case_sfoutput_without_soundfpi(void) { install_run("sound_family_output_info", OWN_DIR, 1); }
+static void case_sbvolume_without_soundfpi(void) { install_run("sound_component_volume", OWN_DIR, 1); }
+
+/* ------------------------------------------------------------------ systemprocess_one_finder (F-55). The real
+ * fragment is a scratch copy that is not in the repository: those cases are registered only where it exists. */
+#define SP_DATA "/build/b12ops/SystemProcess.data"
+
+static void onefinder_run(const char *name, int mode)
+{
+    ch_buf d, r, out, again;
+    char sha[65];
+
+    if (!fbb20_read_pair(name, SP_DATA, SP_DATA, &d, &r))
+        return;
+    if (mode == 1) {
+        d.p[ch_rd32(d.p + 40 + 20) + 0x29Cu + 3] ^= 0x01; /* the second branch site */
+        ch_sha256_hex(d.p, d.len, sha);
+    }
+    ch_stage4b_test_one_finder_patch(&d, mode == 1 ? sha : NULL, NULL, &out);
+    if (mode == 2)
+        ch_stage4b_test_one_finder_patch(&out, NULL, NULL, &again);
+    g_hook_returned = 1;
+}
+
+static void case_onefinder_wrong_hash(void)
+{
+    ch_buf d, out;
+
+    ch_buf_init(&d);
+    ch_buf_zero(&d, 64);
+    ch_stage4b_test_one_finder_patch(&d, NULL, NULL, &out);
+}
+static void case_onefinder_wrong_word(void) { onefinder_run("onefinder_wrong_word", 1); }
+static void case_onefinder_twice(void) { onefinder_run("onefinder_twice", 2); }
+static void case_onefinder_real_ok(void) { onefinder_run("onefinder_real_ok", 0); }
+
 static const tc_case g_cases[] = {
     { "104_header_past_end", 1, "header points outside the fork", case_104_header_past_end },
     { "111_type_list", 1, "type list out of range", case_111_type_list },
@@ -4529,6 +5422,73 @@ static const tc_case g_cases[] = {
     { "f46_start_twice", 1, "refusing the F-46 patch", case_f46_start_twice },
     { "f46_start_patch_ok", 0, NULL, case_f46_start_patch_ok },
     { "f46_start_real_ok", 0, NULL, case_f46_start_real_ok },
+    { "qdtext_wrong_hash", 1, "refusing the narrow glyph patch", case_qdtext_wrong_hash },
+    { "qdtext_wrong_first", 1, "unexpected QuickdrawText bytes at code+0x39b4", case_qdtext_wrong_first },
+    { "qdtext_wrong_end", 1, "unexpected QuickdrawText bytes at code+0x39b4", case_qdtext_wrong_end },
+    { "qdtext_wrong_after", 1, "unexpected QuickdrawText bytes at code+0x39b4", case_qdtext_wrong_after },
+    { "qdtext_wrong_result", 1, "narrow glyph result is not the expected bytes", case_qdtext_wrong_result },
+    { "qdtext_twice", 1, "refusing the narrow glyph patch", case_qdtext_twice },
+    { "qdtext_real_ok", 0, NULL, case_qdtext_real_ok },
+    { "themebw_wrong_hash", 1, "refusing the theme picture list patch", case_themebw_wrong_hash },
+    { "themebw_wrong_count", 1, "1 picture lists with blank bitmaps, expected 2", case_themebw_wrong_count },
+    { "themebw_compressed", 1, "compressed or out of range", case_themebw_compressed },
+    { "themebw_overrun", 1, "runs past the fork", case_themebw_overrun },
+    { "themebw_short", 1, "shorter than its bitmaps", case_themebw_short },
+    { "themebw_wrong_result", 1, "theme picture list result is not the expected bytes", case_themebw_wrong_result },
+    { "themebw_twice", 1, "0 picture lists with blank bitmaps, expected 1", case_themebw_twice },
+    { "themebw_patch_ok", 0, NULL, case_themebw_patch_ok },
+    { "themebw_real_ok", 0, NULL, case_themebw_real_ok },
+    { "framerings_wrong_hash", 1, "refusing the frame ring patch", case_framerings_wrong_hash },
+    { "framerings_wrong_first", 1, "unexpected AppearanceBundle bytes at code+0xa554", case_framerings_wrong_first },
+    { "framerings_wrong_last", 1, "unexpected AppearanceBundle bytes at code+0xa580", case_framerings_wrong_last },
+    { "framerings_wrong_result", 1, "frame ring result is not the expected bytes", case_framerings_wrong_result },
+    { "framerings_twice", 1, "unexpected AppearanceBundle bytes at code+0xa560", case_framerings_twice },
+    { "framerings_patch_ok", 0, NULL, case_framerings_patch_ok },
+    { "framerings_real_ok", 0, NULL, case_framerings_real_ok },
+    { "dispprefs_wrong_hash", 1, "refusing the saved display settings patch", case_dispprefs_wrong_hash },
+    { "dispprefs_wrong_first", 1, "unexpected DisplayLib bytes at code+0xce8", case_dispprefs_wrong_first },
+    { "dispprefs_wrong_site", 1, "unexpected DisplayLib bytes at code+0xcec", case_dispprefs_wrong_site },
+    { "dispprefs_wrong_last", 1, "unexpected DisplayLib bytes at code+0xcf8", case_dispprefs_wrong_last },
+    { "dispprefs_short_code", 1, "(past the code section)", case_dispprefs_short_code },
+    { "dispprefs_wrong_result", 1, "saved display settings result is not the expected bytes", case_dispprefs_wrong_result },
+    { "dispprefs_twice", 1, "refusing the saved display settings patch", case_dispprefs_twice },
+    { "dispprefs_patch_ok", 0, NULL, case_dispprefs_patch_ok },
+    { "dispprefs_real_ok", 0, NULL, case_dispprefs_real_ok },
+    { "asyncrec_wrong_hash", 1, "refusing the async record patch", case_asyncrec_wrong_hash },
+    { "asyncrec_wrong_first", 1, "unexpected Files bytes at code+0x19b48", case_asyncrec_wrong_first },
+    { "asyncrec_wrong_last", 1, "unexpected Files bytes at code+0x1a0d8", case_asyncrec_wrong_last },
+    { "asyncrec_wrong_result", 1, "not the expected bytes", case_asyncrec_wrong_result },
+    { "asyncrec_twice", 1, "refusing the async record patch", case_asyncrec_twice },
+    { "asyncrec_patch_ok", 0, NULL, case_asyncrec_patch_ok },
+    { "asyncrec_real_ok", 0, NULL, case_asyncrec_real_ok },
+    { "nvdirect_wrong_hash", 1, "refusing the NVRAM addressing patch", case_nvdirect_wrong_hash },
+    { "nvdirect_wrong_first", 1, "unexpected NVRAMCudaPluginGrC bytes at code+0x5c", case_nvdirect_wrong_first },
+    { "nvdirect_wrong_last", 1, "unexpected NVRAMCudaPluginGrC bytes at code+0xd4", case_nvdirect_wrong_last },
+    { "nvdirect_wrong_result", 1, "not the expected bytes", case_nvdirect_wrong_result },
+    { "nvdirect_twice", 1, "refusing the NVRAM addressing patch", case_nvdirect_twice },
+    { "nvdirect_patch_ok", 0, NULL, case_nvdirect_patch_ok },
+    { "nvdirect_real_ok", 0, NULL, case_nvdirect_real_ok },
+    { "gxdepth_wrong_hash", 1, "refusing the GX entry depth patch", case_gxdepth_wrong_hash },
+    { "gxdepth_wrong_first", 1, "unexpected GXCoreGraphics bytes at code+0x3f6d8", case_gxdepth_wrong_first },
+    { "gxdepth_wrong_last", 1, "unexpected GXCoreGraphics bytes at code+0x3f6fc", case_gxdepth_wrong_last },
+    { "gxdepth_wrong_result", 1, "not the expected bytes", case_gxdepth_wrong_result },
+    { "gxdepth_twice", 1, "refusing the GX entry depth patch", case_gxdepth_twice },
+    { "gxdepth_patch_ok", 0, NULL, case_gxdepth_patch_ok },
+    { "gxdepth_real_ok", 0, NULL, case_gxdepth_real_ok },
+    { "setsyncs_wrong_hash", 1, "refusing the set-sync patch", case_setsyncs_wrong_hash },
+    { "setsyncs_wrong_first", 1, "unexpected FBufATIPlugin bytes at code+0x3308", case_setsyncs_wrong_first },
+    { "setsyncs_wrong_last", 1, "unexpected FBufATIPlugin bytes at code+0x3340", case_setsyncs_wrong_last },
+    { "setsyncs_wrong_result", 1, "not the expected bytes", case_setsyncs_wrong_result },
+    { "setsyncs_twice", 1, "refusing the set-sync patch", case_setsyncs_twice },
+    { "setsyncs_patch_ok", 0, NULL, case_setsyncs_patch_ok },
+    { "setsyncs_real_ok", 0, NULL, case_setsyncs_real_ok },
+    { "itemtitle_wrong_hash", 1, "refusing the item title patch", case_itemtitle_wrong_hash },
+    { "itemtitle_wrong_first", 1, "unexpected Menus bytes at code+0x7e8c", case_itemtitle_wrong_first },
+    { "itemtitle_wrong_last", 1, "unexpected Menus bytes at code+0x135a8", case_itemtitle_wrong_last },
+    { "itemtitle_short_code", 1, "(past the code section)", case_itemtitle_short_code },
+    { "itemtitle_wrong_result", 1, "item title MenusBundle result is not the expected bytes", case_itemtitle_wrong_result },
+    { "itemtitle_patch_ok", 0, NULL, case_itemtitle_patch_ok },
+    { "itemtitle_real_ok", 0, NULL, case_itemtitle_real_ok },
     { "sharedrec_wrong_hash", 1, "refusing the FBB-22 patch", case_sharedrec_wrong_hash },
     { "sharedrec_wrong_reload", 1, "unexpected Patches bytes at code+0x7b4", case_sharedrec_wrong_reload },
     { "sharedrec_wrong_call", 1, "unexpected Patches bytes at code+0x7b8", case_sharedrec_wrong_call },
@@ -4598,6 +5558,34 @@ static const tc_case g_cases[] = {
     { "sysmenu_has_menu", 1, "System already has MENU resources", case_sysmenu_has_menu },
     { "sysmenu_too_big", 1, "more bytes than the System fork's logical length", case_sysmenu_too_big },
     { "sysmenu_ok", 0, NULL, case_sysmenu_ok },
+    { "sfoutput_wrong_hash", 1, "refusing the sound output setting patch", case_sfoutput_wrong_hash },
+    { "sfoutput_wrong_first", 1, "unexpected SoundFamily bytes at code+0x1888", case_sfoutput_wrong_first },
+    { "sfoutput_wrong_last", 1, "unexpected SoundFamily bytes at code+0x18a4", case_sfoutput_wrong_last },
+    { "sfoutput_wrong_result", 1, "not the expected bytes", case_sfoutput_wrong_result },
+    { "sfoutput_twice", 1, "refusing the sound output setting patch", case_sfoutput_twice },
+    { "sfoutput_patch_ok", 0, NULL, case_sfoutput_patch_ok },
+    { "sfoutput_real_ok", 0, NULL, case_sfoutput_real_ok },
+    { "sbvolume_wrong_hash", 1, "refusing the sound volume patch", case_sbvolume_wrong_hash },
+    { "sbvolume_wrong_shape", 1, "not two known fragments", case_sbvolume_wrong_shape },
+    { "sbvolume_real_ok", 0, NULL, case_sbvolume_real_ok },
+    { "sbvolume_wrong_word", 1, "unexpected SoundBundle bytes at code+0xe73c", case_sbvolume_wrong_word },
+    { "sbvolume_wrong_cfrg", 1, "cfrg resource is not the known one", case_sbvolume_wrong_cfrg },
+    { "sbvolume_wrong_result", 1, "not the expected bytes", case_sbvolume_wrong_result },
+    { "sbvolume_twice", 1, "refusing the sound volume patch", case_sbvolume_twice },
+    { "powerinst_ok", 0, NULL, case_powerinst_ok },
+    { "powerinst_twice", 1, "PowerServer is not the D11E4 original", case_powerinst_twice },
+    { "powerinst_no_dir", 1, "--system-files DIR is required", case_powerinst_no_dir },
+    { "powerinst_wrong_pef", 1, "does not match its pinned hash", case_powerinst_wrong_pef },
+    { "panelinst_ok", 0, NULL, case_panelinst_ok },
+    { "panelinst_twice", 1, "is already on the disk", case_panelinst_twice },
+    { "panelinst_wrong_pef", 1, "does not match its pinned hash", case_panelinst_wrong_pef },
+    { "soundinst_unpatched", 1, "cannot take the sound volume patch", case_soundinst_unpatched },
+    { "sfoutput_without_soundfpi", 1, "the three sound operations go together", case_sfoutput_without_soundfpi },
+    { "sbvolume_without_soundfpi", 1, "the three sound operations go together", case_sbvolume_without_soundfpi },
+    { "onefinder_wrong_hash", 1, "refusing the one-Finder patch", case_onefinder_wrong_hash },
+    { "onefinder_wrong_word", 1, "unexpected SystemProcess layout", case_onefinder_wrong_word },
+    { "onefinder_twice", 1, "refusing the one-Finder patch", case_onefinder_twice },
+    { "onefinder_real_ok", 0, NULL, case_onefinder_real_ok },
 };
 
 #define N_CASES (sizeof g_cases / sizeof g_cases[0])

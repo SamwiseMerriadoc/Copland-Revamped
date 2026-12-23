@@ -97,9 +97,17 @@
  * appleeventslib_desc_info_owner (F-44 step 1), resources_decompress_limits (F-38) and
  * finder_keep_start_folder, F-46 (83 numbered ops):
  * FINAL hash from 93b7166b… (B4 batch 10) to the value below (as goldenpatch produced it on a scratch image);
- * promoted 2026-12-22 17:04 (B4 batch 11). */
-#define PM7500_GOLDEN_SHA256 "6bf1206f66eba4ff9b2685eaa2b8309f2b993e666c23f21054aeafaa145713f5"
-#define PM7500_OPS 83
+ * promoted 2026-12-22 17:04 (B4 batch 11).
+ * 2026-12-22: fbufati_setsyncs_crtc, menus_item_title_release, gx_reset_public_entry_depth, nvram_heathrow_direct, files_async_record_release, displays_apply_saved_prefs, quickdrawtext_narrow_glyphs, theme_bw_picture_lists and appearancebundle_frame_rings (92 numbered ops): FINAL hash from 6bf1206f…
+ * (B4 batch 11) to 32cc5657… (as goldenpatch produced it on a scratch image).
+ * 2026-12-22: sound_family_output_info and sound_component_volume (94 numbered ops): FINAL hash from
+ * 32cc5657… to 8aa92205… (B4 batch 12 merge).
+ * 2026-12-22: power_family_install, sound_output_install and sounds_monitors_install (97 numbered ops): FINAL
+ * hash from 8aa92205… to a65f04e1….
+ * 2026-12-22: systemprocess_one_finder, F-55 (98 numbered ops): FINAL hash from a65f04e1… to the value below; not
+ * yet promoted. */
+#define PM7500_GOLDEN_SHA256 "c8dacc910b6a174b053aaff96f8363e5e4be2f3d806395178c9a8942c0ac5875"
+#define PM7500_OPS 98
 
 static int file_exists(const char *path)
 {
@@ -122,8 +130,8 @@ static int run_goldenpatch(const char *exe, const char *src, const char *out, co
              "\"%s\" --src \"%s\" --out \"%s\" --finder-menu-title Appalachia --classic-compat "
              "--blue-box-68k-vectors \"%s/68kExceptionVectors.pef\" "
              "--gestalt-hardware \"%s/GestaltHardware.pef\" "
-             "--block-storage-server \"%s/BlockStorageServer.pef\"",
-             exe, src, out, pefdir, pefdir, pefdir);
+             "--block-storage-server \"%s/BlockStorageServer.pef\" --system-files \"%s\"",
+             exe, src, out, pefdir, pefdir, pefdir, pefdir);
     /* stdout is captured (the OP lines); stderr flows through to the CTest log. */
     p = gp_popen(cmd, "r");
     if (!p) {

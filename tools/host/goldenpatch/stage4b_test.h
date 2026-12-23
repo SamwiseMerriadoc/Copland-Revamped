@@ -169,6 +169,30 @@ void ch_stage4b_test_decompress_limits_patch(ch_buf *fork, const char *sha_in_ov
                                              const char *sha_out_override);
 /* finder_keep_start_folder (F-46): 25 words of section 0; arguments as the batch 11 hooks above. */
 void ch_stage4b_test_start_folder_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* fbufati_setsyncs_crtc: 15 words of section 0; arguments as the batch 11 hooks above. */
+void ch_stage4b_test_fbufati_setsyncs_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* menus_item_title_release: the transform on a data fork holding a Menus-like PEF member at [m_off, m_off+m_len);
+ * *out receives the patched copy. NULL overrides = the real pins. ch_die on a wrong hash or word. */
+void ch_stage4b_test_menus_item_title_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                            const char *sha_in_override, const char *sha_out_override, ch_buf *out);
+/* gx_reset_public_entry_depth: 10 words of section 0; arguments as the batch 11 hooks above. */
+void ch_stage4b_test_gx_reset_entry_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* nvram_heathrow_direct: 15 words of section 0; arguments as the batch 11 hooks above. */
+void ch_stage4b_test_nvram_heathrow_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* files_async_record_release: 171 words of section 0; arguments as the batch 11 hooks above. */
+void ch_stage4b_test_files_async_record_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* displays_apply_saved_prefs: the transform on a data fork holding a DisplayLib-like PEF member at
+ * [m_off, m_off+m_len); *out receives the patched copy. NULL overrides = the real pins. */
+void ch_stage4b_test_displays_prefs_patch(const ch_buf *fork, size_t m_off, size_t m_len,
+                                          const char *sha_in_override, const char *sha_out_override, ch_buf *out);
+/* drawing below 256 colours (F-56, F-57): the three transforms; NULL overrides = the real pins. For the
+ * theme patch `want` is the expected number of blank lists with overrides, z_theme picks the real pin set. */
+void ch_stage4b_test_qdtext_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                  ch_buf *out);
+void ch_stage4b_test_theme_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                 unsigned want, int z_theme, ch_buf *out);
+void ch_stage4b_test_frame_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                 ch_buf *out);
 /* privateinterfacelib_fragregisterfilelibs (F-43): adds the re-export to the loader-only fork; max_len = the fork's
  * allocation. ch_die on a wrong hash, a result that is not the expected one, or too little room. */
 void ch_stage4b_test_privateif_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
@@ -218,5 +242,21 @@ int ch_stage4b_test_apply_ported(ch_buf *work, ch_hfs *v, const ch_stage4b_input
  * CTest can compare them between its baseline and relocated runs. Same build condition. */
 extern const char *const ch_stage4b_test_added_files[];
 extern const size_t ch_stage4b_test_n_added_files;
+
+/* sound_family_output_info: the transform on a synthetic SoundFamily data fork, patched IN PLACE; overrides as
+ * above. */
+void ch_stage4b_test_sound_family_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* sound_component_volume: the transform on a SoundBundle data fork, written to *out, and on its resource fork
+ * (the cfrg numbers, in place); overrides as above. */
+void ch_stage4b_test_sound_component_patch(const ch_buf *fork, ch_buf *rsrc, const char *sha_in_override,
+                                           const char *sha_out_override, ch_buf *out);
+
+/* systemprocess_one_finder (F-55): the SystemProcess data fork to *out; NULL overrides = the real pins. */
+void ch_stage4b_test_one_finder_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                      ch_buf *out);
+
+/* Run one operation of the table by name on the image in *work, as the apply loop does. */
+void ch_stage4b_test_run_op(const char *name, ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in);
 
 #endif /* COPLANDHOST_STAGE4B_TEST_H */

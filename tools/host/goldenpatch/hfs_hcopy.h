@@ -39,6 +39,11 @@ typedef struct {
  * the MDB drLsMod as the frozen tool does. Dies on any path the golden build never takes. */
 void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f);
 
+/* Create the empty folder name (Mac Roman bytes) in folder parent_id, as ch_hcopy_add_file does a file
+ * (the parent's dirMdDat and drLsMod are kept). Returns its CNID. */
+uint32_t ch_hcopy_add_folder(ch_buf *img, ch_hfs *v, uint32_t parent_id, const char *name, uint32_t cr_dat,
+                             uint32_t md_dat);
+
 /* Catalog-fork offset of the data of the last folder record whose dirDirID is folder_id, scanning
  * as the frozen _folder_records(ct, folder_id)[-1] does (dirCrDat at +10, dirMdDat at +14). Dies
  * when there is none. */

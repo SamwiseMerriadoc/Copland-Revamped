@@ -1,0 +1,23 @@
+{
+  "elf": "build/pef/input_devices_library.ppc.o",
+  "out_pef": "build/pef/InputDevices.pef",
+  "imports": {
+    "DebugStr": "Debugger",
+    "DebugAssert": "Debugger",
+    "SendMessageSync": "Kernel",
+    "NotifyKernelQueue": "Kernel",
+    "RegLookupEntry": "NameRegistryLib",
+    "RegGetProperty": "NameRegistryLib",
+    "UpTime": "Timing",
+    "AbsoluteToTicks": "Timing"
+  },
+  "exports": [
+    "InputDevClose",
+    "InputDevGetDeviceData",
+    "InputDevGetElements",
+    "InputDevGetEvents",
+    "InputDevOpen",
+    "InputDevSetActiveClient",
+    "InputDevSetElements"
+  ]
+}

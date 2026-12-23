@@ -65,6 +65,15 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-44](failures/F-44_copied-apple-event-shares-block.md) | all current builds | A copied Apple event shares a memory block with the original (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
 | [F-45](failures/F-45_floating-palette-greys-menus.md) | all current builds | A floating palette greys its program's menus (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
 | [F-46](failures/F-46_pm7100-second-start.md) | `pm7100` | The second start in a row stops at the blinking floppy (a B4 failure) | Cleared, promoted 2026-12-22 (batch 11) |
+| [F-48](failures/F-48_quickdraw-gx-error-recovery.md) | all current builds | The second QuickDraw GX error in a program crashes it (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-49](failures/F-49_menu-title-memory.md) | all current builds | Deleted menu items keep their titles in memory (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-50](failures/F-50_beige-g3-display-dimming.md) | `pmg3dt` | The display never goes dark (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-51](failures/F-51_beige-g3-settings-memory.md) | `pmg3dt` | Saving a setting hangs the program (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-52](failures/F-52_background-file-call-memory.md) | all current builds | Background file calls never give back their records (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-53](failures/F-53_saved-display-settings.md) | all current builds | Saved display settings are not used at the next start (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-55](failures/F-55_second-finder-at-start.md) | all current builds | A background program that ends at once during the start makes a second Finder start and crash (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-56](failures/F-56_text-below-256-colours.md) | all current builds | Text is garbled at 4 and 16 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-57](failures/F-57_controls-below-256-colours.md) | all current builds | Buttons and frames are missing below 256 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |

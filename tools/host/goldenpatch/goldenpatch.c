@@ -106,6 +106,7 @@ typedef struct {
     const char *vectors_pef;  /* --blue-box-68k-vectors; must hash canonical */
     const char *gestalt_pef;  /* --gestalt-hardware; must hash canonical */
     const char *bss_pef;      /* --block-storage-server; must hash canonical */
+    const char *system_dir;   /* --system-files; each file is pinned in stage4b.c */
     long long ram_ceiling_mb; /* --ram-ceiling-mb; absent = machine default (frozen `or`) */
     int ram_ceiling_given;    /* distinguishes absent from an explicit value */
     const char *json_report;  /* --json-report; still refused (report not ported) */
@@ -151,6 +152,8 @@ static void usage(FILE *f)
           "  --classic-compat            Beta B3 68K/classic compatibility fixes\n"
           "  --gestalt-hardware PEF      Install the GestaltHardware library\n"
           "  --block-storage-server PEF  Replace D11E4's BlockStorageServer with the rebuild\n"
+          "  --system-files DIR          Folder with the project's power, sound and panel files\n"
+          "                              (config/pef/canonical)\n"
           "  --ram-ceiling-mb MB         Size the early kernel pool for this much RAM at most\n"
           "  --json-report PATH          Optional path to write JSON build report\n"
           "  --end-user                  End-user build of a fresh volume (the end-user patcher's\n"
@@ -335,6 +338,8 @@ int main(int argc, char **argv)
             o.classic_compat = 1;
         } else if (flag_is(a, "--gestalt-hardware", &val)) {
             o.gestalt_pef = want_value(argc, argv, &i, "--gestalt-hardware", val);
+        } else if (flag_is(a, "--system-files", &val)) {
+            o.system_dir = want_value(argc, argv, &i, "--system-files", val);
         } else if (flag_is(a, "--block-storage-server", &val)) {
             o.bss_pef = want_value(argc, argv, &i, "--block-storage-server", val);
         } else if (flag_is(a, "--ram-ceiling-mb", &val)) {
@@ -426,6 +431,8 @@ int main(int argc, char **argv)
         ch_die("--gestalt-hardware PEF is required (the golden path installs it)");
     if (!o.bss_pef)
         ch_die("--block-storage-server PEF is required (the golden path installs it)");
+    if (!o.system_dir)
+        ch_die("--system-files DIR is required (the golden path installs the files in it)");
     if (!o.end_user && (o.gossamer_identity || o.files_root))
         ch_die("--gossamer-identity and --files-root belong to --end-user builds");
     if (o.end_user) {
@@ -571,6 +578,7 @@ int main(int argc, char **argv)
         in4b.vectors_pef = o.vectors_pef;
         in4b.gestalt_pef = o.gestalt_pef;
         in4b.bss_pef = o.bss_pef;
+        in4b.system_dir = o.system_dir;
         in4b.ram_ceiling_mb = o.ram_ceiling_given ? o.ram_ceiling_mb
                                                   : (o.gossamer ? 768 : 1024);
         in4b.gossamer = o.gossamer || o.gossamer_identity;

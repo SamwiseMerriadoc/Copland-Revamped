@@ -1,0 +1,47 @@
+/*
+ * test_awacs_codec.c - the volume and mute arithmetic of the AWACS / Screamer sound plug-in (awacs_codec.h).
+ * The expected values are written out: 1.5 dB a step, 0x0100 = full, high half = right channel (bits 0-3).
+ */
+#include <stdio.h>
+
+#include "../../include/copland/awacs_codec.h"
+
+static int g_bad;
+
+static void eq(const char *what, uint32_t got, uint32_t want)
+{
+    if (got != want) {
+        fprintf(stderr, "%s: got %#x, expected %#x\n", what, (unsigned)got, (unsigned)want);
+        g_bad = 1;
+    }
+}
+
+int main(void)
+{
+    uint32_t v, last = 15;
+
+    eq("att full", awacs_attenuation(0x100), 0);
+    eq("att above full", awacs_attenuation(0xFFFF), 0);
+    eq("att three quarters", awacs_attenuation(0xC0), 4);
+    eq("att half", awacs_attenuation(0x80), 7);
+    eq("att quarter", awacs_attenuation(0x40), 11);
+    eq("att zero", awacs_attenuation(0), 15);
+    for (v = 0; v <= 0x100; v++) {
+        uint32_t a = awacs_attenuation(v);
+        if (a > last) {
+            eq("att must not rise with the volume", a, last);
+        }
+        last = a;
+    }
+    eq("reg full", awacs_volume_register(0x01000100u), 0);
+    eq("reg half", awacs_volume_register(0x00800080u), 0x1C7);
+    eq("reg zero", awacs_volume_register(0), 0x3CF);
+    eq("reg left only (low half)", awacs_volume_register(0x00000100u), 0x00F);
+    eq("reg right only (high half)", awacs_volume_register(0x01000000u), 0x3C0);
+    eq("mute none", awacs_mute_register(0x01000100u, 0x01000100u, 0, 0), 0);
+    eq("mute headphones", awacs_mute_register(0x01000100u, 0x01000100u, 1, 0), 0x200);
+    eq("mute speaker", awacs_mute_register(0x01000100u, 0x01000100u, 0, 1), 0x080);
+    eq("mute by zero volume", awacs_mute_register(0, 0, 0, 0), 0x280);
+    eq("one channel zero does not mute", awacs_mute_register(0x00000100u, 0x01000000u, 0, 0), 0);
+    return g_bad;
+}

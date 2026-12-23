@@ -6,6 +6,9 @@
  * Three more cases (2026-12-18) cover the C99-only "reexports" key: re-exported imports (section -3,
  * value = imported-symbol index, no call glue), the two conflicts it refuses, and import runs split
  * at the 512-symbol limit of RelocImportRun.
+ * Three more (2026-12-22, v3.6) load the data section by interpreting the loader's relocation
+ * instructions with made-up section addresses and compare every word: internal TVects that do not
+ * follow the exported ones, and the two inputs the final self-check must refuse.
  *
  * usage: test_elf2pef_synthetic <path to elf2pef> <scratch directory>
  */
@@ -66,7 +69,7 @@ static void put_aligned(ch_buf *body, const void *blob, size_t n, uint32_t *off,
 }
 
 static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms, size_t nsyms, const syn_rel *rel,
-                      size_t nrel, const syn_sec *extra, size_t nextra, const syn_rel *drel, int has_drel, ch_buf *out)
+                      size_t nrel, const syn_sec *extra, size_t nextra, const syn_rel *drel, size_t ndrel, ch_buf *out)
 {
     ch_buf text, strtab, symtab, rela, rela_data, shstr, body, sh;
     ch_buf_init(&text);
@@ -94,10 +97,10 @@ static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms,
         ch_buf_u32(&rela, (uint32_t)rel[i].addend);
     }
     ch_buf_init(&rela_data);
-    if (has_drel) {
-        ch_buf_u32(&rela_data, drel->off);
-        ch_buf_u32(&rela_data, (drel->sym << 8) | drel->type);
-        ch_buf_u32(&rela_data, (uint32_t)drel->addend);
+    for (size_t i = 0; i < ndrel; i++) {
+        ch_buf_u32(&rela_data, drel[i].off);
+        ch_buf_u32(&rela_data, (drel[i].sym << 8) | drel[i].type);
+        ch_buf_u32(&rela_data, (uint32_t)drel[i].addend);
     }
     const char *names[16];
     size_t nn = 0;
@@ -108,7 +111,7 @@ static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms,
     names[nn++] = ".shstrtab";
     for (size_t i = 0; i < nextra; i++)
         names[nn++] = extra[i].name;
-    if (has_drel)
+    if (ndrel)
         names[nn++] = ".rela.data";
     uint32_t name_off[16];
     ch_buf_init(&shstr);
@@ -127,7 +130,7 @@ static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms,
     put_aligned(&body, shstr.p, shstr.len, &off[4], &size[4]);
     for (size_t i = 0; i < nextra; i++)
         put_aligned(&body, extra[i].data, extra[i].len, &off[5 + i], &size[5 + i]);
-    if (has_drel)
+    if (ndrel)
         put_aligned(&body, rela_data.p, rela_data.len, &off[5 + nextra], &size[5 + nextra]);
     ch_buf_align(&body, 4);
     uint32_t shoff = (uint32_t)body.len;
@@ -147,15 +150,15 @@ static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms,
     uint32_t data_idx = 0;
     for (size_t i = 0; i < nextra; i++) {
         int is_data = strcmp(extra[i].name, ".data") == 0;
-        if (is_data)
+        if (is_data && !data_idx)
             data_idx = (uint32_t)(6 + i);
         SH(5 + i, 1u, is_data ? 0x3u : 0x2u, 0u, 0u, 0u);
     }
-    if (has_drel)
+    if (ndrel)
         SH(5 + nextra, 4u, 0x40u, 3u, data_idx, 12u);
 #undef SH
     ch_buf_put(&body, sh.p, sh.len);
-    uint32_t nsec = (uint32_t)(6 + nextra + (has_drel ? 1 : 0));
+    uint32_t nsec = (uint32_t)(6 + nextra + (ndrel ? 1 : 0));
     uint8_t *h = body.p;
     memcpy(h, "\x7f" "ELF\x01\x02\x01", 7);
     ch_wr16(h + 16, 1);
@@ -660,6 +663,205 @@ static void test_import_runs_split_at_512(void)
     ch_buf_free(&elf), ch_buf_free(&r.pef);
 }
 
+/* ------------------------------------------------------------------ loading the data section */
+#define LOAD_CODE 0x10000000u
+#define LOAD_DATA 0x20000000u
+#define LOAD_IMPORT 0x30000000u /* import i resolves to LOAD_IMPORT + 16 * i */
+
+/* Run the loader section's relocation instructions on a copy of the data section, as CFM would.
+ * Knows the run and position opcodes; any other one is a failure. Returns 0 on success. */
+static int apply_relocs(const ch_pef *p, uint8_t *data, size_t len)
+{
+    uint32_t n_sec = ch_pef_u32(p, p->lo + 32), instr = ch_pef_u32(p, p->lo + 36);
+    size_t hdr = p->lo + CH_PEF_LOADER_HEADER_SIZE + 24 * (size_t)p->n_libs + 4 * (size_t)p->n_imps;
+    uint32_t imp = 0;
+    for (uint32_t h = 0; h < n_sec; h++) {
+        uint32_t count = ch_pef_u32(p, hdr + 12 * (size_t)h + 4), first = ch_pef_u32(p, hdr + 12 * (size_t)h + 8);
+        const uint8_t *w = p->data + p->lo + instr + first;
+        size_t pos = 0;
+        for (uint32_t i = 0; i < count; i++) {
+            uint16_t op = ch_rd16(w + 2 * (size_t)i);
+            unsigned run = (op & 0x1FFu) + 1u;
+            if ((op & 0xFC00u) == 0xA000u && i + 1 < count) {                 /* RelocSetPosition */
+                pos = ((size_t)(op & 0x3FFu) << 16) | ch_rd16(w + 2 * (size_t)++i);
+                continue;
+            }
+            uint16_t kind = op & 0xFE00u;
+            if (kind != 0x4000u && kind != 0x4200u && kind != 0x4A00u)
+                return -1;
+            for (unsigned k = 0; k < run; k++, pos += 4) {
+                if (pos + 4 > len)
+                    return -1;
+                uint32_t add = kind == 0x4000u ? LOAD_CODE : kind == 0x4200u ? LOAD_DATA : LOAD_IMPORT + 16 * imp++;
+                ch_wr32(data + pos, ch_rd32(data + pos) + add);
+            }
+        }
+    }
+    return 0;
+}
+
+/* One expected .data pointer: at .data+off, to the function at .text+target (is_func) or to .data+target. */
+typedef struct {
+    uint32_t off, target;
+    int is_func;
+} want_ptr;
+
+/* Is the loaded TVect at data address v [entry thunk of .text+func, TOC]? Marks its two words expected. */
+static void expect_tvect(const run_result *r, const uint8_t *raw, const uint8_t *img, uint8_t *want, size_t len,
+                         uint32_t v, uint32_t func, uint32_t toc)
+{
+    uint32_t tv = v - LOAD_DATA;
+    CHECK(v >= LOAD_DATA && (size_t)tv + 8 <= len && tv % 4 == 0);
+    if (v < LOAD_DATA || (size_t)tv + 8 > len || tv % 4)
+        return;
+    uint32_t thunk = ch_rd32(raw + tv), csize = ch_rd32(r->pef.p + 40 + 16);
+    CHECK(ch_rd32(img + tv) == LOAD_CODE + thunk);
+    CHECK(ch_rd32(img + tv + 4) == LOAD_DATA + toc);
+    CHECK((size_t)thunk + 32 <= csize);
+    if ((size_t)thunk + 32 <= csize) {
+        uint32_t bl = code_word(&r->pef, thunk / 4 + 3);
+        int32_t disp = (int32_t)(bl & 0x03FFFFFCu);
+        if (disp & 0x02000000)
+            disp -= 0x04000000;
+        CHECK((int64_t)thunk + 12 + disp == (int64_t)func);
+    }
+    if (ch_rd32(want + tv) == ch_rd32(raw + tv)) { /* a TVect shared by two pointers is relocated once */
+        ch_wr32(want + tv, ch_rd32(raw + tv) + LOAD_CODE);
+        ch_wr32(want + tv + 4, ch_rd32(raw + tv + 4) + LOAD_DATA);
+    }
+}
+
+/* Load the data section and compare every word with what it has to be: .data pointers, the exported
+ * TVects, every internal TVect, the import slots, and nothing else changed. */
+static void check_loaded_data(const run_result *r, const uint8_t *in, size_t in_len, const want_ptr *ptr, size_t nptr,
+                              const char *const *exports, const uint32_t *export_func, size_t nexp)
+{
+    ch_pef p;
+    ch_pef_open(r->pef.p, r->pef.len, 0, &p);
+    size_t len = p.sec[1].total_len;
+    const uint8_t *raw = r->pef.p + p.sec[1].container_off;
+    uint8_t *img = (uint8_t *)ch_xmalloc(len), *want = (uint8_t *)ch_xmalloc(len);
+    memcpy(img, raw, len);
+    memcpy(want, raw, len);
+    int applied = apply_relocs(&p, img, len);
+    CHECK(applied == 0);
+    uint32_t toc = (uint32_t)((in_len + 15) & ~(size_t)15);
+    for (size_t i = 0; i < nptr; i++) {
+        uint32_t v = ch_rd32(img + ptr[i].off);
+        ch_wr32(want + ptr[i].off, ch_rd32(raw + ptr[i].off) + LOAD_DATA);
+        if (ptr[i].is_func)
+            expect_tvect(r, raw, img, want, len, v, ptr[i].target, toc);
+        else
+            CHECK(v == LOAD_DATA + ptr[i].target);
+    }
+    for (size_t e = 0; e < nexp; e++) {
+        uint32_t v = 0;
+        CHECK(export_value(&r->pef, exports[e], &v));
+        expect_tvect(r, raw, img, want, len, LOAD_DATA + v, export_func[e], toc);
+    }
+    for (uint32_t i = 0; i < p.n_imps; i++)
+        ch_wr32(want + toc + 4 * i, LOAD_IMPORT + 16 * i);
+    for (size_t o = 0; o + 4 <= len; o += 4)
+        if (ch_rd32(img + o) != ch_rd32(want + o)) {
+            fprintf(stderr, "FAIL %s: data+%#lx loads as %#010x, expected %#010x\n", g_case, (unsigned long)o,
+                    (unsigned)ch_rd32(img + o), (unsigned)ch_rd32(want + o));
+            failures++;
+        }
+    for (size_t o = 0; o + 4 <= in_len; o += 4) {      /* plain data is carried over unchanged */
+        int is_ptr = 0;
+        for (size_t i = 0; i < nptr; i++)
+            is_ptr |= ptr[i].off == o;
+        if (!is_ptr)
+            CHECK(ch_rd32(raw + o) == ch_rd32(in + o));
+    }
+    free(img), free(want);
+    ch_pef_close(&p);
+}
+
+/* Internal TVects that do not directly follow the exported ones. The import slot and the number of
+ * exports set the distance to the 16-byte boundary where the internal ones start (8, 4, 12, 0 bytes). */
+static void test_internal_tvects_apart_from_exported(void)
+{
+    /* Internal functions lie before, between and after the exported ones; each function is 8 bytes. */
+    static const uint32_t words[10] = {0x38600000u, 0x4E800020u, 0x38600001u, 0x4E800020u, 0x38600002u,
+                                       0x4E800020u, 0x38600003u, 0x4E800020u, 0x48000001u, 0x4E800020u};
+    static const syn_sym syms[7] = {{"Early", 0, 8, 1, -1},  {"ExpA", 8, 8, 1, -1},       {"ExpB", 16, 8, 1, -1},
+                                    {"Late", 24, 8, 1, -1},  {"ImportedFn", 0, 0, 0, -1}, {"", 0, 0, 1, 3},
+                                    {"", 0, 0, 6, 3}};
+    /* .data: two plain words, then a table: -> Late, -> plain, -> Early (by section symbol, as for a
+     * static function), plain, -> ExpA, -> Late again, -> a word of .data */
+    static uint8_t data[40];
+    for (size_t i = 0; i < sizeof data; i += 4)
+        ch_wr32(data + i, 0xCAFE0000u + (uint32_t)i);
+    for (int o = 8; o < 40; o += 4)
+        if (o != 20)
+            ch_wr32(data + o, 0);
+    ch_wr32(data + 12, 0x12345678u);
+    static const syn_rel drel[5] = {{8, 4, R_PPC_ADDR32, 0},
+                                    {16, 6, R_PPC_ADDR32, 0},
+                                    {24, 2, R_PPC_ADDR32, 0},
+                                    {28, 4, R_PPC_ADDR32, 0},
+                                    {32, 7, R_PPC_ADDR32, 4}};
+    static const want_ptr ptr[5] = {{8, 24, 1}, {16, 0, 1}, {24, 8, 1}, {28, 24, 1}, {32, 4, 0}};
+    static const uint32_t export_func[2] = {8, 16};
+    static const syn_rel trel[1] = {{32, 5, R_PPC_REL24, 0}};
+    static const char *const exports[2] = {"ExpA", "ExpB"};
+    static const struct { const char *name, *exports_json; int n_imp; size_t n_exp; } v[4] = {
+        {"internal_tvects_gap_8", "[\"ExpA\"]", 0, 1}, {"internal_tvects_gap_4", "[\"ExpA\"]", 1, 1},
+        {"internal_tvects_gap_12", "[\"ExpA\", \"ExpB\"]", 1, 2}, {"internal_tvects_gap_0", "[\"ExpA\", \"ExpB\"]", 0, 2}};
+    syn_sec extra = {".data", data, sizeof data};
+    for (int c = 0; c < 4; c++) {
+        g_case = v[c].name;
+        ch_buf elf;
+        run_result r;
+        build_elf(words, 10, syms, 7, trel, v[c].n_imp ? 1 : 0, &extra, 1, drel, 5, &elf);
+        run_elf2pef(&elf, v[c].n_imp ? "{\"ImportedFn\": \"Kernel\"}" : "{}", v[c].exports_json, NULL, &r);
+        CHECK(r.ok);
+        if (r.ok)
+            check_loaded_data(&r, data, sizeof data, ptr, 5, exports, export_func, v[c].n_exp);
+        else
+            fprintf(stderr, "%s", r.err);
+        ch_buf_free(&elf);
+        ch_buf_free(&r.pef);
+    }
+}
+
+/* Two static functions of one name (ld -r of two objects): TVects are looked up by name, so the second
+ * pointer would get the first function's TVect. The self-check must refuse that. */
+static void test_same_named_static_functions_rejected(void)
+{
+    g_case = "same_named_static_functions_rejected";
+    static const uint32_t words[6] = {0x38600000u, 0x4E800020u, 0x38600001u, 0x4E800020u, 0x38600002u, 0x4E800020u};
+    static const syn_sym syms[4] = {{"Fn", 0, 8, 1, -1}, {"cb", 8, 8, 1, -1}, {"cb", 16, 8, 1, -1}, {"", 0, 0, 1, 3}};
+    static const uint8_t data[8] = {0};
+    static const syn_rel drel[2] = {{0, 4, R_PPC_ADDR32, 8}, {4, 4, R_PPC_ADDR32, 16}};
+    syn_sec extra = {".data", data, sizeof data};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 6, syms, 4, NULL, 0, &extra, 1, drel, 2, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", NULL, &r);
+    CHECK(!r.ok && strstr(r.err, "relocation self-check"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+}
+
+/* Relocations against a section that is not the one laid out (two .data sections: the last one wins)
+ * must not be applied to the wrong bytes in silence. */
+static void test_relocation_of_dropped_section_rejected(void)
+{
+    g_case = "relocation_of_dropped_section_rejected";
+    static const uint8_t data[8] = {0};
+    static const syn_rel drel[1] = {{0, 1, R_PPC_ADDR32, 0}};
+    const syn_sec extra[2] = {{".data", data, sizeof data}, {".data", data, sizeof data}};
+    ch_buf elf;
+    run_result r;
+    build_elf(SYSV_NONLEAF, 8, NONLEAF_SYMS, 2, NONLEAF_REL, 1, extra, 2, drel, 1, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]", NULL, &r);
+    CHECK(!r.ok && strstr(r.err, "relocation self-check"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+}
+
 int main(int argc, char **argv)
 {
     ch_set_progname("test_elf2pef_synthetic");
@@ -678,7 +880,9 @@ int main(int argc, char **argv)
         test_unmapped_import_rejected,             test_function_address_in_code_rejected,
         test_unknown_alloc_section_rejected,       test_stack_passed_arguments_rejected_for_cfm_entry,
         test_entry_point_gets_thunk,               test_reexports,
-        test_reexport_conflicts_rejected,          test_import_runs_split_at_512};
+        test_reexport_conflicts_rejected,          test_import_runs_split_at_512,
+        test_internal_tvects_apart_from_exported,  test_same_named_static_functions_rejected,
+        test_relocation_of_dropped_section_rejected};
     size_t n = sizeof cases / sizeof cases[0];
     for (size_t i = 0; i < n; i++)
         cases[i]();

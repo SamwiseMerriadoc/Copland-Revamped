@@ -1,0 +1,22 @@
+{
+  "elf": "build/pef/sounds_monitors_startup.ppc.o",
+  "out_pef": "build/pef/SoundsMonitorsStartup.pef",
+  "main": "SoundsMonitorsStartupMain",
+  "imports": {
+    "FindFolder": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "DMGetFirstScreenDevice": "InterfaceLib",
+    "SetEntries": "InterfaceLib",
+    "GetGDevice": "InterfaceLib",
+    "SetGDevice": "InterfaceLib",
+    "GetCTable": "InterfaceLib",
+    "DisposeCTable": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib",
+    "GetNextProcess": "InterfaceLib",
+    "GetProcessInformation": "InterfaceLib"
+  },
+  "exports": []
+}

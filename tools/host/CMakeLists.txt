@@ -8,6 +8,7 @@ set(COPLANDHOST_SOURCES
     libcoplandhost/src/pef.c
     libcoplandhost/src/pef_linkage.c
     libcoplandhost/src/rsrc.c
+    libcoplandhost/src/cfmapp.c
     libcoplandhost/src/hfs.c
     libcoplandhost/src/hfs_write.c
     libcoplandhost/src/hfs_expand.c

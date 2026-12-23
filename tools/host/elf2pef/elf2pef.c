@@ -1,6 +1,6 @@
 /*
  * elf2pef.c — Copland D11E4 PowerPC ELF32 -> Apple PEF (Joy!peff / pwpc) packager, C99 port of
- * tools/binary-analysis/elf2pef.py v3.5 (ADR-0009 Phase 2). Same manifest, same output bytes:
+ * tools/binary-analysis/elf2pef.py v3.6 (ADR-0009 Phase 2). Same manifest, same output bytes:
  * the equivalence gate (tools/host/check_toolchain_equivalence.sh) builds every config/pef manifest
  * with both and compares the PEFs with the 4-byte container timestamp (bytes 16..19) masked.
  *
@@ -19,6 +19,10 @@
  * the form D11E4's own TextCommon uses for TECCreateConverter. The Carbon proof of concept (CarbonLib)
  * uses it to pass most Carbon names straight to the D11E4 library that already exports them. Manifests
  * without the key produce the same bytes and report line as before.
+ *
+ * v3.6 (2026-12-22): internal TVects that do not directly follow the exported ones are relocated
+ * (through v3.5 the data section's 16-byte padding between them shifted or lost their relocations),
+ * and a final self-check stops the build if the emitted relocations do not match the ELF input.
  */
 #include "coplandhost/buf.h"
 #include "coplandhost/elf32.h"
@@ -439,6 +443,86 @@ static uint32_t add_str(strtab *t, const char *s)
     ch_buf_put(&t->tbl, s, strlen(s) + 1);
     sm_set(&t->cache, s, off);
     return off;
+}
+
+/* ------------------------------------------------------------------------------- relocation self-check */
+/* Before anything is written: decode the relocation instructions just emitted and hold them against
+ * the ELF input. Every import slot, both words of every TVect and every R_PPC_ADDR32 of a data
+ * section must be relocated, with the right section base; nothing else may be; and a function pointer
+ * must reach the TVect of the function the ELF names. One pass over each table. */
+static void check_relocations(const build *b, const ch_buf *relocs, const uint32_t *imp_slot, size_t nimp,
+                              const uint32_t *tvects, size_t ntvects)
+{
+    const ch_elf *E = &b->elf;
+    const size_t mark = g_ntrk, len = b->sec1.len;
+    char *kind = (char *)ch_xmalloc(len + 1); /* by data offset: 0, or 'C'ode, 'D'ata, 'I'mport */
+    memset(kind, 0, len + 1);
+    trk_add(kind, TRK_FREE);
+    size_t pos = 0, done = 0, want = nimp + 2 * ntvects;
+    for (size_t o = 0; o + 2 <= relocs->len; o += 2) {
+        uint16_t op = ch_rd16(relocs->p + o);
+        if ((op & 0xFC00u) == 0xA000u && o + 4 <= relocs->len) { /* RelocSetPosition */
+            pos = ((size_t)(op & 0x3FFu) << 16) | ch_rd16(relocs->p + (o += 2));
+            continue;
+        }
+        char k = (op & 0xFE00u) == 0x4000u ? 'C' : (op & 0xFE00u) == 0x4200u ? 'D' : (op & 0xFE00u) == 0x4A00u ? 'I' : 0;
+        if (!k)
+            EF_DIE("relocation self-check: unexpected instruction %#06x", (unsigned)op);
+        for (unsigned run = (op & 0x1FFu) + 1u; run; run--, pos += 4, done++) {
+            if (pos + 4 > len || kind[pos])
+                EF_DIE("relocation self-check: data+%#lx is relocated twice or lies outside the section",
+                       (unsigned long)pos);
+            kind[pos] = k;
+        }
+    }
+    for (size_t k = 0; k < nimp; k++)
+        if (kind[imp_slot[k]] != 'I')
+            EF_DIE("relocation self-check: import slot at data+%#x is not relocated", (unsigned)imp_slot[k]);
+    for (size_t k = 0; k < ntvects; k++)
+        if (kind[tvects[k]] != 'C' || kind[tvects[k] + 4] != 'D')
+            EF_DIE("relocation self-check: transition vector at data+%#x is not relocated", (unsigned)tvects[k]);
+    for (int i = 0; i < E->nsh; i++) { /* the ELF's own tables, not the grouping used to build */
+        const ch_shdr *s = &E->sh[i];
+        if ((s->type != CH_SHT_RELA && s->type != 9 /* SHT_REL */) || s->info >= (uint32_t)E->nsh)
+            continue;
+        const ch_shdr *t = &E->sh[s->info];
+        if (!(t->flags & CH_SHF_ALLOC) || strcmp(t->name, ".eh_frame") == 0)
+            continue;
+        if (s->type != CH_SHT_RELA)
+            EF_DIE("relocation self-check: %s: SHT_REL relocations are not supported", s->name);
+        if (strcmp(t->name, ".text") == 0) { /* resolved in the code, no loader relocation */
+            if (t->idx != b->text_idx)
+                EF_DIE("relocation self-check: %s belongs to a .text section that is not laid out", s->name);
+            continue;
+        }
+        if (s->size >= 12 && b->sec1_map[t->idx] < 0)
+            EF_DIE("relocation self-check: %s belongs to a %s section that is not laid out", s->name, t->name);
+        for (size_t k = 0; k < s->size / 12; k++, want++) {
+            const uint8_t *r = s->bytes + 12 * k;
+            uint32_t off = ch_rd32(r), addend = ch_rd32(r + 8);
+            const ch_sym *y = &E->sym[ch_rd32(r + 4) >> 8];
+            size_t at = (size_t)b->sec1_map[t->idx] + off;
+            if (at + 4 > len || kind[at] != 'D')
+                EF_DIE("relocation self-check: %s+%#x (%s) is not relocated", t->name, (unsigned)off, y->name);
+            uint32_t v = rd32(&b->sec1, at);
+            if (y->shndx == b->text_idx) {
+                if (v >= len || len - v < 8 || kind[v] != 'C')
+                    EF_DIE("relocation self-check: %s+%#x does not point at a transition vector", t->name,
+                           (unsigned)off);
+                uint32_t thunk = rd32(&b->sec1, v), bl = rd32(&b->code, (size_t)thunk + 12);
+                if (((bl - 0x48000001u) & 0x03FFFFFCu) != ((y->value + addend - (thunk + 12)) & 0x03FFFFFCu))
+                    EF_DIE("relocation self-check: %s+%#x points at the transition vector of another function than "
+                           ".text+%#x (two functions with one name?)", t->name, (unsigned)off,
+                           (unsigned)(y->value + addend));
+            } else if (y->shndx >= E->nsh || b->sec1_map[y->shndx] < 0 ||
+                       v != (uint32_t)b->sec1_map[y->shndx] + y->value + addend) {
+                EF_DIE("relocation self-check: %s+%#x does not point at '%s'", t->name, (unsigned)off, y->name);
+            }
+        }
+    }
+    if (done != want)
+        EF_DIE("relocation self-check: %lu words relocated, %lu expected", (unsigned long)done, (unsigned long)want);
+    trk_release(mark);
 }
 
 /* ------------------------------------------------------------------------------- main build */
@@ -919,11 +1003,21 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             size_t run = nimp - done < 512 ? nimp - done : 512;
             ch_buf_u16(&relocs, (uint16_t)(0x4A00u | ((uint32_t)(run - 1) & 0x1FFu)));
         }
+        /* The internal TVects start at a 16-byte boundary, so they need not follow the others. */
+        uint32_t at = B.toc_base + 4u * (uint32_t)nimp;
         for (size_t k = 0; k < ntvects; k++) {
+            if (tvects[k] != at) {
+                if (ch_pef_enc_set_position(tvects[k], sp) != 0)
+                    EF_DIE("TVect at offset %#x is beyond RelocSetPosition's 26 bits", (unsigned)tvects[k]);
+                ch_buf_u16(&relocs, sp[0]);
+                ch_buf_u16(&relocs, sp[1]);
+            }
             ch_buf_u16(&relocs, 0x4000u);
             ch_buf_u16(&relocs, 0x4200u);
+            at = tvects[k] + 8u;
         }
     }
+    check_relocations(&B, &relocs, imp_slot, nimp, tvects, ntvects);
     if (relocs.len) {
         ch_buf_u16(&relhdr, 1);
         ch_buf_u16(&relhdr, 0);

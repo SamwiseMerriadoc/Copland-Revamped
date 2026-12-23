@@ -52,7 +52,7 @@ make debug
 
 ## The emulator, on every host
 
-DingusPPC is built from mist64's `copland-boot` fork at `8dcac6f` with `tools/scripts/dingusppc_copland.patch` applied, using CMake (`-DCMAKE_BUILD_TYPE=Release`). The fork needs its `capstone` and `cubeb` submodules. Put the ROMs in `assets/rom/` and the disk images in `assets/disk-images/`; neither is ever committed. The 7500 ROM is `1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM` (SHA-256 `098b588dbe12…`). The other machines' ROMs are listed in the [hardware model](../architecture/hardware-model.md).
+DingusPPC is built from mist64's `copland-boot` fork at `8dcac6f` with `tools/scripts/dingusppc_copland.patch` applied, using CMake (`-DCMAKE_BUILD_TYPE=Release`). The fork needs its `capstone` and `cubeb` submodules. For sound, the headers of PulseAudio or ALSA must be installed **before** `cmake` runs (Fedora: `pulseaudio-libs-devel` or `alsa-lib-devel`; Ubuntu: `libpulse-dev` or `libasound2-dev`). Without them the build succeeds and the emulator stays silent; its log then says `Could not initialize Cubeb library`. Put the ROMs in `assets/rom/` and the disk images in `assets/disk-images/`; neither is ever committed. The 7500 ROM is `1995-08 - 9630C68B - Power Mac 7200&7500&8500&9500 v2.ROM` (SHA-256 `098b588dbe12…`). The other machines' ROMs are listed in the [hardware model](../architecture/hardware-model.md).
 
 ### Log-and-continue breakpoints (`--log-break`)
 

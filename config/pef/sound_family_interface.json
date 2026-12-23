@@ -1,0 +1,23 @@
+{
+  "elf": "build/pef/sound_family_interface.ppc.o",
+  "out_pef": "build/pef/SoundFPI.pef",
+  "init": "SoundFPI_Init",
+  "imports": {
+    "DebugStr": "Debugger",
+    "SendMessageSync": "Kernel",
+    "RegLookupEntry": "NameRegistryLib",
+    "RegGetProperty": "NameRegistryLib",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "RegistryPropertySet": "NameRegistryLib",
+    "RegistryPropertyCreate": "NameRegistryLib"
+  },
+  "exports": [
+    "SoundFamilyCloseOutput",
+    "SoundFamilyGetOutputInfo",
+    "SoundFamilyOpenOutput",
+    "SoundFamilySetOutputInfo",
+    "SoundFamilyStartOutput",
+    "SoundFamilyStopOutput",
+    "SoundFamilyWriteOutput"
+  ]
+}

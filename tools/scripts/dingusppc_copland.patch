@@ -10,6 +10,8 @@
 # B4 (2026-12-21): "log and keep running" breakpoints: --log-break ADDR[,..], --log-break-file, --log-break-dump ADDR:LEN[,..], --log-break-max N; own loop instantiation, the normal loop is unchanged and off by default
 # B4 (2026-12-21): parallel emulators: the fallback frame screenshot goes to $COPLAND_FRAME_BMP when set and non-empty (default /tmp/frame.bmp, unchanged), so several emulators do not overwrite one file
 # B4 (2026-12-22): MESH: REQ is not made up in BusStatus0 after the Status byte has been read, until the next transfer is programmed (the beige G3 ROM waits for REQ = 0 there before it can start from a SCSI disk); fitted to the drivers, real MESH behaviour is not documented to us
+# B4 (2026-12-22): Power Mac 7500 display (control): the guest can blank and restore the screen (display dimming)
+# B4 (2026-12-22): AWACS sound: the guest's output attenuation and mute bits set the loudness of the host output, 1.5 dB per step; before, they had no effect
 # Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
 diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
@@ -1369,6 +1371,79 @@ index 00000000..0b4efbd7
 +};
 +
 +#endif /* PCI_OHCI_H */
+diff --git a/devices/common/viacuda.cpp b/devices/common/viacuda.cpp
+index b8f4ee18..502d1b38 100644
+--- a/devices/common/viacuda.cpp
++++ b/devices/common/viacuda.cpp
+@@ -37,12 +37,34 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <loguru.hpp>
+ #include <machines/machinebase.h>
+ 
++#include <algorithm>
+ #include <cinttypes>
++#include <cstdio>
++#include <cstdlib>
+ #include <string>
+ #include <vector>
+ 
+ using namespace std;
+ 
++// DINGUS_PM_LOG=<file>: Cuda packets with guest time, "<" from the host, ">" to it.
++static FILE *pm_log_file() {
++    static FILE *f = std::getenv("DINGUS_PM_LOG") ? std::fopen(std::getenv("DINGUS_PM_LOG"), "a") : nullptr;
++    return f;
++}
++
++// tag, then the total length and at most 16 bytes; "+" marks an open-ended reply
++static void pm_log_packet(const char *tag, const uint8_t *data, int count, bool open_ended = false) {
++    FILE *f = pm_log_file();
++    if (!f)
++        return;
++    std::fprintf(f, "%.3f %s n=%d%s", TimerManager::get_instance()->current_time_ns() / 1e6, tag,
++                 count, open_ended ? "+" : "");
++    for (int i = 0; i < std::min(count, 16); i++)
++        std::fprintf(f, " %02X", data[i]);
++    std::fputc('\n', f);
++    std::fflush(f);
++}
++
+ ViaCuda::ViaCuda() : I2CBus() {
+     this->name = "ViaCuda";
+ 
+@@ -419,7 +441,12 @@ void ViaCuda::write(uint8_t new_state) {
+             }
+ 
+             if (this->in_count) {
++                pm_log_packet("CUDA<", this->in_buf, this->in_count);
+                 process_packet();
++                // restart and power down send no reply
++                if (!(this->in_buf[0] == CUDA_PKT_PSEUDO && this->in_count >= 2 &&
++                      (this->in_buf[1] == CUDA_RESTART_SYSTEM || this->in_buf[1] == CUDA_POWER_DOWN)))
++                    pm_log_packet("CUDA>", this->out_buf, this->out_count, this->is_open_ended);
+ 
+                 // start response transaction
+                 this->treq_timer_id = TimerManager::get_instance()->add_oneshot_timer(
+@@ -434,6 +461,11 @@ void ViaCuda::write(uint8_t new_state) {
+             this->in_count = 0;
+         } else {
+             LOG_F(9, "Cuda: enter sync state");
++            if (FILE *f = pm_log_file()) {
++                std::fprintf(f, "%.3f CUDA sync, unfinished bytes dropped: %d\n",
++                             TimerManager::get_instance()->current_time_ns() / 1e6, (int)this->in_count);
++                std::fflush(f);
++            }
+             this->via_portb &= ~CUDA_TREQ; // assert TREQ
+             this->treq      = 0;
+             this->in_count  = 0;
+@@ -694,6 +726,8 @@ void ViaCuda::autopoll_handler() {
+                 one_byte_header(CUDA_PKT_TICK);
+             }
+ 
++            pm_log_packet("CUDA> one-second", this->out_buf, this->out_count);
++
+             this->one_sec_first_pkt = false;
+             this->one_sec_missed    = false;
+             this->last_time         = this_time;
 diff --git a/devices/ioctrl/amic.cpp b/devices/ioctrl/amic.cpp
 index 0f7c2c5a..6ce44c1c 100644
 --- a/devices/ioctrl/amic.cpp
@@ -1654,11 +1729,206 @@ index 2154c48a..a80a7d4f 100644
      // TODO: put one byte into the Data FIFO
  
      this->write_regs[WR8] = value;
+diff --git a/devices/sound/awacs.cpp b/devices/sound/awacs.cpp
+index 2162863d..303d03a5 100644
+--- a/devices/sound/awacs.cpp
++++ b/devices/sound/awacs.cpp
+@@ -36,6 +36,20 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ 
+ #include <loguru.hpp>
+ 
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++
++// DINGUS_PM_LOG=<file>: append every codec control register write, with guest time.
++static void pm_log_awacs(int reg_num, uint16_t value) {
++    static FILE *f = std::getenv("DINGUS_PM_LOG") ? std::fopen(std::getenv("DINGUS_PM_LOG"), "a") : nullptr;
++    if (!f)
++        return;
++    std::fprintf(f, "%.3f AWACS r=%d v=%03X\n",
++                 TimerManager::get_instance()->current_time_ns() / 1e6, reg_num, value & 0xFFF);
++    std::fflush(f);
++}
++
+ AwacsBase::AwacsBase(std::string name) {
+     supports_types(HWCompType::SND_CODEC);
+ 
+@@ -47,6 +61,37 @@ AwacsBase::AwacsBase(std::string name) {
+     this->out_stream_ready = false;
+ }
+ 
++void AwacsBase::codec_reg_written(int reg_num, uint16_t value) {
++    pm_log_awacs(reg_num, value);
++
++    switch (reg_num) {
++    case 1:
++        this->out_mute_reg = value;
++        break;
++    case 2:
++        this->hp_vol_reg = value;
++        break;
++    case 4:
++        this->spk_vol_reg = value;
++        break;
++    default:
++        return;
++    }
++
++    // Attenuation per channel of each output: left in bits 6-9, right in bits 0-3,
++    // mute in register 1 (bit 9 headphones, bit 7 speaker). We have one host
++    // output, so each channel follows whichever output is louder.
++    bool hp_muted  = this->out_mute_reg & 0x200;
++    bool spk_muted = this->out_mute_reg & 0x080;
++
++    int left  = std::min(hp_muted  ? SND_ATTENUATION_MUTE : (this->hp_vol_reg  >> 6) & 0xF,
++                         spk_muted ? SND_ATTENUATION_MUTE : (this->spk_vol_reg >> 6) & 0xF);
++    int right = std::min(hp_muted  ? SND_ATTENUATION_MUTE :  this->hp_vol_reg  & 0xF,
++                         spk_muted ? SND_ATTENUATION_MUTE :  this->spk_vol_reg & 0xF);
++
++    this->snd_server->set_out_attenuation(left, right);
++}
++
+ void AwacsBase::set_sample_rate(int sr_id) {
+     if (sr_id > this->max_sr_id) {
+         LOG_F(ERROR, "%s: invalid sample rate ID %d!", this->name.c_str(), sr_id);
+@@ -156,6 +201,8 @@ uint32_t AwacDevicePdm::read_stat() {
+ }
+ 
+ void AwacDevicePdm::write_ctrl(uint32_t addr, uint16_t value) {
++    this->codec_reg_written(addr, value);
++
+     if (addr <= 4) {
+         this->ctrl_regs[addr] = value;
+     } else {
+@@ -236,6 +283,7 @@ void AwacsScreamer::snd_ctrl_write(uint32_t offset, uint32_t value, int size) {
+             9, "%s subframe = %d, reg = %d, data = %04X", this->name.c_str(),
+             subframe, reg_num, data);
+         this->shadow_regs[reg_num] = data;
++        this->codec_reg_written(reg_num, data);
+         this->is_busy              = 0;
+         break;
+     }
+diff --git a/devices/sound/awacs.h b/devices/sound/awacs.h
+index 3e75b868..ca36e6d6 100644
+--- a/devices/sound/awacs.h
++++ b/devices/sound/awacs.h
+@@ -63,6 +63,13 @@ public:
+     void dma_in_data();
+ 
+ protected:
++    // to be called on every codec control register write
++    void codec_reg_written(int reg_num, uint16_t value);
++
++    uint16_t        out_mute_reg = 0; // codec register 1
++    uint16_t        hp_vol_reg   = 0; // codec register 2: output A, headphones
++    uint16_t        spk_vol_reg  = 0; // codec register 4: output C, speaker
++
+     SoundServer     *snd_server; // SoundServer instance pointer
+     DmaOutChannel   *dma_out_ch; // DMA output channel instance pointer
+     DmaInChannel    *dma_in_ch; // DMA input channel instance pointer
+diff --git a/devices/sound/soundserver.h b/devices/sound/soundserver.h
+index 0df2a44d..92e620e4 100644
+--- a/devices/sound/soundserver.h
++++ b/devices/sound/soundserver.h
+@@ -40,6 +40,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ 
+ class DmaOutChannel;
+ 
++// Output attenuation is given in steps of 1.5 dB, 0 = full volume.
++constexpr int SND_ATTENUATION_MUTE = 16;
++
+ class SoundServer : public HWComponent {
+ public:
+     SoundServer();
+@@ -50,6 +53,7 @@ public:
+     int open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch);
+     int start_out_stream();
+     void close_out_stream();
++    void set_out_attenuation(int left, int right);
+ 
+ private:
+     class Impl; // Holds private fields
 diff --git a/devices/sound/soundserver_cubeb.cpp b/devices/sound/soundserver_cubeb.cpp
-index d8af3a99..86f74cf6 100644
+index d8af3a99..6dd53760 100644
 --- a/devices/sound/soundserver_cubeb.cpp
 +++ b/devices/sound/soundserver_cubeb.cpp
-@@ -186,7 +186,7 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+@@ -30,6 +30,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <devices/sound/soundserver.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <functional>
+ #include <loguru.hpp>
+ #include <cubeb/cubeb.h>
+@@ -37,6 +38,18 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ #include <objbase.h>
+ #endif
+ 
++// Output gains in Q15, left in the upper half. The host audio thread reads them.
++constexpr uint32_t GAIN_UNITY = 0x80008000U;
++
++static int16_t apply_gain(int sample, uint32_t gain) {
++    return (int16_t)((sample * (int)gain + 0x4000) >> 15);
++}
++
++struct OutStreamContext {
++    DmaOutChannel         *dma_ch = nullptr;
++    std::atomic<uint32_t>  gain{GAIN_UNITY};
++};
++
+ typedef enum {
+     SND_SERVER_DOWN = 0,
+     SND_API_READY,
+@@ -53,6 +66,7 @@ public:
+ 
+     uint32_t deterministic_poll_timer = 0;
+     timer_cb deterministic_poll_cb;
++    OutStreamContext out_ctx;
+ 
+     // Only one thing may walk the output DBDMA program, so arm this drain only
+     // when no host stream is pulling from it. Cancelled by close_out_stream().
+@@ -134,7 +148,8 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
+     int16_t* in_buf, * out_buf;
+     uint32_t got_len;
+     long frames, out_frames;
+-    DmaOutChannel *dma_ch = static_cast<DmaOutChannel*>(user_data); /* C API baby! */
++    OutStreamContext *ctx = static_cast<OutStreamContext*>(user_data); /* C API baby! */
++    DmaOutChannel *dma_ch = ctx->dma_ch;
+ 
+     if (!dma_ch->is_out_active()) {
+         return 0;
+@@ -144,6 +159,8 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
+ 
+     out_frames = 0;
+ 
++    uint32_t gain = ctx->gain.load(std::memory_order_relaxed);
++
+     while (req_frames > 0) {
+         if (DmaPullResult::MoreData == dma_ch->pull_data((uint32_t)req_frames << 2, &got_len, &p_in)) {
+             if ((in_buf = (int16_t*)p_in)) {
+@@ -156,6 +173,13 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
+                     out_buf += 2;
+                 }
+ 
++                if (gain != GAIN_UNITY) {
++                    for (int16_t *p = out_buf - 2 * frames; p < out_buf; p += 2) {
++                        p[0] = apply_gain(p[0], gain >> 16);
++                        p[1] = apply_gain(p[1], gain & 0xFFFFU);
++                    }
++                }
++
+                 req_frames -= frames;
+                 out_frames += frames;
+             }
+@@ -181,12 +205,14 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+     // Set up a cyclic-timer DMA drain callback. It keeps the guest sound DMA
+     // advancing even if the host audio stream cannot be started, otherwise
+     // the guest sound driver would stall forever waiting for DMA interrupts.
++    impl->out_ctx.dma_ch = dma_ch;
++
+     impl->deterministic_poll_cb = [dma_ch] {
+         if (!dma_ch->is_out_active()) {
             return;
          }
          // Drain the DMA buffer, but don't do anything else.
@@ -1667,6 +1937,30 @@ index d8af3a99..86f74cf6 100644
              uint8_t *chunk;
              uint32_t chunk_size;
              if (DmaPullResult::MoreData == dma_ch->pull_data(1024, &chunk_size, &chunk)) {
+@@ -232,7 +258,7 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+ 
+     res = cubeb_stream_init(impl->cubeb_ctx, &impl->out_stream, "SndOut stream",
+                             NULL, NULL, NULL, &params, latency_frames,
+-                            sound_out_callback, status_callback, dma_ch);
++                            sound_out_callback, status_callback, &impl->out_ctx);
+     if (res != CUBEB_OK) {
+         LOG_F(ERROR, "Could not open sound output stream, error: %d", res);
+         impl->start_dma_drain("No host audio output stream");
+@@ -286,3 +312,14 @@ void SoundServer::close_out_stream()
+     impl->status = SND_STREAM_CLOSED;
+     LOG_F(9, "Sound output stream closed.");
+ }
++
++void SoundServer::set_out_attenuation(int left, int right)
++{
++    // 32768 * 10^(-1.5 * step / 20); the entry after the last step is mute
++    static const uint16_t gains[SND_ATTENUATION_MUTE + 1] = {
++        32768, 27571, 23198, 19519, 16423, 13818, 11627, 9783,
++         8231,  6925,  5827,  4903,  4125,  3471,  2920, 2457, 0
++    };
++    impl->out_ctx.gain.store(((uint32_t)gains[left] << 16) | gains[right],
++                             std::memory_order_relaxed);
++}
 diff --git a/devices/storage/blockstoragedevice.cpp b/devices/storage/blockstoragedevice.cpp
 index 599113ec..47b826bb 100644
 --- a/devices/storage/blockstoragedevice.cpp
@@ -1711,6 +2005,92 @@ index 3bccaaff..b025afb8 100644
      case ATI_GEN_TEST_CNTL:
          new_value = value;
          if (bit_changed(old_value, new_value, ATI_GEN_CUR_ENABLE)) {
+diff --git a/devices/video/control.cpp b/devices/video/control.cpp
+index 4aecbec7..575c0c5d 100644
+--- a/devices/video/control.cpp
++++ b/devices/video/control.cpp
+@@ -530,15 +530,12 @@ void ControlVideo::write(uint32_t rgn_start, uint32_t offset, uint32_t value, in
+             }
+             break;
+         case ControlRegs::MISC_ENABLES:
+-            if ((this->enables ^ value) & BLANK_DISABLE) {
+-                if (value & BLANK_DISABLE)
+-                    this->blank_on = false;
+-                else {
+-                    this->blank_on = true;
+-                    this->blank_display();
+-                }
++            {
++                bool sync_changed = (this->enables ^ value) & (VSYNC_DISABLE | HSYNC_DISABLE);
++                this->enables = value & 0xFFF;
++                if (sync_changed)
++                    this->update_blanking();
+             }
+-            this->enables = value & 0xFFF;
+             if (this->enables & FB_ENDIAN_LITTLE)
+                 LOG_F(ERROR, "%s: little-endian framebuffer is not implemented yet", this->name.c_str());
+             break;
+@@ -672,18 +669,30 @@ void ControlVideo::enable_display()
+ 
+         this->start_refresh_task();
+ 
+-        this->blank_on = false;
++        this->timing_valid = true;
++        this->update_blanking(); // stays dark while a sync signal is off
+ 
+         LOG_F(CONTROL, "Control: display enabled");
+         this->crtc_on = true;
+     }
+     else {
+         LOG_F(CONTROL, "Control: display not enabled");
++        this->timing_valid = false;
+         this->blank_on = true;
+         this->crtc_on = false;
+     }
+ }
+ 
++// The monitor goes dark without horizontal or vertical sync. BLANK_DISABLE only
++// controls the chip's normal blanking signal, which is on while a picture is shown.
++void ControlVideo::update_blanking()
++{
++    this->blank_on = !this->timing_valid ||
++        (this->enables & (VSYNC_DISABLE | HSYNC_DISABLE));
++    if (this->blank_on)
++        this->blank_display();
++}
++
+ void ControlVideo::disable_display()
+ {
+     this->crtc_on = false;
+diff --git a/devices/video/control.h b/devices/video/control.h
+index d117003b..6d694f3b 100644
+--- a/devices/video/control.h
++++ b/devices/video/control.h
+@@ -99,7 +99,7 @@ enum {
+     VSYNC_DISABLE       = 1 <<  8, // 0 - enable vertical sync, 1 - disable it
+     HSYNC_DISABLE       = 1 <<  9, // 0 - enable horizontal sync, 1 - disable it
+     CSYNC_DISABLE       = 1 << 10, // 0 - enable composite sync, 1 - disable it
+-    BLANK_DISABLE       = 1 << 11, // 0 - enable blanking, 1 - disable it
++    BLANK_DISABLE       = 1 << 11, // 0 - normal blanking signal on (picture shown), 1 - off
+ };
+ 
+ // Bit definitions for INT_ENABLE & INT_STATUS registers.
+@@ -131,6 +131,7 @@ protected:
+ 
+     void enable_display();
+     void disable_display();
++    void update_blanking();
+ 
+     // HWComponent methods
+     int device_postinit();
+@@ -148,6 +149,7 @@ private:
+     uint32_t    regs_base = 0;
+     uint32_t    swatch_ctrl = 0;
+     bool        display_enabled = false;
++    bool        timing_valid = false; // the current timing parameters give a picture
+     uint32_t    clock_divider = 0;
+     uint32_t    row_words = 0;
+     uint32_t    fb_base = 0;
 diff --git a/devices/video/display_sdl.cpp b/devices/video/display_sdl.cpp
 index e983a864..1d6d905e 100644
 --- a/devices/video/display_sdl.cpp
