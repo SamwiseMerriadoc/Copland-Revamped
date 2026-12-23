@@ -14,4 +14,5 @@
 | [ADR-0010](ADR-0010-b3-closure-and-b4-carry-forward.md) | Beta B3 "Piedmont" Closure and B4 Carry-Forward | Accepted (2026-12-08) |
 | [ADR-0011](ADR-0011-documentation-structure.md) | Documentation Structure — One Home per Fact | Accepted (2026-12-17); all seven phases done (2026-12-17) |
 | [ADR-0012](ADR-0012-whole-system-test-suite.md) | Adopt the Whole-System Test Suite (WSS) | Accepted (2026-12-19); nothing built yet |
-| [ADR-0013](ADR-0013-author-chosen-materials.md) | Exception to Rule 3 for Author-Chosen Materials | Accepted (2026-12-22); no material listed yet (amends ADR-0005) |
+| [ADR-0013](ADR-0013-author-chosen-materials.md) | Exception to Rule 3 for Author-Chosen Materials | Accepted (2026-12-22); three materials listed (amends ADR-0005) |
+| [ADR-0014](ADR-0014-abandonware-exemption.md) | Rule 3 Does Not Apply to Software Without an Update Since 1999 | Accepted (2026-12-22); Copland itself is exempt (amends ADR-0005 and ADR-0013) |

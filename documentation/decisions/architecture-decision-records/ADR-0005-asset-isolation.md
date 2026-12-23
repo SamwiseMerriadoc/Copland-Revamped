@@ -1,7 +1,7 @@
 # ADR-0005: Copyrighted ROM & OS Image Isolation
 
 ## Status
-Accepted; amended 2026-12-22 by [ADR-0013](ADR-0013-author-chosen-materials.md) (author-chosen materials)
+Accepted; amended 2026-12-22 by [ADR-0013](ADR-0013-author-chosen-materials.md) (author-chosen materials) and [ADR-0014](ADR-0014-abandonware-exemption.md) (software without an update since 1999)
 
 ## Context
 Testing Copland D11E4 requires proprietary 1995–2004 Apple Macintosh ROMs/BootROMs and the 1996 `Copland D11E4.sit` disk image, whose redistribution rights are restricted.
