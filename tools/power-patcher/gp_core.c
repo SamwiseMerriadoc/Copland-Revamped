@@ -104,8 +104,9 @@ const char *gp_version(void) { return GP_VERSION; }
 
 static const char SIT_SHA256[] = "db93f9bbdf4c68ca870244076cdb51f03d0d246545b7b5022dda4b5d35587ce3";
 /* the Debugger Switch (with the crash log) and Power Debugger builds that passed the tests on pm7500,
- * pmg3dt and pm7100 (2026-12-18, Crash_Log_and_Power_Debugger_2026-12-18.md §5) */
-static const char DEBUGGER_SWITCH_SHA256[] = "65860c3d10c295d7ccc9b8a287d7db069447feb272520f7134eea007244316e5";
+ * pmg3dt and pm7100 (2026-12-18, Crash_Log_and_Power_Debugger_2026-12-18.md §5); the Debugger Switch was
+ * rebuilt on 2026-12-22 (it waits for the Finder before it ends) and passed start-up tests (development log) */
+static const char DEBUGGER_SWITCH_SHA256[] = "692de5594d3804eeb7f19323511b4577e42d18ae9145e15bbe2ff5903f000b04";
 static const char POWER_DEBUGGER_SHA256[] = "f9fbac1aa9a275ff9a1821a3abcbeb5ad72476668113b0a84dd839ae563603a8";
 /* the self-start parts: our two 68K programs (config/boot/selfstart), and two resources of the release
  * that go on the disk as code, checked before anything is built */

@@ -39,7 +39,13 @@
  * --no-debugger-traps`, installed hidden in "Mac OS Folder:Extensions" as a background-only 'appe'
  * (SIZE flags 0x1480, like D11E4's own NotificationServer). SystemProcess:LaunchBackgroundApps starts
  * every 'appe' there at boot. Goldens, CST images and play mode keep the nub. With the crash log off
- * ("log=0"), the program makes the nub call and returns, which ends it, as the first version did.
+ * ("log=0"), the program makes the nub call and has nothing else to do.
+ *
+ * It never ends during the start: every path that ends it first waits until the Finder runs and five seconds
+ * more (three minutes at most for the Finder), as sounds_monitors_startup.c does. A background program that
+ * ends at once during the start disturbs the Finder on the G3 and the Power Mac 7100: an empty 'appe' raised
+ * assertions and the Finder crashed (runs g_e1 and g_e2, 2026-12-22); this program with "log=0" gave a data
+ * access exception in the Finder's task (runs r2 and r3 *_l0n, 2026-12-22). The nub call stays before the wait.
  * --------------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 
@@ -418,7 +424,39 @@ static void record(const Crash *c)
     g_watchTask = c->task, g_watchWakes = 0;
 }
 
-static void crash_logger(void)
+/* ---- the wait before the program ends ---- */
+enum { kWaitMostSeconds = 180, kSettleSeconds = 5 };
+
+static int finder_runs(void)
+{
+    ProcessSerialNumber psn = {0, 0};
+    ProcessInfoRec info;
+    while (GetNextProcess(&psn) == noErr) {
+        info.length = 60;
+        info.name = 0;
+        for (int i = 0; i < 13; i++)
+            info.rest[i] = 0;
+        if (GetProcessInformation(&psn, &info) == noErr && info.rest[3] == FOURCC('M', 'A', 'C', 'S'))
+            return 1;
+    }
+    return 0;
+}
+
+static void sleep_second(void)
+{
+    EventRecord ev;
+    (void)WaitNextEvent(0, &ev, 60, 0); /* null events only */
+}
+
+static void wait_for_finder(void)
+{
+    for (int i = 0; i < kWaitMostSeconds && !finder_runs(); i++)
+        sleep_second();
+    for (int i = 0; i < kSettleSeconds; i++) /* the desktop is drawn just after the Finder appears */
+        sleep_second();
+}
+
+static void crash_logger(void) /* returns only if the log cannot be started */
 {
     EventRecord ev;
     TaskID task;
@@ -454,4 +492,5 @@ void DebuggerSwitchMain(void)
     }
     if (log)
         crash_logger();
+    wait_for_finder();
 }

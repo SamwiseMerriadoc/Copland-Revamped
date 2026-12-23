@@ -147,7 +147,8 @@ Five builds of the Debugger Switch were booted on 2026-12-18, plus a diagnostic 
 | `74633c4fd02d87b4…` | 8,880 B | repeats collapsed into one line; the log stops at 64 KB; the duplicate check fixed (its clock only moved on errors) |
 | `2af519f3020793ee…` | 8,896 B | a crash that keeps repeating is summed up once a minute |
 | `9e25bafc2a5d2043…` | 9,712 B | a name fallback from the Desktop Database (did not work, removed) and the "kept running" note (§5.3) |
-| `65860c3d10c295d7…` | 9,280 B | **current:** `2af519f3…` plus the "kept running" note |
+| `65860c3d10c295d7…` | 9,280 B | `2af519f3…` plus the "kept running" note |
+| `692de5594d3804ee…` | 9,552 B | **current since 2026-12-22:** waits for the Finder before it ends, which matters only with the crash log off ([log](../../history/development-log/2026-12.md)) |
 
 The Power Debugger build is `f9fbac1aa9a275ff…` throughout. A rebuild changes only the PEF header's time stamp (bytes `0x10`–`0x13`), so its SHA-256 differs while the code is identical (VERIFIED, byte comparison of two builds of `65860c3d…`'s source).
 
