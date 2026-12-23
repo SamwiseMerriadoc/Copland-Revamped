@@ -161,7 +161,7 @@ typedef struct PMDevice {
 typedef struct PMTimer { uint32_t id, generation; uint32_t armed; PMTime due; } PMTimer;
 
 enum { PM_EV_ADMIN = 1, PM_EV_API, PM_EV_OTHER, PM_EV_USAGE, PM_EV_POLL, PM_EV_DISPLAY };
-typedef char pm_event_tags_check[(int)PM_EV_DISPLAY < (int)kPMUserActivityNotice ? 1 : -1]; /* must not collide */
+typedef char pm_event_tags_check[(uint32_t)PM_EV_DISPLAY < (uint32_t)kPMUserActivityNotice ? 1 : -1]; /* must not collide */
 
 typedef struct PMReceiver {
     uint32_t       event, types;
