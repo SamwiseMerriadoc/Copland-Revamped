@@ -74,6 +74,9 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-55](failures/F-55_second-finder-at-start.md) | all current builds | A background program that ends at once during the start makes a second Finder start and crash (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [F-56](failures/F-56_text-below-256-colours.md) | all current builds | Text is garbled at 4 and 16 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [F-57](failures/F-57_controls-below-256-colours.md) | all current builds | Buttons and frames are missing below 256 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-58](failures/F-58_shut-down-asks-to-save.md) | all current builds | Shut Down and Restart do not ask programs to save (a B4 failure) | Cleared, promoted 2026-12-23 (batch 13) |
+| [F-59](failures/F-59_clipped-picture-row-end.md) | all current builds | White bars beside desktop icons below 256 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 13) |
+| [F-60](failures/F-60_lost-cuda-interrupt.md) | emulator, all machines | Keyboard and mouse stop, or the Mac does not switch off (a B4 failure) | Cleared, promoted 2026-12-23 (batch 13) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |

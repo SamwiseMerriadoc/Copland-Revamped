@@ -12,6 +12,10 @@
 # B4 (2026-12-22): MESH: REQ is not made up in BusStatus0 after the Status byte has been read, until the next transfer is programmed (the beige G3 ROM waits for REQ = 0 there before it can start from a SCSI disk); fitted to the drivers, real MESH behaviour is not documented to us
 # B4 (2026-12-22): Power Mac 7500 display (control): the guest can blank and restore the screen (display dimming)
 # B4 (2026-12-22): AWACS sound: the guest's output attenuation and mute bits set the loudness of the host output, 1.5 dB per step; before, they had no effect
+# B4 (2026-12-23): Cuda (F-60): a keyboard, mouse or one-second packet waits while a Cuda transaction still has a step to come or its SR interrupt has not been taken; it used to replace that interrupt, and the guest then lost all input or the power-off command
+# B4 (2026-12-23): Grand Central and Heathrow: an interrupt line reported high twice no longer clears the latched event
+# B4 (2026-12-23): SCSI disk: START STOP UNIT stops and starts a fixed disk (2 s spin-up, commands refused while stopped); MESH and 53C94 wait for the target's REQ; a FIFO access after the command phase is no longer fatal
+# B4 (2026-12-23): sound: when the host's sound server goes away, the guest's sound DMA is drained at the sample rate instead of stopping
 # Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
 diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
@@ -455,10 +459,10 @@ index c9ceb68e..9079d89d 100644
  
  /** Base class for interrupt controllers. */
 diff --git a/devices/common/scsi/mesh.cpp b/devices/common/scsi/mesh.cpp
-index fd8356ca..e2551ea3 100644
+index fd8356ca..abd1d1b7 100644
 --- a/devices/common/scsi/mesh.cpp
 +++ b/devices/common/scsi/mesh.cpp
-@@ -53,19 +53,21 @@ void MeshController::reset(bool is_hard_reset) {
+@@ -53,19 +53,22 @@ void MeshController::reset(bool is_hard_reset) {
      this->fifo_pos      = 0;
      this->to_xfer       = 0;
      this->int_stat      = 0;
@@ -469,6 +473,7 @@ index fd8356ca..e2551ea3 100644
      this->check_parity  = true;
 +    this->status_done   = false;
 +    this->status_read   = false;
++    this->seq_waiting   = false;
  
      this->cur_state = Scsi_Bus_Controller::SeqState::BUS_FREE;
 -    update_irq();
@@ -482,7 +487,7 @@ index fd8356ca..e2551ea3 100644
  }
  
  uint8_t MeshController::read(uint8_t reg_offset) {
-@@ -75,11 +77,20 @@ uint8_t MeshController::read(uint8_t reg_offset) {
+@@ -75,11 +78,20 @@ uint8_t MeshController::read(uint8_t reg_offset) {
      case MeshReg::XferCount1:
          return (this->xfer_count >> 8) & 0xFFU;
      case MeshReg::FIFO:
@@ -497,7 +502,7 @@ index fd8356ca..e2551ea3 100644
 +        uint8_t bs0 = this->bus_obj->test_ctrl_lines(0xFFU);
 +        int phase = this->bus_obj->current_phase();
 +        if (this->int_mask && phase >= ScsiPhase::COMMAND && phase <= ScsiPhase::MESSAGE_OUT &&
-+            !(bs0 & SCSI_CTRL_ACK) && !this->status_read) {
++            !(bs0 & SCSI_CTRL_ACK) && !this->status_read && !this->bus_obj->is_target_held()) {
 +            bs0 |= SCSI_CTRL_REQ;
 +        }
 +        return bs0;
@@ -505,7 +510,7 @@ index fd8356ca..e2551ea3 100644
      case MeshReg::BusStatus1:
          return this->bus_obj->test_ctrl_lines(0xE000U) >> 8;
      case MeshReg::FIFOCount:
-@@ -108,6 +119,10 @@ uint8_t MeshController::read(uint8_t reg_offset) {
+@@ -108,6 +120,10 @@ uint8_t MeshController::read(uint8_t reg_offset) {
  void MeshController::write(uint8_t reg_offset, uint8_t value) {
      //uint16_t new_stat;
  
@@ -516,16 +521,33 @@ index fd8356ca..e2551ea3 100644
      switch(reg_offset) {
      case MeshReg::XferCount0:
          this->xfer_count = (this->xfer_count & ~0xFFU) | value;
-@@ -159,6 +174,8 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -159,6 +175,25 @@ void MeshController::perform_command(const uint8_t cmd) {
      this->int_stat &= ~INT_CMD_DONE;
  
      this->is_dma_cmd = !!(this->cur_cmd & 0x80);
 +    this->status_done = false;
 +    this->status_read = false;
++    this->seq_waiting = false; // a new command replaces one that was waiting
++
++    // The sequences that move bytes wait for the target's REQ; while the target
++    // holds it back they run later, against the phase it then presents.
++    switch (this->cur_cmd & 0xF) {
++    case SeqCmd::Command:
++    case SeqCmd::Status:
++    case SeqCmd::DataOut:
++    case SeqCmd::DataIn:
++    case SeqCmd::MessageOut:
++    case SeqCmd::MessageIn:
++        if (this->bus_obj->is_target_held()) {
++            this->cur_state   = Scsi_Bus_Controller::SeqState::IDLE;
++            this->seq_waiting = true;
++            return;
++        }
++    }
  
      switch (this->cur_cmd & 0xF) {
      case SeqCmd::Arbitrate:
-@@ -174,8 +191,18 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -174,8 +209,18 @@ void MeshController::perform_command(const uint8_t cmd) {
          this->sequencer();
          break;
      case SeqCmd::Command:
@@ -546,7 +568,7 @@ index fd8356ca..e2551ea3 100644
          this->cur_state = Scsi_Bus_Controller::SeqState::SEND_CMD;
          if (this->fifo_pos)
              this->sequencer();
-@@ -183,7 +210,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -183,7 +228,7 @@ void MeshController::perform_command(const uint8_t cmd) {
      case SeqCmd::Status:
          if (this->bus_obj->current_phase() != ScsiPhase::STATUS)
              LOG_F(WARNING, "%s: not in STATUS phase", this->name.c_str());
@@ -555,7 +577,25 @@ index fd8356ca..e2551ea3 100644
          this->cur_state = Scsi_Bus_Controller::SeqState::RCV_STATUS;
          this->sequencer();
          break;
-@@ -211,11 +238,12 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -202,8 +247,16 @@ void MeshController::perform_command(const uint8_t cmd) {
+         this->sequencer();
+         break;
+     case SeqCmd::MessageOut:
+-        if (this->bus_obj->current_phase() != ScsiPhase::MESSAGE_OUT)
++        if (this->bus_obj->current_phase() != ScsiPhase::MESSAGE_OUT) {
+             LOG_F(WARNING, "%s: not in MESSAGE OUT phase", this->name.c_str());
++            // in any later phase the target takes no message bytes
++            if (this->bus_obj->current_phase() != ScsiPhase::COMMAND) {
++                this->exception |= EXC_PHASE_MM;
++                this->int_stat  |= INT_EXCEPTION | INT_CMD_DONE;
++                this->update_irq();
++                break;
++            }
++        }
+         this->to_xfer = this->xfer_count;
+         this->cur_state = Scsi_Bus_Controller::SeqState::SEND_MSG;
+         this->sequencer();
+@@ -211,11 +264,12 @@ void MeshController::perform_command(const uint8_t cmd) {
      case SeqCmd::MessageIn:
          if (this->bus_obj->current_phase() != ScsiPhase::MESSAGE_IN)
              LOG_F(WARNING, "%s: not in MESSAGE IN phase", this->name.c_str());
@@ -570,7 +610,7 @@ index fd8356ca..e2551ea3 100644
          // Don't release ACK if ATN is asserted. This condition indicates
          // that the initiator wants to reject last message.
          if (!this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN))
-@@ -223,9 +251,15 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -223,9 +277,15 @@ void MeshController::perform_command(const uint8_t cmd) {
          // Let the target switch to next bus phase if
          // - both ACK and ATN are asserted so the target will reject last message
          // - when in MESSAGE_IN phase to tell the target the initiator accepts last message
@@ -588,7 +628,7 @@ index fd8356ca..e2551ea3 100644
          // generate phase mismatch exception
          // if the target is still connected
          if (this->bus_obj->test_ctrl_lines(SCSI_CTRL_BSY)) {
-@@ -235,6 +269,7 @@ void MeshController::perform_command(const uint8_t cmd) {
+@@ -235,6 +295,7 @@ void MeshController::perform_command(const uint8_t cmd) {
              this->int_stat |= INT_CMD_DONE;
          this->update_irq();
          break;
@@ -596,7 +636,37 @@ index fd8356ca..e2551ea3 100644
      case SeqCmd::EnaParityCheck:
          this->check_parity = true;
          break;
-@@ -293,6 +328,15 @@ void MeshController::update_bus_status(const uint16_t new_stat) {
+@@ -262,9 +323,29 @@ void MeshController::perform_command(const uint8_t cmd) {
+     }
+ }
+ 
++void MeshController::notify(ScsiNotification notif_type, int param) {
++    ScsiBusController::notify(notif_type, param);
++
++    // the target has come back with a new phase: run the waiting sequence command,
++    // after the target has finished setting up that phase
++    if (notif_type != ScsiNotification::BUS_PHASE_CHANGE || !this->seq_waiting)
++        return;
++    if (param == ScsiPhase::RESET || param == ScsiPhase::BUS_FREE) {
++        this->seq_waiting = false;
++        return;
++    }
++    TimerManager::get_instance()->add_immediate_timer([this]() {
++        if (this->seq_waiting)
++            this->perform_command(this->cur_cmd);
++    });
++}
++
+ void MeshController::update_bus_status(const uint16_t new_stat) {
+     uint16_t mask;
+ 
++    if (new_stat & SCSI_CTRL_RST) // our own bus reset: we are not notified of it
++        this->seq_waiting = false;
++
+     // update the lower part (BusStatus0)
+     if ((new_stat ^ this->bus_stat) & 0xFF) {
+         for (mask = SCSI_CTRL_REQ; mask >= SCSI_CTRL_IO; mask >>= 1) {
+@@ -293,6 +374,15 @@ void MeshController::update_bus_status(const uint16_t new_stat) {
  }
  
  void MeshController::step_completed() {
@@ -613,15 +683,24 @@ index fd8356ca..e2551ea3 100644
      update_irq();
  }
 diff --git a/devices/common/scsi/mesh.h b/devices/common/scsi/mesh.h
-index 91747693..3b371d70 100644
+index 91747693..7323afbf 100644
 --- a/devices/common/scsi/mesh.h
 +++ b/devices/common/scsi/mesh.h
-@@ -151,6 +151,8 @@ private:
+@@ -135,6 +135,7 @@ public:
+     int device_postinit() override;
+ 
+     // ScsiBusController methods
++    void notify(ScsiNotification notif_type, int param) override;
+     void step_completed() override;
+     void report_error(const int error) override;
+ 
+@@ -151,6 +152,9 @@ private:
      uint8_t     exception  = 0;
      uint16_t    bus_stat;
      bool        check_parity = true;
 +    bool        status_done = false; // Status sequence done, no further sequence command yet
 +    bool        status_read = false; // ... and the status byte has been taken from the FIFO
++    bool        seq_waiting = false; // a sequence command waits for the target's REQ
  };
  
  #endif // MESH_H
@@ -762,10 +841,19 @@ index 789582ad..3367b59f 100644
  
  #endif // SC_53C94_H
 diff --git a/devices/common/scsi/scsi.h b/devices/common/scsi/scsi.h
-index e0268717..a495bca7 100644
+index e0268717..008992fc 100644
 --- a/devices/common/scsi/scsi.h
 +++ b/devices/common/scsi/scsi.h
-@@ -385,6 +385,11 @@ public:
+@@ -330,6 +330,8 @@ public:
+     virtual void prepare_xfer();
+     virtual void switch_phase(const int new_phase) override;
+     virtual bool allow_phase_change();
++    void hold_phase();                  // negate REQ until end_hold()
++    void end_hold(const int new_phase); // next phase, and REQ for it
+ 
+     virtual bool has_data() { return this->data_size != 0; }
+     virtual int  xfer_data();
+@@ -385,6 +387,11 @@ public:
          return std::unique_ptr<ScsiBus>(new ScsiBus("ScsiCurio"));
      }
  
@@ -777,11 +865,45 @@ index e0268717..a495bca7 100644
      void attach_scsi_devices(const std::string bus_suffix);
  
      // low-level state management
+@@ -394,6 +401,16 @@ public:
+         return this->cur_phase;
+     }
+ 
++    // A target that has its command bytes but is not ready for the next phase asks for
++    // nothing: the phase stays COMMAND with REQ negated. Any phase change ends this.
++    void hold_target() {
++        this->target_held = true;
++    }
++
++    bool is_target_held() const {
++        return this->target_held;
++    }
++
+     int get_initiator_id() const {
+         return this->initiator_id;
+     }
+@@ -428,6 +445,7 @@ protected:
+     void change_bus_phase(int initiator_id);
+ 
+ private:
++    bool            target_held = false;
+     // SCSI devices registered with this bus
+     std::array<ScsiPhysDevice*, SCSI_MAX_DEVS> devices;
+ 
 diff --git a/devices/common/scsi/scsibus.cpp b/devices/common/scsi/scsibus.cpp
-index 4e341fa0..c236521e 100644
+index 4e341fa0..67459ab4 100644
 --- a/devices/common/scsi/scsibus.cpp
 +++ b/devices/common/scsi/scsibus.cpp
-@@ -89,6 +89,7 @@ void ScsiBus::assert_ctrl_line(int initiator_id, uint16_t mask)
+@@ -62,6 +62,8 @@ void ScsiBus::register_device(int id, ScsiPhysDevice* dev_obj)
+ 
+ void ScsiBus::change_bus_phase(int initiator_id)
+ {
++    this->target_held = false;
++
+     for (int i = 0; i < SCSI_MAX_DEVS; i++) {
+         if (i == initiator_id)
+             continue; // don't notify the initiator
+@@ -89,6 +91,7 @@ void ScsiBus::assert_ctrl_line(int initiator_id, uint16_t mask)
      if (new_state & SCSI_CTRL_RST) {
          this->ctrl_lines |= SCSI_CTRL_RST;
          this->cur_phase = ScsiPhase::RESET;
@@ -789,7 +911,19 @@ index 4e341fa0..c236521e 100644
          change_bus_phase(initiator_id);
      }
  }
-@@ -373,5 +374,10 @@ static const DeviceDescription ScsiMesh_Descriptor = {
+@@ -133,6 +136,11 @@ uint16_t ScsiBus::test_ctrl_lines(uint16_t mask)
+         new_state |= this->dev_ctrl_lines[i];
+     }
+ 
++    // only a target drives REQ: what a controller model left set does not count
++    // while the target holds it back
++    if (this->target_held)
++        new_state &= ~SCSI_CTRL_REQ;
++
+     return new_state & mask;
+ }
+ 
+@@ -373,5 +381,10 @@ static const DeviceDescription ScsiMesh_Descriptor = {
      ScsiBus::create_ScsiMesh, {}, {}, HWCompType::SCSI_BUS
  };
  
@@ -801,10 +935,39 @@ index 4e341fa0..c236521e 100644
 +REGISTER_DEVICE(ScsiFast,  ScsiFast_Descriptor);
  REGISTER_DEVICE(ScsiMesh,  ScsiMesh_Descriptor);
 diff --git a/devices/common/scsi/scsibusctrl.cpp b/devices/common/scsi/scsibusctrl.cpp
-index fd694606..04b47b42 100644
+index fd694606..096ee367 100644
 --- a/devices/common/scsi/scsibusctrl.cpp
 +++ b/devices/common/scsi/scsibusctrl.cpp
-@@ -111,15 +111,27 @@ void ScsiBusController::sequencer() {
+@@ -92,6 +92,13 @@ void ScsiBusController::sequencer() {
+         }
+         break;
+     case SeqState::SEND_MSG:
++        // the state outlives its sequence: a later FIFO access must not send
++        // message bytes to a target that has moved on
++        if (this->bus_obj->current_phase() != ScsiPhase::MESSAGE_OUT &&
++            this->bus_obj->current_phase() != ScsiPhase::COMMAND) {
++            this->cur_state = SeqState::IDLE;
++            break;
++        }
+         if (this->fifo_pos) {
+             this->bus_obj->target_xfer_data();
+             this->bus_obj->release_ctrl_line(this->src_id, SCSI_CTRL_ATN);
+@@ -102,6 +109,14 @@ void ScsiBusController::sequencer() {
+         }
+         break;
+     case SeqState::SEND_CMD:
++        // likewise: nothing to send once the target has left the command phase,
++        // or while it asks for nothing
++        if ((this->bus_obj->current_phase() != ScsiPhase::COMMAND &&
++             this->bus_obj->current_phase() != ScsiPhase::MESSAGE_OUT) ||
++            this->bus_obj->is_target_held()) {
++            this->cur_state = SeqState::IDLE;
++            break;
++        }
+         this->bus_obj->target_xfer_data();
+         if (!this->fifo_pos)
+             this->step_completed();
+@@ -111,15 +126,27 @@ void ScsiBusController::sequencer() {
          switch (this->cur_bus_phase) {
          case ScsiPhase::DATA_OUT:
              this->cur_state = SeqState::SEND_DATA;
@@ -833,7 +996,7 @@ index fd694606..04b47b42 100644
          this->step_completed();
          break;
      case SeqState::SEND_DATA:
-@@ -233,6 +245,11 @@ int ScsiBusController::send_data(uint8_t* dst_ptr, int count) {
+@@ -233,6 +260,11 @@ int ScsiBusController::send_data(uint8_t* dst_ptr, int count) {
  }
  
  int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
@@ -845,7 +1008,7 @@ index fd694606..04b47b42 100644
      if (len > this->to_xfer + this->fifo_pos)
          LOG_F(WARNING, "%s: DMA xfer len > command xfer len", this->name.c_str());
  
-@@ -240,23 +257,56 @@ int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
+@@ -240,23 +272,56 @@ int ScsiBusController::xfer_from(DmaChannel *ch_obj, uint8_t *buf, int len) {
          int fifo_bytes = std::min(this->fifo_pos, len);
          std::memcpy(buf, this->data_fifo, fifo_bytes);
          this->fifo_pos -= fifo_bytes;
@@ -910,7 +1073,7 @@ index fd694606..04b47b42 100644
  }
  
  void ScsiBusController::update_irq() {
-@@ -288,7 +338,7 @@ uint8_t ScsiBusController::fifo_pop() {
+@@ -288,7 +353,7 @@ uint8_t ScsiBusController::fifo_pop() {
      }
  
      // see if we need to refill FIFO
@@ -932,19 +1095,180 @@ index 589beac0..05828eb8 100644
  protected:
      void seq_defer_state(uint64_t delay_ns);
 diff --git a/devices/common/scsi/scsihd.cpp b/devices/common/scsi/scsihd.cpp
-index fde42cba..009c0328 100644
+index fde42cba..3299c5fb 100644
 --- a/devices/common/scsi/scsihd.cpp
 +++ b/devices/common/scsi/scsihd.cpp
-@@ -80,6 +80,7 @@ void ScsiHardDisk::process_command() {
+@@ -32,6 +32,9 @@ static char my_vendor_id[]   = "QUANTUM ";
+ static char my_product_id[]  = "Emulated Disk   ";
+ static char my_revision_id[] = "di01";
+ 
++// time from START STOP UNIT (Start=1) on a stopped disk until the disk is ready again
++static constexpr uint64_t SPIN_UP_NS = 2ULL * NS_PER_SEC;
++
+ ScsiHardDisk::ScsiHardDisk(std::string name, int my_id) : ScsiPhysDevice(name, my_id),
+     BlockStorageDevice(256)
+ {
+@@ -80,8 +83,18 @@ void ScsiHardDisk::process_command() {
      this->msg_buf[0] = ScsiMessage::COMMAND_COMPLETE;
  
      uint8_t* cmd = this->cmd_buf;
++    this->owed_id++; // a new command: an older delayed STATUS phase is no longer owed
 +    { static int ccnt = 0; if (ccnt++ < 40) fprintf(stderr, "[SCSI_CDB] %02x %02x %02x %02x %02x %02x\n", cmd[0], cmd[1], cmd[2], cmd[3], cmd[4], cmd[5]); }
++
++    if (this->refuse_while_stopped(cmd[0])) {
++        this->switch_phase(ScsiPhase::STATUS);
++        return;
++    }
  
      switch (cmd[0]) {
++    case ScsiCommand::START_STOP_UNIT:
++        this->start_stop_fixed();
++        break;
      case ScsiCommand::FORMAT_UNIT:
+         this->format();
+         break;
+@@ -96,6 +109,93 @@ void ScsiHardDisk::process_command() {
+     }
+ }
+ 
++void ScsiHardDisk::notify(ScsiNotification notif_type, int param) {
++    // A bus reset ends a pending command; it does not start or stop the disk.
++    if (notif_type == ScsiNotification::BUS_PHASE_CHANGE && param == ScsiPhase::RESET)
++        this->owed_id++;
++    ScsiPhysDevice::notify(notif_type, param);
++}
++
++// SCSI-2: while the disk is not running, commands that need the medium end with
++// NOT READY, 04h/02h (initializing command required), or 04h/01h while it spins up.
++bool ScsiHardDisk::refuse_while_stopped(uint8_t op_code) {
++    if (this->spindle == Spindle::RUNNING)
++        return false;
++
++    switch (op_code) {
++    case ScsiCommand::TEST_UNIT_READY:
++    case ScsiCommand::READ_6:
++    case ScsiCommand::READ_10:
++    case ScsiCommand::READ_12:
++    case ScsiCommand::WRITE_6:
++    case ScsiCommand::WRITE_10:
++    case ScsiCommand::WRITE_12:
++    case ScsiCommand::VERIFY_6:
++    case ScsiCommand::VERIFY_10:
++    case ScsiCommand::WRITE_AND_VERIFY:
++    case ScsiCommand::READ_CAPACITY:
++    case ScsiCommand::FORMAT_UNIT:
++    case 0x35: // SYNCHRONIZE CACHE (10); not implemented while the disk runs
++        break;
++    default:
++        return false;
++    }
++
++    this->reset_sense();
++    this->sense_key = ScsiSense::NOT_READY;
++    this->asc       = ScsiError::DEV_NOT_READY;
++    this->ascq      = this->spindle == Spindle::STARTING ? 0x01 : 0x02;
++    this->set_status(ScsiStatus::CHECK_CONDITION, this->sense_key);
++    return true;
++}
++
++void ScsiHardDisk::start_stop_fixed() {
++    bool immediate = this->cmd_buf[1] & 1;
++
++    if (!(this->cmd_buf[4] & ScsiStartStopUnit::START)) {
++        if (this->cmd_buf[4] & ScsiStartStopUnit::LOAD_EJECT)
++            this->eject_medium(); // as before; only a request without LoEj is a plain stop
++        if (this->spin_timer) {
++            TimerManager::get_instance()->cancel_timer(this->spin_timer);
++            this->spin_timer = 0;
++        }
++        if (this->spindle != Spindle::STOPPED) {
++            this->spindle = Spindle::STOPPED;
++            LOG_F(INFO, "%s: disk stopped at %.3f s guest time", this->name.c_str(),
++                  TimerManager::get_instance()->current_time_ns() / 1e9);
++        }
++        this->switch_phase(ScsiPhase::STATUS);
++        return;
++    }
++
++    if (this->spindle == Spindle::RUNNING) {
++        this->switch_phase(ScsiPhase::STATUS);
++        return;
++    }
++
++    if (this->spindle == Spindle::STOPPED) {
++        this->spindle = Spindle::STARTING;
++        LOG_F(INFO, "%s: disk starting at %.3f s guest time", this->name.c_str(),
++              TimerManager::get_instance()->current_time_ns() / 1e9);
++    } else { // a START while the disk already spins up
++        TimerManager::get_instance()->cancel_timer(this->spin_timer);
++    }
++
++    // With Immed=0 the STATUS phase waits until the disk runs.
++    uint32_t owed = immediate ? 0 : this->owed_id;
++    this->spin_timer = TimerManager::get_instance()->add_oneshot_timer(SPIN_UP_NS, [this, owed]() {
++        this->spin_timer = 0;
++        this->spindle    = Spindle::RUNNING;
++        if (owed && owed == this->owed_id)
++            this->end_hold(ScsiPhase::STATUS);
++    });
++
++    if (immediate)
++        this->switch_phase(ScsiPhase::STATUS);
++    else
++        this->hold_phase();
++}
++
+ void ScsiHardDisk::mode_select_6(uint8_t param_len) {
+     if (!param_len) {
+         this->switch_phase(ScsiPhase::STATUS);
+@@ -177,9 +277,12 @@ void ScsiHardDisk::format() {
+     if (this->cmd_buf[1] & 0x10)
+         ABORT_F("%s: defect list isn't supported yet", this->name.c_str());
+ 
+-    TimerManager::get_instance()->add_oneshot_timer(NS_PER_SEC, [this]() {
+-        this->switch_phase(ScsiPhase::STATUS);
++    uint32_t owed = this->owed_id;
++    TimerManager::get_instance()->add_oneshot_timer(NS_PER_SEC, [this, owed]() {
++        if (owed == this->owed_id) // not ended by a bus reset
++            this->end_hold(ScsiPhase::STATUS);
+     });
++    this->hold_phase();
+ }
+ 
+ void ScsiHardDisk::read_buffer() {
+diff --git a/devices/common/scsi/scsihd.h b/devices/common/scsi/scsihd.h
+index 65ff6cf8..6a8335a2 100644
+--- a/devices/common/scsi/scsihd.h
++++ b/devices/common/scsi/scsihd.h
+@@ -38,6 +38,7 @@ public:
+ 
+     void insert_image(std::string filename);
+     void process_command() override;
++    void notify(ScsiNotification notif_type, int param) override;
+ 
+ protected:
+     bool is_device_ready() override { return this->image_attached(); }
+@@ -53,8 +54,18 @@ protected:
+     void format();
+     void read_buffer();
+ 
++    void start_stop_fixed();
++    bool refuse_while_stopped(uint8_t op_code);
++
+ private:
+     uint8_t data_buf[2048] = {};
++
++    // START STOP UNIT: a fixed disk only stops, its medium stays. Running again after
++    // a START takes SPIN_UP_NS of guest time.
++    enum class Spindle { RUNNING, STOPPED, STARTING };
++    Spindle  spindle    = Spindle::RUNNING;
++    uint32_t spin_timer = 0;
++    uint32_t owed_id    = 0; // identifies the command whose STATUS phase is still owed
+ };
+ 
+ #endif // SCSI_HD_H
 diff --git a/devices/common/scsi/scsiphysdevice.cpp b/devices/common/scsi/scsiphysdevice.cpp
-index b98ce46d..da742ed3 100644
+index b98ce46d..d79f47bb 100644
 --- a/devices/common/scsi/scsiphysdevice.cpp
 +++ b/devices/common/scsi/scsiphysdevice.cpp
 @@ -32,6 +32,10 @@ void ScsiPhysDevice::notify(ScsiNotification notif_type, int param)
@@ -958,6 +1282,60 @@ index b98ce46d..da742ed3 100644
              break;
          case ScsiPhase::SELECTION:
              // check if something tries to select us
+@@ -68,6 +72,16 @@ void ScsiPhysDevice::switch_phase(const int new_phase)
+     this->prepare_xfer();
+ }
+ 
++void ScsiPhysDevice::hold_phase() {
++    this->bus_obj->release_ctrl_line(this->scsi_id, SCSI_CTRL_REQ);
++    this->bus_obj->hold_target();
++}
++
++void ScsiPhysDevice::end_hold(const int new_phase) {
++    this->switch_phase(new_phase);
++    this->bus_obj->assert_ctrl_line(this->scsi_id, SCSI_CTRL_REQ);
++}
++
+ bool ScsiPhysDevice::allow_phase_change() {
+     if (this->bus_obj->test_ctrl_lines(SCSI_CTRL_ATN | SCSI_CTRL_ACK) ==
+                                       (SCSI_CTRL_ATN | SCSI_CTRL_ACK))
+@@ -81,6 +95,11 @@ bool ScsiPhysDevice::allow_phase_change() {
+ 
+ void ScsiPhysDevice::next_step()
+ {
++    // the command is still executing: there is no next step to take, least of all
++    // running it a second time
++    if (this->cur_phase == ScsiPhase::COMMAND && this->bus_obj->is_target_held())
++        return;
++
+     // special case: data transfers during MESSAGE_IN phase
+     // require handshaking. Rejecting needs to be detected too.
+     if (bus_obj->current_phase() == ScsiPhase::MESSAGE_IN &&
+@@ -188,6 +207,11 @@ int ScsiPhysDevice::xfer_data() {
+         }
+         break;
+     case ScsiPhase::COMMAND:
++        if (this->bus_obj->is_target_held()) {
++            LOG_F(WARNING, "%s: command bytes offered while no REQ is asserted",
++                  this->name.c_str());
++            break;
++        }
+         if (this->bus_obj->pull_data(this->initiator_id, this->cmd_buf, 1)) {
+             int cmd_len = CmdGroupLen[this->cmd_buf[0] >> 5];
+             if (cmd_len < 0) {
+@@ -199,8 +223,10 @@ int ScsiPhysDevice::xfer_data() {
+         }
+         break;
+     default:
+-        ABORT_F("%s: unhandled phase %d in xfer_data()", this->name.c_str(),
+-                this->cur_phase);
++        // A guest can get here. On a real bus the initiator sees a phase mismatch
++        // and the target is not affected.
++        LOG_F(WARNING, "%s: unhandled phase %d in xfer_data()", this->name.c_str(),
++              this->cur_phase);
+     }
+ 
+     return 0;
 diff --git a/devices/common/usb/ohci.cpp b/devices/common/usb/ohci.cpp
 new file mode 100644
 index 00000000..16c05ec8
@@ -1372,7 +1750,7 @@ index 00000000..0b4efbd7
 +
 +#endif /* PCI_OHCI_H */
 diff --git a/devices/common/viacuda.cpp b/devices/common/viacuda.cpp
-index b8f4ee18..502d1b38 100644
+index b8f4ee18..0393ad19 100644
 --- a/devices/common/viacuda.cpp
 +++ b/devices/common/viacuda.cpp
 @@ -37,12 +37,34 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
@@ -1435,7 +1813,52 @@ index b8f4ee18..502d1b38 100644
              this->via_portb &= ~CUDA_TREQ; // assert TREQ
              this->treq      = 0;
              this->in_count  = 0;
-@@ -694,6 +726,8 @@ void ViaCuda::autopoll_handler() {
+@@ -640,13 +672,24 @@ void ViaCuda::autopoll_handler() {
+         return;
+     }
+ 
++    // Nothing is sent while a transaction still has a step to come: a reply pending or
++    // being read, or a shift register interrupt not yet raised. A packet started now would
++    // replace that interrupt and the host would miss it. This precedes poll(), which
++    // consumes the device's data; whatever waits goes out on a later tick.
++    // The same holds for an interrupt that is raised, enabled and not yet taken by the host:
++    // the packet's own would merge with it. With the SR interrupt disabled (polled use, no
++    // driver) a flag that nobody reads must not hold packets back.
++    bool sr_unserviced = (this->_via_ifr & this->_via_ier & VIA_IF_SR) != 0;
++    if (!this->treq || this->treq_timer_id || this->sr_timer_id || sr_unserviced) {
++        // ERS: track missed one-second ticks for mode $02/$03 fallback
++        if (this->one_sec_mode != 0 && calc_real_time() != this->last_time)
++            this->one_sec_missed = true;
++        return;
++    }
++
+     uint8_t poll_command = this->autopoll_enabled ? this->adb_bus_obj->poll() : 0;
+ 
+     if (poll_command) {
+-        if (!this->old_tip || !this->treq) {
+-            LOG_F(WARNING, "Cuda transaction probably in progress");
+-        }
+-
+         this->adb_snoop_keyboard(poll_command, this->adb_bus_obj->get_output_buf(),
+                                  this->adb_bus_obj->get_output_count());
+ 
+@@ -664,15 +707,6 @@ void ViaCuda::autopoll_handler() {
+     } else if (this->one_sec_mode != 0) {
+         uint32_t this_time = calc_real_time();
+ 
+-        // Don't send one-second packets if a command response is pending.
+-        // Unlike autopoll, time packets are not urgent enough to preempt.
+-        if (!this->treq || this->treq_timer_id || this->sr_timer_id) {
+-            // ERS: track missed ticks for mode $02/$03 fallback
+-            if (this_time != this->last_time)
+-                this->one_sec_missed = true;
+-            return;
+-        }
+-
+         if (this_time != this->last_time) {
+             // ERS: first one-sec packet after mode change is always mode $01;
+             // missed packets also fall back to mode $01.
+@@ -694,6 +728,8 @@ void ViaCuda::autopoll_handler() {
                  one_byte_header(CUDA_PKT_TICK);
              }
  
@@ -1609,6 +2032,36 @@ index 43641fdd..bb6b198a 100644
      EsccController*     escc;
      MaceController*     mace;
      ViaCuda*            viacuda;
+diff --git a/devices/ioctrl/grandcentral.cpp b/devices/ioctrl/grandcentral.cpp
+index 5d5d55dc..f9978c98 100644
+--- a/devices/ioctrl/grandcentral.cpp
++++ b/devices/ioctrl/grandcentral.cpp
+@@ -529,7 +529,9 @@ void GrandCentral::ack_int_common(uint64_t irq_id, uint8_t irq_line_state) {
+     if ((this->int_mask & MACIO_INT_MODE) ||
+         (irq_line_state && !(this->int_levels & irq_id))) {
+         this->int_events |= (uint32_t)irq_id;
+-    } else {
++    } else if (!irq_line_state) {
++        // A "high" reported again for a line that is high already is no edge: an event
++        // that is latched and not yet cleared by the guest stays latched.
+         this->int_events &= ~(uint32_t)irq_id;
+     }
+ 
+diff --git a/devices/ioctrl/maciobase.cpp b/devices/ioctrl/maciobase.cpp
+index b2bca143..62d6941a 100644
+--- a/devices/ioctrl/maciobase.cpp
++++ b/devices/ioctrl/maciobase.cpp
+@@ -145,7 +145,9 @@ void MacIoBase::ack_int_common(uint64_t irq_id, uint8_t irq_line_state) {
+     if ((this->int_mask & MACIO_INT_MODE) ||
+         (irq_line_state && !(this->int_levels & irq_id))) {
+         this->int_events |= irq_id;
+-    } else {
++    } else if (!irq_line_state) {
++        // A "high" reported again for a line that is high already is no edge: an event
++        // that is latched and not yet cleared by the guest stays latched.
+         this->int_events &= ~irq_id;
+     }
+     // update IRQ line state
 diff --git a/devices/memctrl/hmc.cpp b/devices/memctrl/hmc.cpp
 index 91d38861..0bfdae45 100644
 --- a/devices/memctrl/hmc.cpp
@@ -1850,7 +2303,7 @@ index 0df2a44d..92e620e4 100644
  private:
      class Impl; // Holds private fields
 diff --git a/devices/sound/soundserver_cubeb.cpp b/devices/sound/soundserver_cubeb.cpp
-index d8af3a99..6dd53760 100644
+index d8af3a99..01fee65e 100644
 --- a/devices/sound/soundserver_cubeb.cpp
 +++ b/devices/sound/soundserver_cubeb.cpp
 @@ -30,6 +30,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
@@ -1861,7 +2314,7 @@ index d8af3a99..6dd53760 100644
  #include <functional>
  #include <loguru.hpp>
  #include <cubeb/cubeb.h>
-@@ -37,6 +38,18 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+@@ -37,6 +38,21 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  #include <objbase.h>
  #endif
  
@@ -1875,30 +2328,100 @@ index d8af3a99..6dd53760 100644
 +struct OutStreamContext {
 +    DmaOutChannel         *dma_ch = nullptr;
 +    std::atomic<uint32_t>  gain{GAIN_UNITY};
++    // Set when the host stream has stopped pulling for good (server gone).
++    // Written by the host audio thread, read by the guest side.
++    std::atomic<bool>      host_lost{false};
 +};
 +
  typedef enum {
      SND_SERVER_DOWN = 0,
      SND_API_READY,
-@@ -53,6 +66,7 @@ public:
+@@ -53,6 +69,69 @@ public:
  
      uint32_t deterministic_poll_timer = 0;
      timer_cb deterministic_poll_cb;
 +    OutStreamContext out_ctx;
++
++    // Takes over the drain at the stream's sample rate when the host is lost.
++    uint32_t lost_timer = 0;
++    uint64_t lost_time_ns = 0;
++    uint64_t lost_owed = 0;    // nanoseconds of sound due, times bytes per second
++    uint64_t lost_bytes = 0;   // bytes drained since the host was lost
++    bool     lost_logged = false;
++
++    // A host stream cannot wake a guest timer from its own thread, so this one
++    // runs for as long as the stream is open and only reads a flag until then.
++    void arm_lost_drain(uint32_t sample_rate, DmaOutChannel *dma_ch) {
++        this->cancel_lost_drain();
++        this->lost_owed    = 0;
++        this->lost_bytes   = 0;
++        this->lost_logged  = false;
++        this->lost_time_ns = TimerManager::get_instance()->current_time_ns();
++        uint64_t byte_rate = (uint64_t)sample_rate * 4; // S16 stereo
++        this->lost_timer = TimerManager::get_instance()->add_cyclic_timer(
++            MSECS_TO_NSECS(10), [this, byte_rate, dma_ch] {
++                uint64_t now = TimerManager::get_instance()->current_time_ns();
++                uint64_t elapsed = now - this->lost_time_ns;
++                this->lost_time_ns = now;
++                if (!this->out_ctx.host_lost.load(std::memory_order_acquire)) {
++                    return;
++                }
++                if (!dma_ch->is_out_active()) {
++                    this->lost_owed = 0;
++                    return;
++                }
++                // Once per stream: an idle channel may have nothing to give.
++                if (!this->lost_logged) {
++                    this->lost_logged = true;
++                    LOG_F(WARNING, "Host sound lost; draining the sound DMA at %u bytes/s",
++                          (uint32_t)byte_rate);
++                }
++                this->lost_owed += std::min<uint64_t>(elapsed, MSECS_TO_NSECS(100)) * byte_rate;
++                while (this->lost_owed >= 4 * (uint64_t)NS_PER_SEC) {
++                    uint32_t want = (uint32_t)std::min<uint64_t>(
++                        this->lost_owed / NS_PER_SEC, 4096) & ~3U;
++                    uint32_t got = 0;
++                    uint8_t *chunk;
++                    if (DmaPullResult::MoreData != dma_ch->pull_data(want, &got, &chunk) || !got) {
++                        this->lost_owed = 0;
++                        break;
++                    }
++                    this->lost_bytes += got;
++                    this->lost_owed -= std::min<uint64_t>(this->lost_owed, got * (uint64_t)NS_PER_SEC);
++                }
++            });
++    }
++
++    void cancel_lost_drain() {
++        if (!this->lost_timer) {
++            return;
++        }
++        TimerManager::get_instance()->cancel_timer(this->lost_timer);
++        this->lost_timer = 0;
++        if (this->lost_bytes) {
++            LOG_F(INFO, "Drained %llu bytes of sound without a host stream",
++                  (unsigned long long)this->lost_bytes);
++        }
++    }
  
      // Only one thing may walk the output DBDMA program, so arm this drain only
      // when no host stream is pulling from it. Cancelled by close_out_stream().
-@@ -134,7 +148,8 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
+@@ -134,7 +213,13 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
      int16_t* in_buf, * out_buf;
      uint32_t got_len;
      long frames, out_frames;
 -    DmaOutChannel *dma_ch = static_cast<DmaOutChannel*>(user_data); /* C API baby! */
 +    OutStreamContext *ctx = static_cast<OutStreamContext*>(user_data); /* C API baby! */
 +    DmaOutChannel *dma_ch = ctx->dma_ch;
++
++    // A write requested on a dead stream has no buffer to fill.
++    if (ctx->host_lost.load(std::memory_order_relaxed)) {
++        return CUBEB_ERROR;
++    }
  
      if (!dma_ch->is_out_active()) {
          return 0;
-@@ -144,6 +159,8 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
+@@ -144,6 +229,8 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
  
      out_frames = 0;
  
@@ -1907,7 +2430,7 @@ index d8af3a99..6dd53760 100644
      while (req_frames > 0) {
          if (DmaPullResult::MoreData == dma_ch->pull_data((uint32_t)req_frames << 2, &got_len, &p_in)) {
              if ((in_buf = (int16_t*)p_in)) {
-@@ -156,6 +173,13 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
+@@ -156,6 +243,13 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
                      out_buf += 2;
                  }
  
@@ -1921,7 +2444,17 @@ index d8af3a99..6dd53760 100644
                  req_frames -= frames;
                  out_frames += frames;
              }
-@@ -181,12 +205,14 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+@@ -174,6 +268,9 @@ static long sound_out_callback(cubeb_stream* stream, void* user_data,
+ static void status_callback(cubeb_stream *stream, void *user_data, cubeb_state state)
+ {
+     LOG_F(9, "Cubeb status callback fired, status = %d", state);
++    if (state == CUBEB_STATE_ERROR) {
++        static_cast<OutStreamContext*>(user_data)->host_lost.store(true, std::memory_order_release);
++    }
+ }
+ 
+ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+@@ -181,12 +278,14 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
      // Set up a cyclic-timer DMA drain callback. It keeps the guest sound DMA
      // advancing even if the host audio stream cannot be started, otherwise
      // the guest sound driver would stall forever waiting for DMA interrupts.
@@ -1937,7 +2470,27 @@ index d8af3a99..6dd53760 100644
              uint8_t *chunk;
              uint32_t chunk_size;
              if (DmaPullResult::MoreData == dma_ch->pull_data(1024, &chunk_size, &chunk)) {
-@@ -232,7 +258,7 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+@@ -212,6 +311,10 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+ 
+     int res;
+     uint32_t latency_frames;
++    // Any earlier stream has been destroyed by now. A new one starts clean; if
++    // it cannot be opened, the server is gone and the guest timer drains.
++    impl->out_ctx.host_lost.store(false, std::memory_order_relaxed);
++    impl->arm_lost_drain(sample_rate, dma_ch);
+     cubeb_stream_params params = {
+         .format   = CUBEB_SAMPLE_S16NE,
+         .rate     = sample_rate,
+@@ -223,7 +326,7 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
+     res = cubeb_get_min_latency(impl->cubeb_ctx, &params, &latency_frames);
+     if (res != CUBEB_OK) {
+         LOG_F(ERROR, "Could not get minimum latency, error: %d", res);
+-        impl->start_dma_drain("No host audio output stream");
++        impl->out_ctx.host_lost.store(true, std::memory_order_release);
+         impl->status = SND_STREAM_OPENED;
+         return 0;
+     } else {
+@@ -232,10 +335,10 @@ int SoundServer::open_out_stream(uint32_t sample_rate, DmaOutChannel *dma_ch)
  
      res = cubeb_stream_init(impl->cubeb_ctx, &impl->out_stream, "SndOut stream",
                              NULL, NULL, NULL, &params, latency_frames,
@@ -1945,8 +2498,40 @@ index d8af3a99..6dd53760 100644
 +                            sound_out_callback, status_callback, &impl->out_ctx);
      if (res != CUBEB_OK) {
          LOG_F(ERROR, "Could not open sound output stream, error: %d", res);
-         impl->start_dma_drain("No host audio output stream");
-@@ -286,3 +312,14 @@ void SoundServer::close_out_stream()
+-        impl->start_dma_drain("No host audio output stream");
++        impl->out_ctx.host_lost.store(true, std::memory_order_release);
+         impl->status = SND_STREAM_OPENED;
+         return 0;
+     }
+@@ -256,7 +359,8 @@ int SoundServer::start_out_stream()
+     }
+ 
+     // No host stream: the drain armed by open_out_stream() advances the channel.
+-    if (!impl->out_stream) {
++    // cubeb must not be asked to start a stream whose server has gone.
++    if (!impl->out_stream || impl->out_ctx.host_lost.load(std::memory_order_acquire)) {
+         return 0;
+     }
+ 
+@@ -265,7 +369,8 @@ int SoundServer::start_out_stream()
+         // Fall back to draining the guest sound DMA via a cyclic timer so
+         // that the guest sound driver does not stall waiting for DMA progress
+         // that the failed host stream will never provide.
+-        impl->start_dma_drain("Host sound output stream failed to start");
++        LOG_F(ERROR, "Host sound output stream failed to start: %d", res);
++        impl->out_ctx.host_lost.store(true, std::memory_order_release);
+     }
+     return res;
+ }
+@@ -276,6 +381,7 @@ void SoundServer::close_out_stream()
+         TimerManager::get_instance()->cancel_timer(impl->deterministic_poll_timer);
+         impl->deterministic_poll_timer = 0;
+     }
++    impl->cancel_lost_drain();
+     if (!impl->out_stream) {
+         impl->status = SND_STREAM_CLOSED;
+         return;
+@@ -286,3 +392,14 @@ void SoundServer::close_out_stream()
      impl->status = SND_STREAM_CLOSED;
      LOG_F(9, "Sound output stream closed.");
  }

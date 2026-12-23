@@ -105,9 +105,20 @@
  * 2026-12-22: power_family_install, sound_output_install and sounds_monitors_install (97 numbered ops): FINAL
  * hash from 8aa92205… to a65f04e1….
  * 2026-12-22: systemprocess_one_finder, F-55 (98 numbered ops): FINAL hash from a65f04e1… to the value below; not
- * yet promoted. */
-#define PM7500_GOLDEN_SHA256 "c8dacc910b6a174b053aaff96f8363e5e4be2f3d806395178c9a8942c0ac5875"
-#define PM7500_OPS 98
+ * yet promoted.
+ * 2026-12-22: quickdraw_clip_row_end, F-59 (99 numbered ops): FINAL hash from c8dacc91… to the value below; not
+ * yet promoted.
+ * 2026-12-23: shutdown_helper_install and finder_shutdown_asks, F-58 (101 numbered ops): FINAL hash from 329aec5d…
+ * to 376a97f8…; a candidate, not yet tried on a machine.
+ * 2026-12-23: quickdraw_16to32_left_out_dots, no failure number yet (102 numbered ops): FINAL hash from 376a97f8…
+ * to cd64008d…; not yet promoted.
+ * 2026-12-23: ShutdownHelper.pef puts 'inte' = 'alwi' on its Apple events, F-58 (102 numbered ops, unchanged):
+ * FINAL hash from cd64008d… to c242710d…; a candidate, not yet promoted.
+ * 2026-12-23: ShutdownHelper.pef waits without a time limit for a program that takes high-level events and has been
+ * in front, F-58 (102 numbered ops, unchanged): FINAL hash from c242710d… to the value below, promoted
+ * 2026-12-23 09:18 (B4 batch 13). */
+#define PM7500_GOLDEN_SHA256 "f9d2fe16625e594729c06b9efde2c23cb107cf190bed763a67b4efc2697234d7"
+#define PM7500_OPS 102
 
 static int file_exists(const char *path)
 {

@@ -69,6 +69,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/PowerServer.pef \
 	$(PEF_DIR)/SoundsMonitors.pef \
 	$(PEF_DIR)/SoundsMonitorsStartup.pef \
+	$(PEF_DIR)/ShutdownHelper.pef \
 	$(PEF_DIR)/CarbonLib.pef \
 	$(PEF_DIR)/CarbonNetworking.pef \
 	$(PEF_DIR)/templates/ExamplePanel.pef \
@@ -241,6 +242,13 @@ $(PEF_DIR)/sounds_monitors_startup.ppc.o: source/copland/system/sounds_monitors_
 	$(PPC_CC) $(PPC_CFLAGS) -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/SoundsMonitorsStartup.pef: $(PEF_DIR)/sounds_monitors_startup.ppc.o config/pef/sounds_monitors_startup.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/sounds_monitors_startup.json
+
+# Shut Down Helper (F-58): one program, installed as "Shut Down Helper" and as "Restart Helper"; the patched Finder
+# starts it, and it asks every open program to quit.
+$(PEF_DIR)/shutdown_helper.ppc.o: source/copland/system/shutdown_helper.c | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ShutdownHelper.pef: $(PEF_DIR)/shutdown_helper.ppc.o config/pef/shutdown_helper.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/shutdown_helper.json
 
 # CarbonLib: Carbon proof of concept (owner decision 2026-12-18: long-term item, PoC now). Most Carbon
 # names are re-exports of D11E4 libraries ("reexports", a C99-only elf2pef key).

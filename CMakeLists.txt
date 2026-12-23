@@ -228,6 +228,8 @@ if(COPLAND_BUILD_TESTS)
     # preferences text), built for the host. Asset-free.
     add_executable(test_sounds_monitors_host tests/unit/test_sounds_monitors_host.c)
     add_test(NAME unit_sounds_monitors_host COMMAND test_sounds_monitors_host)
+    add_executable(test_shutdown_helper_host tests/unit/test_shutdown_helper_host.c)
+    add_test(NAME unit_shutdown_helper_host COMMAND test_shutdown_helper_host)
 
     # _OSDispatch completed descriptor (FBB-22, 2026-12-22): InstallOSDispatchFrontEnd() and what it uses, compiled
     # from the library source against a fake trap table, with C models of both record searches. Asset-free.
@@ -274,7 +276,7 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (c8dacc91… = sha256sum,
+    # at configure time; on this machine it runs against the tracked golden (f9d2fe16… = sha256sum,
     # the pm7500 image of B4 batch 12 (power, sound, F-48 to F-53 and F-55 to F-57, 2026-12-23); the previous pins start
     # with 6bf1206f…, the B4 batch-11 golden of 2026-12-22 (F-41 to F-45, F-38 and F-46), kept as *.pre_b4b12.img,
     # followed by 93b7166b…, the B4 batch-10 golden of 2026-12-22 (FBB-22, FBB-23, F-39), followed by e90a158b…, the
@@ -296,7 +298,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         c8dacc910b6a174b053aaff96f8363e5e4be2f3d806395178c9a8942c0ac5875)
+                         f9d2fe16625e594729c06b9efde2c23cb107cf190bed763a67b4efc2697234d7)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -491,6 +493,15 @@ if(COPLAND_BUILD_TESTS)
         sfoutput_wrong_last
         sfoutput_wrong_result
         sfoutput_twice
+        cliprow_wrong_hash
+        cliprow_wrong_first
+        cliprow_wrong_last
+        cliprow_wrong_result
+        cliprow_twice
+        qd1632_wrong_hash
+        qd1632_wrong_word
+        qd1632_wrong_result
+        qd1632_twice
         sbvolume_wrong_hash
         sbvolume_wrong_shape
         gxdepth_wrong_hash
@@ -558,12 +569,13 @@ if(COPLAND_BUILD_TESTS)
     # The install operations on the B2 source disk (not in the repository): registered only where it exists.
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img")
         foreach(gp_case powerinst_twice powerinst_no_dir powerinst_wrong_pef panelinst_twice panelinst_wrong_pef
-                        soundinst_unpatched sfoutput_without_soundfpi sbvolume_without_soundfpi)
+                        soundinst_unpatched sfoutput_without_soundfpi sbvolume_without_soundfpi
+                        shutinst_twice shutinst_wrong_pef shutfnd_no_helper)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
             set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
         endforeach()
-        foreach(gp_case powerinst_ok panelinst_ok)
+        foreach(gp_case powerinst_ok panelinst_ok shutinst_ok)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
         endforeach()
@@ -573,6 +585,15 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_goldenpatch_rsrc_qdtext_twice
                  COMMAND test_goldenpatch_rsrc_guard --child qdtext_twice)
         set_tests_properties(unit_goldenpatch_rsrc_qdtext_twice PROPERTIES WILL_FAIL TRUE)
+    endif()
+    # The Finder shut-down refusals need scratch copies of the Finder's data fork (not in the repository).
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/b12ops/Finder_f58_in.data" AND
+       EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/b12ops/Finder_f58_out.data")
+        foreach(gp_case shutfnd_wrong_hash shutfnd_wrong_call shutfnd_wrong_result shutfnd_twice)
+            add_test(NAME unit_goldenpatch_rsrc_${gp_case}
+                     COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
+            set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
+        endforeach()
     endif()
     add_test(NAME unit_goldenpatch_rsrc_onefinder_wrong_hash
              COMMAND test_goldenpatch_rsrc_guard --child onefinder_wrong_hash)
@@ -593,7 +614,7 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
              COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
-    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok setsyncs_patch_ok setsyncs_real_ok itemtitle_patch_ok itemtitle_real_ok gxdepth_patch_ok gxdepth_real_ok nvdirect_patch_ok nvdirect_real_ok sfoutput_patch_ok sfoutput_real_ok sbvolume_real_ok asyncrec_patch_ok asyncrec_real_ok dispprefs_patch_ok dispprefs_real_ok qdtext_real_ok themebw_patch_ok themebw_real_ok framerings_patch_ok framerings_real_ok)
+    foreach(gp_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok setsyncs_patch_ok setsyncs_real_ok itemtitle_patch_ok itemtitle_real_ok gxdepth_patch_ok gxdepth_real_ok nvdirect_patch_ok nvdirect_real_ok sfoutput_patch_ok sfoutput_real_ok sbvolume_real_ok asyncrec_patch_ok asyncrec_real_ok dispprefs_patch_ok dispprefs_real_ok qdtext_real_ok themebw_patch_ok themebw_real_ok framerings_patch_ok framerings_real_ok cliprow_patch_ok cliprow_real_ok qd1632_patch_ok qd1632_real_ok shutfnd_real_ok)
         add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
     endforeach()

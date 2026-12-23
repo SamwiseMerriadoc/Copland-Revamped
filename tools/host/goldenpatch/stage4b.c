@@ -26,7 +26,10 @@
  * (F-49), gx_reset_public_entry_depth (F-48) and nvram_heathrow_direct (F-51), 2026-12-22; then
  * files_async_record_release (F-52), 2026-12-22; then displays_apply_saved_prefs (F-53: saved display settings
  * are applied at start), 2026-12-22; then quickdrawtext_narrow_glyphs (F-56), theme_bw_picture_lists and
- * appearancebundle_frame_rings (F-57), drawing below 256 colours, 2026-12-22.
+ * appearancebundle_frame_rings (F-57), drawing below 256 colours, 2026-12-22; then quickdraw_clip_row_end (F-59: a
+ * clipped picture no longer changes the words right of it), 2026-12-22; then quickdraw_16to32_left_out_dots (no
+ * number yet: a 16-bit picture drawn into 32 bits through a mask no longer changes the dots left out), 2026-12-23.
+ * Then shutdown_helper_install and finder_shutdown_asks (F-58), promoted 2026-12-23 (B4 batch 13).
  * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
@@ -8186,6 +8189,127 @@ static void apply_appearancebundle_frame_rings(ch_buf *work, ch_hfs *v, const ch
     ch_buf_free(&new);
 }
 
+/* ------------------------------------------------------------------ quickdraw_clip_row_end (F-59).
+ * The routines that draw a row dot by dot through a clip mask wrote one word to the right of a picture whose right
+ * edge ends on a word boundary: after the last full store the count of free dots is back at "dots per word", and the
+ * code after the loop, meant for a half-filled word, only asks whether that count is above 0. DEVIATION from D11E4:
+ * it runs only when a dot has gone into the word since the last full store. 18 routines, in place:
+ *  - 12 test "last dot?" after the full store: that branch now goes to the row end.
+ *  - SBIdxToAnySlabClip, SBDirToIdxClip: the loop end is written shorter and the tail test compares the count with
+ *    dots per word.
+ *  - SBDirToBitMapClip, SBDir32To16Clip, SBDir16To32Clip: dots per word is a constant (32, 2, 1).
+ *  - SBAntiAliasIndOr16Clip: the same comparison, and the tail takes the mask word of the word it writes (-4 from
+ *    the pointer, which has moved on); before, it painted right of the edge or dropped a half-filled last word.
+ *  - In the last six, the branch for a width of 0 or less goes to the row end. */
+#define QUICKDRAW_CLIP_IN_SHA256 "4d3d8281b8254eb39bc25f2b5de609f54826b2fb5a369453b2ce8619c7f38b69" /* after gqg guard */
+#define QUICKDRAW_CLIP_OUT_SHA256 "28476ef8fbb39a5a1fc9a5b7c4ad5ec7f0afecd2f758d49902fa7e8cb82d9e31"
+
+static const ch_word_patch clip_row_words[] = {
+    { 0x54D40u, 0x41820010u, 0x41820090u },
+    { 0x552BCu, 0x41820010u, 0x41820090u },
+    { 0x5583Cu, 0x41820010u, 0x41820090u },
+    { 0x55DB8u, 0x41820010u, 0x41820090u },
+    { 0x56208u, 0x41820010u, 0x41820090u },
+    { 0x566C0u, 0x41820010u, 0x4182008Cu },
+    { 0x56B9Cu, 0x419E0010u, 0x419E0090u },
+    { 0x573C8u, 0x41800188u, 0x41800210u },
+    { 0x57530u, 0x39800001u, 0x3863FFFFu },
+    { 0x57534u, 0x7D8C0734u, 0xB06100D0u },
+    { 0x57538u, 0x7C6C1810u, 0x2F030000u },
+    { 0x5753Cu, 0xB06100D0u, 0x4098FE90u },
+    { 0x57540u, 0xA94100D0u, 0x60000000u },
+    { 0x57544u, 0x2F0A0000u, 0x60000000u },
+    { 0x57548u, 0x41980008u, 0x60000000u },
+    { 0x5754Cu, 0x4BFFFE80u, 0x808100C0u },
+    { 0x57550u, 0x808100C0u, 0x81810074u },
+    { 0x57554u, 0x2F840000u, 0x7F846000u },
+    { 0x57558u, 0x409D0080u, 0x409C0080u },
+    { 0x57AD0u, 0x419E0010u, 0x419E0090u },
+    { 0x57EB0u, 0x418001FCu, 0x41800284u },
+    { 0x5808Cu, 0x39800001u, 0x3863FFFFu },
+    { 0x58090u, 0x7D8C0734u, 0xB06100E0u },
+    { 0x58094u, 0x7C6C1810u, 0x2F030000u },
+    { 0x58098u, 0xB06100E0u, 0x4098FE1Cu },
+    { 0x5809Cu, 0xA94100E0u, 0x60000000u },
+    { 0x580A0u, 0x2F0A0000u, 0x60000000u },
+    { 0x580A4u, 0x41980008u, 0x60000000u },
+    { 0x580A8u, 0x4BFFFE0Cu, 0x808100D0u },
+    { 0x580ACu, 0x808100D0u, 0x81810070u },
+    { 0x580B0u, 0x2F840000u, 0x7F846000u },
+    { 0x580B4u, 0x409D0080u, 0x409C0080u },
+    { 0x58AF4u, 0x419E0010u, 0x419E0090u },
+    { 0x59570u, 0x419E0010u, 0x419E0090u },
+    { 0x5990Cu, 0x4180023Cu, 0x418002C4u },
+    { 0x59B4Cu, 0x2F840000u, 0x2F840020u },
+    { 0x59B50u, 0x409D0080u, 0x409C0080u },
+    { 0x5A758u, 0x419E0010u, 0x419E0090u },
+    { 0x5AA68u, 0x418001A0u, 0x41800228u },
+    { 0x5AC0Cu, 0x2F840000u, 0x2F840002u },
+    { 0x5AC10u, 0x409D0080u, 0x409C0080u },
+    { 0x5B424u, 0x419E0010u, 0x419E0090u },
+    { 0x5B720u, 0x41800220u, 0x418002A4u },
+    { 0x5B944u, 0x2F840000u, 0x2F840001u },
+    { 0x5B948u, 0x409D007Cu, 0x409C007Cu },
+    { 0x5D774u, 0x40810184u, 0x408101D0u },
+    { 0x5D8E8u, 0x81210080u, 0x2F080000u },
+    { 0x5D8ECu, 0x2F090000u, 0x4199FE8Cu },
+    { 0x5D8F0u, 0x40990008u, 0x81410078u },
+    { 0x5D8F4u, 0x4BFFFE84u, 0x81610044u },
+    { 0x5D8F8u, 0x81410078u, 0x7F8A5800u },
+    { 0x5D8FCu, 0x2F8A0000u, 0x419E0048u },
+    { 0x5D900u, 0x409D0044u, 0x60000000u },
+    { 0x5D908u, 0x81670000u, 0x8167FFFCu },
+    { 0x5D920u, 0x80660000u, 0x8066FFFCu },
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_clip_row_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "Quickdraw", "clip row end", sha_in_override ? sha_in_override : QUICKDRAW_CLIP_IN_SHA256,
+                    sha_out_override ? sha_out_override : QUICKDRAW_CLIP_OUT_SHA256, clip_row_words,
+                    N_WORDS(clip_row_words));
+}
+#endif
+
+static void apply_quickdraw_clip_row_end(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, QUICKDRAW_PATH, "Quickdraw", "clip row end", QUICKDRAW_CLIP_IN_SHA256,
+                     QUICKDRAW_CLIP_OUT_SHA256, clip_row_words, N_WORDS(clip_row_words));
+}
+
+/* ------------------------------------------------------------------ quickdraw_16to32_left_out_dots (no number yet).
+ * SBCopyDir16To32Clip (code+0x56310) changed dots that the clip mask leaves out inside a row: the dot drawn before
+ * was ORed into them. DEVIATION from D11E4: the word of a left-out dot is now the old destination dot alone. The
+ * clear of the word between two dots is a shift by the constant 32, which the compiler turned into a rotate by 0
+ * (code+0x5654c); the drawn path does not need the clear. One word. */
+#define QUICKDRAW_1632_OUT_SHA256 "b23f8e9e8e05043278fdcb960348797462e2573d625e4415a343779f77848132"
+
+static const ch_word_patch qd1632_words[] = {
+    { 0x56630u, 0x7C632378u, 0x7C832378u }, /* or r3,r3,r4 -> mr r3,r4 */
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_qd1632_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "Quickdraw", "16 to 32 left-out dots",
+                    sha_in_override ? sha_in_override : QUICKDRAW_CLIP_OUT_SHA256,
+                    sha_out_override ? sha_out_override : QUICKDRAW_1632_OUT_SHA256, qd1632_words,
+                    N_WORDS(qd1632_words));
+}
+#endif
+
+static void apply_quickdraw_16to32_left_out_dots(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                 const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, QUICKDRAW_PATH, "Quickdraw", "16 to 32 left-out dots",
+                     QUICKDRAW_CLIP_OUT_SHA256, QUICKDRAW_1632_OUT_SHA256, qd1632_words, N_WORDS(qd1632_words));
+}
+
 #define SOUNDFPI_PATH ":System Libraries:SoundFPI"
 #define SOUNDFPI_OWN_SHA256 "8ea82567560979a970fe18126f24f5d29fca16bd273a27618ceeda395031e2c6"
 
@@ -8590,6 +8714,201 @@ static void apply_sounds_monitors_install(ch_buf *work, ch_hfs *v, const ch_stag
     }
 }
 
+/* ------------------------------------------------------------------ shutdown_helper_install, finder_shutdown_asks
+ * (F-58). D11E4's Finder switched off or restarted without asking any open program. The first operation adds our
+ * helper twice to "Mac OS Folder", as "Shut Down Helper" and as "Restart Helper" (background only; the name says
+ * which was chosen). The second makes the Finder's 'shut'/'rest' case start it instead of ShutDownApplication; the
+ * helper asks the programs and answers with an 'ansr' event, which D11E4's Finder already handles. */
+#define SHUTDOWN_HELPER_PEF "ShutdownHelper.pef"
+#define SHUTDOWN_HELPER_PEF_SHA256 "a43e606a36cc2c72aea3e06b03bc15ae4f4ebc957e0252c0e9d6fe260192bc81"
+#define SHUTDOWN_HELPER_NAME "Shut Down Helper"
+#define RESTART_HELPER_NAME "Restart Helper"
+
+static void apply_shutdown_helper_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const char *const names[2] = { SHUTDOWN_HELPER_NAME, RESTART_HELPER_NAME };
+    uint32_t system, cr_dat, md_dat;
+    ch_buf pef;
+    size_t rec, i;
+
+    if (has_file(files, n_files, ":Mac OS Folder:" SHUTDOWN_HELPER_NAME) ||
+        has_file(files, n_files, ":Mac OS Folder:" RESTART_HELPER_NAME))
+        ch_die("a shut down helper is already on the disk; refusing to install it again");
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    if (system == 0)
+        ch_die("the disk has no \"Mac OS Folder\"");
+    rec = ch_hcopy_folder_record(ct, system);
+    cr_dat = ch_rd32(ct->p + rec + 10);
+    md_dat = ch_rd32(ct->p + rec + 14);
+    read_own_pef(in, SHUTDOWN_HELPER_PEF, SHUTDOWN_HELPER_PEF_SHA256, &pef);
+    for (i = 0; i < 2; i++) {
+        ch_buf rsrc;
+        ch_hcopy_file f;
+
+        ch_cfmapp_rsrc(names[i], 0, 256, 0x14C0u, &rsrc); /* background only, takes high-level events */
+        memset(&f, 0, sizeof f);
+        f.folder_id = system;
+        f.name = names[i];
+        f.type = (const uint8_t *)"APPL"; /* not 'appe': nothing starts it with the system */
+        f.creator = (const uint8_t *)"SdHp";
+        f.data = pef.p;
+        f.data_len = pef.len;
+        f.rsrc = rsrc.p;
+        f.rsrc_len = rsrc.len;
+        f.cr_dat = cr_dat;
+        f.md_dat = md_dat;
+        f.label = names[i];
+        ch_hcopy_add_file(work, v, &f);
+        ch_buf_free(&rsrc);
+    }
+    ch_buf_free(&pef);
+}
+
+/* Command__12TApplication+0x7BC is "bl ShutDownApplication" with r3 = 0 (switch off) or 1 (restart). The new code,
+ * appended to the code section, starts the helper with FindFolder, FSMakeFSSpec and LaunchApplication. When that
+ * fails it shows the Finder's alert with its text 6900/17, "The application ... can not be opened because an
+ * unexpected error occurred", with the helper's name, and the Mac stays on. */
+#define FINDER_SHUTDOWN_IN_SHA256 "ae7f36aea568f9bbc3eb4c44c2c213c5d3547053db829336142f6a28322cca15"
+#define FINDER_SHUTDOWN_OUT_SHA256 "336881adab73b50e3fafa55a4e5837853be43c49db2e7d3c7342117724aff471"
+#define FINDER_SHUTDOWN_CALL 0x32680u
+#define FINDER_SHUTDOWN_APPLICATION 0x2C2A0u
+#define FINDER_FINDFOLDER_GLUE 0x1763F0u
+#define FINDER_FSMAKEFSSPEC_GLUE 0x177548u
+#define FINDER_LAUNCHAPPLICATION_GLUE 0x176F48u
+#define FINDER_DISPLAYALERT 0xA71D4u
+
+static void finder_shutdown_code(uint32_t base, ch_buf *out)
+{
+    ch_lasm a;
+    size_t mflr_at, pick_restart, pick_off, k;
+    uint8_t names[36];
+    enum { L_FAIL, L_DONE, L_OFF, L_HAVE };
+
+    la_init(&a, base);
+    la_w(&a, 0x7C0802A6u); la_w(&a, 0x90010008u);      /* mflr r0; stw r0,8(r1) */
+    la_w(&a, 0x93E1FFFCu); la_w(&a, 0x93C1FFF8u);      /* save r31, r30 */
+    la_w(&a, 0x9421FF00u);                             /* stwu r1,-256(r1) */
+    la_w(&a, 0x7C7F1B78u);                             /* r31 = restart */
+    la_w(&a, 0x48000005u);                             /* bl .+4: where are we */
+    mflr_at = a.n;
+    la_w(&a, 0x7FC802A6u);                             /* mflr r30 */
+    la_w(&a, 0x2C1F0000u);                             /* cmpwi r31,0 */
+    la_br(&a, LA_BEQ, L_OFF, 0);
+    pick_restart = a.n;
+    la_w(&a, 0x3BDE0000u);                             /* addi r30,r30,"Restart Helper" */
+    la_br(&a, LA_B, L_HAVE, 0);
+    la_label(&a, L_OFF);
+    pick_off = a.n;
+    la_w(&a, 0x3BDE0000u);                             /* addi r30,r30,"Shut Down Helper" */
+    la_label(&a, L_HAVE);
+    /* FindFolder(kOnSystemDisk, 'macs', false, &vRefNum (64), &dirID (68)) */
+    la_w(&a, 0x38608000u); la_w(&a, 0x3C806D61u); la_w(&a, 0x60846373u); la_w(&a, 0x38A00000u);
+    la_w(&a, 0x38C10040u); la_w(&a, 0x38E10044u);
+    la_br(&a, LA_BL, LA_ABS, FINDER_FINDFOLDER_GLUE); la_w(&a, 0x80410014u);
+    la_w(&a, 0x7C630735u);                             /* extsh. r3,r3 */
+    la_br(&a, LA_BNE, L_FAIL, 0);
+    /* FSMakeFSSpec(vRefNum, dirID, name, &spec (72)) */
+    la_w(&a, 0xA8610040u); la_w(&a, 0x80810044u); la_w(&a, 0x7FC5F378u); la_w(&a, 0x38C10048u);
+    la_br(&a, LA_BL, LA_ABS, FINDER_FSMAKEFSSPEC_GLUE); la_w(&a, 0x80410014u);
+    la_w(&a, 0x7C630735u);
+    la_br(&a, LA_BNE, L_FAIL, 0);
+    /* LaunchParamBlockRec at 144..187: zero, then 'LC', 32, continue | noFileFlags | dontSwitch, &spec */
+    la_w(&a, 0x38000000u);
+    for (k = 144; k < 188; k += 4)
+        la_w(&a, 0x90010000u | (uint32_t)k);           /* stw r0,k(r1) */
+    la_w(&a, 0x38004C43u); la_w(&a, 0xB0010096u);      /* sth 'LC',150(r1) */
+    la_w(&a, 0x38000020u); la_w(&a, 0x90010098u);      /* stw 32,152(r1) */
+    la_w(&a, 0x38004A00u); la_w(&a, 0xB001009Eu);      /* sth 0x4A00,158(r1) */
+    la_w(&a, 0x38010048u); la_w(&a, 0x900100A0u);      /* stw &spec,160(r1) */
+    la_w(&a, 0x38610090u);                             /* addi r3,r1,144 */
+    la_br(&a, LA_BL, LA_ABS, FINDER_LAUNCHAPPLICATION_GLUE); la_w(&a, 0x80410014u);
+    la_w(&a, 0x7C630735u);
+    la_br(&a, LA_BEQ, L_DONE, 0);
+    la_label(&a, L_FAIL);                              /* DisplayAlert(6900, 17, name, 0, 0, 0, 0) */
+    la_w(&a, 0x38601AF4u); la_w(&a, 0x38800011u); la_w(&a, 0x7FC5F378u); la_w(&a, 0x38C00000u);
+    la_w(&a, 0x38E00000u); la_w(&a, 0x39000000u); la_w(&a, 0x39200000u);
+    la_br(&a, LA_BL, LA_ABS, FINDER_DISPLAYALERT); la_w(&a, 0x60000000u);
+    la_label(&a, L_DONE);
+    la_w(&a, 0x38210100u);                             /* addi r1,r1,256 */
+    la_w(&a, 0x83E1FFFCu); la_w(&a, 0x83C1FFF8u);
+    la_w(&a, 0x80010008u); la_w(&a, 0x7C0803A6u); la_w(&a, 0x4E800020u);
+    /* the two names follow the code, as Pascal strings */
+    memset(names, 0, sizeof names);
+    names[0] = sizeof SHUTDOWN_HELPER_NAME - 1;
+    memcpy(names + 1, SHUTDOWN_HELPER_NAME, sizeof SHUTDOWN_HELPER_NAME - 1);
+    names[20] = sizeof RESTART_HELPER_NAME - 1;
+    memcpy(names + 21, RESTART_HELPER_NAME, sizeof RESTART_HELPER_NAME - 1);
+    a.w[pick_off] |= (uint32_t)(4 * (a.n - mflr_at));
+    a.w[pick_restart] |= (uint32_t)(4 * (a.n - mflr_at) + 20);
+    la_emit(&a, out);
+    ch_buf_put(out, names, sizeof names);
+}
+
+static void finder_shutdown_fork(const ch_buf *old, const char *sha_in, const char *sha_out, ch_buf *out)
+{
+    static const struct {
+        uint32_t off, w;
+    } want[] = {
+        { FINDER_SHUTDOWN_APPLICATION, 0x7C0802A6u }, { FINDER_FINDFOLDER_GLUE, 0x81828394u },
+        { FINDER_FSMAKEFSSPEC_GLUE, 0x818282ECu },    { FINDER_LAUNCHAPPLICATION_GLUE, 0x818287A8u },
+        { FINDER_DISPLAYALERT, 0x7C0802A6u },
+    };
+    size_t code_off, code_len, k;
+    ch_buf body;
+    uint32_t at;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("Finder is not the known input; refusing the shut down patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > old->len || code_len < FINDER_FSMAKEFSSPEC_GLUE + 4u)
+        ch_die("unexpected Finder layout; refusing the shut down patch");
+    for (k = 0; k < N_WORDS(want); k++)
+        if (ch_rd32(old->p + code_off + want[k].off) != want[k].w)
+            ch_die("unexpected Finder bytes at code+0x%x", (unsigned)want[k].off);
+    if (ch_rd32(old->p + code_off + FINDER_SHUTDOWN_CALL) !=
+        ch_ppc_branch(FINDER_SHUTDOWN_CALL, FINDER_SHUTDOWN_APPLICATION, 1))
+        ch_die("unexpected Finder bytes at code+0x%x", (unsigned)FINDER_SHUTDOWN_CALL);
+    finder_shutdown_code((uint32_t)code_len, &body);
+    ch_pef_grow_code_section(old->p, old->len, body.p, body.len, out, &at);
+    ch_buf_free(&body);
+    if (at != (uint32_t)code_len)
+        ch_die("unexpected Finder code growth");
+    ch_wr32(out->p + ch_rd32(out->p + 40 + 20) + FINDER_SHUTDOWN_CALL, ch_ppc_branch(FINDER_SHUTDOWN_CALL, at, 1));
+    ch_sha256_hex(out->p, out->len, sha);
+    if (sha_out != NULL && strcmp(sha, sha_out) != 0)
+        ch_die("the Finder shut down result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_finder_shutdown(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                     ch_buf *out)
+{
+    finder_shutdown_fork(fork, sha_in_override ? sha_in_override : FINDER_SHUTDOWN_IN_SHA256,
+                         sha_out_override ? sha_out_override : FINDER_SHUTDOWN_OUT_SHA256, out);
+}
+#endif
+
+static void apply_finder_shutdown_asks(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FINDER_PATH_SUFFIX);
+    ch_buf old, new;
+
+    (void)in;
+    if (!has_file(files, n_files, ":Mac OS Folder:" SHUTDOWN_HELPER_NAME) ||
+        !has_file(files, n_files, ":Mac OS Folder:" RESTART_HELPER_NAME))
+        ch_die("the shut down helper is not on the disk; refusing the Finder shut down patch");
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    finder_shutdown_fork(&old, FINDER_SHUTDOWN_IN_SHA256, FINDER_SHUTDOWN_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "Finder", &new, ct);
+    ch_buf_free(&new);
+}
+
 /* ------------------------------------------------------------------ systemprocess_one_finder (F-55).
  * A program that ends before the Finder has installed itself makes the program list ask SystemProcess for a
  * Finder ('sys ' 'fndr'); LaunchFinderApp (code+0xF8) started a second one without looking. It now keeps the
@@ -8785,6 +9104,10 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "add_gestalt_library", 0, apply_add_gestalt_library },
     { "add_keepsake", 0, apply_add_keepsake },
     { "sounds_monitors_install", 0, apply_sounds_monitors_install },
+    { "quickdraw_clip_row_end", 0, apply_quickdraw_clip_row_end },
+    { "quickdraw_16to32_left_out_dots", 0, apply_quickdraw_16to32_left_out_dots },
+    { "shutdown_helper_install", 0, apply_shutdown_helper_install },
+    { "finder_shutdown_asks", 0, apply_finder_shutdown_asks },
 };
 static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b_ops[0];
 
@@ -8881,6 +9204,8 @@ const char *const ch_stage4b_test_added_files[] = {
     ":Mac OS Folder:Preferences:ColorSync\xE2\x84\xA2 Profiles:" KEEPSAKE_NAME,
     ":Mac OS Folder:Control Panels:" PANEL_NAME,
     ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME,
+    ":Mac OS Folder:" SHUTDOWN_HELPER_NAME,
+    ":Mac OS Folder:" RESTART_HELPER_NAME,
 };
 const size_t ch_stage4b_test_n_added_files =
     sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];

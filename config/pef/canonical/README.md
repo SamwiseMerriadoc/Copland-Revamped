@@ -18,6 +18,7 @@ source to different bytes. Owner decision, 2026-12-01.
 | `SoundFPI.pef` (3,968 B) | `source/copland/system/sound_family_interface.c` + `config/pef/sound_family_interface.json` (replaces D11E4's `SoundFPI`; B4 batch 12, golden and end-user images) | `8ea82567560979a970fe18126f24f5d29fca16bd273a27618ceeda395031e2c6` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` |
 | `SoundsMonitors.pef` (39,520 B) | `source/copland/system/sounds_monitors.c` + `config/pef/sounds_monitors.json` (the "Sounds & Monitors" control panel; B4 batch 12, golden and end-user images) | `3cb552c9989b18b373acaff557ee98be79fa2116aecb410fe68b38c531acef90` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` |
 | `SoundsMonitorsStartup.pef` (4,304 B) | `source/copland/system/sounds_monitors_startup.c` + `config/pef/sounds_monitors_startup.json` (the "Sounds & Monitors Startup" background program; B4 batch 12, golden and end-user images) | `3a1ac98a72c4aa554cd20fdf72dea81705c916cc0ea081b02a15ea3d360239d0` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` |
+| `ShutdownHelper.pef` (9,888 B) | `source/copland/system/shutdown_helper.c` + `config/pef/shutdown_helper.json` (F-58: installed as "Shut Down Helper" and "Restart Helper"; B4 batch 13, golden and end-user images) | `a43e606a36cc2c72aea3e06b03bc15ae4f4ebc957e0252c0e9d6fe260192bc81` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, C99 `tools/host/elf2pef` |
 | `ResourceDecompressLimits.bin` (4,932 B) | `source/copland/system/resource_decompress_limits.c` + `config/pef/resource_decompress_limits.ld` (F-38, 2026-12-22). Not a PEF: a piece of code that `goldenpatch` writes over the two decompressors in D11E4's Resources library; CMake turns it into a C array. Changing it also changes the F-38 output hash in `stage4b.c`. | `5ff6b2c736b69eb3d76b4947d9d69a74c97a6a9066d0f356a9bead6cb4ed5d4c` | `powerpc64-linux-gnu-gcc` 16.2.1 (Fedora cross) `-m32`, GNU ld and objcopy |
 
 Measured difference (2026-12-01, for the earlier 1,840-byte build `00148f22…`): Ubuntu 24.04
@@ -37,7 +38,7 @@ python3 tools/image-analysis/b2s_golden_patcher.py --src copland_b2_outer_banks.
   --out assets/disk-images/copland_b3_piedmont_256mb_<pm7500|gossamer>.img
 ```
 
-`goldenpatch` takes the seven batch-12 files from this folder with one option,
+`goldenpatch` takes the seven batch-12 files and `ShutdownHelper.pef` from this folder with one option,
 `--system-files config/pef/canonical`; it is required to write an image and accepts only these exact files.
 The Power Patcher passes it itself.
 
@@ -49,5 +50,5 @@ documentation. For `DebuggerSwitch.pef` and `PowerDebugger.pef` (end-user images
 fingerprint depends on them), update the table and the `DEBUGGER_SWITCH_SHA256` /
 `POWER_DEBUGGER_SHA256` constants in the end-user patcher prototype
 ([`gp_core.c`](../../../tools/power-patcher/gp_core.c)), and
-re-run its boot tests. For the seven batch-12 files, update the table, the pinned
+re-run its boot tests. For these eight files, update the table, the pinned
 hashes in [`stage4b.c`](../../../tools/host/goldenpatch/stage4b.c) and the image fingerprints.

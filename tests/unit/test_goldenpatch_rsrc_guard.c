@@ -4330,6 +4330,95 @@ static void case_nvdirect_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ quickdraw_clip_row_end (F-59) */
+static const uint32_t clip_at[] = {
+    0x00054D40u, 0x000552BCu, 0x0005583Cu, 0x00055DB8u, 0x00056208u, 0x000566C0u,
+    0x00056B9Cu, 0x000573C8u, 0x00057530u, 0x00057534u, 0x00057538u, 0x0005753Cu,
+    0x00057540u, 0x00057544u, 0x00057548u, 0x0005754Cu, 0x00057550u, 0x00057554u,
+    0x00057558u, 0x00057AD0u, 0x00057EB0u, 0x0005808Cu, 0x00058090u, 0x00058094u,
+    0x00058098u, 0x0005809Cu, 0x000580A0u, 0x000580A4u, 0x000580A8u, 0x000580ACu,
+    0x000580B0u, 0x000580B4u, 0x00058AF4u, 0x00059570u, 0x0005990Cu, 0x00059B4Cu,
+    0x00059B50u, 0x0005A758u, 0x0005AA68u, 0x0005AC0Cu, 0x0005AC10u, 0x0005B424u,
+    0x0005B720u, 0x0005B944u, 0x0005B948u, 0x0005D774u, 0x0005D8E8u, 0x0005D8ECu,
+    0x0005D8F0u, 0x0005D8F4u, 0x0005D8F8u, 0x0005D8FCu, 0x0005D900u, 0x0005D908u,
+    0x0005D920u,
+};
+static const uint32_t clip_before[] = {
+    0x41820010u, 0x41820010u, 0x41820010u, 0x41820010u, 0x41820010u, 0x41820010u,
+    0x419E0010u, 0x41800188u, 0x39800001u, 0x7D8C0734u, 0x7C6C1810u, 0xB06100D0u,
+    0xA94100D0u, 0x2F0A0000u, 0x41980008u, 0x4BFFFE80u, 0x808100C0u, 0x2F840000u,
+    0x409D0080u, 0x419E0010u, 0x418001FCu, 0x39800001u, 0x7D8C0734u, 0x7C6C1810u,
+    0xB06100E0u, 0xA94100E0u, 0x2F0A0000u, 0x41980008u, 0x4BFFFE0Cu, 0x808100D0u,
+    0x2F840000u, 0x409D0080u, 0x419E0010u, 0x419E0010u, 0x4180023Cu, 0x2F840000u,
+    0x409D0080u, 0x419E0010u, 0x418001A0u, 0x2F840000u, 0x409D0080u, 0x419E0010u,
+    0x41800220u, 0x2F840000u, 0x409D007Cu, 0x40810184u, 0x81210080u, 0x2F090000u,
+    0x40990008u, 0x4BFFFE84u, 0x81410078u, 0x2F8A0000u, 0x409D0044u, 0x81670000u,
+    0x80660000u,
+};
+static const uint32_t clip_after[] = {
+    0x41820090u, 0x41820090u, 0x41820090u, 0x41820090u, 0x41820090u, 0x4182008Cu,
+    0x419E0090u, 0x41800210u, 0x3863FFFFu, 0xB06100D0u, 0x2F030000u, 0x4098FE90u,
+    0x60000000u, 0x60000000u, 0x60000000u, 0x808100C0u, 0x81810074u, 0x7F846000u,
+    0x409C0080u, 0x419E0090u, 0x41800284u, 0x3863FFFFu, 0xB06100E0u, 0x2F030000u,
+    0x4098FE1Cu, 0x60000000u, 0x60000000u, 0x60000000u, 0x808100D0u, 0x81810070u,
+    0x7F846000u, 0x409C0080u, 0x419E0090u, 0x419E0090u, 0x418002C4u, 0x2F840020u,
+    0x409C0080u, 0x419E0090u, 0x41800228u, 0x2F840002u, 0x409C0080u, 0x419E0090u,
+    0x418002A4u, 0x2F840001u, 0x409C007Cu, 0x408101D0u, 0x2F080000u, 0x4199FE8Cu,
+    0x81410078u, 0x81610044u, 0x7F8A5800u, 0x419E0048u, 0x60000000u, 0x8167FFFCu,
+    0x8066FFFCu,
+};
+static const b11_op b11_clip = { clip_at, clip_before, clip_after, sizeof clip_at / sizeof clip_at[0],
+    ch_stage4b_test_clip_row_patch };
+
+static void case_cliprow_wrong_hash(void) { b11_case(&b11_clip, 0, 1); }
+static void case_cliprow_wrong_first(void) { b11_case(&b11_clip, 1, 0); }
+static void case_cliprow_wrong_last(void) { b11_case(&b11_clip, (int)(sizeof clip_at / sizeof clip_at[0]), 0); }
+static void case_cliprow_wrong_result(void) { b11_case(&b11_clip, 0, 0); }
+static void case_cliprow_twice(void) { b11_twice(&b11_clip); }
+static void case_cliprow_patch_ok(void) { b11_patch_ok(&b11_clip); }
+
+static void case_cliprow_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("cliprow_real_ok", "/build/b12ops/Quickdraw_f59_in.data",
+                         "/build/b12ops/Quickdraw_f59_out.data", &b, &r))
+        return;
+    ch_stage4b_test_clip_row_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "cliprow_real_ok: not the bytes of the reference\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ quickdraw_16to32_left_out_dots */
+static const uint32_t qd1632_at[] = { 0x00056630u };
+static const uint32_t qd1632_before[] = { 0x7C632378u };
+static const uint32_t qd1632_after[] = { 0x7C832378u };
+static const b11_op b11_qd1632 = { qd1632_at, qd1632_before, qd1632_after, 1, ch_stage4b_test_qd1632_patch };
+
+static void case_qd1632_wrong_hash(void) { b11_case(&b11_qd1632, 0, 1); }
+static void case_qd1632_wrong_word(void) { b11_case(&b11_qd1632, 1, 0); }
+static void case_qd1632_wrong_result(void) { b11_case(&b11_qd1632, 0, 0); }
+static void case_qd1632_twice(void) { b11_twice(&b11_qd1632); }
+static void case_qd1632_patch_ok(void) { b11_patch_ok(&b11_qd1632); }
+
+static void case_qd1632_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("qd1632_real_ok", "/build/b12ops/Quickdraw_16to32_in.data",
+                         "/build/b12ops/Quickdraw_16to32_out.data", &b, &r))
+        return;
+    ch_stage4b_test_qd1632_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "qd1632_real_ok: not the bytes of the reference\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ files_async_record_release */
 static const uint32_t far_at[] = {
     0x00019B48u, 0x00019B4Cu, 0x00019B50u, 0x00019B54u, 0x00019B58u, 0x00019B5Cu,
@@ -5246,6 +5335,49 @@ static void case_soundinst_unpatched(void) { install_run("sound_output_install",
 static void case_sfoutput_without_soundfpi(void) { install_run("sound_family_output_info", OWN_DIR, 1); }
 static void case_sbvolume_without_soundfpi(void) { install_run("sound_component_volume", OWN_DIR, 1); }
 
+/* ------------------------------------------------------------------ shutdown_helper_install and
+ * finder_shutdown_asks (F-58). The real Finder data fork is a scratch copy that is not in the repository: those
+ * cases pass with a SKIP line where it is absent. mode 0: the reference; 1: wrong input; 2: one changed word the
+ * patch checks, hash taken as given; 3: wrong result hash; 4: patched twice. */
+static void finder_shutdown_run(const char *name, int mode)
+{
+    ch_buf d, r, out, again;
+    char sha[65];
+    uint32_t code;
+
+    if (!fbb20_read_pair(name, "/build/b12ops/Finder_f58_in.data", "/build/b12ops/Finder_f58_out.data", &d, &r))
+        return;
+    if (mode == 1)
+        d.p[d.len - 1] ^= 1;
+    if (mode == 2) {
+        code = ch_rd32(d.p + 40 + 20);
+        ch_wr32(d.p + code + 0x32680u, 0x60000000u);
+    }
+    ch_sha256_hex(d.p, d.len, sha);
+    ch_stage4b_test_finder_shutdown(&d, mode == 2 ? sha : NULL,
+                                    mode == 3 ? "0000000000000000000000000000000000000000000000000000000000000000" : NULL,
+                                    &out);
+    if (mode == 4)
+        ch_stage4b_test_finder_shutdown(&out, NULL, NULL, &again);
+    if (out.len != r.len || memcmp(out.p, r.p, out.len) != 0) {
+        fprintf(stderr, "%s: not the bytes of the reference\n", name);
+        return;
+    }
+    g_hook_returned = 1;
+}
+static void case_shutfnd_real_ok(void) { finder_shutdown_run("shutfnd_real_ok", 0); }
+static void case_shutfnd_wrong_hash(void) { finder_shutdown_run("shutfnd_wrong_hash", 1); }
+static void case_shutfnd_wrong_call(void) { finder_shutdown_run("shutfnd_wrong_call", 2); }
+static void case_shutfnd_wrong_result(void) { finder_shutdown_run("shutfnd_wrong_result", 3); }
+static void case_shutfnd_twice(void) { finder_shutdown_run("shutfnd_twice", 4); }
+static void case_shutinst_ok(void) { install_run("shutdown_helper_install", OWN_DIR, 1); }
+static void case_shutinst_twice(void) { install_run("shutdown_helper_install", OWN_DIR, 2); }
+static void case_shutinst_wrong_pef(void)
+{
+    install_run("shutdown_helper_install", bad_dir("ShutdownHelper.pef"), 1);
+}
+static void case_shutfnd_no_helper(void) { install_run("finder_shutdown_asks", OWN_DIR, 1); }
+
 /* ------------------------------------------------------------------ systemprocess_one_finder (F-55). The real
  * fragment is a scratch copy that is not in the repository: those cases are registered only where it exists. */
 #define SP_DATA "/build/b12ops/SystemProcess.data"
@@ -5468,6 +5600,19 @@ static const tc_case g_cases[] = {
     { "nvdirect_twice", 1, "refusing the NVRAM addressing patch", case_nvdirect_twice },
     { "nvdirect_patch_ok", 0, NULL, case_nvdirect_patch_ok },
     { "nvdirect_real_ok", 0, NULL, case_nvdirect_real_ok },
+    { "cliprow_wrong_hash", 1, "refusing the clip row end patch", case_cliprow_wrong_hash },
+    { "cliprow_wrong_first", 1, "unexpected Quickdraw bytes at code+0x54d40", case_cliprow_wrong_first },
+    { "cliprow_wrong_last", 1, "unexpected Quickdraw bytes at code+0x5d920", case_cliprow_wrong_last },
+    { "cliprow_wrong_result", 1, "not the expected bytes", case_cliprow_wrong_result },
+    { "cliprow_twice", 1, "refusing the clip row end patch", case_cliprow_twice },
+    { "cliprow_patch_ok", 0, NULL, case_cliprow_patch_ok },
+    { "cliprow_real_ok", 0, NULL, case_cliprow_real_ok },
+    { "qd1632_wrong_hash", 1, "refusing the 16 to 32 left-out dots patch", case_qd1632_wrong_hash },
+    { "qd1632_wrong_word", 1, "unexpected Quickdraw bytes at code+0x56630", case_qd1632_wrong_word },
+    { "qd1632_wrong_result", 1, "not the expected bytes", case_qd1632_wrong_result },
+    { "qd1632_twice", 1, "refusing the 16 to 32 left-out dots patch", case_qd1632_twice },
+    { "qd1632_patch_ok", 0, NULL, case_qd1632_patch_ok },
+    { "qd1632_real_ok", 0, NULL, case_qd1632_real_ok },
     { "gxdepth_wrong_hash", 1, "refusing the GX entry depth patch", case_gxdepth_wrong_hash },
     { "gxdepth_wrong_first", 1, "unexpected GXCoreGraphics bytes at code+0x3f6d8", case_gxdepth_wrong_first },
     { "gxdepth_wrong_last", 1, "unexpected GXCoreGraphics bytes at code+0x3f6fc", case_gxdepth_wrong_last },
@@ -5579,6 +5724,15 @@ static const tc_case g_cases[] = {
     { "panelinst_ok", 0, NULL, case_panelinst_ok },
     { "panelinst_twice", 1, "is already on the disk", case_panelinst_twice },
     { "panelinst_wrong_pef", 1, "does not match its pinned hash", case_panelinst_wrong_pef },
+    { "shutinst_ok", 0, NULL, case_shutinst_ok },
+    { "shutinst_twice", 1, "is already on the disk", case_shutinst_twice },
+    { "shutinst_wrong_pef", 1, "does not match its pinned hash", case_shutinst_wrong_pef },
+    { "shutfnd_no_helper", 1, "the shut down helper is not on the disk", case_shutfnd_no_helper },
+    { "shutfnd_real_ok", 0, NULL, case_shutfnd_real_ok },
+    { "shutfnd_wrong_hash", 1, "refusing the shut down patch", case_shutfnd_wrong_hash },
+    { "shutfnd_wrong_call", 1, "unexpected Finder bytes at code+0x32680", case_shutfnd_wrong_call },
+    { "shutfnd_wrong_result", 1, "not the expected bytes", case_shutfnd_wrong_result },
+    { "shutfnd_twice", 1, "refusing the shut down patch", case_shutfnd_twice },
     { "soundinst_unpatched", 1, "cannot take the sound volume patch", case_soundinst_unpatched },
     { "sfoutput_without_soundfpi", 1, "the three sound operations go together", case_sfoutput_without_soundfpi },
     { "sbvolume_without_soundfpi", 1, "the three sound operations go together", case_sbvolume_without_soundfpi },

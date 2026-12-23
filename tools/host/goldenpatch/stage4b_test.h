@@ -193,6 +193,11 @@ void ch_stage4b_test_theme_patch(const ch_buf *fork, const char *sha_in_override
                                  unsigned want, int z_theme, ch_buf *out);
 void ch_stage4b_test_frame_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                  ch_buf *out);
+void ch_stage4b_test_clip_row_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_qd1632_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* finder_shutdown_asks (F-58): the Finder data fork with the new code appended. */
+void ch_stage4b_test_finder_shutdown(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                     ch_buf *out);
 /* privateinterfacelib_fragregisterfilelibs (F-43): adds the re-export to the loader-only fork; max_len = the fork's
  * allocation. ch_die on a wrong hash, a result that is not the expected one, or too little room. */
 void ch_stage4b_test_privateif_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,

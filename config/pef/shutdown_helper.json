@@ -1,0 +1,21 @@
+{
+  "elf": "build/pef/shutdown_helper.ppc.o",
+  "out_pef": "build/pef/ShutdownHelper.pef",
+  "main": "ShutdownHelperMain",
+  "imports": {
+    "GetCurrentProcess": "InterfaceLib",
+    "GetNextProcess": "InterfaceLib",
+    "GetProcessInformation": "InterfaceLib",
+    "GetFrontProcess": "InterfaceLib",
+    "SetFrontProcess": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib",
+    "TickCount": "InterfaceLib",
+    "AECreateDesc": "InterfaceLib",
+    "AEDisposeDesc": "InterfaceLib",
+    "AECreateAppleEvent": "InterfaceLib",
+    "AEPutAttributePtr": "InterfaceLib",
+    "AEPutParamPtr": "InterfaceLib",
+    "AESend": "InterfaceLib"
+  },
+  "exports": []
+}
