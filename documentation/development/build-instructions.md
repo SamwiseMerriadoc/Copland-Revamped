@@ -61,3 +61,20 @@ DISPLAY=:0 ./build/tools/host/copland_play --machine pm7500   # or pmg3dt / pm71
   (see `screenshots/README.md`); the session log belongs in `build/logs/` as usual.
 
 A disk that starts by itself (one the Power Patcher built, put in place of the persistent image) gets no emulator settings and no boot words: on Open Firmware machines the disk stores the start settings and restarts once, and the tool follows the restart. NVRAM and PRAM are not seeded for it.
+
+### The play package: one program for the newest local Copland
+
+`tools/scripts/make_play_package.sh` puts the play program, the emulator, the ROMs and the disks of all three machines into one folder, started by one program, `Copland Play` (`tools/scripts/copland_play_launcher.sh`). The folder holds Apple's files, so it stays on the machine that made it and is never committed (rule 3).
+
+```bash
+sh tools/scripts/make_play_package.sh --out "<package folder>" --enduser <folder with the end-user disks> \
+   --alias "<path of the link>" [--testers --ppc-image <image> --ia-image <image> --enduser-skip-ppc "<names>"]
+```
+
+- **Two editions.** The end-user disks (built by the Power Patcher, they start by themselves) are the default; `--enduser` names the folder that holds `pm7500/`, `pmg3dt/` and `pm7100/`, and no build is guessed. The developer images come from `assets/disk-images/`; in the program they are under "Options…" or `--developer`.
+- **The play program** is built from the last commit, not from uncommitted work (`--uncommitted-play` takes uncommitted changes in `tools/host/copland_play` and `tools/host/libcoplandhost` along and records that).
+- **Starting:** `Copland Play` asks which Mac (kdialog, zenity or a text menu), then runs `copland_play` through the emulator slot tool (rule 10). Each package keeps its own disks under `$XDG_DATA_HOME/copland-play-package/<package id>/<edition>/`, so a new package starts from fresh disks and never touches the disks of `copland_play` itself. `--remove-old-disks` removes the disks of earlier packages.
+- **Tester programs (`--testers`):** the 68K comparison set, the PPC Testers and the IA Testers are copied onto all six disks with the tools the tests use, followed by the catalog clean-up and a disk check. The bytes outside the HFS partition are compared before and after.
+- **Room on the end-user disks.** Copland writes about 70 MB of memory files to an end-user disk at its first start; with less room left, programs quit with error -2821. The packager therefore refuses an end-user disk with less than 100 MB free, and `--enduser-skip-ppc` leaves named PPC Testers folders off the end-user disks. The developer images already contain those files.
+- **Refresh.** The chooser's entry "Refresh the disks from the latest work…" (or `--refresh`) runs the same packager command again for the same folder: the developer images are taken as they stand now, the end-user disks from the recorded folder or one you choose.
+- **What `Copland Play --version` shows:** the commit the play program was built from, when the end-user disks were built, and which tester programs are on the disks. `VERSION.txt` in the package also holds the SHA-256 of every disk before and after the tester programs, of the ROMs, the emulator and the play program.
