@@ -161,7 +161,7 @@ typedef struct PMDevice {
 typedef struct PMTimer { uint32_t id, generation; uint32_t armed; PMTime due; } PMTimer;
 
 enum { PM_EV_ADMIN = 1, PM_EV_API, PM_EV_OTHER, PM_EV_USAGE, PM_EV_POLL, PM_EV_DISPLAY };
-_Static_assert((int)PM_EV_DISPLAY < (int)kPMUserActivityNotice, "kernel queue event tags collide");
+typedef char pm_event_tags_check[(int)PM_EV_DISPLAY < (int)kPMUserActivityNotice ? 1 : -1]; /* must not collide */
 
 typedef struct PMReceiver {
     uint32_t       event, types;
@@ -899,7 +899,7 @@ static void pm_start_receiving(void)
     g.api.buffer = &g.apiBuffer;
     g.api.size = sizeof g.apiBuffer;
     g.other.event = PM_EV_OTHER;
-    g.other.types = ~(uint32_t)(kPMAMPMessageType | kPMTypeAPI | kPMTypeStateTable);
+    g.other.types = ~((uint32_t)kPMAMPMessageType | (uint32_t)kPMTypeAPI | (uint32_t)kPMTypeStateTable);
     pm_receive(&g.admin);
     pm_receive(&g.api);
     pm_receive(&g.other);

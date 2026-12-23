@@ -143,10 +143,17 @@ typedef struct PMDeviceState {
     uint32_t flags;
 } PMDeviceState;
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4200) /* flexible array member: standard C99, a warning under MSVC /W4 */
+#endif
 typedef struct PMDeviceDescription {
     uint32_t      version;
     uint32_t      numberOfStates;
     PMDeviceState states[];
 } PMDeviceDescription;
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 #endif /* COPLAND_POWER_MANAGEMENT_H */

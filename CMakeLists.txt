@@ -457,7 +457,6 @@ if(COPLAND_BUILD_TESTS)
         qdtext_wrong_end
         qdtext_wrong_after
         qdtext_wrong_result
-        qdtext_twice
         themebw_wrong_hash
         themebw_wrong_count
         themebw_compressed
@@ -568,6 +567,12 @@ if(COPLAND_BUILD_TESTS)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
         endforeach()
+    endif()
+    # qdtext_twice needs a scratch copy of QuickdrawText's data fork (not in the repository).
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/b12ops/QuickdrawText_pm7500.data")
+        add_test(NAME unit_goldenpatch_rsrc_qdtext_twice
+                 COMMAND test_goldenpatch_rsrc_guard --child qdtext_twice)
+        set_tests_properties(unit_goldenpatch_rsrc_qdtext_twice PROPERTIES WILL_FAIL TRUE)
     endif()
     add_test(NAME unit_goldenpatch_rsrc_onefinder_wrong_hash
              COMMAND test_goldenpatch_rsrc_guard --child onefinder_wrong_hash)

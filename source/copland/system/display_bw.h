@@ -15,18 +15,30 @@
 /* The panel's preferences file (a Pascal string): the start-up program reads its "bw=" line. */
 #define DBW_PREFS_NAME "\x1D" "Sounds & Monitors Preferences"
 
-typedef struct __attribute__((packed, aligned(2))) {
+/* Packed to 2 bytes, as the Toolbox lays these records out. MSVC (the host test) takes a pragma instead. */
+#ifdef _MSC_VER
+#define DBW_PACKED
+#pragma pack(push, 2)
+#else
+#define DBW_PACKED __attribute__((packed, aligned(2)))
+#endif
+
+typedef struct DBW_PACKED {
     int16_t value;
     uint16_t red, green, blue;
 } DBWSpec;
 
 /* A ColorTable: size is the number of entries less one. */
-typedef struct __attribute__((packed, aligned(2))) {
+typedef struct DBW_PACKED {
     uint32_t seed;
     uint16_t flags;
     int16_t size;
     DBWSpec table[1];
 } DBWTable;
+
+#ifdef _MSC_VER
+#pragma pack(pop)
+#endif
 
 enum { kDBWEntries = 256 };
 

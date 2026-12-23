@@ -310,7 +310,7 @@ void sm_prefs_parse(const char *buf, int n, SMPrefs *p)
 {
     static const char *const key[8] = {"page=", "show=", "main=", "balance=", "mute=", "alert=", "depth=", "bw="};
     static const uint8_t most[8] = {kPages - 1, kShowAll, kPercentMax, kPercentMax, 1, kPercentMax, 32, 1};
-    int *const to[8] = {&p->page, &p->show, &p->main, &p->balance, &p->mute, &p->alert, &p->depth, &p->bw};
+    int *const field[8] = {&p->page, &p->show, &p->main, &p->balance, &p->mute, &p->alert, &p->depth, &p->bw};
     p->page = kPageMonitor;
     p->show = kShowRecommended;
     p->main = p->balance = p->mute = p->alert = p->depth = p->bw = -1;
@@ -320,7 +320,7 @@ void sm_prefs_parse(const char *buf, int n, SMPrefs *p)
         for (int k = 0; k < 8; k++) {
             int value = sm_line_number(buf, n, i, key[k]);
             if (value >= 0 && value <= most[k])
-                *to[k] = value;
+                *field[k] = value;
         }
     }
 }

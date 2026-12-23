@@ -21,6 +21,9 @@ static size_t  gArenaUsed;
 static int gChecks, gFailures;
 #define CHECK(x) do { gChecks++; if (!(x)) { gFailures++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 
+/* Checked at compile time: a constant CHECK() is C4127 under MSVC /W4 /WX. A negative array size is the failure. */
+typedef char power_message_check[(sizeof(PMAPIMessage) == 0x24 && sizeof(PMFamilyMessage) == 16) ? 1 : -1];
+
 /* ---- fake pools ------------------------------------------------------------------------------------ */
 static int gLive, gFailAlloc;
 void *PoolAllocateDefault(uint32_t size, uint8_t clear)
@@ -364,7 +367,6 @@ int main(void)
         PowerServerTaskEntry();
     CHECK(gAsserts == 1 && g.api.size == 0x24 && g.other.types == 0xF7FFFFF9u);
     gAsserts = 0;
-    CHECK(sizeof(PMAPIMessage) == 0x24 && sizeof(PMFamilyMessage) == 16);
     CHECK(TheFamilyDescription[3] == 0x70676d74u && TheFamilyDescription[6] == 4 &&
           sizeof TheFamilyDescription == 0x74);
 

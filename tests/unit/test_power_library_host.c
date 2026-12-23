@@ -15,6 +15,9 @@
 static int gChecks, gFailures;
 #define CHECK(x) do { gChecks++; if (!(x)) { gFailures++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 
+/* Checked at compile time: a constant CHECK() is C4127 under MSVC /W4 /WX. A negative array size is the failure. */
+typedef char power_layout_check[(sizeof(PMActivityInfo) == 6 && sizeof(PMTimerSpec) == 6) ? 1 : -1];
+
 static PMAPIMessage gMessage;
 static int          gCount, gTables, gFailAt = -1;
 static uint32_t     gReplyValue, gReplyRoom, gTableSize;
@@ -147,7 +150,6 @@ int main(void)
     activity.type = 3; activity.time = 0;
     CHECK(GetLastActivity(&activity) == 0 && activity.time == 4242);
     SENT(0x103, 3);
-    CHECK(sizeof(PMActivityInfo) == 6 && sizeof(PMTimerSpec) == 6);
 
     /* everything that is not there answers without a request */
     before = gCount;
