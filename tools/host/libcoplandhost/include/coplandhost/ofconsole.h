@@ -82,12 +82,18 @@ enum ch_of_prompt_result {
 typedef struct {
     int fd;                                 /* serial socket */
     ch_console_ring *ring;                 /* console ring for prompt detection */
-    size_t phase_start;                    /* ring offset where the phase began */
+    size_t phase_start;                    /* ring offset where the phase began;
+                                     set by ch_console_begin_phase(), moved down by
+                                     ch_console_drain() when a full ring discards */
     const volatile sig_atomic_t *stop;     /* non-zero = stop requested */
     int (*on_llnub)(const uint8_t *data, size_t n); /* TLLNub feed when
                                      want_llnub; 0 = ok, negative = fatal */
     void (*on_error)(const char *msg);     /* diagnostic hook, may be NULL */
 } ch_console_ctx;
+
+/* Start a new phase: sets ctx->phase_start to the ring's current length, so
+ * stop patterns match only bytes that arrive afterwards. */
+void ch_console_begin_phase(ch_console_ctx *ctx);
 
 /* Read for up to sec seconds (select 0.05 loops, recv 4096, like the harness
  * drain()). Pushes every byte into ctx->ring; feeds ctx->on_llnub when
@@ -98,7 +104,8 @@ enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
 
 /* The wait_of_prompt port: drains sec seconds for stop_pat (the harness's
  * drain(12.0, "0 > ")) and maps CH_DRAIN_* to CH_OF_PROMPT_* by name. Does
- * not touch ctx->phase_start; the caller sets it at phase boundaries. */
+ * not touch ctx->phase_start; the caller calls ch_console_begin_phase() at
+ * phase boundaries. */
 enum ch_of_prompt_result ch_console_wait_prompt(ch_console_ctx *ctx, double sec,
                                                 const char *stop_pat);
 

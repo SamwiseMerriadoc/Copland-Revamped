@@ -15,6 +15,11 @@
  *   - stop flag already raised         -> CH_OF_PROMPT_SIGNAL
  *   - peer closes the socket           -> CH_OF_PROMPT_EOF
  *
+ * and the phase boundary (ch_console_begin_phase):
+ *   - a prompt from an earlier phase does not end a later drain
+ *   - the same holds, and a new prompt is still found, when the ring is full
+ *     and discards old bytes
+ *
  * Checked against the pre-fix mapping: a scratch copy of ofconsole.c whose
  * ch_console_wait_prompt passes the drain result through unchanged (the
  * original bug shape) fails the FOUND assertion here (build/scratch_ofprompt/,
@@ -58,6 +63,11 @@ static ch_console_ctx make_ctx(int fd, const volatile sig_atomic_t *stop)
     c.stop = stop;
     c.on_error = noop_error;
     return c;
+}
+
+static void send_text(int fd, const char *msg)
+{
+    need(write(fd, msg, strlen(msg)) == (ssize_t)strlen(msg), "write to socketpair");
 }
 
 static void wait_child(pid_t pid)
@@ -147,6 +157,44 @@ int main(void)
     need(rc == CH_OF_PROMPT_EOF, "peer closed -> EOF");
     wait_child(pid);
     close(sv[0]);
+
+    /* 5. a prompt from an earlier phase must not end a later drain. */
+    need(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    ch_console_ring_init(&g_ring);
+    {
+        ch_console_ctx c = make_ctx(sv[0], &stop);
+        send_text(sv[1], "ok\r\n0 > ");
+        need(ch_console_drain(&c, 2.0, "0 > ", 0) == CH_DRAIN_FOUND, "first prompt -> FOUND");
+        ch_console_begin_phase(&c);
+        send_text(sv[1], "dev /packages ");
+        need(ch_console_drain(&c, 0.2, "0 > ", 0) == CH_DRAIN_TIMEOUT,
+             "earlier prompt does not end a new phase");
+        send_text(sv[1], "ok\r\n0 > ");
+        need(ch_console_drain(&c, 2.0, "0 > ", 0) == CH_DRAIN_FOUND, "new prompt -> FOUND");
+    }
+    close(sv[0]);
+    close(sv[1]);
+
+    /* 6. the same with a full ring: every new byte discards an old one, so the
+     * phase start has to move down with the bytes it points at. */
+    need(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    ch_console_ring_init(&g_ring);
+    {
+        ch_console_ctx c = make_ctx(sv[0], &stop);
+        static uint8_t fill[CH_CONSOLE_RING_CAP];
+        memset(fill, 'x', sizeof fill);
+        memcpy(fill + sizeof fill - 4, "0 > ", 4);
+        ch_console_ring_push(&g_ring, fill, sizeof fill);
+        ch_console_begin_phase(&c);
+        send_text(sv[1], "words ");
+        need(ch_console_drain(&c, 0.2, "0 > ", 0) == CH_DRAIN_TIMEOUT,
+             "full ring: earlier prompt does not end a new phase");
+        send_text(sv[1], "ok\r\n0 > ");
+        need(ch_console_drain(&c, 2.0, "0 > ", 0) == CH_DRAIN_FOUND,
+             "full ring: new prompt -> FOUND");
+    }
+    close(sv[0]);
+    close(sv[1]);
 
     printf("test_ofconsole_prompt: PASS\n");
     return 0;

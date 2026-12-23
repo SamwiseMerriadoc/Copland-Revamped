@@ -256,7 +256,6 @@ static ch_tllnub_responder g_resp;
 static volatile sig_atomic_t g_stop;
 static volatile sig_atomic_t g_eof;
 static int g_shut;
-static size_t g_phase_start;   /* ring offset where the current phase began */
 static double g_boot_mono;     /* responder-loop t0 (harness boot_t0) */
 
 static unsigned long g_events, g_dups, g_send_timeouts;
@@ -551,7 +550,7 @@ static void log_ring_tail(const ch_console_ring *r, size_t max)
  * starts from) is set here, as in the harness. */
 static enum ch_of_prompt_result wait_of_prompt(void)
 {
-    g_phase_start = g_ring.len;
+    ch_console_begin_phase(&g_ctx);
     return ch_console_wait_prompt(&g_ctx, 12.0, "0 > ");
 }
 
@@ -616,7 +615,7 @@ static int boot_pmg3dt(int keep_legacy_root)
             log_line("shim 'go' typed; boot complete");
             return 0;
         }
-        g_phase_start = g_ring.len; /* harness: per-line drain with stop_pat "0 > " */
+        ch_console_begin_phase(&g_ctx); /* harness: per-line drain with stop_pat "0 > " */
         drain_sec(strncmp(ln, "load ", 5) == 0 ? 4.0 : 0.15, "0 > ", 0);
         if (g_stop)
             return 2;

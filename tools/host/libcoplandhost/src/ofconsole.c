@@ -113,6 +113,11 @@ static double mono_s(void)
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0;
 }
 
+void ch_console_begin_phase(ch_console_ctx *ctx)
+{
+    ctx->phase_start = ctx->ring->len;
+}
+
 enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
                                       const char *stop_pat, int want_llnub)
 {
@@ -123,6 +128,7 @@ enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
         fd_set rf;
         int r;
         ssize_t n;
+        size_t room;
         char msg[160];
         if (ctx->stop && *ctx->stop)
             return CH_DRAIN_SIGNAL;
@@ -155,6 +161,12 @@ enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
                 ctx->on_error(msg);
             }
             return CH_DRAIN_ERR;
+        }
+        /* a full ring discards its oldest bytes: the phase start moves with them */
+        room = CH_CONSOLE_RING_CAP - ctx->ring->len;
+        if ((size_t)n > room) {
+            size_t gone = (size_t)n - room;
+            ctx->phase_start = ctx->phase_start > gone ? ctx->phase_start - gone : 0;
         }
         ch_console_ring_push(ctx->ring, tmp, (size_t)n);
         if (want_llnub && ctx->on_llnub != NULL) {
