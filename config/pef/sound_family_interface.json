@@ -15,6 +15,7 @@
     "SoundFamilyCloseOutput",
     "SoundFamilyGetOutputInfo",
     "SoundFamilyOpenOutput",
+    "SoundFamilyRecord",
     "SoundFamilySetOutputInfo",
     "SoundFamilyStartOutput",
     "SoundFamilyStopOutput",

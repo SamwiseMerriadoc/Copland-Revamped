@@ -205,7 +205,6 @@ static void InstallFixMathExtendedTraps(void);
 static void InstallExitToShellCleanup(void);
 static void InstallNilTarget(void);
 static void InstallTrapTableMirror(void);
-static void InstallQuickTimeTrapsUnimplemented(void);
 static void InstallStandardFileFolder(void);
 static void InstallClassicDialogFocus(void);
 static void InstallLayerDispatchFrontEnd(void);
@@ -220,7 +219,6 @@ OSStatus BlueBox68K_InitializeVectors(void *initBlock)
     InstallFixMathExtendedTraps();      /* FBB-3, see below */
     InstallExitToShellCleanup();        /* D13, see below */
     InstallNilTarget();                 /* D4, see below */
-    InstallQuickTimeTrapsUnimplemented();   /* QuickTimeLibDIL, see below (before the mirror copies) */
     InstallLayerDispatchFrontEnd();     /* FBB-4, see the end of this file (before the mirror copies) */
     InstallResourceRefNumIO();          /* ResEdit refNum shim, see below (before the mirror copies) */
     InstallOSDispatchFrontEnd();        /* _OSDispatch $40/$41/$54/$55, see the end (before the mirror copies) */
@@ -475,15 +473,11 @@ void *BlueBox68K_GetPack7Stub(void)
  *     jmp     <D11E4 RD>              4EF9 bbbb bbbb
  * =================================================================================================== */
 enum {
-    kSoundDispatchTrapIndex = 0x000,    /* _SoundDispatch = 0xA800 */
-    kMACEVersion755PPC = 0x01028000
+    kSoundDispatchTrapIndex = 0x000     /* _SoundDispatch = 0xA800 */
 };
 
-static uint16_t gSoundDispatchStub[12] = {
-    0x0C80, 0x0000, 0x0010, 0x660A, 0x2F7C,
-    (uint16_t)(kMACEVersion755PPC >> 16), (uint16_t)kMACEVersion755PPC, 0x0004, 0x4E75,
-    0x4EF9, 0, 0
-};
+/* gSoundDispatchStub[12], assembled from m68k/sound_dispatch_stub.s at build time (as gPack7Stub above). */
+#include "sound_dispatch_stub.h"
 
 static void InstallSoundDispatchMACEVersion(void)
 {
@@ -497,8 +491,8 @@ static void InstallSoundDispatchMACEVersion(void)
         return;
     }
     uint32_t theirs = (uint32_t)(uintptr_t)original;
-    gSoundDispatchStub[10] = (uint16_t)(theirs >> 16);
-    gSoundDispatchStub[11] = (uint16_t)theirs;
+    gSoundDispatchStub[kSoundDispatchStubPatch_theirs_WordOffset] = (uint16_t)(theirs >> 16);
+    gSoundDispatchStub[kSoundDispatchStubPatch_theirs_WordOffset + 1] = (uint16_t)theirs;
     toolboxTable[kSoundDispatchTrapIndex] = (void *)gSoundDispatchStub;
 }
 
@@ -647,13 +641,8 @@ static RoutineDescriptor gFixMathDescriptors[4] = {
 };
 
 /* 68K stubs, in trap order (see above). The descriptor address goes into words 5-6 (_Fix2X, _Frac2X)
- * or words 1-2 (_X2Fix, _X2Frac). */
-static uint16_t gFixMathStubs[4][10] = {
-    { 0x2F2F, 0x0008, 0x2F2F, 0x0008, 0x4EB9, 0, 0, 0x205F, 0x588F, 0x4ED0 },
-    { 0x4EF9, 0, 0 },
-    { 0x2F2F, 0x0008, 0x2F2F, 0x0008, 0x4EB9, 0, 0, 0x205F, 0x588F, 0x4ED0 },
-    { 0x4EF9, 0, 0 },
-};
+ * or words 1-2 (_X2Fix, _X2Frac). gFixMathStubs[4][10], assembled from m68k/fixmath_stubs.s at build time. */
+#include "fixmath_stubs.h"
 
 /* Install over D11E4's own descriptors only, never over a program's patch. */
 static void InstallFixMathExtendedTraps(void)
@@ -664,7 +653,8 @@ static void InstallFixMathExtendedTraps(void)
     }
     for (int i = 0; i < 4; i++) {
         uint32_t index = (uint32_t)(kFix2XTrap + i) & 0x3FFu;
-        int addressWord = (i & 1) == 0 ? 5 : 1;         /* _Fix2X, _Frac2X : _X2Fix, _X2Frac */
+        /* _Fix2X, _Frac2X : _X2Fix, _X2Frac */
+        int addressWord = (i & 1) == 0 ? kFixMathStubsPatch_call_WordOffset : kFixMathStubsPatch_jump_WordOffset;
         void *ours = (void *)gFixMathStubs[i];
         void *original = toolboxTable[index];
         if (original == 0 || original == ours || *(volatile uint16_t *)original != kMixedModeMagic) {
@@ -678,44 +668,11 @@ static void InstallFixMathExtendedTraps(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------
- * QuickTime traps (owner decision 2026-12-04, together with the patcher making QuickTimeLibDIL's
- * QuickTimeLib import weak). D11E4's trap table routes _A2A3, _A2AA and _A3C2 (trap words $AAA3, $AAAA,
- * $ABC2) to QuickTimeLibDIL (LibraryNames index $3A), which can never load: it imports 430 QuickTimeLib
- * symbols D11E4 does not export. Calling one, or even _GetToolTrapAddress on one, ends in "Mixed Mode
- * fatal error: failed to load DIL" and a SysError -2526 loop. Gestalt reports no QuickTime ('qtim' absent),
- * so the entries become _Unimplemented's, as on 7.5.5 without QuickTime. Only an entry whose every routine
- * record targets library $3A is changed.
+ * QuickTime traps $AAA3, $AAAA, $ABC2: not touched here. From 2026-12-04 (owner decision) to 2026-12-23
+ * this library pointed them at _Unimplemented, because QuickTimeLibDIL could not load against D11E4's
+ * placeholder QuickTimeLib (430 of its 878 imports were missing). The image build now installs D11E4's
+ * complete QuickTimeLib (goldenpatch quicktime_library_install), against which all 878 resolve.
  * --------------------------------------------------------------------------------------------------- */
-enum { kQuickTimeDILIndex = 0x3A, kUnimplementedToolTrap = 0x9F };
-
-static int DescriptorTargetsLibrary(const uint8_t *rd, uint32_t library)
-{
-    if (rd == 0 || ((uintptr_t)rd & 1u) != 0 || *(const volatile uint16_t *)rd != kMixedModeMagic) {
-        return 0;
-    }
-    uint32_t records = (uint32_t)*(const volatile uint16_t *)(rd + 10) + 1u;   /* routineCount is count - 1 */
-    for (uint32_t r = 0; r < records; r++) {
-        uint32_t procDescriptor = *(const volatile uint32_t *)(rd + 12 + 20 * r + 8);
-        if ((procDescriptor >> 16) != library) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static void InstallQuickTimeTrapsUnimplemented(void)
-{
-    static const uint16_t kQuickTimeTraps[] = { 0x2A3, 0x2AA, 0x3C2 };
-    void **toolboxTable = GetTrapTableBase(1);
-    if (toolboxTable == 0) {
-        return;
-    }
-    for (unsigned i = 0; i < sizeof kQuickTimeTraps / sizeof kQuickTimeTraps[0]; i++) {
-        if (DescriptorTargetsLibrary((const uint8_t *)toolboxTable[kQuickTimeTraps[i]], kQuickTimeDILIndex)) {
-            toolboxTable[kQuickTimeTraps[i]] = toolboxTable[kUnimplementedToolTrap];
-        }
-    }
-}
 
 /* ---------------------------------------------------------------------------------------------------
  * D8, Standard File start folder (owner decision 2026-12-04: set it from this library at each launch).
@@ -833,8 +790,7 @@ enum {
     kResForkMarkSlots = 16, kResForkNameSize = 64,
     kResForkBlockFCB = 4, kResForkBlockName = 84,          /* offsets in the stub's stack block */
     /* kRegisterBased; 4-byte result in D0; one 4-byte parameter in A0 (MixedMode.h encoding) */
-    kProcInfoRegA0ToD0 = 2 | (3 << 4) | (0 << 6) | (3 << 11) | (4 << 13),
-    kResForkStubWords = 45, kResForkTheirs = 3, kResForkOurs = 37
+    kProcInfoRegA0ToD0 = 2 | (3 << 4) | (0 << 6) | (3 << 11) | (4 << 13)
 };
 
 static uint32_t Get32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
@@ -985,15 +941,8 @@ static RoutineDescriptor gResForkDescriptors[kResForkTraps] = {
 static const uint8_t kResForkTrapIndex[kResForkTraps] = {
     kReadTrapIndex, kGetEOFTrapIndex, kGetFPosTrapIndex, kSetFPosTrapIndex
 };
-static uint16_t gResForkStubs[kResForkTraps][kResForkStubWords] = {
-#define RESFORK_STUB { 0x2F08, 0x3F01, 0x4EB9, 0, 0, 0x321F, 0x205F, 0x0C40, 0xFFCD, 0x6642, \
-                       0x0801, 0x000A, 0x663C, 0x48E7, 0x60C0, 0x4FEF, 0xFF6C, 0x2E88, 0x41EF, 0x0004, \
-                       0x7413, 0x2248, 0x4299, 0x51CA, 0xFFFC, 0x43E8, 0x0050, 0x2149, 0x0012, 0x2257, \
-                       0x3169, 0x0018, 0x0018, 0x7008, 0xA260, 0x204F, 0x4EB9, 0, 0, 0x4FEF, \
-                       0x0094, 0x4CDF, 0x0306, 0x4A40, 0x4E75 }
-    RESFORK_STUB, RESFORK_STUB, RESFORK_STUB, RESFORK_STUB
-#undef RESFORK_STUB
-};
+/* gResForkStubs[kResForkTraps][45], assembled from m68k/resfork_stubs.s at build time. */
+#include "resfork_stubs.h"
 
 static void InstallResourceRefNumIO(void)
 {
@@ -1009,10 +958,10 @@ static void InstallResourceRefNumIO(void)
         }
         uint32_t theirs = (uint32_t)(uintptr_t)original;
         uint32_t ours = (uint32_t)(uintptr_t)&gResForkDescriptors[i];
-        gResForkStubs[i][kResForkTheirs] = (uint16_t)(theirs >> 16);
-        gResForkStubs[i][kResForkTheirs + 1] = (uint16_t)theirs;
-        gResForkStubs[i][kResForkOurs] = (uint16_t)(ours >> 16);
-        gResForkStubs[i][kResForkOurs + 1] = (uint16_t)ours;
+        gResForkStubs[i][kResForkStubsPatch_theirs_WordOffset] = (uint16_t)(theirs >> 16);
+        gResForkStubs[i][kResForkStubsPatch_theirs_WordOffset + 1] = (uint16_t)theirs;
+        gResForkStubs[i][kResForkStubsPatch_ours_WordOffset] = (uint16_t)(ours >> 16);
+        gResForkStubs[i][kResForkStubsPatch_ours_WordOffset + 1] = (uint16_t)ours;
         osTable[kResForkTrapIndex[i]] = (void *)gResForkStubs[i];
     }
 }
@@ -1561,9 +1510,8 @@ static RoutineDescriptor gLayerDescriptors[2] = {
     LAYER_RD(kProcInfoPtrFromPtr, BlueBox68K_GetSubWindows),
 };
 
-static uint16_t gLayerDispatchStub[15] = {
-    0x0C40, 0x0003, 0x670C, 0x0C40, 0x0006, 0x670C, 0x4EF9, 0, 0, 0x4EF9, 0, 0, 0x4EF9, 0, 0
-};
+/* gLayerDispatchStub[15], assembled from m68k/layer_dispatch_stub.s at build time (see above). */
+#include "layer_dispatch_stub.h"
 
 static void InstallLayerDispatchFrontEnd(void)
 {
@@ -1578,12 +1526,12 @@ static void InstallLayerDispatchFrontEnd(void)
     uint32_t theirs = (uint32_t)(uintptr_t)original;
     uint32_t getCur = (uint32_t)(uintptr_t)&gLayerDescriptors[0];
     uint32_t getSub = (uint32_t)(uintptr_t)&gLayerDescriptors[1];
-    gLayerDispatchStub[7] = (uint16_t)(theirs >> 16);
-    gLayerDispatchStub[8] = (uint16_t)theirs;
-    gLayerDispatchStub[10] = (uint16_t)(getCur >> 16);
-    gLayerDispatchStub[11] = (uint16_t)getCur;
-    gLayerDispatchStub[13] = (uint16_t)(getSub >> 16);
-    gLayerDispatchStub[14] = (uint16_t)getSub;
+    gLayerDispatchStub[kLayerDispatchStubPatch_theirs_WordOffset] = (uint16_t)(theirs >> 16);
+    gLayerDispatchStub[kLayerDispatchStubPatch_theirs_WordOffset + 1] = (uint16_t)theirs;
+    gLayerDispatchStub[kLayerDispatchStubPatch_curLayer_WordOffset] = (uint16_t)(getCur >> 16);
+    gLayerDispatchStub[kLayerDispatchStubPatch_curLayer_WordOffset + 1] = (uint16_t)getCur;
+    gLayerDispatchStub[kLayerDispatchStubPatch_subWindows_WordOffset] = (uint16_t)(getSub >> 16);
+    gLayerDispatchStub[kLayerDispatchStubPatch_subWindows_WordOffset + 1] = (uint16_t)getSub;
     toolboxTable[kLayerDispatchTrapIndex] = (void *)gLayerDispatchStub;
 }
 

@@ -13,6 +13,13 @@
  * Timestamp: the PEF container's dateTimeStamp is the current time, as in the Python tool, unless
  * SOURCE_DATE_EPOCH is set (reproducible builds; the Python tool does not read it).
  *
+ * C99-only manifest key (2026-12-23): "code_addresses": true lets code take the address of a function of
+ * the same fragment (R_PPC_ADDR16_HA/LO against .text, what C function pointers assigned at run time
+ * compile to). Each target gets one TOC word after the import slots, relocated with the code section's
+ * base, and the "lis rX,f@ha / addi rY,rX,f@l" pair becomes "lwz rX,word(r2) / addi rY,rX,0". The value is
+ * the plain code address: it may only be called from the same fragment (same r2). A pointer that leaves the
+ * fragment must still come from data (R_PPC_ADDR32, a transition vector).
+ *
  * C99-only manifest key (2026-12-18; not in elf2pef.py, so the equivalence gate skips manifests that
  * use it): "reexports": {"Symbol": "Library", ...} adds each symbol to the imports (a TOC slot, no call
  * glue) and exports it as a re-exported import (PEF section index -3, value = imported-symbol index),
@@ -456,14 +463,14 @@ static uint32_t add_str(strtab *t, const char *s)
  * section must be relocated, with the right section base; nothing else may be; and a function pointer
  * must reach the TVect of the function the ELF names. One pass over each table. */
 static void check_relocations(const build *b, const ch_buf *relocs, const uint32_t *imp_slot, size_t nimp,
-                              const uint32_t *tvects, size_t ntvects)
+                              const uint32_t *tvects, size_t ntvects, uint32_t code_words, size_t ncode)
 {
     const ch_elf *E = &b->elf;
     const size_t mark = g_ntrk, len = b->sec1.len;
     char *kind = (char *)ch_xmalloc(len + 1); /* by data offset: 0, or 'C'ode, 'D'ata, 'I'mport */
     memset(kind, 0, len + 1);
     trk_add(kind, TRK_FREE);
-    size_t pos = 0, done = 0, want = nimp + 2 * ntvects;
+    size_t pos = 0, done = 0, want = nimp + 2 * ntvects + ncode;
     for (size_t o = 0; o + 2 <= relocs->len; o += 2) {
         uint16_t op = ch_rd16(relocs->p + o);
         if ((op & 0xFC00u) == 0xA000u && o + 4 <= relocs->len) { /* RelocSetPosition */
@@ -483,6 +490,9 @@ static void check_relocations(const build *b, const ch_buf *relocs, const uint32
     for (size_t k = 0; k < nimp; k++)
         if (kind[imp_slot[k]] != 'I')
             EF_DIE("relocation self-check: import slot at data+%#x is not relocated", (unsigned)imp_slot[k]);
+    for (size_t k = 0; k < ncode; k++)
+        if (kind[code_words + 4 * k] != 'C' || rd32(&b->sec1, code_words + 4 * k) >= b->code.len)
+            EF_DIE("relocation self-check: code address at data+%#x is not relocated", (unsigned)(code_words + 4 * k));
     for (size_t k = 0; k < ntvects; k++)
         if (kind[tvects[k]] != 'C' || kind[tvects[k] + 4] != 'D')
             EF_DIE("relocation self-check: transition vector at data+%#x is not relocated", (unsigned)tvects[k]);
@@ -740,6 +750,11 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     }
     ch_buf_align(&B.code, 16);
 
+    const cj_value *ca_key = cj_get(cfg, "code_addresses");
+    const int code_addresses = ca_key && ca_key->type == CJ_TRUE;
+    const uint32_t code_words = (uint32_t)B.sec1.len;   /* "code_addresses" words follow the import slots */
+    size_t ncode = 0;
+
     /* .text relocations */
     if (!text)
         EF_DIE("ELF has no .text section");
@@ -783,6 +798,47 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             } else {
                 wr32(&B.code, pc, (w & 0xFFFF0000u) | ((uint32_t)addend & 0xFFFFu));
                 toc_lo++;
+            }
+        } else if (code_addresses && (r->type == 4 || r->type == 6) && y->shndx == B.text_idx) {
+            uint32_t pc = r->offset - 2;
+            uint32_t w = rd32(&B.code, pc);
+            uint32_t target = y->value + (uint32_t)r->addend;
+            size_t word = 0;
+            while (word < ncode && rd32(&B.sec1, code_words + 4 * word) != target)
+                word++;
+            if (word == ncode) {
+                ch_buf_u32(&B.sec1, target);
+                ncode++;
+            }
+            uint32_t disp = code_words + 4 * (uint32_t)word - B.toc_base;
+            if (disp > 0x7FFFu)
+                EF_DIE("code address word of .text+%#x is beyond the TOC's 16-bit reach", (unsigned)target);
+            if (r->type == 6) {
+                if ((w >> 26) != 15 || ((w >> 16) & 0x1Fu) != 0)
+                    EF_DIE("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
+                wr32(&B.code, pc, (32u << 26) | (w & 0x03E00000u) | (2u << 16) | disp);
+            } else {
+                /* The lis that loaded the register must be the one of the same target, or the pair would
+                 * read the word of another function. */
+                uint32_t rA = (w >> 16) & 0x1Fu;
+                int paired = 0;
+                if ((w >> 26) != 14 || rA == 0)
+                    EF_DIE("R_PPC_ADDR16_LO at .text+%#x is not 'addi' (%#010x)", (unsigned)pc, (unsigned)w);
+                for (uint32_t back = pc; back >= 4 && !paired;) {
+                    back -= 4;
+                    uint32_t v = rd32(&B.code, back);
+                    if ((v & 0xFFFF0000u) == ((32u << 26) | (rA << 21) | (2u << 16))) {
+                        if ((v & 0xFFFFu) != disp)
+                            break;
+                        paired = 1;
+                    } else if (v == 0x4E800020u) {
+                        break;
+                    }
+                }
+                if (!paired)
+                    EF_DIE("R_PPC_ADDR16_LO at .text+%#x has no 'lis' of the same function address before it",
+                           (unsigned)pc);
+                wr32(&B.code, pc, w & 0xFFFF0000u);
             }
         } else if ((r->type == 4 || r->type == 6) && y->shndx < E->nsh && B.sec1_map[y->shndx] >= 0) {
             uint32_t pc = r->offset - 2;
@@ -1001,7 +1057,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         ch_buf_u16(&relocs, sp[1]);
         ch_buf_u16(&relocs, 0x4200u);
     }
-    if (nimp || ntvects) {
+    if (nimp || ntvects || ncode) {
         uint16_t sp[2];
         if (ch_pef_enc_set_position(B.toc_base, sp) != 0)
             EF_DIE("TOC at offset %#x is beyond RelocSetPosition's 26 bits", (unsigned)B.toc_base);
@@ -1011,8 +1067,12 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             size_t run = nimp - done < 512 ? nimp - done : 512;
             ch_buf_u16(&relocs, (uint16_t)(0x4A00u | ((uint32_t)(run - 1) & 0x1FFu)));
         }
+        for (size_t done = 0; done < ncode; done += 512) {     /* RelocBySectC: the code address words */
+            size_t run = ncode - done < 512 ? ncode - done : 512;
+            ch_buf_u16(&relocs, (uint16_t)(0x4000u | ((uint32_t)(run - 1) & 0x1FFu)));
+        }
         /* The internal TVects start at a 16-byte boundary, so they need not follow the others. */
-        uint32_t at = B.toc_base + 4u * (uint32_t)nimp;
+        uint32_t at = B.toc_base + 4u * (uint32_t)(nimp + ncode);
         for (size_t k = 0; k < ntvects; k++) {
             if (tvects[k] != at) {
                 if (ch_pef_enc_set_position(tvects[k], sp) != 0)
@@ -1025,7 +1085,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
             at = tvects[k] + 8u;
         }
     }
-    check_relocations(&B, &relocs, imp_slot, nimp, tvects, ntvects);
+    check_relocations(&B, &relocs, imp_slot, nimp, tvects, ntvects, code_words, ncode);
     if (relocs.len) {
         ch_buf_u16(&relhdr, 1);
         ch_buf_u16(&relhdr, 0);

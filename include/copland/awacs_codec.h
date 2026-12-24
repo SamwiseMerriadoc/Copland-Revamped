@@ -14,6 +14,14 @@
 #define AWACS_FULL_VOLUME   0x0100u
 #define AWACS_MUTE_HEADPHONE 0x200u
 #define AWACS_MUTE_SPEAKER  0x080u
+/*
+ * Register 1, loop through (play through): the codec passes its input on to its outputs. The bit is the one
+ * Apple's own sound input driver for the 7100's codec sets for 'plth' (read in the ROM and in System 7.5.5).
+ * On our 7500 / G3 codec: very likely the same, not measured. The public Linux header sound/ppc/awacs.h names
+ * it MASK_LOOPTHRU (recalled, not read; no code is taken from it). Neither of D11E4's sound drivers writes it,
+ * the emulator does nothing with it, and it has not been heard on a machine.
+ */
+#define AWACS_LOOP_THROUGH  0x040u
 #define AWACS_START_REGISTER 0x082u /* registers 2 and 4 after initialisation: attenuation 2 on both sides */
 
 /* One channel: 0x0100 and above = 0 (loudest), 0 = 15 (quietest step). */
@@ -43,6 +51,56 @@ static inline uint32_t awacs_mute_register(uint32_t hp_volume, uint32_t spk_volu
         r |= AWACS_MUTE_SPEAKER;
     }
     return r;
+}
+
+/*
+ * Codec register 0, the input: gain of the left channel in bits 4-7 and of the right in bits 0-3 (1.5 dB a
+ * step), and one bit for the source. HYPOTHESIS, all of it: these bit places are not in D11E4's drivers, the
+ * emulator or a document at hand, and have not been checked on a machine.
+ */
+#define AWACS_INPUT_CD         0x200u
+#define AWACS_INPUT_MICROPHONE 0x400u
+#define AWACS_INPUT_LINE       0x800u
+
+/* source: 0 none, 1 microphone, 2 CD, 3 line (kSoundSource* in sound_input_driver.h). */
+static inline uint32_t awacs_input_register(uint32_t source, uint32_t gain_left, uint32_t gain_right)
+{
+    uint32_t r;
+
+    if (gain_left > 15u) {
+        gain_left = 15u;
+    }
+    if (gain_right > 15u) {
+        gain_right = 15u;
+    }
+    r = (gain_left << 4) | gain_right;
+    if (source == 1u) {
+        r |= AWACS_INPUT_MICROPHONE;
+    } else if (source == 2u) {
+        r |= AWACS_INPUT_CD;
+    } else if (source == 3u) {
+        r |= AWACS_INPUT_LINE;
+    }
+    return r;
+}
+
+/*
+ * Play through can feed the speaker back into the microphone, so the speaker is muted (register 1 bit 7).
+ *   AWACS_FEEDBACK_AMIC (Power Mac 7100): as Apple's driver does, while bit 3 of the status byte (+6) is set.
+ *     What that bit senses is not known. Apple also mutes all the time, without looking, when a sound component
+ *     of type 'adio', subtype 'telc', is installed; what hardware that stands for is not known, and we do not
+ *     look for it.
+ *   AWACS_FEEDBACK_DBDMA (Power Mac 7500, Beige G3): the whole time play through is on. Apple's handling for
+ *     these machines has not been read, so this is our own, cautious choice: play through is heard in
+ *     headphones or on external speakers only.
+ */
+#define AWACS_FEEDBACK_AMIC        1u
+#define AWACS_FEEDBACK_DBDMA       2u
+#define AWACS_AMIC_STATUS_FEEDBACK 0x08u
+
+static inline int awacs_feedback_mute(uint32_t machine, int thru, uint32_t status)
+{
+    return thru && (machine != AWACS_FEEDBACK_AMIC || (status & AWACS_AMIC_STATUS_FEEDBACK) != 0);
 }
 
 #endif

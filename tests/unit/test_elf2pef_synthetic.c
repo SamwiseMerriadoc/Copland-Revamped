@@ -11,6 +11,7 @@
  * follow the exported ones, and the two inputs the final self-check must refuse.
  * Two more (2026-12-23) cover the C99-only "import_names" key: a renamed function import and a renamed
  * data import, and the refusal of a name that "imports" does not have.
+ * One more (2026-12-23) covers the C99-only "code_addresses" key.
  *
  * usage: test_elf2pef_synthetic <path to elf2pef> <scratch directory>
  */
@@ -920,6 +921,52 @@ static void test_relocation_of_dropped_section_rejected(void)
     ch_buf_free(&r.pef);
 }
 
+/* "code_addresses": each function whose address code takes gets one TOC word with its code address. */
+static void test_code_addresses(void)
+{
+    g_case = "code_addresses";
+    static const uint32_t words[12] = {
+        0x3D200000u, 0x39290000u,                  /* lis r9,G@ha   addi r9,r9,G@l */
+        0x3D400000u, 0x386A0000u,                  /* lis r10,H@ha  addi r3,r10,H@l */
+        0x3D600000u, 0x396B0000u,                  /* lis r11,G@ha  addi r11,r11,G@l */
+        0x4E800020u, 0x60000000u,
+        0x38600001u, 0x4E800020u,                  /* G at 32 */
+        0x38600002u, 0x4E800020u};                 /* H at 40 */
+    static const syn_sym syms[3] = {{"Fn", 0, 28, 1, -1}, {"G", 32, 8, 1, -1}, {"H", 40, 8, 1, -1}};
+    static const syn_rel rel[6] = {{2, 2, R_PPC_ADDR16_HA, 0},  {6, 2, R_PPC_ADDR16_LO, 0},
+                                   {10, 3, R_PPC_ADDR16_HA, 0}, {14, 3, R_PPC_ADDR16_LO, 0},
+                                   {18, 2, R_PPC_ADDR16_HA, 0}, {22, 2, R_PPC_ADDR16_LO, 0}};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 12, syms, 3, rel, 6, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", "\"code_addresses\": true", &r);
+    CHECK(r.ok);
+    if (r.ok) {
+        CHECK(code_word(&r.pef, 0) == 0x81220000u && code_word(&r.pef, 1) == 0x39290000u);
+        CHECK(code_word(&r.pef, 2) == 0x81420004u && code_word(&r.pef, 3) == 0x386A0000u);
+        CHECK(code_word(&r.pef, 4) == 0x81620000u && code_word(&r.pef, 5) == 0x396B0000u);
+        ch_pef p;
+        ch_pef_open(r.pef.p, r.pef.len, 0, &p);
+        size_t len = p.sec[1].total_len;
+        uint8_t *img = (uint8_t *)ch_xmalloc(len);
+        memcpy(img, r.pef.p + p.sec[1].container_off, len);
+        CHECK(apply_relocs(&p, img, len) == 0);
+        CHECK(len >= 8 && ch_rd32(img) == LOAD_CODE + 32u && ch_rd32(img + 4) == LOAD_CODE + 40u);
+        free(img);
+        ch_pef_close(&p);
+    }
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+    /* the lo of one function after the lis of another: refused */
+    static const syn_rel crossed[4] = {{2, 2, R_PPC_ADDR16_HA, 0}, {6, 3, R_PPC_ADDR16_LO, 0},
+                                       {10, 3, R_PPC_ADDR16_HA, 0}, {14, 2, R_PPC_ADDR16_LO, 0}};
+    build_elf(words, 12, syms, 3, crossed, 4, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", "\"code_addresses\": true", &r);
+    CHECK(!r.ok && strstr(r.err, "has no 'lis' of the same function address"));
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+}
+
 int main(int argc, char **argv)
 {
     ch_set_progname("test_elf2pef_synthetic");
@@ -941,7 +988,8 @@ int main(int argc, char **argv)
         test_reexport_conflicts_rejected,          test_import_runs_split_at_512,
         test_internal_tvects_apart_from_exported,  test_same_named_static_functions_rejected,
         test_relocation_of_dropped_section_rejected, test_import_names,
-        test_import_names_unknown_symbol_rejected};
+        test_import_names_unknown_symbol_rejected,
+        test_code_addresses};
     size_t n = sizeof cases / sizeof cases[0];
     for (size_t i = 0; i < n; i++)
         cases[i]();

@@ -4,10 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=build/cst
 mkdir -p "$OUT"
+# The 68K test routines guest/cst_bluebox.c includes, assembled into build/gen/m68k (68K toolchain, B4).
+make --no-print-directory BUILD_DIR=build BUILD_TYPE=Release m68k-guest-headers
 if command -v powerpc-linux-gnu-gcc >/dev/null 2>&1; then CC=powerpc-linux-gnu-gcc; LD=powerpc-linux-gnu-ld; ARCH=""; LDEMU=""
 else CC=powerpc64-linux-gnu-gcc; LD=powerpc64-linux-gnu-ld; ARCH="-m32"; LDEMU="-m elf32ppc"; fi
 CFLAGS="$ARCH -mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 \
- -fno-pic -ffreestanding -fno-builtin -fno-jump-tables -O2 -std=c99 -Wall -Wextra -Werror -fno-asynchronous-unwind-tables"
+ -fno-pic -ffreestanding -fno-builtin -fno-jump-tables -O2 -std=c99 -Wall -Wextra -Werror -fno-asynchronous-unwind-tables -Ibuild/gen/m68k"
 objs=()
 for src in tests/b3_stress_suite/guest/*.c; do
   [ "$(basename "$src")" = "cst_hello.c" ] && continue

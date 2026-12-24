@@ -15,6 +15,10 @@
  *   F. --file-name (2026-12-23, OpenCarbon): the MacBinary header's file name is OpenCarbon while the cfrg
  *      member keeps the fragment name CarbonLib; empty, over 31 bytes and non-ASCII names are refused and
  *      nothing is written; without the option the bytes equal those with --file-name equal to --name
+ *   G. --resource TYPE ID FILE (2026-12-23), twice: 'cfrg' and 'SIZE' as without it, both added resources
+ *      byte for byte; a clash (also with 'cfrg' 0 and 'SIZE' -1), an empty or too large file, a type that
+ *      is not 4 characters and a bad ID are refused and nothing is written
+ *   H. --server: a library with 'cfrg' and 'srvr' 0; a server option without --server is refused
  *
  * usage: test_mkcfmapp_flags <mkcfmapp binary> <scratch dir>
  */
@@ -38,7 +42,7 @@ static const char *g_tool, *g_dir;
 
 static int run(const char *args)
 {
-    char cmd[4096];
+    char cmd[16384];
 #ifdef _WIN32
     /* cmd.exe /c drops the first and last quote of a line that starts with one, so wrap it in one more
      * pair (as test_elf2pef_synthetic.c). Without it every call failed on Windows (CI, 2026-12-18). */
@@ -118,7 +122,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "cannot create %s\n", g_dir);
         return 2;
     }
-    char pef[1024], out[1024], args[3072];
+    char pef[1024], out[1024], args[8192];
     snprintf(pef, sizeof pef, "%s/synthetic.pef", g_dir);
     static const uint8_t PEF[16] = {'J', 'o', 'y', '!', 'p', 'e', 'f', 'f', 'p', 'w', 'p', 'c', 0, 0, 0, 1};
     if (ch_write_file(pef, PEF, sizeof PEF) != 0) {
@@ -208,9 +212,76 @@ int main(int argc, char **argv)
     ch_buf_free(&mb);
     ch_buf_free(&same);
 
+    g_case = "G added resources";
+    char one[1024], two[1024], none[1024], big[1024];
+    static uint8_t bytes[32769];
+    for (size_t i = 0; i < sizeof bytes; i++)
+        bytes[i] = (uint8_t)(i * 7 + 1);
+    snprintf(one, sizeof one, "%s/one.dat", g_dir);
+    snprintf(two, sizeof two, "%s/two.dat", g_dir);
+    snprintf(none, sizeof none, "%s/none.dat", g_dir);
+    snprintf(big, sizeof big, "%s/big.dat", g_dir);
+    CHECK(ch_write_file(one, bytes, 321) == 0 && ch_write_file(two, bytes + 1, 32768) == 0);
+    CHECK(ch_write_file(none, bytes, 0) == 0 && ch_write_file(big, bytes, 32769) == 0);
+    snprintf(out, sizeof out, "%s/f.bin", g_dir);
+    snprintf(args, sizeof args,
+             "\"%s\" --name \"Test App\" --resource CpPD 128 \"%s\" --resource CpPD 129 \"%s\" --out \"%s\"", pef,
+             one, two, out);
+    CHECK(run(args) == 0);
+    CHECK(ch_read_file(out, &mb) == 0 && size_resource(&mb, s) == 0 && ch_rd16(s) == 0x58E0u);
+    cf = NULL;
+    CHECK(resource_body(&mb, "cfrg", 0, &cf) >= 32 + 43 && cf[32 + 22] == 1);
+    const uint8_t *body = NULL;
+    CHECK(resource_body(&mb, "CpPD", 128, &body) == 321 && body && memcmp(body, bytes, 321) == 0);
+    body = NULL;
+    CHECK(resource_body(&mb, "CpPD", 129, &body) == 32768 && body && memcmp(body, bytes + 1, 32768) == 0);
+    ch_buf_free(&mb);
+    snprintf(out, sizeof out, "%s/g.bin", g_dir);
+    remove(out);
+    const struct {
+        const char *what, *first, *second;
+    } refused[] = {{"cfrg 0", "cfrg 0", NULL},       {"SIZE -1", "SIZE -1", NULL}, {"twice", "CpPD 128", "CpPD 128"},
+               {"short type", "CpP 128", NULL},  {"long type", "CpPDx 128", NULL}, {"ID", "CpPD 40000", NULL},
+               {"ID words", "CpPD x", NULL}};
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        g_case = refused[i].what;
+        int n = snprintf(args, sizeof args, "\"%s\" --name \"Test App\" --out \"%s\" --resource %s \"%s\"", pef, out,
+                         refused[i].first, one);
+        if (refused[i].second)
+            snprintf(args + n, sizeof args - (size_t)n, " --resource %s \"%s\"", refused[i].second, one);
+        CHECK(run(args) != 0);
+        CHECK(!ch_path_exists(out));
+    }
+    g_case = "G empty and large files";
+    snprintf(args, sizeof args, "\"%s\" --name \"Test App\" --out \"%s\" --resource CpPD 128 \"%s\"", pef, out, none);
+    CHECK(run(args) != 0);
+    snprintf(args, sizeof args, "\"%s\" --name \"Test App\" --out \"%s\" --resource CpPD 128 \"%s\"", pef, out, big);
+    CHECK(run(args) != 0);
+    CHECK(!ch_path_exists(out));
+
+    g_case = "H server";
+    snprintf(out, sizeof out, "%s/f.bin", g_dir);
+    snprintf(args, sizeof args,
+             "\"%s\" --name \"Test Server\" --server \"Test Server\" --task-name TSrv --stack-size 0x10000 --out \"%s\"",
+             pef, out);
+    CHECK(run(args) == 0);
+    CHECK(ch_read_file(out, &mb) == 0 && mb.len >= 128 && memcmp(mb.p + 65, "shlbCSTS", 8) == 0);
+    CHECK(size_resource(&mb, s) != 0);
+    cf = NULL;
+    CHECK(resource_body(&mb, "cfrg", 0, &cf) >= 32 + 43 && cf[32 + 22] == 0);
+    const uint8_t *sv = NULL;
+    CHECK(resource_body(&mb, "srvr", 0, &sv) == 16 + 1 + 11);
+    CHECK(sv && ch_rd32(sv) == 0x04u && memcmp(sv + 4, "TSrv", 4) == 0 && ch_rd32(sv + 8) == 0 &&
+          ch_rd32(sv + 12) == 0x10000u && sv[16] == 11 && memcmp(sv + 17, "Test Server", 11) == 0);
+    ch_buf_free(&mb);
+    remove(out);
+    snprintf(args, sizeof args, "\"%s\" --name \"Test App\" --task-name TSrv --out \"%s\"", pef, out);
+    CHECK(run(args) != 0);
+    CHECK(!ch_path_exists(out));
+
     char f[1024];
-    static const char *const files[] = {"synthetic.pef", "a.bin", "b.bin", "c.bin", "e.bin", "f.bin",
-                                        "h.bin", "mkcfmapp_test.log"};
+    static const char *const files[] = {
+        "one.dat", "two.dat", "none.dat", "big.dat", "f.bin", "synthetic.pef", "a.bin", "b.bin", "c.bin", "e.bin", "h.bin", "mkcfmapp_test.log"};
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         snprintf(f, sizeof f, "%s/%s", g_dir, files[i]);
         remove(f);

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "sound_family.h"
+#include "sound_input_driver.h"
 
 typedef struct { uint32_t w[4]; } RegEntryID;
 
@@ -189,5 +190,22 @@ int main(void)
     CHECK(SoundFamilyGetOutputInfo(SET, &v) == 0 && v == 0);
     CHECK(g_debugger == 0);
     CHECK(SoundFamilyStopOutput(7) == -231 && g_debugger == 1);
+    /* sound input: word 0 = 7, the request, its five words; the sender's reply room is passed on */
+    {
+        static const uint32_t words[5] = { 21, 22, 23, 24, 25 };
+        uint32_t room = 4096;
+
+        g_count = 0;
+        g_send_result = 0;
+        CHECK(SoundFamilyRecord(SOUND_RECORD_START, words, 0, 0) == 0);
+        SENT(0, OBJ, 256, 7, SOUND_RECORD_START, 21);
+        CHECK(g_sent[0].m[3] == 22 && g_sent[0].m[6] == 25);
+        CHECK(SoundFamilyRecord(SOUND_RECORD_PROBE, 0, 0, 0) == 0);
+        SENT(1, OBJ, 256, 7, SOUND_RECORD_PROBE, 0);
+        CHECK(g_sent[1].m[6] == 0);
+        g_send_result = 38; /* a plug-in that does not know the request */
+        CHECK(SoundFamilyRecord(SOUND_RECORD_OPEN, 0, &v, &room) == 38);
+        CHECK(v == 0x5151u);
+    }
     return g_bad;
 }

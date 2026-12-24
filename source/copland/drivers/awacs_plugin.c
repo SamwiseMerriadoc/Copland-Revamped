@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------------------------------------------------
- * awacs_plugin.c - sound output plug-in for the AWACS / Screamer codec behind Grand Central and
- * Heathrow (Power Mac 7500, Beige G3). Replaces D11E4's "AwacsGCPlugIn": the same five exports and the
- * same driver description, so the sound family finds and calls it as before. Freestanding C99.
+ * awacs_plugin.c - sound plug-in for the AWACS / Screamer codec behind Grand Central and Heathrow
+ * (Power Mac 7500, Beige G3). Replaces D11E4's "AwacsGCPlugIn": the same five exports and the same driver
+ * description, so the sound family finds and calls it as before. Freestanding C99.
  *
  * Initialisation, data output and the three interrupt handlers behave as D11E4's (buffers, DMA channels,
  * interrupt sets, call order). DEVIATION from D11E4:
@@ -10,13 +10,20 @@
  *     which is what D11E4's Power Mac 7100 driver writes for full volume;
  *   - SoundPlugInSetInfo (a debugger stop in D11E4) answers the selectors that D11E4's Power Mac 7100
  *     driver answers (and 'crat', see there), and SoundPlugInGetInfo returns the kept volume and mute;
- *   - a failed initialisation step is reported and ends the initialisation with its error.
+ *   - a failed initialisation step is reported and ends the initialisation with its error;
+ *   - SoundPlugInSetInfo also takes the sound input requests (sound_input_driver.h) and records through the
+ *     input DMA channel. D11E4 opens the channel and installs its handler but never records; the handler is
+ *     a debugger stop there.
  * Byte and halfword selectors read the first byte or halfword at the pointer, like the 7100 driver.
  * ------------------------------------------------------------------------------------------------- */
 #include <stddef.h>
 #include <stdint.h>
 
 #include "awacs_codec.h"
+#include "awacs_record.h"
+#include "awacs_record_message.h"
+#include "awacs_record_task.h"
+#include "sound_input_driver.h"
 
 typedef int32_t OSStatus;
 
@@ -36,8 +43,12 @@ typedef struct {   /* IOPreparationTable, the fields D11E4's plug-in fills */
 
 extern void DebugStr(const uint8_t *message);
 extern OSStatus RegistryPropertyGet(const void *entry, const char *name, void *value, uint32_t *size);
-extern OSStatus OpenDBDMAChannel(uint32_t registers, uint32_t *channel, uint32_t a, uint32_t b, uint32_t c);
-extern void SetBufferedDBDMAPhysicalAddress(uint32_t channel, uint32_t index, uint32_t physical, uint32_t length);
+/* 'commands' receives the address of the channel's command list, 'physical' its physical address; both may be 0 */
+extern OSStatus OpenDBDMAChannel(uint32_t registers, uint32_t *channel, uint32_t entries, uint32_t *commands,
+                                 uint32_t *physical);
+extern void SetBufferedDBDMAPhysicalAddress(uint32_t channel, uint32_t input, uint32_t physical, uint32_t length);
+extern uint8_t *PoolAllocateResident(uint32_t bytes, uint32_t clear);
+extern void PoolDeallocate(uint8_t *memory);
 extern void EnableBufferedDMABuffer(uint32_t channel, uint32_t index);
 extern void StopDBDMA(uint32_t channel);
 extern OSStatus InstallInterruptFunctions(uint32_t set, uint32_t member, void *refCon, void *handler,
@@ -46,6 +57,7 @@ extern OSStatus GetInterruptFunctions(uint32_t set, uint32_t member, void **refC
                                       void **enabler, void **disabler);
 extern uint32_t CurrentKernelProcessID(void);
 extern uint32_t CurrentAddressSpaceID(void);
+extern OSStatus GetKernelProcessInformation(uint32_t process, uint32_t version, uint32_t *information);
 /* the last two arguments are passed on the stack (manifest import_stack_words) */
 extern OSStatus CreateArea(uint32_t process, uint32_t a2, uint32_t a3, uint32_t length, uint32_t a5, uint32_t a6,
                            uint32_t a7, uint32_t options, uint32_t *base, uint32_t *area);
@@ -60,6 +72,9 @@ enum {
     kBadSize = -226,     /* siInvalidSampleSize */
     kBadChannels = -201, /* notEnoughHardware */
     kParamErr = -50,
+    kMemFull = -108,
+    kBusy = -227,        /* siDeviceBusyErr */
+    kBadDevice = -230,   /* siInputDeviceErr */
     kUnknownInfo = -231, /* siUnknownInfoType */
     kBufferBytes = 0x1000,
     kSampleRate22 = 0x56220000u >> 16,
@@ -84,6 +99,11 @@ static uint32_t s_hp_volume = 0x01000100u, s_spk_volume = 0x01000100u;
 static uint32_t s_hp_mute, s_spk_mute;
 static uint32_t s_rate = 0x56220000u;
 static uint32_t s_info;
+static AwacsRecorder s_rec;
+static uint32_t s_in_commands;
+static uint32_t s_rate_before; /* the output's rate, put back when recording ends */
+static uint32_t s_rec_owner;   /* the kernel process that has the input open, or 0 */
+static uint32_t s_rec_reply[(sizeof(SoundRecordReply) + SOUND_RECORD_DATA_BYTES) / 4u];
 
 /* ---- messages (Pascal strings) -------------------------------------------------------------------- */
 #define PSTR(name, text)                                                                                     \
@@ -95,7 +115,6 @@ PSTR(msg_buffers, "AwacsGC plug-in: DMA buffers not allocated");
 PSTR(msg_interrupts, "AwacsGC plug-in: interrupt handlers not installed");
 PSTR(msg_overrun, "AwacsGC plug-in: more than two output buffers queued");
 PSTR(msg_played, "AwacsGC plug-in: SoundFamilyDataPlayed failed");
-PSTR(msg_in, "AwacsGC plug-in: unexpected sound input interrupt");
 PSTR(msg_dev, "AwacsGC plug-in: unexpected codec interrupt");
 
 /* ---- call through a transition vector (the enabler and disabler come from the interrupt services) -- */
@@ -163,11 +182,30 @@ static void write_codec(uint32_t reg, uint32_t value)
     SynchronizeIO();
 }
 
+/* Register 1: the mutes, and play through (kept by the recorder). */
+static void write_mutes(void)
+{
+    uint32_t r = awacs_mute_register(s_hp_volume, s_spk_volume, (int)s_hp_mute, (int)s_spk_mute);
+
+    if (s_rec.thru) {
+        r |= AWACS_LOOP_THROUGH;
+    }
+    if (awacs_feedback_mute(AWACS_FEEDBACK_DBDMA, s_rec.thru, 0)) {
+        r |= AWACS_MUTE_SPEAKER;
+    }
+    write_codec(1, r);
+}
+
 static void write_volumes(void)
 {
     write_codec(2, awacs_volume_register(s_hp_volume));
     write_codec(4, awacs_volume_register(s_spk_volume));
-    write_codec(1, awacs_mute_register(s_hp_volume, s_spk_volume, (int)s_hp_mute, (int)s_spk_mute));
+    write_mutes();
+}
+
+static void rec_hw_thru(void)
+{
+    write_mutes();
 }
 
 /* ---- interrupt handlers --------------------------------------------------------------------------- */
@@ -195,13 +233,55 @@ static int32_t SoundOutISR(uint32_t set, uint32_t member, void *refCon, uint32_t
     return 0;
 }
 
+/* The recording logic's way to the machine (awacs_record.h). */
+static uint8_t *rec_hw_alloc(uint32_t bytes)
+{
+    return PoolAllocateResident(bytes, 1);
+}
+
+static void rec_hw_free(uint8_t *memory)
+{
+    PoolDeallocate(memory);
+}
+
+static void rec_hw_copy(const uint8_t *from, uint8_t *to, uint32_t bytes)
+{
+    BlockMoveDataUncached(from, to, bytes);
+}
+
+static void rec_hw_barrier(void)
+{
+    SynchronizeIO();
+}
+
+static void rec_hw_program(uint32_t physical, uint32_t bytes)
+{
+    SetBufferedDBDMAPhysicalAddress(s_in_channel, 1, physical, bytes);
+}
+
+static void rec_hw_enable(uint32_t index)
+{
+    EnableBufferedDMABuffer(s_in_channel, index);
+}
+
+static void rec_hw_stop(void)
+{
+    StopDBDMA(s_in_channel);
+}
+
+static void rec_hw_interrupt(int on)
+{
+    awacs_call(s_in_int.set, s_in_int.member, 0, on ? s_enabler[1] : s_disabler[1]);
+}
+
+/* A late interrupt after a stop finds nothing to do. */
 static int32_t SoundInISR(uint32_t set, uint32_t member, void *refCon, uint32_t count)
 {
     (void)set;
     (void)member;
     (void)refCon;
     (void)count;
-    REPORT(msg_in);
+    rec_isr(&s_rec);
     return 0;
 }
 
@@ -302,7 +382,7 @@ OSStatus SoundPlugInInit(const RegEntryID *entry, uint32_t *bufferFrames, void *
         REPORT(msg_address);
         return err;
     }
-    err = OpenDBDMAChannel(s_address[2], &s_in_channel, 10, 0, 0);
+    err = OpenDBDMAChannel(s_address[2], &s_in_channel, 10, &s_in_commands, 0);
     if (err == 0) {
         err = OpenDBDMAChannel(s_address[1], &s_out_channel, 10, 0, 0);
     }
@@ -316,6 +396,11 @@ OSStatus SoundPlugInInit(const RegEntryID *entry, uint32_t *bufferFrames, void *
         return err;
     }
     SetBufferedDBDMAPhysicalAddress(s_out_channel, 0, s_out_physical[0], 2u * kBufferBytes);
+    s_rec.buffer[0] = s_in_buffer[0];
+    s_rec.buffer[1] = s_in_buffer[1];
+    s_rec.physical[0] = s_in_physical[0];
+    s_rec.physical[1] = s_in_physical[1];
+    s_rec.commands = (uint8_t *)(uintptr_t)s_in_commands;
     err = install_handlers(entry);
     if (err != 0) {
         REPORT(msg_interrupts);
@@ -356,6 +441,120 @@ OSStatus SoundPlugInPlayData(const void *data, uint32_t bytes)
     return 0;
 }
 
+/* ---- recording ------------------------------------------------------------------------------------ */
+static void write_levels(const SoundRecordLevels *levels)
+{
+    write_codec(0, awacs_input_register(levels->source, levels->gain_left, levels->gain_right));
+    rec_set_thru(&s_rec, levels->thru != 0);
+}
+
+/* The codec has one clock: while sound is being played, only its rate can be recorded. */
+static OSStatus record_start(const SoundRecordStart *start)
+{
+    uint32_t before = s_rate;
+
+    if (s_rec.ring == 0) {
+        return kBadDevice;
+    }
+    if (s_rec.running) {
+        return kBusy;
+    }
+    if (s_pending != 0 && start->rate != s_rate) {
+        return kBadRate;
+    }
+    if (set_sample_rate(start->rate) != 0) {
+        return kBadRate;
+    }
+    s_rate_before = before;
+    /* input subframe 1, as the output side uses (HYPOTHESIS for the input) */
+    write_control((s_codec[0] & ~0x0F000000u) | 0x01000000u);
+    write_levels(&start->levels);
+    if (!rec_start(&s_rec)) {
+        (void)set_sample_rate(before);
+        return kBadDevice;
+    }
+    return 0;
+}
+
+static void record_stop(void)
+{
+    if (s_rec.running) {
+        rec_stop(&s_rec);
+        if (s_pending == 0) {
+            (void)set_sample_rate(s_rate_before);
+        }
+    }
+}
+
+static int32_t rec_msg_request(uint32_t selector, void *parameter, uint32_t size)
+{
+    if (s_codec == 0 || s_rec.commands == 0) {
+        return kBadDevice; /* Init did not finish */
+    }
+    switch (selector) {
+    case SOUND_RECORD_PROBE:
+        return 0;
+    case SOUND_RECORD_OPEN:
+        return rec_open(&s_rec) ? 0 : kMemFull;
+    case SOUND_RECORD_CLOSE:
+        record_stop();
+        rec_close(&s_rec);
+        return 0;
+    case SOUND_RECORD_START:
+        if (parameter == 0 || size < sizeof(SoundRecordStart)) {
+            return kParamErr;
+        }
+        return record_start(parameter);
+    case SOUND_RECORD_STOP:
+        record_stop();
+        return 0;
+    case SOUND_RECORD_READ: {
+        SoundRecordRead *read = parameter;
+
+        if (read == 0 || size < sizeof(SoundRecordRead)) {
+            return kParamErr;
+        }
+        read->got = rec_read(&s_rec, read->buffer, read->capacity);
+        if (read->seen != 0) {
+            rec_notify_seen(&s_rec); /* after the read: what it took posts nothing */
+        }
+        read->dropped = s_rec.dropped;
+        read->stalls = s_rec.stalls;
+        return s_rec.ring != 0 ? 0 : kBadDevice;
+    }
+    case SOUND_RECORD_NOTIFY: {
+        const SoundRecordNotify *notify = parameter;
+
+        if (notify == 0 || size < sizeof(SoundRecordNotify)) {
+            return kParamErr;
+        }
+        if (notify->seen != 0) {
+            rec_notify_seen(&s_rec);
+        }
+        if (notify->queue != 0 && !s_wake_ready) {
+            return kMemFull; /* no task to post with: the program's own calls still move the recording on */
+        }
+        rec_set_notify(&s_rec, notify->queue, notify->p1, notify->p2);
+        return 0;
+    }
+    case SOUND_RECORD_LEVELS:
+        if (parameter == 0 || size < sizeof(SoundRecordLevels)) {
+            return kParamErr;
+        }
+        write_levels(parameter);
+        return 0;
+    default:
+        return kUnknownInfo;
+    }
+}
+
+static int rec_msg_alive(uint32_t process)
+{
+    uint32_t information[8]; /* KernelProcessInformation, version 1 */
+
+    return GetKernelProcessInformation(process, 1, information) == 0;
+}
+
 /* ---- settings -------------------------------------------------------------------------------------- */
 OSStatus SoundPlugInSetInfo(uint32_t selector, const void *info, uint32_t size)
 {
@@ -363,7 +562,10 @@ OSStatus SoundPlugInSetInfo(uint32_t selector, const void *info, uint32_t size)
     const uint8_t *byte = info;
     const int16_t *half = info;
 
-    (void)size;
+    if (word != 0 && size != 0 && rec_msg_is_request(selector, word)) {
+        /* size carries the control block for these (sound_family_output_info) */
+        return rec_task_deliver(&s_rec, &s_rec_owner, word - 2, (uint32_t *)(uintptr_t)size, s_rec_reply);
+    }
     switch (selector) {
     case 0x68766F6Cu: /* 'hvol' */
         s_hp_volume = s_spk_volume = *word;
@@ -388,6 +590,13 @@ OSStatus SoundPlugInSetInfo(uint32_t selector, const void *info, uint32_t size)
                        * 'srat' without changing the chip's rate, so SoundBundle asks with 'crat'. */
         if (*word != 0x56220000u && *word != 0xAC440000u) {
             return kBadRate;
+        }
+        if (s_rec.running) {
+            if (*word != s_rate) {
+                return kBadRate; /* one clock for both directions */
+            }
+            s_rate_before = *word;
+            return 0;
         }
         return set_sample_rate(*word);
     case 0x6368616Eu: /* 'chan' */

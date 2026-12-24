@@ -2,6 +2,7 @@
 #include "coplandhost/cfmapp.h"
 #include "coplandhost/rsrc.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* cfrg header (after the 32-byte resource header) and member prefix, as in make_cfm_app.py */
@@ -34,6 +35,26 @@ static void cfrg_resource(const char *name, int library, ch_buf *out)
     ch_buf_zero(out, size - (sizeof CFRG_MEMBER_PREFIX + 2 + 1 + nlen));
 }
 
+void ch_cfmapp_rsrc_with(const char *name, int library, uint32_t size_kb, uint16_t size_flags,
+                         const ch_resource *extra, size_t n, ch_buf *rsrc)
+{
+    static const ch_resource own[2] = {{{'c', 'f', 'r', 'g'}, 0, NULL, 0}, {{'S', 'I', 'Z', 'E'}, -1, NULL, 0}};
+    ch_buf base;
+    ch_cfmapp_rsrc(name, library, size_kb, size_flags, &base);
+    ch_resource *res = (ch_resource *)ch_xmalloc((n + 2) * sizeof *res);
+    size_t count = 0;
+    for (int i = 0; i < 2; i++) { /* a library has no 'SIZE' */
+        ch_resource r = own[i];
+        if (ch_rsrc_get(base.p, base.len, r.type, r.id, &r.data, &r.len) == 1)
+            res[count++] = r;
+    }
+    if (n)
+        memcpy(res + count, extra, n * sizeof *res);
+    ch_rsrc_build(res, count + n, rsrc);
+    free(res);
+    ch_buf_free(&base);
+}
+
 void ch_cfmapp_rsrc(const char *name, int library, uint32_t size_kb, uint16_t size_flags, ch_buf *rsrc)
 {
     ch_buf cfrg, size;
@@ -47,4 +68,22 @@ void ch_cfmapp_rsrc(const char *name, int library, uint32_t size_kb, uint16_t si
     ch_rsrc_build(res, library ? 1 : 2, rsrc);        /* a library has no SIZE resource */
     ch_buf_free(&cfrg);
     ch_buf_free(&size);
+}
+
+void ch_cfmapp_server_rsrc(const char *name, const ch_server_info *server, ch_buf *rsrc)
+{
+    ch_buf cfrg, srvr;
+    cfrg_resource(name, 1, &cfrg);
+    ch_buf_init(&srvr);
+    size_t nlen = strlen(server->server_name);
+    ch_buf_u32(&srvr, server->options);
+    ch_buf_put(&srvr, server->task_name, 4);
+    ch_buf_u32(&srvr, server->task_options);
+    ch_buf_u32(&srvr, server->stack_size);
+    ch_buf_u8(&srvr, (uint8_t)nlen);
+    ch_buf_put(&srvr, server->server_name, nlen);
+    ch_resource res[2] = {{{'c', 'f', 'r', 'g'}, 0, cfrg.p, cfrg.len}, {{'s', 'r', 'v', 'r'}, 0, srvr.p, srvr.len}};
+    ch_rsrc_build(res, 2, rsrc);
+    ch_buf_free(&cfrg);
+    ch_buf_free(&srvr);
 }

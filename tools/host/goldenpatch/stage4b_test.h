@@ -185,8 +185,15 @@ void ch_stage4b_test_files_async_record_patch(ch_buf *fork, const char *sha_in_o
  * left as it is. */
 void ch_stage4b_test_files_allocate_count_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_lists_cell_length_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* psmotherboard_gc_bat_supervisor: one word of the G3's PSMotherboard after gossamer_identity; a second run is
+ * refused. */
+void ch_stage4b_test_gc_bat_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* lists_last_click_glue: one word of Lists; a fork that already has it is left as it is. */
 void ch_stage4b_test_lists_last_click_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* aedatamodel_list_coercion: the F-32 output of AEDataModel; NULL overrides = the real pins; a fork that already is
+ * the result is returned unchanged. */
+void ch_stage4b_test_aedatamodel_list_patch(const ch_buf *fork, const char *in_sha_override,
+                                            const char *out_sha_override, size_t max_len, ch_buf *out);
 /* intermediatelibs_struct_results: both forks of IntermediateLibsBundle. An empty data_out skips the check of
  * the result; forks that already are the result are left as they are. */
 void ch_stage4b_test_struct_results_patch(ch_buf *data, ch_buf *rsrc, const char *data_in, const char *data_out,
@@ -218,6 +225,20 @@ void ch_stage4b_test_clip_row_patch(ch_buf *fork, const char *sha_in_override, c
 void ch_stage4b_test_qd1632_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* hfsfs_busy_unmount_mark (F-54) on a copy of HFSFileSystem's data fork. */
 void ch_stage4b_test_hfs_unmount_mark(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* fscommon_failed_read_releases / hfsfs_gone_disk_close on a copy of the file's data fork. */
+void ch_stage4b_test_fs_read_release(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_hfs_gone_close(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                    int marked);
+/* hfsfs_gone_disk_unmount on a copy of HFSFileSystem's data fork; marked = F-54 has been applied to it. */
+void ch_stage4b_test_hfs_gone_disk(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                   int marked);
+/* inputdevices_removed_ends_plugin on a copy of InputDevicesServer's data fork (op 42 applied). */
+void ch_stage4b_test_indev_removed(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* its 69 appended words at code offset `base`, with the four entry offsets (set-up, find, not found, gone). */
+/* the word the operation leaves after DoGetEvents' call of the plug-in */
+uint32_t ch_stage4b_test_indev_after_call(void);
+void ch_stage4b_test_indev_code(uint32_t base, uint32_t slot, uint32_t w[139], uint32_t at[139],
+                                uint32_t entry[5]);
 /* finder_shutdown_asks (F-58): the Finder data fork with the new code appended. */
 void ch_stage4b_test_finder_shutdown(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                      ch_buf *out);
@@ -225,6 +246,11 @@ void ch_stage4b_test_finder_shutdown(const ch_buf *fork, const char *sha_in_over
 /* finder_sleep_item on a copy of the Finder's data fork as finder_shutdown_asks leaves it (same arguments). */
 void ch_stage4b_test_finder_sleep(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                   ch_buf *out);
+/* finder_resolve_alias_tokens (F-70): the Finder's data fork after finder_sleep_item. NULL overrides = the pins. */
+void ch_stage4b_test_finder_resolve(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                    ch_buf *out);
+/* finder_apple_menu_doc_to_finder (F-70): one word; sha_override as for the About patch. */
+void ch_stage4b_test_finder_apmenu_patch(ch_buf *fork, const char *sha_override);
 /* privateinterfacelib_fragregisterfilelibs (F-43): adds the re-export to the loader-only fork; max_len = the fork's
  * allocation. ch_die on a wrong hash, a result that is not the expected one, or too little room. */
 void ch_stage4b_test_privateif_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
@@ -302,5 +328,20 @@ void ch_stage4b_test_renamed_lookup(ch_buf *fork, const char *sha_in_override, c
 
 /* The enlargement of a data fork's allocation, on *work, *ent and the catalog fork *ct. */
 void ch_stage4b_test_grow_data_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct);
+
+/* quicktime_library_install (item L14). qt_read: the two forks at path and path.rsrc, checked against the given
+ * hashes (path NULL: the option is missing). qt_build: the new data fork and cfrg numbers, in place. qt_install:
+ * both forks of ent replaced, after it was checked to be the placeholder with these hashes. */
+void ch_stage4b_test_qt_read(const char *path, const char *data_sha, const char *rsrc_sha, ch_buf *data,
+                             ch_buf *rsrc);
+void ch_stage4b_test_qt_build(ch_buf *data, ch_buf *rsrc);
+void ch_stage4b_test_qt_install(ch_buf *work, ch_hfs *v, const ch_hfs_file *ent, const char *data_sha,
+                                const char *rsrc_sha, const ch_buf *data, const ch_buf *rsrc, ch_buf *ct);
+
+
+/* sound_input_install: SoundBundle's two forks; NULL takes the pinned hash. */
+void ch_stage4b_test_sound_input_patch(ch_buf *data, ch_buf *rsrc, const char *sha_in_override,
+                                       const char *sha_out_override, const char *rsha_in_override,
+                                       const char *rsha_out_override);
 
 #endif /* COPLANDHOST_STAGE4B_TEST_H */

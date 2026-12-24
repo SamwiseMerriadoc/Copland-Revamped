@@ -39,6 +39,12 @@ typedef struct {
  * the MDB drLsMod as the frozen tool does. Dies on any path the golden build never takes. */
 void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f);
 
+/* Give the file ent a new data fork of len bytes that does not fit its allocation: new blocks, the old ones
+ * freed, the catalog record in *ct (the catalog fork as read from *img) rewritten and written back. Dates and
+ * the resource fork stay. Dies when the fork has an extents-overflow record or the volume is full. */
+void ch_hcopy_grow_data_fork(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent, const uint8_t *data,
+                             size_t len);
+
 /* Create the empty folder name (Mac Roman bytes) in folder parent_id, as ch_hcopy_add_file does a file
  * (the parent's dirMdDat and drLsMod are kept). Returns its CNID. */
 uint32_t ch_hcopy_add_folder(ch_buf *img, ch_hfs *v, uint32_t parent_id, const char *name, uint32_t cr_dat,
@@ -53,5 +59,9 @@ size_t ch_hcopy_folder_record(const ch_buf *ct, uint32_t folder_id);
  * _ensure_keepsake_folder's child() finds it over _parse_catalog_raw's folder table (the last record
  * of a CNID wins); 0 when there is none or more than one. */
 uint32_t ch_hcopy_child_folder(const ch_buf *ct, uint32_t parent, const char *name);
+
+/* 1 if folder parent holds a file or folder that HFS takes for name (Mac Roman bytes; case and the like do not
+ * count), else 0. Reads the leaf chain of the catalog *ct. */
+int ch_hcopy_has_child(const ch_buf *ct, uint32_t parent, const char *name);
 
 #endif /* COPLANDHOST_GOLDEN_HFS_HCOPY_H */

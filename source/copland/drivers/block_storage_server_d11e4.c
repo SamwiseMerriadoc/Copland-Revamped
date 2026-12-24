@@ -78,6 +78,7 @@ extern BSOSStatus RegistryPropertyCreate(const BSRegEntryID *entry, const char *
                                          uint32_t size);
 extern BSOSStatus RegistryPropertyGetSize(const BSRegEntryID *entry, const char *name, uint32_t *size);
 extern BSOSStatus RegistryPropertyGet(const BSRegEntryID *entry, const char *name, void *value, uint32_t *size);
+extern BSOSStatus RegistryPropertyDelete(const BSRegEntryID *entry, const char *name);
 extern BSOSStatus RegCreateProperty(uint32_t transaction, const BSRegEntryID *entry, const char *name,
                                     const void *value, uint32_t size, uint32_t options, void *newInstance);
 extern BSOSStatus RegDeleteEntry(uint32_t transaction, const BSRegEntryID *entry, uint32_t options);
@@ -360,6 +361,41 @@ BSOSStatus BSMPIStartBackgroundTask(BSStore *store, const void *backgroundTask, 
 /* driver-ptr property element (DriverFamilyMatching.h DriverPtrProperty) */
 typedef struct BSDriverPtr { void *pluginLocator; uint32_t length; } BSDriverPtr;
 
+/* DEVIATION (plug and play): D11E4 never frees a plug-in list or a setup task's parameters. With devices that
+ * come and go that is memory lost at every "added". The list has one user for the expert task and one for each
+ * setup task it starts; the last one frees it. */
+typedef struct BSPlugInListRecord { BSPlugInList list; uint32_t users; } BSPlugInListRecord;
+
+static void BSHoldPlugInList(BSPlugInList *list)
+{
+    BSAdd(&((BSPlugInListRecord *)(void *)list)->users, 1U);
+}
+
+static void BSReleasePlugInList(BSPlugInList *list)
+{
+    BSPlugInListRecord   *record = (BSPlugInListRecord *)(void *)list;
+    BSMappingPlugIn      *map, *nextMap;
+    BSPartitioningPlugIn *part, *nextPart;
+    uint32_t              left = 1;
+
+    if (BeginLockedSection(&gBSStores.lock) == 0) {
+        left = --record->users;
+        EndLockedSection(&gBSStores.lock);
+    }
+    if (left != 0U) {
+        return;
+    }
+    for (map = list->mapping; map != 0; map = nextMap) {
+        nextMap = map->next;
+        PoolDeallocate(map);
+    }
+    for (part = list->partitioning; part != 0; part = nextPart) {
+        nextPart = part->next;
+        PoolDeallocate(part);
+    }
+    PoolDeallocate(record);
+}
+
 static BSPlugInList *GetPlugInList(BSRegEntryID *device)
 {
     uint32_t              count = 0, size, i;
@@ -380,13 +416,14 @@ static BSPlugInList *GetPlugInList(BSRegEntryID *device)
         return 0;
     }
     count = size / (uint32_t)sizeof(BSDriverPtr);     /* 8, as D11E4 divides (more on a test host) */
-    list = (BSPlugInList *)PoolAllocateDefault(sizeof(BSPlugInList), 1);
+    list = (BSPlugInList *)PoolAllocateDefault(sizeof(BSPlugInListRecord), 1);
     if (list == 0) {
         BSAssert("thePlugInList != 0", 0, kBSExpertFile, 181);
         BSDebugMsg("BSExpert:GetPlugInList - PoolAllocateDefault failed on thePlugInList");
         BSAssert("thePlugInList != 0", "no_thePlugInList_allocated", kBSExpertFile, 181);
         return 0;
     }
+    ((BSPlugInListRecord *)(void *)list)->users = 1;
     locators = (BSDriverPtr *)PoolAllocateDefault(size, 1);
     if (locators == 0) {
         BSAssert("plugInCFMLocators != 0", 0, kBSExpertFile, 185);
@@ -598,6 +635,7 @@ static BSOSStatus ExpertHandleInternalNode(BSRegEntryID *device, BSPlugInList *p
         p = (BSSetupStoreParam *)PoolAllocateDefault(sizeof(BSSetupStoreParam), 1);
         p->store = child;
         p->plugIns = plugIns;
+        BSHoldPlugInList(plugIns);
         p->device = *device;
         for (i = 0; i < child->numParents; i++) {
             parent = child->parents[i];
@@ -609,6 +647,8 @@ static BSOSStatus ExpertHandleInternalNode(BSRegEntryID *device, BSPlugInList *p
                          p, 0, 0x2000U, 0, 0U, &task);
         if (err != 0) {
             BSAdd(&child->busy, 0xFFFFFFFFU);
+            BSReleasePlugInList(plugIns);
+            PoolDeallocate(p);
             BSAssert(kBSNoErr, 0, kBSExpertFile, 0x239);
             BSAssert(kBSNoErr, "failed_CreateTask", kBSExpertFile, 0x239);
             return err;
@@ -642,12 +682,15 @@ static BSOSStatus ExpertHandleNewDeviceNode(BSRegEntryID *device, BSPlugInList *
     p = (BSSetupStoreParam *)PoolAllocateDefault(sizeof(BSSetupStoreParam), 1);
     p->store = store;
     p->plugIns = plugIns;
+    BSHoldPlugInList(plugIns);
     p->device = *device;
     BSAdd(&store->busy, 1U);
     err = CreateTask(BS_FOURCC('B', 'S', 'D', 'X'), CurrentKernelProcessID(), BSD11E4EntryPoints[kTV_SetupStoreTask],
                      p, 0, 0x2000U, 0, 0U, &task);
     if (err != 0) {
         BSAdd(&store->busy, 0xFFFFFFFFU);
+        BSReleasePlugInList(plugIns);
+        PoolDeallocate(p);
         BSAssert(kBSNoErr, 0, kBSExpertFile, 0x270);
         BSAssert(kBSNoErr, "failed_CreateTask", kBSExpertFile, 0x270);
     }
@@ -875,6 +918,18 @@ static void ExpertHandleRemoval(const BSRegEntryID *device)
     BSStartSweeper();
 }
 
+/* A node whose device left keeps what DriverFamilyMatching wrote at "added", and DFM cannot write it twice.
+ * We delete the three properties ourselves. Never DFMRemovePlugIns: it frees plug-in locators that DFM still
+ * caches. This runs on the expert task before "removed" is answered, so the node's next "added" cannot overtake
+ * it, and it does not wait for the record, which a client may hold long after the device has gone. On a node
+ * that its bus deletes, the properties go with the node and these calls only fail. */
+static void BSForgetDriverProperties(const BSRegEntryID *device)
+{
+    (void)RegistryPropertyDelete(device, "driver-ptr");
+    (void)RegistryPropertyDelete(device, "driver-description");
+    (void)RegistryPropertyDelete(device, "AAPL,DFMServiceCategories");
+}
+
 static BSOSStatus BSExpertTask(void *param)
 {
     BSMessageControlBlock mcb;
@@ -904,6 +959,7 @@ static BSOSStatus BSExpertTask(void *param)
                         } else {
                             ExpertHandleInternalNode(am->device, plugIns);
                         }
+                        BSReleasePlugInList(plugIns);
                     }
                 }
                 /* DEVIATION (plug and play): D11E4 and the rebuild until now answered "granted" to
@@ -913,6 +969,7 @@ static BSOSStatus BSExpertTask(void *param)
                     am->result = ExpertHandleRemovalQuestion(am->device);
                 } else if (am->event == kBSEventRemoved) {
                     ExpertHandleRemoval(am->device);
+                    BSForgetDriverProperties(am->device);
                 }
                 ReplyToMessage(mcb.message, 0, 0, 0);
                 DFMReportInitStatus(BS_FOURCC('b', 'l', 'o', 'k'), 0U);
@@ -1039,6 +1096,8 @@ static BSOSStatus SetupStoreTask(void *param)
     BSOSStatus         err = SetupStore(p);
 
     BSStopMonitoringStore(store, 1U);          /* gone while it was being registered */
+    BSReleasePlugInList(p->plugIns);
+    PoolDeallocate(p);
     BSAdd(&store->busy, 0xFFFFFFFFU);
     return err;
 }

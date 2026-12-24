@@ -95,9 +95,23 @@ BSOSStatus DeleteLock(BSLock *lock) { (void)lock; return 0; }
 #define MAX_OBJECTS 256
 static struct { BSPortID port; void *refcon; int live; } gObjects[MAX_OBJECTS];
 static uint32_t gObjectCount = 1;
+static int gReuse;                             /* many rounds: take the places of deleted objects and entries */
 BSOSStatus CreateObject(BSPortID port, void *refcon, uint32_t options, BSObjectID *object)
 {
+    uint32_t i = 4;
     (void)options;
+    if (gReuse) {
+        while (i < gObjectCount && gObjects[i].live)
+            i++;
+        if (i < gObjectCount) {
+            gObjects[i].port = port;
+            gObjects[i].refcon = refcon;
+            gObjects[i].live = 1;
+            *object = i;
+            return 0;
+        }
+    }
+    CHECK(gObjectCount < MAX_OBJECTS);
     gObjects[gObjectCount].port = port;
     gObjects[gObjectCount].refcon = refcon;
     gObjects[gObjectCount].live = 1;
@@ -116,7 +130,9 @@ BSOSStatus GetObjectInformation(BSObjectID object, BSPortID *port, void **refcon
 
 /* ---- Name Registry --------------------------------------------------------------------------------- */
 #define MAX_ENTRIES 128
-typedef struct { BSRegEntryID id; int live, raw, hardware; char storeID[12]; } Entry;
+/* dfm: which of DriverFamilyMatching's three properties the node has (bit 0 driver-ptr, 1 driver-description,
+ * 2 AAPL,DFMServiceCategories) */
+typedef struct { BSRegEntryID id; int live, raw, hardware, dfm; char storeID[12]; } Entry;
 static Entry    gEntries[MAX_ENTRIES];
 static uint32_t gEntryCount;
 static Entry *entry_of(const BSRegEntryID *ref)
@@ -127,11 +143,21 @@ static Entry *entry_of(const BSRegEntryID *ref)
             return &gEntries[i];
     return 0;
 }
+static uint32_t gEntrySerial;                  /* every entry has an ID of its own, also in a used place */
 static Entry *entry_new(void)
 {
-    Entry *e = &gEntries[gEntryCount++];
+    Entry   *e;
+    uint32_t i = 0;
+
+    while (i < gEntryCount && (!gReuse || gEntries[i].live))
+        i++;
+    if (i == gEntryCount) {
+        CHECK(gEntryCount < MAX_ENTRIES);
+        gEntryCount++;
+    }
+    e = &gEntries[i];
     memset(e, 0, sizeof *e);
-    e->id.contents[0] = gEntryCount;
+    e->id.contents[0] = ++gEntrySerial;
     e->live = 1;
     return e;
 }
@@ -189,6 +215,22 @@ BSOSStatus RegistryPropertyCreate(const BSRegEntryID *entry, const char *name, c
 {
     (void)entry; (void)name; (void)value; (void)size;
     return 0;
+}
+
+static int gDfmCollisions;
+static const char *const kDfmNames[3] = { "driver-ptr", "driver-description", "AAPL,DFMServiceCategories" };
+BSOSStatus RegistryPropertyDelete(const BSRegEntryID *entry, const char *name)
+{
+    Entry *e = entry_of(entry);
+    int    i;
+    OUTSIDE_LOCK();
+    for (i = 0; i < 3; i++) {
+        if (e != 0 && strcmp(name, kDfmNames[i]) == 0 && (e->dfm & (1 << i)) != 0) {
+            e->dfm &= ~(1 << i);
+            return 0;
+        }
+    }
+    return -1;
 }
 
 /* ---- the made-up plug-in ----------------------------------------------------------------------------- */
@@ -321,7 +363,8 @@ uint32_t BSCallTVector(const void *tv, BSWord a, BSWord b, BSWord c, BSWord d, B
 BSOSStatus RegistryPropertyGetSize(const BSRegEntryID *entry, const char *name, uint32_t *size)
 {
     const Entry *e = entry_of(entry);
-    if (strcmp(name, "driver-ptr") != 0 || e == 0 || !e->live || (!e->hardware && !e->raw))
+    if (strcmp(name, "driver-ptr") != 0 || e == 0 || !e->live || (!e->hardware && !e->raw) ||
+        (e->hardware && (e->dfm & 1) == 0))
         return -1;
     *size = (uint32_t)sizeof(BSDriverPtr);
     return 0;
@@ -640,6 +683,8 @@ static void reset(void)
     gTaskCount = gEventCount = gFileNotices = gStartedCount = gArrivedCount = gTicks = 0;
     gEntryDeletes = gMonitors = gStops = gAsync = gEjectable = gAsserts = 0;
     gPartitions = 0;
+    gDfmCollisions = 0;
+    gReuse = 0;
     gInitHook = 0;
     gCleanupHook = 0;
     gSweeperPending = gSweeperStarts = gInSweeper = gFailSweeper = gInAccept = 0;
@@ -656,13 +701,27 @@ static void reset(void)
     gEntryCount = 0;
     gObjectCount = 4;
 }
+/* What DriverFamilyMatching does before the server hears of "added": it writes the three properties, and
+ * reports each one that is on the node already (D11E4: an assert, DFMHandler.c 1837 and 2237). */
+static void dfm_added(Entry *node)
+{
+    int i;
+    for (i = 0; i < 3; i++)
+        gDfmCollisions += (node->dfm >> i) & 1;
+    node->dfm = 7;
+}
+static void plug(Entry *node)
+{
+    dfm_added(node);
+    (void)device_event(node, 0);
+    settle();
+}
 static Entry *add_disk(int partitions)
 {
     Entry *node = entry_new();
     node->hardware = 1;
     gPartitions = partitions;
-    (void)device_event(node, 0);
-    settle();
+    plug(node);
     return node;
 }
 static uint32_t store_count(void)
@@ -971,8 +1030,7 @@ static void test_new_device_same_place(void)
     CHECK(device_event(disk, kBSEventRemoved) == kBSAnswerGranted);
     sweep();
     gPartitions = 3;
-    (void)device_event(disk, 0);
-    settle();
+    plug(disk);
     CHECK(store_count() == 2 + 4 && live_entries() == 4 && gMonitors == 2);
     fresh = 0;
     for (s = gBSStores.head; s != 0; s = s->next)
@@ -1086,6 +1144,7 @@ static void test_setup_running(void)
     reset();
     disk = entry_new();
     disk->hardware = 1;
+    disk->dfm = 7;
     (void)device_event(disk, 0);
     CHECK(store_count() == 1 && gTaskCount == 1);
     (void)device_event(disk, kBSEventRemoved);
@@ -1101,6 +1160,7 @@ static void test_setup_running(void)
     reset();
     disk = entry_new();
     disk->hardware = 1;
+    disk->dfm = 7;
     gUnplug = disk;
     gInitHook = pull_now;
     (void)device_event(disk, 0);
@@ -1114,6 +1174,7 @@ static void test_setup_running(void)
     reset();
     disk = entry_new();
     disk->hardware = 1;
+    disk->dfm = 7;
     gPartitions = 3;
     (void)device_event(disk, 0);
     run_tasks();
@@ -1134,6 +1195,7 @@ static void test_setup_running(void)
     reset();
     disk = entry_new();
     disk->hardware = 1;
+    disk->dfm = 7;
     gPartitions = 3;
     (void)device_event(disk, 0);
     run_tasks();                                            /* the disk */
@@ -1304,6 +1366,64 @@ static void test_idle_twice(void)
     reap();
 }
 
+/* Put the same node in and out again and again: it is found and served each time, DriverFamilyMatching meets
+ * no property of the last time, and no memory is kept. */
+static size_t blocks_used(void)
+{
+    size_t i, n = 0;
+    for (i = 0; i < MAX_BLOCKS; i++)
+        n += gBlocks[i] != 0;
+    return n;
+}
+static void test_replug_rounds(int partitions)
+{
+    Entry             *node;
+    BSStoreConnection *c;
+    BSStore           *s;
+    size_t             after = 0;
+    int                round, i;
+
+    reset();
+    gReuse = 1;
+    node = add_disk(partitions);
+    for (round = 0; round < 200; round++) {
+        CHECK(store_count() == (partitions ? 1U + (uint32_t)partitions : 1U) && node->dfm == 7);
+        for (s = gBSStores.head; s != 0 && s->numChildren != 0; s = s->next) {
+        }
+        c = client_open(s, 0);
+        CHECK(c != 0 && client_rw(c, 0) == 0 && client_flush(c) == 0);
+        /* a question and a warning leave the node's properties alone */
+        (void)device_event(node, SOFT);
+        (void)device_event(node, 0x40000000U | kBSEventRemoved);
+        CHECK(node->dfm == 7);
+        (void)device_event(node, kBSEventRemoved);
+        CHECK(node->dfm == 0);                     /* at once, while the client still holds the record */
+        if ((round & 1) != 0) {                    /* back before the old record can be deleted */
+            gPartitions = partitions;
+            plug(node);
+            CHECK(client_rw(c, 0) == kBSErrIOFailed);
+        }
+        CHECK(client_close(c) == 0);
+        for (i = 0; i < 8; i++)
+            sweep_once();
+        reap();
+        if ((round & 1) == 0) {
+            CHECK(store_count() == 0);
+            gPartitions = partitions;
+            plug(node);
+        }
+        if (round == 3)
+            after = blocks_used();
+        if (round > 3 && (round & 1) == 1)
+            CHECK(blocks_used() == after);
+    }
+    CHECK(gDfmCollisions == 0);
+    (void)device_event(node, kBSEventRemoved);
+    sweep();
+    reap();
+    CHECK(store_count() == 0 && node->dfm == 0);
+}
+
 int main(void)
 {
     test_idle_twice();
@@ -1321,6 +1441,8 @@ int main(void)
     test_iterator();
     test_usage_poll();
     test_offline_three();
+    test_replug_rounds(0);
+    test_replug_rounds(3);
     pool_drop_all();
     printf("block storage server: %d checks, %d failures\n", gChecks, gFailures);
     return gFailures != 0;

@@ -11,7 +11,8 @@
 | access. The handler records the frame and resumes at `cont` by replacing the frame with a format-0
 | frame that ends where the original one ended, then RTE. A1 holds rec across the access (exceptions do
 | not change data/address registers). Position-independent; copied into a heap block with BlockMove.
-| Assembled with GNU as for m68k (build.sh); the words are embedded in guest/cst_bluebox.c.
+| The Makefile assembles it into build/gen/m68k/cst15_guarded.h (k68_guarded in guest/cst_bluebox.c); build.sh
+| assembles it too, for the listing.
         .text
         .globl  _start
 _start:

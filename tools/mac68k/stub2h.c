@@ -6,17 +6,18 @@
  * GNU as instead; this tool turns the assembler's output into the same C array, byte for byte.
  *
  * usage: stub2h NAME CODE.bin NM.txt [--rows R] [--out FILE]
- *   NAME     the C array's name, e.g. gPack7Stub (kept as it is; it must start with 'g')
+ *   NAME     the C array's name, e.g. gPack7Stub (kept as it is; it must start with 'g', or 'k' with --const)
  *   CODE.bin the flat .text section (m68k-linux-gnu-objcopy -O binary -j .text), big-endian words
  *   NM.txt   the text output of m68k-linux-gnu-nm for the same object: "<hex value> <type> <name>" lines
  *   --rows R the code holds R stubs of equal size, emitted as NAME[R][words/R] (e.g. gFixMathStubs[4][10])
+ *   --const  emit "static const uint16_t" (guest test code, never patched); NAME may then start with 'k'
  *   --out    write the header there instead of standard output
  *
  * The header has, in this order:
  *   - one "#define k<Stem>Patch_<Label>_WordOffset <n>" per symbol named "patch_<Label>", where <Stem> is
- *     NAME without its leading 'g' (offsets count 16-bit words from the start of the code; with --rows,
+ *     NAME without its first letter (offsets count 16-bit words from the start of the code; with --rows,
  *     from the start of the first stub, and every patch label must lie in the first stub);
- *   - "static uint16_t NAME[...] = { ... };" -- writable, never const: the Blue Box layer writes the patch
+ *   - "static uint16_t NAME[...] = { ... };" -- writable unless --const: the Blue Box layer writes the patch
  *     words at install time, and a const array would move to another section and change the PEF.
  * Refused (exit 1, nothing written): an odd code length, a patch label at an odd byte offset or outside
  * the (first) stub, a row count that does not divide the words, a bad NAME.
@@ -40,9 +41,9 @@ static int fail(const char *msg, const char *arg)
     return 1;
 }
 
-static int valid_name(const char *n)
+static int valid_name(const char *n, int is_const)
 {
-    if (n[0] != 'g' || !n[1])
+    if ((n[0] != 'g' && !(is_const && n[0] == 'k')) || !n[1])
         return 0;
     for (const char *p = n; *p; p++)
         if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_'))
@@ -88,12 +89,15 @@ int main(int argc, char **argv)
     const char *name = NULL, *code_path = NULL, *nm_path = NULL, *out_path = NULL;
     unsigned long rows = 0;
     int pos = 0;
+    int is_const = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--rows") == 0 && i + 1 < argc) {
             char *end = NULL;
             rows = strtoul(argv[++i], &end, 10);
             if (!end || *end || rows == 0)
                 return fail("bad --rows value", argv[i]);
+        } else if (strcmp(argv[i], "--const") == 0) {
+            is_const = 1;
         } else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
             out_path = argv[++i];
         } else if (pos == 0) {
@@ -107,11 +111,11 @@ int main(int argc, char **argv)
         }
     }
     if (pos != 3) {
-        fprintf(stderr, "usage: stub2h NAME CODE.bin NM.txt [--rows R] [--out FILE]\n");
+        fprintf(stderr, "usage: stub2h NAME CODE.bin NM.txt [--rows R] [--const] [--out FILE]\n");
         return 1;
     }
-    if (!valid_name(name))
-        return fail("NAME must be a C identifier starting with 'g'", name);
+    if (!valid_name(name, is_const))
+        return fail("NAME must be a C identifier starting with 'g' ('k' too with --const)", name);
 
     static unsigned char code[kMaxCode + 1];
     FILE *f = fopen(code_path, "rb");
@@ -156,9 +160,9 @@ int main(int argc, char **argv)
     for (int i = 0; i < np; i++)
         fprintf(o, "#define k%sPatch_%s_WordOffset %lu\n", name + 1, patches[i].label, patches[i].offset / 2u);
     if (rows)
-        fprintf(o, "static uint16_t %s[%lu][%lu] = {\n", name, rows, per);
+        fprintf(o, "static %suint16_t %s[%lu][%lu] = {\n", is_const ? "const " : "", name, rows, per);
     else
-        fprintf(o, "static uint16_t %s[%lu] = {", name, words);
+        fprintf(o, "static %suint16_t %s[%lu] = {", is_const ? "const " : "", name, words);
     for (unsigned long r = 0; r < (rows ? rows : 1); r++) {
         if (rows)
             fprintf(o, "    {");

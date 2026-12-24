@@ -1063,7 +1063,7 @@ def add_keepsake_file(image: Path, pict: bytes) -> dict:
 
 
 CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
-CANONICAL_68K_VECTORS_SHA256 = "46e56501af4dd71d1d887951e07a6483ef31b167abe51bee7172439ce8616b1e"   # tracked build input
+CANONICAL_68K_VECTORS_SHA256 = "d3e98577f6a6e7d6cf55949e7bd7ef8017dead5b5dfe871de810819b436a6337"   # tracked build input
 CANONICAL_GESTALT_HW_PEF = REPO_ROOT / "config/pef/canonical/GestaltHardware.pef"
 CANONICAL_GESTALT_HW_SHA256 = "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"   # tracked build input
 
@@ -2820,7 +2820,7 @@ def install_gestalt_hardware_hook(img: bytearray) -> dict:
 BLOCK_STORAGE_SERVER_PATH = ":Hardware Support:BlockStorageServer"
 BLOCK_STORAGE_SERVER_D11E4_SHA256 = "2fceaa2201d1f366c66fe924fca52f52f5cf6ce2404e774463919d931dc46248"   # D11E4 original
 CANONICAL_BSS_PEF = REPO_ROOT / "config/pef/canonical/BlockStorageServer.pef"
-CANONICAL_BSS_SHA256 = "bf25a6c1bf7c1b7c2d7e32f674e2fe2f634efbb8fde3a83a78bd3434753ca022"   # tracked build input
+CANONICAL_BSS_SHA256 = "2bf030fcae391d79f3c2cb5e0122d06d383718c110e5946ff96e768d885e0018"   # tracked build input
 
 
 def block_storage_server_replacement(old: bytes, new: bytes) -> bytes:
@@ -3484,6 +3484,21 @@ def install_interrupt_wrappers_full_context(img: bytearray) -> list[dict]:
                                    "FBB-8-Retrace-ContextWrapper-full-context", RETRACE_MASK_SITES[0])]
 
 
+def _refuse_quicktime_vectors(vectors_pef: Path) -> None:
+    """Refuse the current 68kExceptionVectors (item L14): it leaves the QuickTime traps to the OS, so it needs
+    the complete QuickTimeLib in the image, which only goldenpatch installs. Compared without the PEF's
+    container time stamp (bytes 16..19), the one field in which rebuilds of the same code differ."""
+    def unstamped(data: bytes) -> bytes:
+        return data[:16] + data[20:]
+
+    if unstamped(vectors_pef.read_bytes()) == unstamped(CANONICAL_68K_VECTORS_PEF.read_bytes()):
+        raise ValueError(
+            f"{vectors_pef}: this 68kExceptionVectors leaves the QuickTime traps alone and needs D11E4's complete "
+            "QuickTimeLib in the image, which this tool does not install. Build the image with goldenpatch "
+            "(tools/host/goldenpatch, --quicktime-library)."
+        )
+
+
 def build_golden_image(
     src: Path,
     dst: Path | None,
@@ -3511,6 +3526,9 @@ def build_golden_image(
         dst_res = dst.resolve()
         if dst_res == src_res and not in_place:
             raise ValueError("Refusing src == dst write without explicit --in-place (Rule 15)")
+
+    if blue_box_vectors_pef is not None:
+        _refuse_quicktime_vectors(blue_box_vectors_pef)
 
     src_sha256 = hashlib.sha256(src_res.read_bytes()).hexdigest()
     gossamer_notes: list[str] = []
@@ -3675,7 +3693,8 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PEF",
         help="F-24 R1 + F-24f: install the 68kExceptionVectors library (canonical, tracked: "
         "config/pef/canonical/68kExceptionVectors.pef), make 68kEnvironment import it (weak), and set the "
-        "ProcessServer 'obit' interaction level",
+        "ProcessServer 'obit' interaction level. The current canonical library is refused: an image with it also "
+        "needs D11E4's complete QuickTimeLib, so build that one with goldenpatch",
     )
     parser.add_argument(
         "--classic-compat",

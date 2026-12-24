@@ -17,7 +17,8 @@
  *      HFS with Mac OS Loader 'boot' 1 boot blocks), P4 blessing of "Mac OS Folder"
  *   4. B3: the C99 goldenpatch in its end-user mode (--end-user, since 2026-12-19; before, the
  *      Python b2s_golden_patcher.py) with the full B3 set: --finder-menu-title Appalachia
- *      --classic-compat --blue-box-68k-vectors --gestalt-hardware --block-storage-server --system-files, and
+ *      --classic-compat --blue-box-68k-vectors --gestalt-hardware --block-storage-server --system-files,
+ *      --quicktime-library (the release's own "Optional Pieces/QuickTimeLib"), and
  *      --ram-ceiling-mb for the user's memory (F-28); beige G3: --gossamer-identity
  *   5. end-user stage: enduserpatch --no-debugger-traps (owner decision 2026-12-15, Study C
  *      option (b)); "Debugger Switch" in Extensions and the "Power Debugger" control panel
@@ -115,6 +116,11 @@ static const char BOOT2_CODE_SHA256[] = "50c7499e8920f07f904fbc57ffac72281463862
 static const char OFPT_4177_SHA256[] = "1367d9b9689d62d9ec0e9ecaad23b0d9f954320f530e23ae67882235cbe61edd";
 static const char MDVR_48_SHA256[] = "7e18868bf668c490f014784b8d6b3ba82c598be62c7443a4a6ba01747f24111e";
 static const char DRIVE_SETUP[] = "Drive Setup"; /* at the release's top level, outside DEBUG_REL */
+/* D11E4's complete QuickTimeLib, below DEBUG_REL; goldenpatch installs it over the placeholder */
+static const char QUICKTIME_LIB[] = "Optional Pieces/QuickTimeLib";
+/* its two forks, as goldenpatch pins them (tools/host/goldenpatch/stage4b.c) */
+static const char QUICKTIME_DATA_SHA256[] = "04904fa5495d0a31c152a1c849b7407b228d0918557ac530e33633ed278a41a5";
+static const char QUICKTIME_RSRC_SHA256[] = "620c96392a6f6f464d7f376facef4a02f9fad162f3519f41ca8fdfe328705d39";
 static const char DEBUG_REL[] =
     "Copland D11E4/MacOS8_D11E4_ Folder/Mac OS 8 Runtime SW/Mac OS 8 D11E4 (Debug)";
 static const char *const EXCLUDE_TOP[] = {"Installer", "Install Mac OS", "Optional Pieces",
@@ -544,6 +550,7 @@ typedef struct {
     char **d;
     size_t nd, cd;
     buf_t drive_setup; /* the resource fork of "Drive Setup" (not put on the volume) */
+    buf_t qt_data, qt_rsrc; /* archive only: "Optional Pieces/QuickTimeLib", for goldenpatch */
 } tree_t;
 
 static int excluded_top(const char *name)
@@ -636,6 +643,62 @@ static int appledouble(const buf_t *b, buf_t *rsrc, unsigned char finfo[16])
         }
     }
     return 0;
+}
+
+/* One fork of QuickTimeLib (name: the file it is in the unpacked release) against its hash. */
+static int quicktime_fork_ok(const logger *L, const buf_t *fork, const char *sha, const char *name,
+                             const char *from)
+{
+    char hex[65] = "";
+    if (fork->n)
+        sha256_hex(fork->p, fork->n, hex);
+    if (strcmp(hex, sha) == 0)
+        return 1;
+    say(L, "ERROR: \"%s\" %s in %s. It belongs in \"Mac OS 8 D11E4 (Debug)/Optional Pieces\" of the "
+           "release, as it comes out of Copland D11E4.sit: choose the archive itself, or the whole release "
+           "unpacked with `unar -k visible`", name, fork->n ? "is not the release's own file" : "is missing", from);
+    return 0;
+}
+
+/* Both forks of D11E4's QuickTimeLib, checked before anything is built, so that goldenpatch does not stop
+ * half way. rsrc is the resource fork raw or as the AppleDouble file `unar -k visible` writes. */
+static int quicktime_check(const logger *L, const buf_t *data, const buf_t *rsrc, const char *from)
+{
+    buf_t raw = {0};
+    unsigned char finfo[16];
+    int ok;
+    if (!quicktime_fork_ok(L, data, QUICKTIME_DATA_SHA256, "QuickTimeLib", from))
+        return -1;
+    if (rsrc->n >= 4 && be32(rsrc->p) == 0x00051607) {
+        if (appledouble(rsrc, &raw, finfo) != 0) {
+            free(raw.p);
+            raw.p = NULL;
+            raw.n = 0;
+        }
+        ok = quicktime_fork_ok(L, raw.n ? &raw : rsrc, QUICKTIME_RSRC_SHA256, "QuickTimeLib.rsrc", from);
+        free(raw.p);
+    } else {
+        ok = quicktime_fork_ok(L, rsrc, QUICKTIME_RSRC_SHA256, "QuickTimeLib.rsrc", from);
+    }
+    return ok ? 0 : -1;
+}
+
+/* The two files of the unpacked release below debug_dir. */
+static int quicktime_check_folder(const logger *L, const char *debug_dir)
+{
+    char path[PATH_MAX + 64];
+    buf_t data = {0}, rsrc = {0};
+    int rc;
+    snprintf(path, sizeof path, "%s/%s", debug_dir, QUICKTIME_LIB);
+    if (read_file(path, &data) != 0)
+        data.n = 0;
+    snprintf(path, sizeof path, "%s/%s.rsrc", debug_dir, QUICKTIME_LIB);
+    if (read_file(path, &rsrc) != 0)
+        rsrc.n = 0;
+    rc = quicktime_check(L, &data, &rsrc, debug_dir);
+    free(data.p);
+    free(rsrc.p);
+    return rc;
 }
 
 /* os.walk(topdown) order: the directory, its files (sorted), then its subdirectories (sorted). */
@@ -797,6 +860,17 @@ static int sit_entry(void *ud, gp_sit_entry *e)
     k = strcspn(rel, "/");
     memcpy(first, rel, k);
     first[k] = 0;
+    if (!e->is_dir && strcmp(rel, QUICKTIME_LIB) == 0) {
+        free(u->t->qt_data.p);
+        free(u->t->qt_rsrc.p);
+        u->t->qt_data.p = e->data;
+        u->t->qt_data.n = e->data_len;
+        e->data = NULL;
+        u->t->qt_rsrc.p = e->rsrc;
+        u->t->qt_rsrc.n = e->rsrc_len;
+        e->rsrc = NULL;
+        return 0;
+    }
     if (excluded_top(first))
         return 0;
     if (e->is_dir)
@@ -865,6 +939,8 @@ static void tree_free(tree_t *t)
     free(t->f);
     free(t->d);
     free(t->drive_setup.p);
+    free(t->qt_data.p);
+    free(t->qt_rsrc.p);
     memset(t, 0, sizeof *t);
 }
 
@@ -2300,7 +2376,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     logger L = {fn, ud};
     const gp_machine *M = opt->machine;
     char work[PATH_MAX] = "", hex[65], srchex[65] = "", why[256];
-    char root[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX], sysdir[PATH_MAX], goldenpatch[PATH_MAX];
+    char root[PATH_MAX], pef[PATH_MAX], gpef[PATH_MAX], bpef[PATH_MAX], sysdir[PATH_MAX], goldenpatch[PATH_MAX], qtlib[PATH_MAX + 64];
     char enduser[PATH_MAX], mkcfmapp[PATH_MAX], dswpef[PATH_MAX], dswbin[PATH_MAX], pdpef[PATH_MAX], pdbin[PATH_MAX];
     char outname[64], outimg[PATH_MAX], b2[PATH_MAX], hfs[PATH_MAX], b3[PATH_MAX], report[PATH_MAX];
     char commit[128] = "unknown", ramarg[16], ramargs[160], dswhex[65], pdhex[65] = "";
@@ -2411,9 +2487,12 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
             goto done;
         }
         free(sit.p);
+        if (quicktime_check(&L, &t.qt_data, &t.qt_rsrc, "the archive") != 0)
+            goto done;
     } else {
         say(&L, "[1/8] Reading the unpacked release in %s", src.path);
-        if (walk(&L, &t, src.path, "") != 0 || drive_setup_from_folder(&L, &t, src.path) != 0)
+        if (quicktime_check_folder(&L, src.path) != 0 ||
+            walk(&L, &t, src.path, "") != 0 || drive_setup_from_folder(&L, &t, src.path) != 0)
             goto done;
     }
     qsort(t.f, t.nf, sizeof *t.f, cmp_file);
@@ -2485,6 +2564,19 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     ceiling = M->family == GP_FAMILY_PDM ? 256 : opt->ram_mb;
     snprintf(ramarg, sizeof ramarg, "%d", ceiling);
     say(&L, "[4/8] B3 patch set (memory ceiling %d MB)", ceiling);
+    /* QuickTime: the unpacked release already holds both forks as files; from the archive they are
+     * written beside the other work files (the resource fork raw, which goldenpatch accepts) */
+    if (src.kind == 2) {
+        snprintf(qtlib, sizeof qtlib, "%s/%s", src.path, QUICKTIME_LIB);
+    } else {
+        char qtrsrc[PATH_MAX + 8];
+        snprintf(qtlib, sizeof qtlib, "%s/QuickTimeLib", work);
+        snprintf(qtrsrc, sizeof qtrsrc, "%s.rsrc", qtlib);
+        if (write_file(qtlib, t.qt_data.p, t.qt_data.n) != 0 || write_file(qtrsrc, t.qt_rsrc.p, t.qt_rsrc.n) != 0) {
+            say(&L, "ERROR: cannot write the QuickTime library to %s", work);
+            goto done;
+        }
+    }
     {
         /* goldenpatch's end-user mode: the golden path's installs on this fresh volume, with this
          * machine's ceiling. The beige G3 pre-patches went in file by file above (table GOSSAMER);
@@ -2492,6 +2584,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
         char *argv[] = {goldenpatch, "--end-user", "--files-root", root, "--src", b2, "--out", b3,
                         "--finder-menu-title", "Appalachia", "--classic-compat", "--blue-box-68k-vectors", pef,
                         "--gestalt-hardware", gpef, "--block-storage-server", bpef, "--system-files", sysdir, "--ram-ceiling-mb", ramarg,
+                        "--quicktime-library", qtlib,
                         M->family == GP_FAMILY_GOSSAMER ? "--gossamer-identity" : NULL, NULL};
         unsigned steps = 0;
         if (run_collected(&L, argv, &steps) != 0) {

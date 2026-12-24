@@ -803,6 +803,40 @@ uint32_t ch_hcopy_child_folder(const ch_buf *ct, uint32_t parent, const char *na
     return hits == 1 ? hit : 0;
 }
 
+int ch_hcopy_has_child(const ch_buf *ct, uint32_t parent, const char *name)
+{
+    size_t nlen = strlen(name), seen = 0, k;
+    uint32_t node_idx;
+
+    if (ct->len < NODE_SZ || ct->p[8] != 0x01)
+        ch_die("Invalid Catalog B-tree node 0 header");
+    for (node_idx = ch_rd32(ct->p + 24); node_idx != 0; node_idx = ch_rd32(ct->p + (size_t)node_idx * NODE_SZ)) {
+        const uint8_t *node;
+        unsigned ri, nrecs;
+        if (node_idx >= ct->len / NODE_SZ || ++seen > ct->len / NODE_SZ)
+            ch_die("catalog: the chain of leaf nodes is damaged");
+        node = ct->p + (size_t)node_idx * NODE_SZ;
+        nrecs = ch_rd16(node + 10);
+        if (node[8] != ND_LEAF || nrecs > MAX_NRECS)
+            ch_die("catalog: node %lu is not a leaf node", (unsigned long)node_idx);
+        for (ri = 0; ri < nrecs; ri++) {
+            unsigned ro = ch_rd16(node + NODE_SZ - 2 * (ri + 1)), klen, doff;
+            if (ro >= NODE_SZ - 8)
+                ch_die("catalog: record offset past node %lu", (unsigned long)node_idx);
+            klen = node[ro];
+            doff = ro + 1 + klen + ((1 + klen) % 2);
+            if (klen == 0 || ch_rd32(node + ro + 2) != parent || node[ro + 6] != nlen || ro + 7 + nlen > NODE_SZ ||
+                doff >= NODE_SZ || (node[doff] != CDR_DIR && node[doff] != CDR_FILE))
+                continue;
+            for (k = 0; k < nlen && hfs_name_order[node[ro + 7 + k]] == hfs_name_order[(uint8_t)name[k]]; k++)
+                ;
+            if (k == nlen)
+                return 1;
+        }
+    }
+    return 0;
+}
+
 /* ---- entry point ------------------------------------------------------------------------------- */
 
 /* hmount: mount read-write and open the catalog held in *ct. */
@@ -990,6 +1024,49 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
     alt_off = v->hfs_base + (uint64_t)v->hfs_part_secs * 512 - 1024;
     if (alt_off + 10 <= img->len && img->p[alt_off] == 'B' && img->p[alt_off + 1] == 'D')
         memcpy(img->p + alt_off + 6, ls_mod, 4);
+    memcpy(v->mdb, m, sizeof(v->mdb));
+}
+
+void ch_hcopy_grow_data_fork(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent, const uint8_t *data,
+                             size_t len)
+{
+    hc_vol vol;
+    hc_tree cat;
+    hc_fork fk;
+    uint64_t mdb_off = v->hfs_base + 1024;
+    size_t rec = (size_t)ent->leaf_node * NODE_SZ + ent->data_off;
+    uint32_t held = 0, need;
+    uint8_t *m, *d;
+    int i;
+
+    if (mdb_off + NODE_SZ > img->len || rec + FILE_DATA_LEN > ct->len || ct->p[rec] != CDR_FILE)
+        ch_die("%s: not a file record of this volume", ent->name);
+    m = img->p + mdb_off;
+    vol_mount(&vol, &cat, img, v, ct, m);
+    tree_close(&cat); /* the tree itself does not change: one record's data is rewritten in place */
+    for (i = 0; i < 3; i++)
+        held += ent->d_exts[2 * i + 1];
+    if ((uint64_t)held * vol.alblksiz != ent->d_py_len)
+        ch_die("%s: its data fork is not held by three extents; not grown", ent->name);
+    need = (uint32_t)((len + vol.alblksiz - 1u) / vol.alblksiz);
+    if (need > vol.freebks)
+        ch_die("%s: the volume has no room for the larger file", ent->name);
+
+    memset(&fk, 0, sizeof fk);
+    fork_write(&vol, &fk, data, len); /* new blocks first: the old ones are free only afterwards */
+    fork_trunc(&vol, &fk);
+    for (i = 0; i < 3; i++)
+        if (ent->d_exts[2 * i + 1] != 0)
+            vol_free(&vol, ent->d_exts[2 * i], ent->d_exts[2 * i + 1]);
+
+    d = ct->p + rec;
+    ch_wr16(d + 24, fk.ext[0]);
+    ch_wr32(d + 26, fk.lglen);
+    ch_wr32(d + 30, fk.pylen);
+    for (i = 0; i < 6; i++)
+        ch_wr16(d + 74 + 2 * i, fk.ext[i]);
+    vol_unmount(&vol, m);
+    ch_hfs_write_fork(v, img, v->ct_exts, ct->p, ct->len);
     memcpy(v->mdb, m, sizeof(v->mdb));
 }
 

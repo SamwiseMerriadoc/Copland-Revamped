@@ -211,6 +211,30 @@ void ch_pef_loader_only_rebuild(const uint8_t *pef, size_t len, ch_buf *out);
 void ch_pef_add_reexport(const uint8_t *pef, size_t len, const char *lib_name, const char *sym_name,
                          uint32_t sym_class, ch_buf *out);
 
+/* ---- adding exports to a fragment with code (D11E4's QuickTimeLib front; 2026-12-23) ----
+ * The fragment must have one plain code section, one pattern-initialized data section and one loader
+ * section, and a data-section relocation block that ends the relocation instructions. Both helpers
+ * first check that re-laying the container unchanged reproduces it byte for byte (sections in their
+ * file order, each at a 16-byte-aligned offset) and die if it does not. Section contents, existing
+ * imports, relocations and exports stay as they are; the export hash table keeps its power and its
+ * slots are regrouped (a new export goes last in its chain). Names must be ASCII and not exported.
+ *
+ * ch_pef_add_export_aliases: export n symbols that the fragment already imports from import_lib under
+ * other names (section -3 re-exports of the existing import; no new imports).
+ *
+ * ch_pef_add_local_function: append code (a multiple of 4 bytes, position independent, no TOC use) to
+ * the code section, one transition vector for it to the data section with its two relocations
+ * (RelocSetPosition, RelocSmBySection code, RelocSmBySection data), and export that one vector under
+ * all n_names names. */
+typedef struct {
+    const char *name;        /* the new export name */
+    const char *import_name; /* the imported symbol it stands for */
+} ch_pef_alias;
+void ch_pef_add_export_aliases(const uint8_t *pef, size_t len, const char *import_lib,
+                               const ch_pef_alias *aliases, size_t n, ch_buf *out);
+void ch_pef_add_local_function(const uint8_t *pef, size_t len, const uint8_t *code, size_t code_len,
+                               const char *const *names, size_t n_names, ch_buf *out);
+
 #ifdef __cplusplus
 }
 #endif

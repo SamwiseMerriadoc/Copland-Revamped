@@ -35,6 +35,7 @@
     "RegistryPropertyCreate": "NameRegistryLib",
     "RegistryPropertyGetSize": "NameRegistryLib",
     "RegistryPropertyGet": "NameRegistryLib",
+    "RegistryPropertyDelete": "NameRegistryLib",
     "RegCreateProperty": "NameRegistryLib",
     "RegDeleteEntry": "NameRegistryLib",
     "RegCreateEntry": "NameRegistryLib",

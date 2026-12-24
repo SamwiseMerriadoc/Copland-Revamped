@@ -138,3 +138,18 @@ D11E4 reads the contents of some resources in every file it opens ([step 0a](../
 - Damaged compressed resources fault the decompressor and damage the heap until the control file no longer reads.
 
 With the two system-killing cases run on their own, 94 of the other 124 files pass on `pm7100` and the G3 ([findings](../../documentation/research/findings/WSS_WS-R_First_Runs_2026-12-20.md)).
+
+## QuickTime: open, draw, play
+
+```bash
+tests/wss/qt/run_qt.sh pm7500                                   # emulator; also pmg3dt, pm7100
+QT_IMAGE=build/staged/pm7500.img tests/wss/qt/run_qt.sh pm7500  # a staged image, not the golden
+QT_PREPARE_ONLY=1 tests/wss/qt/run_qt.sh pm7500                 # build the test disk, no emulator
+```
+
+A pass/fail check for every batch: can the image's QuickTime open, draw and play movies? It is not part of ADR-0012's design. Exit status: 0 = PASS, 1 = FAIL, 2 = setup error. It needs an image with D11E4's complete QuickTime library (`goldenpatch --quicktime-library`); on the placeholder it fails at QTM-01. As with every run, start it through `tools/scripts/emu_slot.sh`.
+
+- **The movies** (`tools/host/qtmovies/`, `qtmovies gen DIR`): our own, computed, the same bytes on every host; 160 x 120, 10 frames/s, 2 seconds. `raw ` (24 bit), `rle `, `rpza`, `smc `, `cvid` and one with sound only; 440 Hz `raw ` sound on four. The picture is 4 x 4 fields in the eight corner colours of the RGB cube, changing by a formula; `movies.txt` lists every frame. `smc `, `rpza` and `cvid` follow the period encoders' rules that D11E4's decoders rely on (no run of blocks across a row end; `cvid` keeps 2 strips and sends codebook updates).
+- **The runner** (`tests/wss/qt/qt_runner.c`, on the CST runtime): QTM-01 QuickTime is present; QTM-02 each movie's shape, and six frames of the stopped movie read back from the screen; QTM-03 each movie plays to its end in 2 seconds ±10 %, shows at least 3 different frames, and leaves the pixels around its window alone; QTM-04 68K code calls `OpenMovieFile` through trap `$AAAA`: -43 for a missing movie, and for `Animation.mov` a reference number that the native `CloseMovieFile` closes. A colour may differ from the same colour painted with QuickDraw by 20 a channel (24 for `cvid`): just over the one palette step (FF to EE) an 8-bit screen can add to white.
+- **The verdict** (`qtmovies verdict`): every movie needs an `OK` line from QTM-02 and QTM-03, all four tests must pass, and no task halt, unhandled exception or server panic may be reported. Debugger text is counted, not failed (Rule 14). The last two lines name the machine and memory and give the verdict.
+- Unit test: `tests/unit/test_qtmovies.c` (asset-free) decodes every movie with a decoder of its own.

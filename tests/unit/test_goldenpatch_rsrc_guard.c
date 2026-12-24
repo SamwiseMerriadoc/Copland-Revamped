@@ -53,9 +53,12 @@
 #include "coplandhost/rsrc.h"
 #include "coplandhost/sha256.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
+#include "../../tools/host/goldenpatch/hfs_hcopy.h"
 #include "lo_pef_fixture.h"
 #include "resource_decompress_limits_blob.h"
 #include "map_body_model.h"
+#include "qt_pef_fixture.h"
+#include "coplandhost/hfs_check.h"
 
 /* ------------------------------------------------------------------ big-endian helpers
  * Resource forks are big-endian; ch_rd16/ch_rd32 in the tool read them the same way. */
@@ -243,6 +246,7 @@ static const char *g_case_name;
 static int g_expect_rc;        /* 1 = the guard must ch_die; 0 = positive control */
 static const char *g_expect_msg; /* NULL for the positive control */
 static int g_hook_returned;    /* set when the guarded call returns without ch_die */
+static int g_skipped;          /* the case's local files are not there: nothing was tested */
 static int g_capture_failed;
 static FILE *g_errfile;
 static int g_saved_fd2 = -1;
@@ -320,6 +324,10 @@ static void verdict_atexit(void)
         }
     }
 
+    if (ok && g_skipped && g_expect_rc == 0) {
+        fflush(NULL);
+        _exit(77); /* CTest's SKIP_RETURN_CODE: reported as Skipped, not as passed */
+    }
     if (ok) {
         printf("PASS %s\n", g_case_name);
         return; /* good path: let exit() complete — rc 1 under ch_die (WILL_FAIL inverts),
@@ -794,6 +802,162 @@ static void case_aedm_patch_ok(void)
     g_hook_returned = 1;
 }
 
+
+/* ------------------------------------------------------------------ X1: aedatamodel_list_coercion
+ * The F-32 output of AEDataModel is built on the synthetic fork (the F-32 hook on aedm_fork with the unmodified
+ * words of the X1 sites added), then the X1 transform runs on it. The 49 appended words are written out here
+ * as assembled and read back with a disassembler from the real fork (not taken from stage4b.c). */
+static const struct { uint32_t off, w; } aedml_in[] = {
+    { 0x180Cu, 0x3D087265u }, { 0x1810u, 0x7F074040u }, { 0x1814u, 0x409A0008u }, { 0x1818u, 0x48000034u },
+    { 0x181Cu, 0x8122FFA4u }, { 0x1820u, 0x30A90098u }, { 0x1824u, 0x310900F4u }, { 0x1828u, 0x3860646Du },
+    { 0x182Cu, 0x3C636165u },
+    { 0x18A8u, 0x4800DC1Du }, { 0x18ACu, 0x80410014u }, { 0x18B0u, 0x38210040u }, { 0x18B4u, 0x80010008u },
+    { 0x18B8u, 0x7C0803A6u }, { 0x18BCu, 0x4E800020u },
+    { 0x3848u, 0x7C0802A6u }, { 0x3F4Cu, 0x7C0802A6u }, { 0x3F50u, 0x90010008u }, { 0x3F54u, 0x9421FFC0u },
+    { 0x7A8u, 0x80410014u }, { 0x7ACu, 0x90610058u }, { 0x7B0u, 0x80810058u }, { 0x7B4u, 0x2C040000u },
+    { 0x7B8u, 0x408200C8u }, { 0x7BCu, 0x38610038u },
+    { 0x87Cu, 0x90610058u }, { 0x880u, 0x80610058u }, { 0x884u, 0x7C630734u },
+    { 0xF3D4u, 0x398201A8u }, { 0xF0A4u, 0x39820178u }, { 0x9D84u, 0x7C0802A6u }, { 0x9D88u, 0x90010008u },
+    { 0x9D8Cu, 0x9421FFC0u }
+};
+static const uint32_t aedml_cave[49] = {
+    0x80610064U, 0x3C806C69U, 0x60847374U, 0x7C032040U, 0x40820078U, 0x80610058U, 0x3C806E75U, 0x60846C6CU,
+    0x7C032040U, 0x41820054U, 0x38600000U, 0x38800000U, 0x38A00000U, 0x80C1006CU, 0x4BFFFCBDU, 0x80410014U,
+    0x2C030000U, 0x40820034U, 0x8061006CU, 0x38800001U, 0x80A10058U, 0x80C1005CU, 0x80E10060U, 0x4BFFA649U,
+    0x80410014U, 0x2C030000U, 0x41820018U, 0x8061006CU, 0x4BFFF955U, 0x80410014U, 0x3860F95CU, 0x4BFF2154U,
+    0x38600000U, 0x4BFF214CU, 0x8122FFA4U, 0x4BFF20B4U, 0x41820030U, 0x2C04F935U, 0x40820024U, 0x80A10088U,
+    0x80A50000U, 0x3CC06E75U, 0x60C66C6CU, 0x7C053040U, 0x4082000CU, 0x3880F95CU, 0x90810058U, 0x4BFF10E4U,
+    0x4BFF101CU
+};
+#define AEDML_CODE 0xF6E0u
+
+/* in: the F-32 output with the X1 words; bad_off != 0 flips one byte of that code word. */
+static void aedml_fork(ch_buf *in, uint32_t bad_off, int f32_only)
+{
+    ch_buf b, f32;
+    char sha[65];
+    size_t i;
+
+    aedm_fork(&b, 0);
+    if (!f32_only)
+        for (i = 0; i < sizeof aedml_in / sizeof aedml_in[0]; i++)
+            put32(b.p + AE_CODE_OFF + aedml_in[i].off, aedml_in[i].w);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_aedatamodel_patch(&b, sha, b.len + 4096, &f32);
+    if (bad_off)
+        f32.p[AE_CODE_OFF + bad_off + 3] ^= 0xFF;
+    *in = f32;
+}
+
+static void case_aedml_wrong_hash(void)
+{
+    ch_buf in, out;
+    aedml_fork(&in, 0, 0);
+    ch_stage4b_test_aedatamodel_list_patch(&in, NULL, NULL, in.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+static void aedml_refused(uint32_t bad_off, size_t slack, int f32_only)
+{
+    ch_buf in, out;
+    char sha_in[65], sha_out[65];
+    aedml_fork(&in, bad_off, f32_only);
+    ch_sha256_hex(in.p, in.len, sha_in);
+    memset(sha_out, '0', 64);
+    sha_out[64] = 0;
+    ch_stage4b_test_aedatamodel_list_patch(&in, sha_in, sha_out, in.len + slack, &out);
+    g_hook_returned = 1;
+}
+
+static void case_aedml_wrong_wrapper(void) { aedml_refused(0x181Cu, 4096, 0); }
+static void case_aedml_wrong_null(void) { aedml_refused(0x7B8u, 4096, 0); }
+static void case_aedml_wrong_reco(void) { aedml_refused(0x3848u, 4096, 0); }
+static void case_aedml_wrong_epilogue(void) { aedml_refused(0x18B0u, 4096, 0); }
+static void case_aedml_wrong_stub(void) { aedml_refused(0xF3D4u, 4096, 0); }
+/* The fork has no X1 words at all (the plain F-32 output of the zero-filled test fork). */
+static void case_aedml_wrong_context(void) { aedml_refused(0, 4096, 1); }
+/* 195 B of room for 196 B of code. */
+static void case_aedml_too_big(void) { aedml_refused(0, 195, 0); }
+/* Everything fits and matches, only the pinned result differs. */
+static void case_aedml_wrong_result(void) { aedml_refused(0, 4096, 0); }
+/* The F-32 input fork (code section 0xF4D8) is not the F-32 output. */
+static void case_aedml_wrong_length(void)
+{
+    ch_buf b, out;
+    char sha[65], sha_out[65];
+    aedm_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    memset(sha_out, '0', 64);
+    sha_out[64] = 0;
+    ch_stage4b_test_aedatamodel_list_patch(&b, sha, sha_out, b.len + 4096, &out);
+    g_hook_returned = 1;
+}
+
+static void case_aedml_patch_ok(void)
+{
+    ch_buf in, out, again;
+    char sha_in[65], sha_out[65];
+    size_t i, co;
+
+    aedml_fork(&in, 0, 0);
+    ch_sha256_hex(in.p, in.len, sha_in);
+    /* the result's own hash is unknown here: the first call must refuse with it, so take the hash from a copy */
+    {
+        ch_buf mine;
+        co = get32(in.p + 40 + 20);
+        ch_buf_init(&mine);
+        ch_buf_put(&mine, in.p, in.len);
+        /* build the expected result by hand: header sizes, the three sites and the 49 words */
+        put32(mine.p + 40 + 8, AEDML_CODE + 196);
+        put32(mine.p + 40 + 12, AEDML_CODE + 196);
+        put32(mine.p + 40 + 16, AEDML_CODE + 196);
+        ch_buf_zero(&mine, 196);
+        memmove(mine.p + co + AEDML_CODE + 196, mine.p + co + AEDML_CODE, in.len - (co + AEDML_CODE));
+        for (i = 0; i < 49; i++)
+            put32(mine.p + co + AEDML_CODE + 4 * i, aedml_cave[i]);
+        for (i = 1; i < 3; i++) {
+            uint32_t o = get32(mine.p + 40 + 28 * i + 20);
+            if (o >= co + AEDML_CODE)
+                put32(mine.p + 40 + 28 * i + 20, o + 196);
+        }
+        put32(mine.p + co + 0x181Cu, 0x4800DEC4u); /* b cave 1 */
+        put32(mine.p + co + 0x7B8u, 0x4800EFB8u);  /* b cave 2 */
+        put32(mine.p + co + 0x3848u, 0x48000704u); /* b AECoerceDescToAEList */
+        ch_sha256_hex(mine.p, mine.len, sha_out);
+        ch_stage4b_test_aedatamodel_list_patch(&in, sha_in, sha_out, in.len + 196, &out);
+        if (out.len != mine.len || memcmp(out.p, mine.p, mine.len) != 0) {
+            fprintf(stderr, "aedml_patch_ok: the result is not the hand-built one\n");
+            return;
+        }
+        /* a fork that already is the result is left as it is */
+        ch_stage4b_test_aedatamodel_list_patch(&out, sha_in, sha_out, out.len, &again);
+        if (again.len != out.len || memcmp(again.p, out.p, out.len) != 0) {
+            fprintf(stderr, "aedml_patch_ok: the second run changed the fork\n");
+            return;
+        }
+        if (get32(out.p + 40 + 8) != AEDML_CODE + 196) {
+            fprintf(stderr, "aedml_patch_ok: code section not grown by 196\n");
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
+static int fbb20_read_pair(const char *name, const char *in_rel, const char *ref_rel, ch_buf *b, ch_buf *r);
+
+static void case_aedml_real_ok(void)
+{
+    ch_buf b, r, out;
+
+    if (!fbb20_read_pair("aedml_real_ok", "/build/x1r/AEDataModel_f32.data", "/build/x1r/AEDataModel_x1.data", &b, &r))
+        return;
+    ch_stage4b_test_aedatamodel_list_patch(&b, NULL, NULL, 81920, &out);
+    if (out.len != r.len || memcmp(out.p, r.p, r.len) != 0) {
+        fprintf(stderr, "aedml_real_ok: not the bytes of the reference\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
 
 /* ------------------------------------------------------------------ finder_about_enable
  * The one-byte patch on a synthetic fork, no D11E4 asset. The section-0 container offset (header
@@ -1696,6 +1860,7 @@ static void case_mempurge_real_ok(void)
     fr = fopen(pref, "rb");
     if (!fi || !fr) {
         printf("SKIP mempurge_real_ok: %s or %s missing\n", pin, pref);
+        g_skipped = 1;
         if (fi)
             fclose(fi);
         if (fr)
@@ -1838,6 +2003,7 @@ static void case_getdiraccess_real_ok(void)
     fr = fopen(pref, "rb");
     if (!fi || !fr) {
         printf("SKIP getdiraccess_real_ok: %s or %s missing\n", pin, pref);
+        g_skipped = 1;
         if (fi)
             fclose(fi);
         if (fr)
@@ -2071,6 +2237,7 @@ static int fbb20_read_pair(const char *name, const char *in_rel, const char *ref
     fr = fopen(pref, "rb");
     if (!fi || !fr) {
         printf("SKIP %s: %s or %s missing\n", name, pin, pref);
+        g_skipped = 1;
         if (fi)
             fclose(fi);
         if (fr)
@@ -2212,6 +2379,7 @@ static void case_aenull_real_ok(void)
     fi = fopen(pin, "rb");
     if (!fi) {
         printf("SKIP aenull_real_ok: %s missing\n", pin);
+        g_skipped = 1;
         g_hook_returned = 1;
         return;
     }
@@ -4635,6 +4803,48 @@ static void case_celllen_real_ok(void)
     ch_stage4b_test_lists_cell_length_patch(&b, NULL, NULL);
     if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
         fprintf(stderr, "celllen_real_ok: the second run changed the library\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ psmotherboard_gc_bat_supervisor (Beige G3) */
+static const uint32_t gcbat_at[] = { 0x000060ECu, 0x000060F0u, 0x000060F4u };
+static const uint32_t gcbat_before[] = { 0x80630008u, 0x60630007u, 0x7C7E83A6u };
+static const uint32_t gcbat_after[] = { 0x80630008u, 0x60630006u, 0x7C7E83A6u };
+static const b11_op b11_gcbat = { gcbat_at, gcbat_before, gcbat_after, sizeof gcbat_at / sizeof gcbat_at[0],
+    ch_stage4b_test_gc_bat_patch };
+
+static void case_gcbat_wrong_hash(void) { once_refused(&b11_gcbat, 0, 1); }
+static void case_gcbat_wrong_context(void) { once_refused(&b11_gcbat, 1, 0); }
+static void case_gcbat_wrong_word(void) { once_refused(&b11_gcbat, 2, 0); }
+static void case_gcbat_wrong_result(void) { once_refused(&b11_gcbat, 0, 0); }
+static void case_gcbat_patch_ok(void) { b11_patch_ok(&b11_gcbat); }
+
+/* the patched file is not an input again */
+static void case_gcbat_second_run(void)
+{
+    ch_buf b;
+    char sha_in[65], sha_out[65];
+
+    b11_hashes(&b11_gcbat, sha_in, sha_out);
+    b11_fork(&b11_gcbat, &b, 0, 0);
+    ch_stage4b_test_gc_bat_patch(&b, sha_in, sha_out);
+    ch_stage4b_test_gc_bat_patch(&b, sha_in, sha_out);
+    g_hook_returned = 1;
+}
+
+/* the real file with the real pins (a scratch copy, not in the repository) */
+static void case_gcbat_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("gcbat_real_ok", "/build/g3bat/PSMotherboard_in.pef", "/build/g3bat/PSMotherboard_out.pef",
+                         &b, &r))
+        return;
+    ch_stage4b_test_gc_bat_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "gcbat_real_ok: not the bytes of the reference\n");
         exit(2);
     }
     g_hook_returned = 1;
@@ -7553,6 +7763,1372 @@ static void case_hfsum_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ hfsfs_gone_disk_unmount (B4 2.10)
+ * A synthetic HFSFileSystem: the three words the operation replaces, and room for its data words. The code the
+ * operation appends is then run word by word. marked = the write routine already begins with a branch (F-54). */
+#define HG_CODE_OFF 0x80u
+#define HG_CODE_LEN 0x2248Cu
+#define HG_DATA_OFF (HG_CODE_OFF + HG_CODE_LEN + 4u)
+#define HG_DATA_LEN 0x40u
+#define HG_R2 0x100u
+#define HG_SLOTS (HG_R2 + 0x3948u - 0x270u)
+#define HG_SP 0x2000u
+#define HG_LR 0x5A5A5A5Cu
+#define HG_CONN 0x77u
+#define HG_MARK_TARGET 0x1D48Cu
+#define HG_GONE 0x6CF10002u
+
+enum { HG_GOOD, HG_ASK, HG_EXIT, HG_PROC };
+
+static void hg_fork(ch_buf *f, int marked, int fault)
+{
+    static const uint32_t at[3] = { 0xD920u, 0xDD24u, 0x1C48Cu };
+    uint32_t word[3] = { 0x80810044u, 0x38210060u, 0x7C0802A6u };
+    unsigned k;
+    uint8_t *p;
+
+    if (marked)
+        word[2] = 0x48001000u; /* b 0x1D48C */
+    ch_buf_init(f);
+    ch_buf_zero(f, HG_DATA_OFF + HG_DATA_LEN);
+    p = f->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, HG_CODE_LEN, HG_CODE_LEN, HG_CODE_LEN, HG_CODE_OFF, 0);
+    ae_sechdr(p + 68, 0x3948u, HG_DATA_LEN, HG_DATA_LEN, HG_DATA_OFF, 1);
+    for (k = 0; k < 3u; k++) {
+        put32(p + HG_CODE_OFF + at[k], word[k]);
+        if (fault == (int)k + 1)
+            p[HG_CODE_OFF + at[k]] ^= 0x04;
+    }
+}
+
+/* the patched synthetic forks; their hashes are those of the bytes the behaviour cases below run */
+#define HG_SYN_OUT_SHA256 "891a370780ef217b567c2b5a98b282f20189f2e52d9e7f5c0f4a3261af8942b3"
+#define HG_SYN_OUT_MARKED_SHA256 "3d3306907c6d3826ae106d4982191f61d0b3ed23e7377f2a7de43e86cd4b62ad"
+
+static void hg_patch(ch_buf *f, int marked, int fault, int bad_hash, int runs)
+{
+    char in[65];
+    int i;
+
+    hg_fork(f, marked, fault);
+    ch_sha256_hex(f->p, f->len, in);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_hfs_gone_disk(f, bad_hash == 0 ? NO_SHA : in,
+                                      bad_hash == 1 ? NO_SHA : marked ? HG_SYN_OUT_MARKED_SHA256 : HG_SYN_OUT_SHA256,
+                                      marked);
+    g_hook_returned = 1;
+}
+
+static void hg_run_patch(int marked, int fault, int bad_hash, int runs)
+{
+    ch_buf f;
+
+    hg_patch(&f, marked, fault, bad_hash, runs);
+    ch_buf_free(&f);
+}
+
+static void case_hfsgd_patch_ok(void) { hg_run_patch(0, HG_GOOD, -1, 1); }
+static void case_hfsgd_marked_ok(void) { hg_run_patch(1, HG_GOOD, -1, 1); }
+static void case_hfsgd_twice(void) { hg_run_patch(0, HG_GOOD, -1, 2); }
+static void case_hfsgd_wrong_hash(void) { hg_run_patch(0, HG_GOOD, 0, 1); }
+static void case_hfsgd_wrong_result(void) { hg_run_patch(0, HG_GOOD, 1, 1); }
+static void case_hfsgd_wrong_ask(void) { hg_run_patch(0, HG_ASK, -1, 1); }
+static void case_hfsgd_wrong_exit(void) { hg_run_patch(0, HG_EXIT, -1, 1); }
+static void case_hfsgd_wrong_proc(void) { hg_run_patch(0, HG_PROC, -1, 1); }
+
+typedef struct {
+    uint8_t mem[0x5000];
+    uint32_t answer; /* what BSStoreConnGetInfo returns */
+    unsigned asked;
+} hg_world;
+
+static void hg_fail(const char *what, uint32_t at)
+{
+    fprintf(stderr, "gone disk: %s at 0x%x\n", what, (unsigned)at);
+    exit(2);
+}
+
+static uint32_t hg_get(const hg_world *w, uint32_t at)
+{
+    if (at > sizeof w->mem - 4u)
+        hg_fail("bad load", at);
+    return ch_rd32(w->mem + at);
+}
+
+static void hg_set(hg_world *w, uint32_t at, uint32_t v)
+{
+    if (at > sizeof w->mem - 4u)
+        hg_fail("bad store", at);
+    ch_wr32(w->mem + at, v);
+}
+
+/* Run from `pc` until the code comes to `stop` or `stop2`; the caller checks which, and the registers. */
+static uint32_t hg_exec(hg_world *w, const ch_buf *f, uint32_t pc, uint32_t stop, uint32_t stop2, uint32_t *r,
+                        uint32_t *lr)
+{
+    uint32_t ctr = 0;
+    int eq = 0;
+    unsigned steps, k;
+
+    for (steps = 0; steps < 200u; steps++) {
+        uint32_t i, op, rd, ra, simm, next = pc + 4u;
+
+        if (pc == stop || pc == stop2)
+            return pc;
+        if (HG_CODE_OFF + pc + 4u > f->len)
+            hg_fail("left the file", pc);
+        i = ch_rd32(f->p + HG_CODE_OFF + pc);
+        op = i >> 26;
+        rd = (i >> 21) & 31u;
+        ra = (i >> 16) & 31u;
+        simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : (i & 0xFFFFu);
+        if (i == 0x7C0802A6u) {
+            r[0] = *lr;
+        } else if (i == 0x7C0903A6u) {
+            ctr = r[0];
+        } else if (i == 0x7D8903A6u) {
+            ctr = r[12];
+        } else if (i == 0x4E800020u) {
+            next = *lr;
+        } else if (i == 0x60000000u) {
+            ;
+        } else if (op == 14) {
+            r[rd] = (ra ? r[ra] : 0) + simm;
+        } else if (op == 15) {
+            r[rd] = (ra ? r[ra] : 0) + (i << 16);
+        } else if (op == 32) {
+            r[rd] = hg_get(w, r[ra] + simm);
+        } else if (op == 36) {
+            hg_set(w, r[ra] + simm, r[rd]);
+        } else if (op == 37) {
+            hg_set(w, r[ra] + simm, r[rd]);
+            r[ra] += simm;
+        } else if (op == 11 && rd == 0) {
+            eq = r[ra] == simm;
+        } else if (op == 10 && rd == 0) {
+            eq = r[ra] == (i & 0xFFFFu);
+        } else if (op == 31 && rd == 0 && ((i >> 1) & 0x3FFu) == 32) {
+            eq = r[ra] == r[(i >> 11) & 31u];
+        } else if (op == 16 && (i >> 16) == 0x4182u) {
+            if (eq)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4082u) {
+            if (!eq)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4200u) {
+            if (--ctr != 0)
+                next = pc + (simm & ~3u);
+        } else if (op == 18) {
+            uint32_t d = i & 0x03FFFFFCu, to = pc + ((d & 0x02000000u) ? (d | 0xFC000000u) : d);
+
+            if ((i & 1u) == 0) {
+                next = to;
+            } else {
+                if (to != 0x221E4u)
+                    hg_fail("unknown call", pc);
+                w->asked++;
+                if (r[3] != HG_CONN || r[4] < r[1] + 0x40u || r[4] + 0x208u > r[1] + 0x260u)
+                    hg_fail("BSStoreConnGetInfo: connection or room for the answer", pc);
+                memset(w->mem + r[4], 0xEE, 0x208);
+                hg_set(w, r[1] + 20u, r[2]);
+                hg_set(w, r[1] + 8u, 0xDEAD0008u);
+                *lr = pc + 4u;
+                for (k = 0; k <= 12u; k++)
+                    if (k != 1u)
+                        r[k] = 0xDEAD0000u + k;
+                r[3] = w->answer;
+            }
+        } else {
+            hg_fail("unknown instruction", pc);
+        }
+        pc = next;
+    }
+    hg_fail("no end", pc);
+#ifdef _MSC_VER
+#pragma warning(suppress : 4702) /* needed where hg_fail is not inlined, unreachable where it is */
+#endif
+    return 0;
+}
+
+static unsigned hg_slots_holding(const hg_world *w, uint32_t vol)
+{
+    unsigned k, n = 0;
+
+    for (k = 0; k < 4u; k++)
+        n += hg_get(w, HG_SLOTS + 4u * k) == vol;
+    return n;
+}
+
+/* VolumeUnmount's start: the volume at 68(r1), its connection at 72(r1) */
+static void hg_ask(hg_world *w, const ch_buf *f, uint32_t vol, uint32_t answer)
+{
+    uint32_t r[32] = { 0 }, lr = HG_LR;
+    unsigned asked = w->asked;
+
+    r[1] = HG_SP;
+    r[2] = HG_R2;
+    hg_set(w, HG_SP + 68, vol);
+    hg_set(w, HG_SP + 72, HG_CONN);
+    w->answer = answer;
+    hg_exec(w, f, 0xD920u, 0xD924u, 0xD924u, r, &lr);
+    if (w->asked != asked + 1u || r[1] != HG_SP || r[2] != HG_R2 || r[4] != vol || hg_get(w, HG_SP + 68) != vol
+        || hg_get(w, HG_SP + 72) != HG_CONN)
+        hg_fail("VolumeUnmount must go on as before", 0xD920u);
+}
+
+static void hg_leave(hg_world *w, const ch_buf *f, uint32_t vol, uint32_t result)
+{
+    uint32_t r[32] = { 0 }, lr = HG_LR;
+
+    r[1] = HG_SP;
+    r[2] = HG_R2;
+    r[3] = result;
+    hg_set(w, HG_SP + 68, vol);
+    hg_exec(w, f, 0xDD24u, 0xDD28u, 0xDD28u, r, &lr);
+    if (r[1] != HG_SP + 96u || r[2] != HG_R2 || r[3] != result || lr != HG_LR)
+        hg_fail("VolumeUnmount must return as before", 0xDD24u);
+}
+
+/* the write routine, entered as the cache enters it: 1 = answered 0 itself, 0 = went on */
+static int hg_write(hg_world *w, const ch_buf *f, uint32_t vol, int marked)
+{
+    uint32_t r[32] = { 0 }, lr = HG_LR, k, on = marked ? HG_MARK_TARGET : 0x1C490u, got;
+
+    r[1] = HG_SP;
+    r[2] = HG_R2;
+    for (k = 3; k <= 9u; k++)
+        r[k] = 0x1000u + k;
+    r[3] = vol;
+    got = hg_exec(w, f, 0x1C48Cu, on, HG_LR, r, &lr);
+    for (k = 4; k <= 9u; k++)
+        if (r[k] != 0x1000u + k)
+            hg_fail("the write routine's arguments must be kept", 0x1C48Cu);
+    if (r[1] != HG_SP || r[2] != HG_R2 || lr != HG_LR)
+        hg_fail("stack, TOC and return address must be kept", 0x1C48Cu);
+    if (got == HG_LR) {
+        if (r[3] != 0)
+            hg_fail("a write for a gone disk must answer 0", 0x1C48Cu);
+        return 1;
+    }
+    if (r[3] != vol || (!marked && r[0] != HG_LR))
+        hg_fail("the write routine must go on as before", 0x1C48Cu);
+    return 0;
+}
+
+static void hg_rules(int marked)
+{
+    static hg_world w;
+    ch_buf f;
+    uint32_t k, a = 0x2800u, b = 0x2900u;
+
+    hg_patch(&f, marked, HG_GOOD, -1, 1);
+    memset(&w, 0, sizeof w);
+
+    hg_ask(&w, &f, a, 0);             /* the disk is there */
+    hg_ask(&w, &f, a, 0x6CF10003u);   /* other errors are not "gone" */
+    hg_ask(&w, &f, a, 0x2CF00001u);
+    hg_ask(&w, &f, a, 0xFFFFFFCEu);
+    if (hg_slots_holding(&w, 0) != 4u || hg_write(&w, &f, a, marked))
+        hg_fail("a disk that is there must be written", 1);
+    hg_ask(&w, &f, a, HG_GONE);
+    if (hg_slots_holding(&w, a) != 1u || !hg_write(&w, &f, a, marked) || hg_write(&w, &f, b, marked))
+        hg_fail("only the gone volume's writes are answered", 2);
+    hg_leave(&w, &f, b, 0);           /* another volume's unmount */
+    if (!hg_write(&w, &f, a, marked))
+        hg_fail("another volume's exit must not forget this one", 3);
+    hg_leave(&w, &f, a, 0xF5000903u); /* failed, e.g. busy: nothing stays behind */
+    if (hg_slots_holding(&w, 0) != 4u || hg_write(&w, &f, a, marked))
+        hg_fail("every exit forgets the volume", 4);
+    for (k = 0; k < 200u; k++) {
+        hg_ask(&w, &f, a + 4u * (k % 7u), HG_GONE);
+        hg_leave(&w, &f, a + 4u * (k % 7u), k & 1u);
+    }
+    if (hg_slots_holding(&w, 0) != 4u)
+        hg_fail("200 rounds must leave no word taken", 5);
+    for (k = 0; k < 4u; k++)
+        hg_ask(&w, &f, 0x3000u + 4u * k, HG_GONE);
+    hg_ask(&w, &f, b, HG_GONE);       /* no word left: the volume stays as D11E4 leaves it */
+    if (hg_slots_holding(&w, b) != 0 || hg_write(&w, &f, b, marked) || !hg_write(&w, &f, 0x300Cu, marked))
+        hg_fail("four volumes at once", 6);
+    ch_buf_free(&f);
+    g_hook_returned = 1;
+}
+
+static void case_hfsgd_rules(void) { hg_rules(0); }
+static void case_hfsgd_marked_rules(void) { hg_rules(1); }
+
+/* the real file, where a copy of HFSFileSystem's data fork has been taken off a golden image; the hashes in the
+ * operation check the bytes */
+static void case_hfsgd_real_ok(void)
+{
+    char path[1024];
+    uint8_t tmp[4096];
+    ch_buf d;
+    size_t n;
+    FILE *in;
+
+    snprintf(path, sizeof path, "%s/build/b12ops/HfsGone_in.data", GOLDENPATCH_SOURCE_ROOT);
+    in = fopen(path, "rb");
+    if (!in) {
+        printf("SKIP hfsgd_real_ok: %s missing\n", path);
+        g_skipped = 1;
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&d);
+    while ((n = fread(tmp, 1, sizeof tmp, in)) > 0)
+        ch_buf_put(&d, tmp, n);
+    fclose(in);
+    ch_stage4b_test_hfs_gone_disk(&d, NULL, NULL, 0);
+    ch_buf_free(&d);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ fscommon_failed_read_releases and
+ * hfsfs_gone_disk_close (B4 2.10). The appended code is run word by word on copies of D11E4's files (as the
+ * operations before them leave them) where those are present; the operations' own hashes check the bytes. The
+ * calls it makes are stubbed. */
+#define GC_R2 0x100u
+#define GC_SP 0x7000u
+#define GC_PATH 0x6000u
+#define GC_VOL 0x6100u
+#define GC_CONN 0x77u
+#define GC_GONE 0x6CF10002u
+#define GC_IOERR 0xF5000024u
+
+typedef struct {
+    uint8_t mem[0x8000];
+    uint32_t r[32], lr, ctr;
+    int eq;
+    const ch_buf *f;
+    /* the device and what was done to it */
+    uint32_t info_answer, write_error;
+    unsigned asked, flushes, written, dropped, released, unlocked;
+    int locked;                        /* FSCommon: the buffer's lock is held */
+    uint32_t lock_at;
+    uint32_t release_args[3];
+} gc_world;
+
+static void gc_fail(const char *what, uint32_t at)
+{
+    fprintf(stderr, "gone close: %s (0x%x)\n", what, (unsigned)at);
+    exit(2);
+}
+
+static uint32_t gc_get(const gc_world *w, uint32_t at)
+{
+    if (at > sizeof w->mem - 4u)
+        gc_fail("bad load", at);
+    return ch_rd32(w->mem + at);
+}
+
+static void gc_set(gc_world *w, uint32_t at, uint32_t v)
+{
+    if (at > sizeof w->mem - 4u)
+        gc_fail("bad store", at);
+    ch_wr32(w->mem + at, v);
+}
+
+static void gc_call(gc_world *w, uint32_t target);
+
+/* the unmount operation's four words, as its own code addresses them */
+static uint32_t gc_slots(const gc_world *w)
+{
+    uint32_t code = ch_rd32(w->f->p + 40 + 20), at = 0xD920u;
+
+    at += ch_rd32(w->f->p + code + at) & 0x03FFFFFCu;
+    return GC_R2 + (ch_rd32(w->f->p + code + at + 36u) & 0xFFFFu);
+}
+
+/* Run from pc until a return to stop, or the code comes to stop. */
+static void gc_run(gc_world *w, uint32_t pc, uint32_t stop)
+{
+    uint32_t code = ch_rd32(w->f->p + 40 + 20);
+    uint32_t *r = w->r;
+    unsigned steps;
+
+    for (steps = 0; steps < 500u; steps++) {
+        uint32_t i, op, rd, ra, simm, next = pc + 4u;
+
+        if (pc == stop)
+            return;
+        if ((size_t)code + pc + 4u > w->f->len)
+            gc_fail("left the file", pc);
+        i = ch_rd32(w->f->p + code + pc);
+        op = i >> 26;
+        rd = (i >> 21) & 31u;
+        ra = (i >> 16) & 31u;
+        simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : (i & 0xFFFFu);
+        if (i == 0x7C0802A6u) {
+            r[0] = w->lr;
+        } else if (i == 0x7C0803A6u) {
+            w->lr = r[0];
+        } else if (i == 0x7C0903A6u) {
+            w->ctr = r[0];
+        } else if (i == 0x7D8903A6u) {
+            w->ctr = r[12];
+        } else if (i == 0x4E800020u) {
+            next = w->lr;
+        } else if (i == 0x60000000u) {
+            ;
+        } else if (op == 14) {
+            r[rd] = (ra ? r[ra] : 0) + simm;
+        } else if (op == 15) {
+            r[rd] = (ra ? r[ra] : 0) + (i << 16);
+        } else if (op == 32) {
+            r[rd] = gc_get(w, r[ra] + simm);
+        } else if (op == 34) {
+            if (r[ra] + simm >= sizeof w->mem)
+                gc_fail("bad byte load", pc);
+            r[rd] = w->mem[r[ra] + simm];
+        } else if (op == 36) {
+            gc_set(w, r[ra] + simm, r[rd]);
+        } else if (op == 37) {
+            gc_set(w, r[ra] + simm, r[rd]);
+            r[ra] += simm;
+        } else if (op == 38) {
+            if (r[ra] + simm >= sizeof w->mem)
+                gc_fail("bad byte store", pc);
+            w->mem[r[ra] + simm] = (uint8_t)r[rd];
+        } else if (op == 11) {
+            w->eq = r[ra] == simm;
+        } else if (op == 10) {
+            w->eq = r[ra] == (i & 0xFFFFu);
+        } else if (op == 31 && (((i >> 1) & 0x3FFu) == 0 || ((i >> 1) & 0x3FFu) == 32)) {
+            w->eq = r[ra] == r[(i >> 11) & 31u];
+        } else if (op == 16) {
+            uint32_t bo = rd, to = pc + (((i & 0xFFFCu) ^ 0x8000u) - 0x8000u);
+
+            if (bo == 16u)
+                next = --w->ctr != 0 ? to : next;
+            else if (bo == 12u)
+                next = w->eq ? to : next;
+            else if (bo == 4u)
+                next = !w->eq ? to : next;
+            else
+                gc_fail("unknown condition", pc);
+        } else if (op == 18) {
+            uint32_t to = pc + (((i & 0x03FFFFFCu) ^ 0x02000000u) - 0x02000000u);
+
+            if ((i & 1u) && to < 0x22400u) { /* out of the appended code: D11E4's routines and glue */
+                gc_call(w, to);
+            } else {
+                if (i & 1u)
+                    w->lr = pc + 4u;
+                next = to;
+            }
+        } else {
+            gc_fail("unknown instruction", pc);
+        }
+        pc = next;
+    }
+    gc_fail("runs for ever", pc);
+}
+
+static void gc_call(gc_world *w, uint32_t target)
+{
+    unsigned k;
+
+    if (target == 0x221E4u) {          /* BSStoreConnGetInfo(connection, answer) */
+        if (w->r[3] != GC_CONN)
+            gc_fail("the store of another volume asked", target);
+        w->asked++;
+        gc_set(w, w->r[1] + 20u, w->r[2]); /* the glue saves the TOC and leaves the other library's in r2 */
+        w->r[2] = 0xDEADu;
+        w->r[3] = w->info_answer;
+    } else if (target == 0x1D5C8u) {   /* FlushPath(path) */
+        uint32_t vol = gc_get(w, w->r[3] + 64u);
+        int noted = 0;
+
+        for (k = 0; k < 4u; k++)
+            noted |= gc_get(w, gc_slots(w) + 4u * k) == vol;
+        w->flushes++;
+        if (noted) {
+            w->dropped++;
+            w->r[3] = 0;
+        } else {
+            w->written++;
+            w->r[3] = w->write_error;
+        }
+    } else if (target == 0xF27Cu) {    /* DoBlockRelease(cache, buffer, flags) */
+        w->released++;
+        for (k = 0; k < 3u; k++)
+            w->release_args[k] = w->r[3 + k];
+        if (!w->locked)
+            gc_fail("a block is released only while its lock is held", target);
+        w->r[3] = 0;                   /* and, as D11E4's, comes back with the lock still held */
+    } else if (target == 0x17944u) {   /* CacheReleaseLockedSection(buffer+100) */
+        if (!w->locked || w->r[3] != w->lock_at)
+            gc_fail("a lock is given up that is not held", target);
+        w->locked = 0;
+        w->unlocked++;
+        w->r[3] = 0;
+    } else {
+        gc_fail("unexpected call", target);
+    }
+    w->r[0] = 0xDEADu;
+    for (k = 4; k <= 12u; k++)
+        w->r[k] = 0xDEAD0000u + k;
+    w->ctr = 0xDEADu;
+}
+
+static int gc_load(const char *rel, ch_buf *d)
+{
+    char path[1024];
+    uint8_t tmp[4096];
+    size_t n;
+    FILE *in;
+
+    snprintf(path, sizeof path, "%s/build/b12ops/%s", GOLDENPATCH_SOURCE_ROOT, rel);
+    in = fopen(path, "rb");
+    if (!in) {
+        printf("SKIP: %s missing\n", path);
+        g_skipped = 1;
+        g_hook_returned = 1;
+        return 0;
+    }
+    ch_buf_init(d);
+    while ((n = fread(tmp, 1, sizeof tmp, in)) > 0)
+        ch_buf_put(d, tmp, n);
+    fclose(in);
+    return 1;
+}
+
+static void gc_refusal(int which, int wrong_hash)
+{
+    ch_buf f;
+    char in[65];
+
+    ch_buf_init(&f);
+    ch_buf_zero(&f, 0x23000u);
+    put32(f.p + 40 + 20, 0x80u);
+    ch_sha256_hex(f.p, f.len, in);
+    if (which == 0)
+        ch_stage4b_test_fs_read_release(&f, wrong_hash ? NO_SHA : in, NO_SHA);
+    else
+        ch_stage4b_test_hfs_gone_close(&f, wrong_hash ? NO_SHA : in, NO_SHA, 0);
+    ch_buf_free(&f);
+    g_hook_returned = 1;
+}
+
+static void case_fsrr_wrong_hash(void) { gc_refusal(0, 1); }
+static void case_fsrr_wrong_bytes(void) { gc_refusal(0, 0); }
+static void case_hfsgc_wrong_hash(void) { gc_refusal(1, 1); }
+static void case_hfsgc_wrong_bytes(void) { gc_refusal(1, 0); }
+
+static void case_fsrr_real(void)
+{
+    static const uint32_t errors[4] = { GC_IOERR, 0x6CF10003u, 0xF500FFD8u /* eofErr */, 0xF5000401u };
+    static gc_world w;
+    ch_buf f;
+    unsigned e;
+
+    if (!gc_load("FsReadRel_in.data", &f))
+        return;
+    ch_stage4b_test_fs_read_release(&f, NULL, NULL);
+    {
+        /* the file's own convention: DoBlockRelease returns with the lock held, its callers give it up
+         * (CacheBlkRelease, code+0xD2D8 then +0xD2FC; SatisfyRead's success path, +0xC990 then +0xC9B4) */
+        uint32_t code = ch_rd32(f.p + 40 + 20);
+        static const uint32_t pair[2][2] = { { 0xD2D8u, 0xD2FCu }, { 0xC990u, 0xC9B4u } };
+
+        for (e = 0; e < 2u; e++)
+            if (ch_rd32(f.p + code + pair[e][0]) != ch_ppc_branch(pair[e][0], 0xF27Cu, 1) ||
+                ch_rd32(f.p + code + pair[e][1]) != ch_ppc_branch(pair[e][1], 0x17944u, 1))
+                gc_fail("D11E4 no longer releases the lock after DoBlockRelease", pair[e][0]);
+    }
+    for (e = 0; e < 4u; e++) {
+        /* GetBlkAndDoIO's way out after an error, at code+0xCDCC */
+        memset(&w, 0, sizeof w);
+        w.f = &f;
+        w.r[1] = GC_SP;
+        w.r[2] = GC_R2;
+        gc_set(&w, GC_SP + 104u, errors[e]);
+        gc_set(&w, GC_SP + 200u, 0x1111u);
+        gc_set(&w, GC_SP + 108u, 0x2222u);
+        w.mem[GC_SP + 68u] = 1;
+        w.locked = 1;
+        w.lock_at = 0x2222u + 100u;
+        gc_run(&w, 0xCDCCu, 0xCE38u);  /* through the routine's way out, which gives the lock up */
+        if (w.locked || w.unlocked != 1u)
+            gc_fail("the buffer's lock must be given up, once", e);
+        if (errors[e] == 0xF500FFD8u) {
+            if (w.released != 0 || w.mem[GC_SP + 68u] != 1)
+                gc_fail("eofErr: D11E4 has released, nothing more", e);
+        } else if (w.released != 1 || w.release_args[0] != 0x1111u || w.release_args[1] != 0x2222u ||
+                   w.release_args[2] != 4u || w.mem[GC_SP + 68u] != 1) {
+            gc_fail("a failed read releases its block, once", e);
+        }
+        if (gc_get(&w, GC_SP + 104u) != errors[e] || w.r[1] != GC_SP)
+            gc_fail("the error must stay", e);
+        /* SatisfyRead's, at code+0xC944 (not reached for eofErr) */
+        if (errors[e] == 0xF500FFD8u)
+            continue;
+        memset(&w, 0, sizeof w);
+        w.f = &f;
+        w.r[1] = GC_SP;
+        w.r[2] = GC_R2;
+        gc_set(&w, GC_SP + 132u, 0x3333u);
+        gc_set(&w, GC_SP + 136u, 0x4444u);
+        gc_set(&w, GC_SP + 140u, errors[e]);
+        w.mem[GC_SP + 68u] = 1;
+        w.locked = 1;
+        w.lock_at = 0x4444u + 100u;
+        gc_run(&w, 0xC944u, 0xC9FCu);
+        if (w.locked || w.unlocked != 1u)
+            gc_fail("a mapped read's lock must be given up, once", e);
+        if (w.released != 1 || w.release_args[0] != 0x3333u || w.release_args[1] != 0x4444u ||
+            w.release_args[2] != 4u || w.mem[GC_SP + 68u] != 1 || gc_get(&w, GC_SP + 140u) != errors[e])
+            gc_fail("a failed mapped read releases its block and keeps its error", e);
+    }
+    ch_buf_free(&f);
+    g_hook_returned = 1;
+}
+
+/* one close: the flush at its call site, then its way out with `later` as what the close would answer */
+static uint32_t gc_close(gc_world *w, int mapped, uint32_t path, uint32_t later, uint32_t *flush_answer)
+{
+    uint32_t site = mapped ? 0xFA8u : 0x8598u, out = mapped ? 0x1314u : 0x88F8u;
+    uint32_t cb_at = mapped ? 104u : 64u, frame = mapped ? 80u : 96u;
+    unsigned k;
+
+    for (k = 3; k <= 12u; k++)
+        w->r[k] = 0;
+    w->r[1] = GC_SP;
+    w->r[2] = GC_R2;
+    w->r[3] = path;
+    w->lr = 0x5A5A5A5Cu;
+    gc_set(w, GC_SP + cb_at, path);
+    gc_run(w, site, site + 4u);
+    if (w->r[1] != GC_SP || w->r[2] != GC_R2)
+        gc_fail("stack and TOC must be kept", site);
+    *flush_answer = w->r[3];
+    if (*flush_answer == 0)
+        w->r[3] = later;
+    gc_run(w, out, out + 4u);
+    if (w->r[1] != GC_SP + frame)
+        gc_fail("the way out must pop the frame", out);
+    return w->r[3];
+}
+
+static uint32_t gc_taken(const gc_world *w)
+{
+    uint32_t n = 0;
+    unsigned k;
+
+    for (k = 0; k < 4u; k++)
+        n += gc_get(w, gc_slots(w) + 4u * k) != 0;
+    return n;
+}
+
+static void gc_rules(int mapped, int marked)
+{
+    static const uint32_t there[4] = { 0, 0x6CF10003u, 0x2CF00001u, 0xFFFFFFCEu }; /* answers of a disk that is there */
+    static gc_world w;
+    ch_buf f;
+    uint32_t got, flush;
+    unsigned k;
+
+    /* marked: with F-54 (hfsfs_busy_unmount_mark) applied first, then the unmount operation here */
+    if (!gc_load(marked ? "HfsGoneMarked_in.data" : "HfsClose_in.data", &f))
+        return;
+    if (marked)
+        ch_stage4b_test_hfs_gone_disk(&f, NULL, NULL, 1);
+    ch_stage4b_test_hfs_gone_close(&f, NULL, NULL, marked);
+    memset(&w, 0, sizeof w);
+    w.f = &f;
+    gc_set(&w, GC_PATH + 64u, GC_VOL);
+    gc_set(&w, GC_VOL + 116u, GC_CONN);
+
+    got = gc_close(&w, mapped, GC_PATH, 0, &flush);
+    if (got != 0 || flush != 0 || w.asked != 0 || w.written != 1 || w.flushes != 1)
+        gc_fail("a flush that works is all there is", 1);
+
+    w.write_error = GC_IOERR;
+    for (k = 0; k < 4u; k++) {
+        w.asked = w.written = w.dropped = w.flushes = 0;
+        w.info_answer = there[k];
+        got = gc_close(&w, mapped, GC_PATH, 0, &flush);
+        if (got != GC_IOERR || flush != GC_IOERR || w.flushes != 1 || w.written != 1 || w.dropped != 0 ||
+            w.asked != 1 || gc_taken(&w) != 0)
+            gc_fail("disk there and a write error: the close fails as before, nothing dropped", k);
+    }
+
+    w.info_answer = GC_GONE;
+    w.asked = w.written = w.dropped = w.flushes = 0;
+    got = gc_close(&w, mapped, GC_PATH, 0, &flush);
+    if (flush != 0 || got != GC_IOERR || w.flushes != 2 || w.written != 1 || w.dropped != 1 || gc_taken(&w) != 0)
+        gc_fail("gone: the close goes on, answers the error once, keeps no word", 2);
+    got = gc_close(&w, mapped, GC_PATH, 0, &flush);
+    if (got != GC_IOERR)
+        gc_fail("the error again for a new close of a gone disk's changed file", 3);
+    w.write_error = 0;
+    got = gc_close(&w, mapped, GC_PATH, 0, &flush);
+    if (got != 0)
+        gc_fail("the first error is answered once only", 4);
+    w.write_error = GC_IOERR;
+    got = gc_close(&w, mapped, GC_PATH, 0xF5000402u, &flush);
+    if (got != GC_IOERR)
+        gc_fail("the first error wins over a later one", 5);
+    for (k = 0; k < 200u; k++)
+        (void)gc_close(&w, mapped, GC_PATH, 0, &flush);
+    if (flush != 0 || gc_taken(&w) != 0)
+        gc_fail("200 closes leave nothing taken", 6);
+    for (k = 0; k < 4u; k++)
+        gc_set(&w, gc_slots(&w) + 4u * k, 0x9000u + k);
+    w.dropped = 0;
+    got = gc_close(&w, mapped, GC_PATH, 0, &flush);
+    if (got != GC_IOERR || flush != GC_IOERR || w.dropped != 0)
+        gc_fail("no word free: as D11E4", 7);
+    for (k = 0; k < 4u; k++)
+        if (gc_get(&w, gc_slots(&w) + 4u * k) != 0x9000u + k)
+            gc_fail("another volume's word must stay", 8);
+    ch_buf_free(&f);
+    g_hook_returned = 1;
+}
+
+static void case_hfsgc_stream(void) { gc_rules(0, 0); }
+static void case_hfsgc_mapped(void) { gc_rules(1, 0); }
+static void case_hfsgc_marked(void) { gc_rules(0, 1); }
+
+/* ------------------------------------------------------------------ inputdevices_removed_ends_plugin (B4 2.10)
+ * Refusals on made-up input, the real file where a copy is present, and the appended code run word by word with
+ * stubs for the calls it makes. */
+#define ID_SITES 7u
+static const uint32_t id_at[ID_SITES] = { 0x634u, 0x86Cu, 0xFB4u, 0x1250u, 0x129Cu, 0x12ACu, 0xFB8u };
+static const uint32_t id_word[ID_SITES] = { 0x38800168u, 0x806100ACu, 0x48001035u, 0x4BFFF7A9u, 0x480000CCu,
+                                            0x8082FF80u, 0x80410014u };
+
+/* a buffer with a code offset where the operation reads it and the six words; no PEF beyond that */
+static void id_refusal(int wrong_site, int bad_hash)
+{
+    ch_buf f;
+    char in[65];
+    unsigned k;
+
+    ch_buf_init(&f);
+    ch_buf_zero(&f, 0x2000u);
+    put32(f.p + 40 + 20, 0x80u);
+    for (k = 0; k < ID_SITES; k++)
+        put32(f.p + 0x80u + id_at[k], (int)k == wrong_site ? id_word[k] ^ 4u : id_word[k]);
+    ch_sha256_hex(f.p, f.len, in);
+    ch_stage4b_test_indev_removed(&f, bad_hash ? NO_SHA : in, NO_SHA);
+    g_hook_returned = 1;
+}
+
+static void case_indev_wrong_hash(void) { id_refusal(-1, 1); }
+static void case_indev_wrong_size(void) { id_refusal(0, 0); }
+static void case_indev_wrong_keep(void) { id_refusal(1, 0); }
+static void case_indev_wrong_find(void) { id_refusal(3, 0); }
+static void case_indev_wrong_none(void) { id_refusal(4, 0); }
+static void case_indev_wrong_gone(void) { id_refusal(5, 0); }
+static void case_indev_wrong_call(void) { id_refusal(2, 0); }
+static void case_indev_wrong_after(void) { id_refusal(6, 0); }
+
+static void id_real(int runs)
+{
+    char path[1024];
+    uint8_t tmp[4096];
+    ch_buf d;
+    size_t n;
+    FILE *f;
+    int i;
+
+    snprintf(path, sizeof path, "%s/build/b12ops/InDev_in.data", GOLDENPATCH_SOURCE_ROOT);
+    f = fopen(path, "rb");
+    if (!f) {
+        printf("SKIP indev real: %s missing\n", path);
+        g_skipped = 1;
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&d);
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0)
+        ch_buf_put(&d, tmp, n);
+    fclose(f);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_indev_removed(&d, NULL, NULL);
+    ch_buf_free(&d);
+    g_hook_returned = 1;
+}
+
+static void case_indev_real_ok(void) { id_real(1); }
+
+static void case_indev_real_twice(void) { id_real(2); }
+
+#define ID_BASE 0x1FFCu
+#define ID_R2 0x3000u
+#define ID_SLOT 0x200u /* RegistryEntryDelete's pointer, relative to r2 */
+#define ID_SP 0x6000u  /* the frame of DoGetEvents and of the set-up */
+#define ID_SP2 0x7000u /* the frame of a removal */
+#define ID_SP3 0x5000u /* the frame of a second request */
+#define ID_HEAD 0x3100u /* the variable that holds the first record */
+#define ID_LR 0x5A5A5A5Cu
+#define ID_LOCK 0x10C4u
+#define ID_POOL 0x9001u
+#define ID_DELETE_TV 0xDE1E7Eu
+#define ID_TERM_TV 0x7E2Au
+#define ID_GET_TV 0x6E7Eu
+#define ID_REMOVED 0x80000000u
+
+enum { ID_WLOCK = 1, ID_WUNLOCK, ID_RLOCK, ID_RUNLOCK, ID_INSERT, ID_TERMINATE, ID_EVENTS, ID_EVENTS_BACK,
+       ID_UNLOAD, ID_DELETE, ID_DISPOSE };
+
+typedef struct id_world id_world;
+struct id_world {
+    uint8_t mem[0x8000];
+    int32_t unlock_answer;
+    unsigned readers, writer;
+    unsigned fail_stwcx;           /* this many stwcx. lose their reservation */
+    uint32_t reserved;
+    void (*during)(id_world *);    /* what happens while the plug-in waits for an event, once */
+    unsigned n;
+    struct { int what; uint32_t a, b; } call[64];
+    uint32_t w[139], at[139], entry[5];
+};
+
+/* the word at a code address of the new routines, or -1 */
+static int id_word_at(const id_world *w, uint32_t pc)
+{
+    int i;
+
+    for (i = 0; i < 139; i++)
+        if (w->at[i] == pc)
+            return i;
+    return -1;
+}
+
+static void id_fail(const char *what, uint32_t at)
+{
+    fprintf(stderr, "input device removal: %s at 0x%x\n", what, (unsigned)at);
+    exit(2);
+}
+
+static uint32_t id_get(const id_world *w, uint32_t at)
+{
+    if (at > sizeof w->mem - 4u)
+        id_fail("bad load", at);
+    return ch_rd32(w->mem + at);
+}
+
+static void id_set(id_world *w, uint32_t at, uint32_t v)
+{
+    if (at > sizeof w->mem - 4u)
+        id_fail("bad store", at);
+    ch_wr32(w->mem + at, v);
+}
+
+static void id_call(id_world *w, int what, uint32_t a, uint32_t b)
+{
+    if (w->n >= 64u)
+        id_fail("too many calls", (uint32_t)what);
+    w->call[w->n].what = what;
+    w->call[w->n].a = a;
+    w->call[w->n].b = b;
+    w->n++;
+}
+
+/* Run from `pc` until the code comes to `stop`. */
+static void id_exec(id_world *w, uint32_t pc, uint32_t stop, uint32_t *r, uint32_t *lr)
+{
+    int eq = 0;
+    unsigned steps, k;
+
+    for (steps = 0; steps < 4000u; steps++) {
+        uint32_t i, op, rd, ra, simm, next = pc + 4u;
+
+        if (pc == stop)
+            return;
+        if (id_word_at(w, pc) < 0)
+            id_fail("left the new code", pc);
+        i = w->w[id_word_at(w, pc)];
+        op = i >> 26;
+        rd = (i >> 21) & 31u;
+        ra = (i >> 16) & 31u;
+        simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : (i & 0xFFFFu);
+        if (i == 0x7C0802A6u) {
+            r[0] = *lr;
+        } else if (i == 0x7C0803A6u) {
+            *lr = r[0];
+        } else if (i == 0x4E800020u) {
+            next = *lr;
+        } else if (i == 0x54C6103Au) {
+            r[6] <<= 2;
+        } else if (i == 0x7CC5302Eu) {
+            r[6] = id_get(w, r[5] + r[6]);
+        } else if (i == 0x7CAC2B78u) {
+            r[12] = r[5];
+        } else if (i == 0x7D805828u) {                 /* lwarx r12,0,r11 */
+            r[12] = id_get(w, r[11]);
+            w->reserved = r[11];
+        } else if (i == 0x7C00592Du || i == 0x7D80592Du) { /* stwcx. rd,0,r11 */
+            eq = w->reserved == r[11] && w->fail_stwcx == 0;
+            if (w->fail_stwcx != 0)
+                w->fail_stwcx--;
+            if (eq)
+                id_set(w, r[11], r[rd]);
+            w->reserved = 0;
+        } else if (op == 14) {
+            r[rd] = (ra ? r[ra] : 0) + simm;
+        } else if (op == 15) {
+            r[rd] = (ra ? r[ra] : 0) + (simm << 16);
+        } else if (op == 25) {
+            r[ra] = r[rd] | ((i & 0xFFFFu) << 16);
+        } else if (op == 32) {
+            r[rd] = id_get(w, (ra ? r[ra] : 0) + simm);
+        } else if (op == 36) {
+            id_set(w, r[ra] + simm, r[rd]);
+        } else if (op == 37) {
+            id_set(w, r[ra] + simm, r[rd]);
+            r[ra] += simm;
+        } else if (op == 11 && rd == 0) {
+            eq = r[ra] == simm;
+        } else if (op == 16 && (i >> 16) == 0x4182u) {
+            if (eq)
+                next = pc + simm;
+        } else if (op == 16 && ((i >> 16) == 0x4082u || (i >> 16) == 0x40A2u)) {
+            if (!eq)
+                next = pc + (simm & ~3u);
+        } else if (op == 18) {
+            uint32_t d = i & 0x03FFFFFCu, to = pc + ((d & 0x02000000u) ? (d | 0xFC000000u) : d), res = 0;
+
+            if ((i & 1u) == 0) {
+                next = to;
+            } else if (id_word_at(w, to) >= 0) {
+                *lr = pc + 4u;
+                next = to;
+            } else {
+                if (to == 0x1F88u) {
+                    if (w->writer || w->readers)
+                        id_fail("the writer would wait for a request that waits for input", pc);
+                    w->writer = 1;
+                    id_call(w, ID_WLOCK, r[3], 0);
+                } else if (to == 0x1FA0u) {
+                    w->writer = 0;
+                    id_call(w, ID_WUNLOCK, r[3], 0);
+                    res = (uint32_t)w->unlock_answer;
+                } else if (to == 0x1DD8u) {
+                    if (w->writer)
+                        id_fail("a reader while the writer holds the lock", pc);
+                    w->readers++;
+                    id_call(w, ID_RLOCK, r[3], 0);
+                } else if (to == 0x1E50u) {
+                    if (w->readers == 0)
+                        id_fail("release of a lock that is not held", pc);
+                    w->readers--;
+                    id_call(w, ID_RUNLOCK, r[3], 0);
+                } else if (to == 0x0000u) {            /* AddDeviceToDeviceList */
+                    if (!w->writer)
+                        id_fail("the record goes on the list without the write lock", pc);
+                    id_call(w, ID_INSERT, r[3], id_get(w, r[3] + 360u));
+                    id_set(w, r[3], id_get(w, ID_HEAD));
+                    id_set(w, ID_HEAD, r[3]);
+                } else if (to == 0x1EB0u) {
+                    if (r[3] > sizeof w->mem - 16u || r[4] > sizeof w->mem - 16u)
+                        id_fail("RegEntryRefIsEqual's arguments", pc);
+                    res = memcmp(w->mem + r[3], w->mem + r[4], 16) == 0;
+                } else if (to == 0x1FE8u) {
+                    if (r[12] == ID_TERM_TV) {
+                        id_call(w, ID_TERMINATE, 0, 0);
+                    } else if (r[12] == ID_DELETE_TV) {
+                        id_call(w, ID_DELETE, r[3], 0);
+                    } else if (r[12] == ID_GET_TV) {
+                        void (*during)(id_world *) = w->during;
+
+                        if (w->readers || w->writer)
+                            id_fail("the plug-in is called with the lock held", pc);
+                        for (k = 4u; k < 8u; k++)
+                            if (r[k] != 0xA000u + k)
+                                id_fail("GetEvents' arguments", k);
+                        id_call(w, ID_EVENTS, r[3], 0);
+                        res = r[3] + 1u;
+                        w->during = NULL;
+                        if (during)
+                            during(w);
+                        id_call(w, ID_EVENTS_BACK, res - 1u, 0);
+                    } else {
+                        id_fail("call through an unknown pointer", pc);
+                    }
+                } else if (to == 0x1F58u) {
+                    id_call(w, ID_UNLOAD, r[3], id_get(w, r[3]));
+                } else if (to == 0x1FB8u) {
+                    id_call(w, ID_DISPOSE, id_get(w, r[5]), r[4]);
+                    if (r[3] != ID_POOL || r[5] != r[1] + 60u)
+                        id_fail("MemDisposeFixed's arguments", pc);
+                } else {
+                    id_fail("unknown call", pc);
+                }
+                /* what a call may change; glue leaves the caller's r2 at 20(r1) */
+                *lr = pc + 4u;
+                id_set(w, r[1] + 20u, r[2]);
+                id_set(w, r[1] + 8u, *lr);
+                for (k = 24u; k < 56u; k += 4u)
+                    id_set(w, r[1] + k, 0xDEAD0000u + k);
+                for (k = 0; k <= 12u; k++)
+                    if (k != 1u)
+                        r[k] = 0xDEAD0000u + k;
+                /* every import comes back with another TOC, until the code takes its own from 20(r1) again;
+                 * AddDeviceToDeviceList is in the same fragment */
+                r[2] = to == 0x0000u ? ID_R2 : 0xDEAD0002u;
+                r[3] = res;
+                eq = 0;
+            }
+        } else {
+            id_fail("unknown instruction", pc);
+        }
+        pc = next;
+    }
+    id_fail("no end", pc);
+}
+
+static void id_reset(id_world *w)
+{
+    memset(w, 0, sizeof *w);
+    ch_stage4b_test_indev_code(ID_BASE, ID_SLOT, w->w, w->at, w->entry);
+    id_set(w, ID_R2 - 36u, ID_LOCK);
+    id_set(w, ID_R2 - 68u, ID_HEAD);
+    id_set(w, ID_R2 - 128u, 0x3600u);
+    id_set(w, 0x3600u, ID_POOL);
+    id_set(w, ID_R2 + ID_SLOT, ID_DELETE_TV);
+}
+
+/* a record of 368 bytes: next, the node it was set up for, a Terminate and a connection */
+static void id_record(id_world *w, uint32_t rec, uint32_t next, uint32_t node, uint32_t term, uint32_t conn)
+{
+    unsigned k;
+
+    id_set(w, rec, next);
+    for (k = 0; k < 4u; k++)
+        id_set(w, rec + 304u + 4u * k, node + k);
+    id_set(w, rec + 344u, term);
+    id_set(w, rec + 360u, conn);
+    id_set(w, rec + 364u, 0);
+}
+
+/* the set-up, from where the record is complete until it is on the list */
+static void id_add(id_world *w, uint32_t sp, uint32_t rec, uint32_t chosen)
+{
+    uint32_t r[32] = { 0 }, lr = ID_LR;
+
+    r[1] = sp;
+    r[2] = ID_R2;
+    id_set(w, sp + 172u, rec);
+    id_set(w, sp + 80u, 0x3500u);
+    id_set(w, sp + 168u, chosen);
+    id_set(w, 0x3500u, 0xC0u);
+    id_set(w, 0x3504u, 0xC1u);
+    id_set(w, 0x3508u, 0xC2u);
+    id_exec(w, w->entry[0], 0x874u, r, &lr);
+    if (r[1] != sp || r[2] != ID_R2)
+        id_fail("the set-up must keep stack and TOC", rec);
+    if (w->writer)
+        id_fail("the set-up must release the lock", rec);
+}
+
+/* The instruction of DoGetEvents after its call of the plug-in, run on the caller's registers: D11E4's
+ * "lwz r2,20(r1)" or a nop. DoGetEvents' own frame holds no TOC there once the call is made from another frame. */
+static void id_after_call(const id_world *w, uint32_t word, uint32_t *r)
+{
+    if (word == 0x80410014u)
+        r[2] = id_get(w, r[1] + 20u);
+    else if (word != 0x60000000u)
+        id_fail("unknown instruction after the call of the plug-in", word);
+    if (r[2] != ID_R2)
+        id_fail("DoGetEvents goes on without the server's TOC", r[2]);
+}
+
+/* DoGetEvents as the accept task runs it: under the read lock, with the record found */
+static void id_events(id_world *w, uint32_t sp, uint32_t rec, uint32_t arg)
+{
+    uint32_t r[32] = { 0 }, lr = ID_LR, k, held = w->readers;
+
+    w->readers++; /* InputDevicesAcceptProc's BeginReadLockedSection */
+    r[1] = sp;
+    r[2] = ID_R2;
+    r[3] = arg;
+    for (k = 4u; k < 8u; k++)
+        r[k] = 0xA000u + k;
+    r[12] = ID_GET_TV;
+    id_set(w, sp + 56u, rec);
+    id_set(w, sp + 20u, 0); /* what the live fault had there */
+    id_exec(w, w->entry[4], ID_LR, r, &lr);
+    id_after_call(w, ch_stage4b_test_indev_after_call(), r);
+    if (r[1] != sp || r[2] != ID_R2 || lr != ID_LR || r[3] != arg + 1u)
+        id_fail("the call must keep stack, TOC and return address and hand the result back", rec);
+    if (w->readers != held + 1u)
+        id_fail("the call must come back with the read lock", rec);
+    w->readers--; /* InputDevicesAcceptProc's EndReadLockedSection */
+}
+
+/* the removal's lookup, entered by the bl that stood for FindDeviceByRegEntryRef */
+static uint32_t id_find(id_world *w, uint32_t node, uint32_t *out)
+{
+    uint32_t r[32] = { 0 }, lr = ID_LR, k;
+
+    for (k = 0; k < 4u; k++)
+        id_set(w, 0x3300u + 4u * k, node + k);
+    id_set(w, 0x3400u, 0x12345678u);
+    r[1] = ID_SP2;
+    r[2] = ID_R2;
+    r[3] = 0x3300u;
+    r[4] = 0x3400u;
+    id_exec(w, w->entry[1], ID_LR, r, &lr);
+    if (r[1] != ID_SP2 || r[2] != ID_R2 || lr != ID_LR)
+        id_fail("the lookup must keep stack, TOC and return address", w->entry[1]);
+    *out = id_get(w, 0x3400u);
+    return r[3];
+}
+
+/* one of the two ways out of the removal, up to D11E4's epilogue at +0x1368 (it answers 56(r1)). The write lock is
+ * taken and the record unlinked by D11E4's own code before. */
+static uint32_t id_way_out(id_world *w, uint32_t entry, uint32_t rec, uint32_t find_answer)
+{
+    uint32_t r[32] = { 0 }, lr = ID_LR;
+
+    if (w->writer || w->readers)
+        id_fail("the removal would wait for a request that waits for input", rec);
+    w->writer = 1;
+    r[1] = ID_SP2;
+    r[2] = ID_R2;
+    id_set(w, ID_SP2 + 56u, find_answer);
+    id_set(w, ID_SP2 + 60u, rec);
+    id_exec(w, entry, 0x1368u, r, &lr);
+    if (r[1] != ID_SP2 || r[2] != ID_R2 || w->writer)
+        id_fail("the removal must keep stack and TOC and release the lock", entry);
+    return id_get(w, ID_SP2 + 56u);
+}
+
+/* the calls that matter, in order, without the locks */
+static void id_expect(const id_world *w, const int *what, unsigned count, uint32_t rec, const char *name)
+{
+    unsigned i, k = 0;
+
+    for (i = 0; i < w->n; i++) {
+        int c = w->call[i].what;
+
+        if (c == ID_WLOCK || c == ID_WUNLOCK || c == ID_RLOCK || c == ID_RUNLOCK)
+            continue;
+        if (k >= count || c != what[k])
+            id_fail(name, i);
+        if ((c == ID_UNLOAD && w->call[i].a != rec + 360u) || (c == ID_DELETE && w->call[i].a != rec + 4u)
+            || (c == ID_DISPOSE && (w->call[i].a != rec || w->call[i].b != 368u)))
+            id_fail("the way out of the wrong record", rec);
+        k++;
+    }
+    if (k != count)
+        id_fail(name, 1000u + k);
+}
+
+#define ID_A 0x4000u
+#define ID_B 0x4200u
+#define ID_C 0x4400u
+
+static void id_during_remove_a(id_world *w)
+{
+    (void)id_way_out(w, w->entry[3], ID_A, 0);
+    if ((id_get(w, ID_A + 364u) & ID_REMOVED) == 0 || id_get(w, ID_A + 364u) == ID_REMOVED)
+        id_fail("a call in the plug-in, and removed", id_get(w, ID_A + 364u));
+}
+
+static void id_during_second_request(id_world *w)
+{
+    w->during = id_during_remove_a;
+    id_events(w, ID_SP3, ID_A, 0x222u);
+    /* the inner call came back first: the outer one is still in the plug-in */
+    if (id_get(w, ID_A + 364u) != (ID_REMOVED | 1u))
+        id_fail("one of two calls has come back", id_get(w, ID_A + 364u));
+}
+
+static void id_during_add(id_world *w) { id_add(w, ID_SP3, ID_C, 2u); }
+
+static void case_indev_code(void)
+{
+    static id_world w;
+    static const int full[4] = { ID_TERMINATE, ID_UNLOAD, ID_DELETE, ID_DISPOSE };
+    uint32_t out, k;
+
+    /* set-up: the chosen plug-in's connection is in the record before it goes on the list, under the write lock */
+    for (k = 0; k < 3u; k++) {
+        id_reset(&w);
+        id_add(&w, ID_SP, ID_A, k);
+        if (id_get(&w, ID_HEAD) != ID_A || id_get(&w, ID_A + 360u) != 0xC0u + k || w.n != 3
+            || w.call[0].what != ID_WLOCK || w.call[0].a != ID_LOCK || w.call[1].what != ID_INSERT
+            || w.call[1].b != 0xC0u + k || w.call[2].what != ID_WUNLOCK)
+            id_fail("set-up: lock, connection, list, unlock", k);
+    }
+    /* two devices added at once: each goes on under the lock, both are on the list */
+    id_add(&w, ID_SP3, ID_B, 0);
+    if (id_get(&w, ID_HEAD) != ID_B || id_get(&w, ID_B) != ID_A)
+        id_fail("two devices", 1);
+    /* added while a request waits for an event of another device: no wait */
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    id_set(&w, ID_HEAD, ID_A);
+    w.n = 0;
+    w.during = id_during_add;
+    id_events(&w, ID_SP, ID_A, 0x111u);
+    if (id_get(&w, ID_HEAD) != ID_C || id_get(&w, ID_C) != ID_A || id_get(&w, ID_A + 364u) != 0)
+        id_fail("added without any input", 2);
+
+    /* lookup by the node the record was set up for */
+    id_reset(&w);
+    if (id_find(&w, 0x100u, &out) != 0xFFFFFFCEu || out != 0x12345678u)
+        id_fail("an empty list holds no device", 1);
+    id_record(&w, ID_A, ID_B, 0x100u, ID_TERM_TV, 0xC1u);
+    id_record(&w, ID_B, ID_C, 0x200u, 0, 0xC2u);
+    id_record(&w, ID_C, 0, 0x300u, ID_TERM_TV, 0);
+    id_set(&w, ID_HEAD, ID_A);
+    if (id_find(&w, 0x100u, &out) != 0 || out != ID_A || id_find(&w, 0x200u, &out) != 0 || out != ID_B
+        || id_find(&w, 0x300u, &out) != 0 || out != ID_C)
+        id_fail("first, middle and last record must be found", 2);
+    if (id_find(&w, 0x400u, &out) != 0xFFFFFFCEu || out != 0x12345678u)
+        id_fail("a device that is not in the list", 3);
+
+    /* not in the list: the lock is released, the answer stays -50, nothing else happens */
+    w.n = 0;
+    if (id_way_out(&w, w.entry[2], ID_A, 0xFFFFFFCEu) != 0xFFFFFFCEu || w.n != 1 || w.call[0].what != ID_WUNLOCK
+        || w.call[0].a != ID_LOCK)
+        id_fail("not found: release the lock and nothing else", 4);
+
+    /* removed with no call in the plug-in (no input needed): unlock, Terminate, unload, registry entry, memory */
+    w.n = 0;
+    if (id_way_out(&w, w.entry[3], ID_A, 0) != 0 || w.call[0].what != ID_WUNLOCK)
+        id_fail("removed: answer and unlock first", 5);
+    id_expect(&w, full, 4, ID_A, "the order of the way out");
+    /* no Terminate */
+    w.n = 0;
+    (void)id_way_out(&w, w.entry[3], ID_B, 0);
+    id_expect(&w, full + 1, 3, ID_B, "a plug-in without Terminate");
+    /* no connection kept */
+    {
+        static const int no_unload[3] = { ID_TERMINATE, ID_DELETE, ID_DISPOSE };
+
+        w.n = 0;
+        (void)id_way_out(&w, w.entry[3], ID_C, 0);
+        id_expect(&w, no_unload, 3, ID_C, "a record without a connection");
+    }
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    w.unlock_answer = -36;
+    w.n = 0;
+    if (id_way_out(&w, w.entry[3], ID_A, 0) != (uint32_t)-36)
+        id_fail("the lock's error is answered", 8);
+    id_expect(&w, full, 4, ID_A, "the record still goes");
+
+    /* an event delivered with the device staying: counted in and out, nothing else; a lost reservation is retried */
+    id_reset(&w);
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    w.fail_stwcx = 1;
+    id_events(&w, ID_SP, ID_A, 0x111u);
+    {
+        static const int plain[2] = { ID_EVENTS, ID_EVENTS_BACK };
+
+        id_expect(&w, plain, 2, ID_A, "a call of a device that stays");
+    }
+    if (id_get(&w, ID_A + 364u) != 0)
+        id_fail("counted out", id_get(&w, ID_A + 364u));
+
+    /* removed while an event is being delivered: Terminate at once, the rest when the call has come back */
+    id_reset(&w);
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    id_set(&w, ID_HEAD, ID_A);
+    w.during = id_during_remove_a;
+    id_events(&w, ID_SP, ID_A, 0x111u);
+    {
+        static const int during[6] = { ID_EVENTS, ID_TERMINATE, ID_EVENTS_BACK, ID_UNLOAD, ID_DELETE, ID_DISPOSE };
+
+        id_expect(&w, during, 6, ID_A, "removed while an event is being delivered");
+    }
+    /* two requests in the plug-in: the last one out ends it, once */
+    id_reset(&w);
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    w.during = id_during_second_request;
+    id_events(&w, ID_SP, ID_A, 0x111u);
+    {
+        static const int two[8] = { ID_EVENTS, ID_EVENTS, ID_TERMINATE, ID_EVENTS_BACK, ID_EVENTS_BACK,
+                                    ID_UNLOAD, ID_DELETE, ID_DISPOSE };
+
+        id_expect(&w, two, 8, ID_A, "two requests");
+    }
+    /* lost reservations at the removal's mark */
+    id_reset(&w);
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    w.fail_stwcx = 3;
+    (void)id_way_out(&w, w.entry[3], ID_A, 0);
+    id_expect(&w, full, 4, ID_A, "retried mark");
+
+    /* the last device: found, ended, and then the list is empty (D11E4 has unlinked it) */
+    id_reset(&w);
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    id_set(&w, ID_HEAD, ID_A);
+    if (id_find(&w, 0x100u, &out) != 0 || out != ID_A)
+        id_fail("the only record", 1);
+    id_set(&w, ID_HEAD, 0);
+    w.n = 0;
+    (void)id_way_out(&w, w.entry[3], ID_A, 0);
+    id_expect(&w, full, 4, ID_A, "the last device");
+    if (id_find(&w, 0x100u, &out) != 0xFFFFFFCEu)
+        id_fail("the list is empty", 2);
+    g_hook_returned = 1;
+}
+
+/* The patched file itself: the plug-in's GetEvents is run through the file's own words, from the call at +0xFB4 to
+ * the instruction after it. A server without that last word (the second version) stops here. */
+static void case_indev_return_real(void)
+{
+    static id_world w;
+    char path[1024];
+    uint8_t tmp[4096];
+    ch_buf d;
+    size_t n;
+    FILE *f;
+    uint32_t r[32] = { 0 }, lr = ID_LR, k, code, bl, to;
+
+    snprintf(path, sizeof path, "%s/build/b12ops/InDev_in.data", GOLDENPATCH_SOURCE_ROOT);
+    f = fopen(path, "rb");
+    if (!f) {
+        printf("SKIP indev return: %s missing\n", path);
+        g_skipped = 1;
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&d);
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0)
+        ch_buf_put(&d, tmp, n);
+    fclose(f);
+    ch_stage4b_test_indev_removed(&d, NULL, NULL);
+    code = ch_rd32(d.p + 40 + 20);
+    bl = ch_rd32(d.p + code + 0xFB4u);
+    to = 0xFB4u + (bl & 0x03FFFFFCu);
+    if ((bl & 0xFC000003u) != 0x48000001u || to + 4u * 46u > d.len - code)
+        id_fail("no call to a new routine", bl);
+    id_reset(&w);
+    /* the routine out of the file, moved to the place the word-by-word tests run it: its branches are relative to
+     * the code, so take the words the tests know and require that the file holds the same ones */
+    for (k = 68u; k < 114u; k++) {
+        uint32_t in_file = ch_rd32(d.p + code + to + 4u * (k - 68u));
+
+        if ((w.w[k] >> 26) != (in_file >> 26) || ((w.w[k] >> 26) != 18u && w.w[k] != in_file))
+            id_fail("the file holds another routine", k);
+    }
+    id_record(&w, ID_A, 0, 0x100u, ID_TERM_TV, 0xC1u);
+    id_set(&w, ID_HEAD, ID_A);
+    w.readers = 1;
+    r[1] = ID_SP;
+    r[2] = ID_R2;
+    r[3] = 0x111u;
+    for (k = 4u; k < 8u; k++)
+        r[k] = 0xA000u + k;
+    r[12] = ID_GET_TV;
+    id_set(&w, ID_SP + 56u, ID_A);
+    id_set(&w, ID_SP + 20u, 0);
+    id_exec(&w, w.entry[4], ID_LR, r, &lr);
+    id_after_call(&w, ch_rd32(d.p + code + 0xFB8u), r);
+    ch_buf_free(&d);
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ displays_apply_saved_prefs (F-53) */
 static const uint32_t dp_at[] = {
     0x00000CE8u, 0x00000CECu, 0x00000CF0u, 0x00000CF4u, 0x00000CF8u,
@@ -8358,6 +9934,111 @@ static void case_soundinst_unpatched(void) { install_run("sound_output_install",
 static void case_sfoutput_without_soundfpi(void) { install_run("sound_family_output_info", OWN_DIR, 1); }
 static void case_sbvolume_without_soundfpi(void) { install_run("sound_component_volume", OWN_DIR, 1); }
 
+/* ------------------------------------------------------------------ placeholder_panels_install, on the B2 source
+ * disk: two panels' forks exactly, all 23 present, and a clean disk by hfscheck. */
+enum { PL_OK, PL_TWICE, PL_WRONG_PEF, PL_CLASH, PL_NO_ROOM };
+
+#define PL_PANELS "Mac OS Folder:Control Panels:"
+
+/* One installed panel: data fork = the canonical program, resource fork = the pinned bytes, with the cfrg member
+ * name, the SIZE values and the description of this creator. */
+static int pl_panel_ok(ch_buf *img, ch_hfs *v, const ch_hfs_file *files, size_t n_files, const char *path,
+                       const char *creator, const char *member, const char *rsrc_sha, const ch_buf *pef)
+{
+    static const uint8_t size_want[10] = { 0x58, 0xE0, 0, 6, 0, 0, 0, 6, 0, 0 };
+    const ch_hfs_file *f = ch_hfs_find(files, n_files, path);
+    const uint8_t *cfrg, *size, *cppd;
+    size_t n_cfrg, n_size, n_cppd, n = strlen(member);
+    ch_buf data, rsrc;
+    char sha[65];
+
+    ch_buf_init(&data);
+    ch_buf_init(&rsrc);
+    ch_hfs_read_fork_buf(v, img, f->d_exts, f->d_lg_len, &data);
+    ch_hfs_read_fork_buf(v, img, f->r_exts, f->r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    if (data.len != pef->len || memcmp(data.p, pef->p, pef->len) != 0 || strcmp(sha, rsrc_sha) != 0) {
+        fprintf(stderr, "%s: forks differ (resource fork %s)\n", path, sha);
+        return 0;
+    }
+    return ch_rsrc_get(rsrc.p, rsrc.len, "cfrg", 0, &cfrg, &n_cfrg) == 1 && n_cfrg > 75 + n &&
+           cfrg[74] == n && memcmp(cfrg + 75, member, n) == 0 &&
+           ch_rsrc_get(rsrc.p, rsrc.len, "SIZE", -1, &size, &n_size) == 1 && n_size == 10 &&
+           memcmp(size, size_want, 10) == 0 &&
+           ch_rsrc_get(rsrc.p, rsrc.len, "CpPD", 128, &cppd, &n_cppd) == 1 && n_cppd > 18 &&
+           memcmp(cppd, "CPD1", 4) == 0 && memcmp(cppd + 4, creator, 4) == 0;
+}
+
+static void placeholder_run(int mode)
+{
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    ch_buf ct, pef;
+    ch_hfs_file *files = NULL;
+    size_t n_files, i;
+    unsigned found = 0;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = mode == PL_WRONG_PEF ? bad_dir("PlaceholderPanels.pef") : OWN_DIR;
+    if (mode == PL_CLASH) { /* a folder "TEXT" where the panel "Text" would go */
+        uint32_t system, panels;
+        ch_buf_init(&ct);
+        ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+        system = ch_hcopy_child_folder(&ct, 2, "Mac OS Folder");
+        panels = ch_hcopy_child_folder(&ct, system, "Control Panels");
+        ch_buf_free(&ct);
+        if (panels == 0)
+            panels = ch_hcopy_add_folder(&img, &v, system, "Control Panels", 0, 0);
+        ch_hcopy_add_folder(&img, &v, panels, "TEXT", 0, 0);
+    }
+    if (mode == PL_NO_ROOM)
+        ch_wr16(img.p + v.hfs_base + 1024 + 34, 100); /* drFreeBks: less than the 23 files need */
+    ch_stage4b_test_run_op("placeholder_panels_install", &img, &v, &in);
+    if (mode == PL_TWICE)
+        ch_stage4b_test_run_op("placeholder_panels_install", &img, &v, &in);
+
+    ch_buf_init(&ct);
+    ch_buf_init(&pef);
+    if (ch_read_file(OWN_DIR "/PlaceholderPanels.pef", &pef) != 0)
+        ch_die("cannot read the canonical program");
+    ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    for (i = 0; i < n_files; i++)
+        if (strstr(files[i].path, PL_PANELS) != NULL && files[i].d_lg_len == pef.len)
+            found++;
+    if (found != 23) {
+        fprintf(stderr, "placeholder panels: %u files, not 23\n", found);
+        return;
+    }
+    if (!pl_panel_ok(&img, &v, files, n_files, ":" PL_PANELS "File Sharing", "CpFS", "File Sharing", "ae57831212acc7d3840eb995682d9946b2ccf46afa2b0bae5ec4b12f83b903a0",
+                     &pef) ||
+        !pl_panel_ok(&img, &v, files, n_files, ":" PL_PANELS "QuickTime\xE2\x84\xA2 Settings", "CpQT",
+                     "QuickTime Settings", "09f3d07a8192b97ea388af14ad5ba4e466c11580899e71841e8d75f636c2ecca", &pef)) {
+        fprintf(stderr, "placeholder panels: a panel is not as it should be\n");
+        return;
+    }
+    if (ch_write_file("gp_placeholder_panels.img", img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system("\"" GOLDENPATCH_TEST_HFSCHECK "\" gp_placeholder_panels.img") != 0) {
+        fprintf(stderr, "placeholder panels: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove("gp_placeholder_panels.img");
+    g_hook_returned = 1;
+}
+
+static void case_plinst_ok(void) { placeholder_run(PL_OK); }
+static void case_plinst_twice(void) { placeholder_run(PL_TWICE); }
+static void case_plinst_wrong_pef(void) { placeholder_run(PL_WRONG_PEF); }
+static void case_plinst_clash(void) { placeholder_run(PL_CLASH); }
+static void case_plinst_no_room(void) { placeholder_run(PL_NO_ROOM); }
+
 /* ------------------------------------------------------------------ disk_rest (B4 batch 14). On the B2 source disk
  * (PowerServer is D11E4's there, so power_family_install runs first) and on the pm7500 golden. */
 #define GOLDEN_ASSET "/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img"
@@ -8385,6 +10066,109 @@ static ch_hfs_file dr_file(const ch_buf *img, const ch_hfs *v, const char *suffi
         ch_die("test: %lu files end in %s", (unsigned long)hits, suffix);
     return found;
 }
+
+/* ------------------------------------------------------------------ sound_input_install.
+ * The wrong-hash case runs on made-up bytes. The others start from copies of SoundBundle's two forks under
+ * build/snd (not in the repository), taken through the three patches before this one, and are skipped without
+ * them. The operation on a whole disk is run by the full-build tests (test_goldenpatch_moved_file.c,
+ * test_goldenpatch_partial_cleanup.c). */
+static void case_sbinput_wrong_hash(void)
+{
+    ch_buf d, r;
+
+    ch_buf_init(&d);
+    ch_buf_zero(&d, 0x1000);
+    ch_buf_init(&r);
+    ch_buf_zero(&r, 0x100);
+    ch_stage4b_test_sound_input_patch(&d, &r, NULL, NULL, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* One shell of the patched code run with the table slot holding 0 (no library): the words it may use. Returns 0
+ * when it reaches blr; *r3 is the result, *stored what was written through r3. */
+static int sbi_run(const uint8_t *code, size_t len, uint32_t at, uint32_t *r3, uint32_t *stored)
+{
+    uint32_t r0 = 0, r11 = 0, r12 = 0, pointer = *r3;
+    int steps, eq = 0;
+
+    for (steps = 0; steps < 64 && (size_t)at + 4 <= len; steps++, at += 4) {
+        uint32_t w = ch_rd32(code + at), imm = w & 0xFFFFu;
+
+        if (w == 0x4E800020u)
+            return 0;
+        if ((w >> 16) == 0x3960u)
+            r11 = imm; /* li r11 */
+        else if ((w >> 16) == 0x3800u)
+            r0 = (uint32_t)(int32_t)(int16_t)imm; /* li r0 */
+        else if ((w >> 26) == 18u)
+            at += ((w & 0x03FFFFFCu) | ((w & 0x02000000u) ? 0xFC000000u : 0u)) - 4u; /* b */
+        else if ((w >> 16) == 0x3D82u || (w >> 16) == 0x818Cu)
+            r12 = 0; /* addis r12,r2 / lwz r12,n(r12): the slot */
+        else if (w == 0x2C0C0000u)
+            eq = r12 == 0;
+        else if ((w >> 16) == 0x2C0Bu)
+            eq = r11 == imm;
+        else if ((w >> 16) == 0x4182u)
+            at += eq ? (imm & 0xFFFCu) - 4u : 0u; /* beq */
+        else if (w == 0x7C030378u)
+            *r3 = r0;
+        else if ((w >> 16) == 0x3D80u)
+            r12 = imm << 16;
+        else if ((w >> 16) == 0x618Cu)
+            r12 |= imm;
+        else if (w == 0x91830000u && *r3 == pointer)
+            *stored = r12;
+        else if ((w >> 16) == 0x3C60u)
+            *r3 = imm << 16;
+        else if ((w >> 16) == 0x6063u)
+            *r3 |= imm;
+        else
+            return 1;
+    }
+    return 1;
+}
+
+/* mode 0 the patch and what every shell answers without the library, 1 a changed shell, 2 twice */
+static void sbi_real(const char *name, int mode)
+{
+    static const uint32_t at[22] = { 0xFA74u, 0xFAD4u, 0xFB30u, 0xFB98u, 0xFBFCu, 0xFC58u, 0xFCB4u, 0xFD18u,
+                                     0xFD78u, 0xFDD8u, 0xFE34u, 0xFEB0u, 0xFF14u, 0xFF78u, 0xFFE0u, 0xF5C8u,
+                                     0xF628u, 0xF938u, 0xF8E4u, 0xF9A8u, 0xFA0Cu, 0x107D4u };
+    ch_buf d, r, out;
+    char sha[65];
+    uint32_t code_off, i;
+
+    if (!fbb20_read_pair(name, "/build/snd/SoundBundle.data", "/build/snd/SoundBundle.rsrc", &d, &r))
+        return;
+    ch_stage4b_test_sound_component_patch(&d, &r, NULL, NULL, &out);
+    ch_stage4b_test_sound_shared_patch(&out, &r, NULL, NULL, NULL, NULL);
+    ch_stage4b_test_sound_rate_patch(&out, &r, NULL, NULL, NULL, NULL);
+    code_off = ch_rd32(out.p + 40 + 20);
+    if (mode == 1) {
+        out.p[code_off + 0x107D4u + 3] ^= 0x01;
+        ch_sha256_hex(out.p, out.len, sha);
+    }
+    ch_stage4b_test_sound_input_patch(&out, &r, mode == 1 ? sha : NULL, NULL, NULL, NULL);
+    if (mode == 2)
+        ch_stage4b_test_sound_input_patch(&out, &r, NULL, NULL, NULL, NULL);
+    code_off = ch_rd32(out.p + 40 + 20);
+    for (i = 0; i < 22u; i++) {
+        uint32_t r3 = 0x1000u, stored = 0;
+        uint32_t want = i == 2u ? 0xFFFFFF23u /* -221 */ : i == 17u ? 0x1000u : i == 18u ? 0x01048000u
+                                                                                    : 0xFFFF8000u;
+        if (sbi_run(out.p + code_off, out.len - code_off, at[i], &r3, &stored) || r3 != want ||
+            stored != (i == 17u ? 0x01048000u : 0u)) {
+            fprintf(stderr, "sound input: shell %u answers 0x%x (0x%x)\n", (unsigned)i, (unsigned)r3,
+                    (unsigned)stored);
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
+static void case_sbinput_real_ok(void) { sbi_real("sbinput_real_ok", 0); }
+static void case_sbinput_wrong_shell(void) { sbi_real("sbinput_wrong_shell", 1); }
+static void case_sbinput_twice(void) { sbi_real("sbinput_twice", 2); }
 
 static void dr_fork(const ch_buf *img, const ch_hfs *v, const char *suffix, int resource, ch_buf *out)
 {
@@ -8576,6 +10360,113 @@ static void case_sleepinst_twice(void) { install_run("sleep_helper_install", OWN
 static void case_sleepinst_wrong_pef(void) { install_run("sleep_helper_install", bad_dir("SleepHelper.pef"), 1); }
 static void case_sleepfnd_no_helper(void) { install_run("finder_sleep_item", OWN_DIR, 1); }
 
+/* ------------------------------------------------------------------ finder_resolve_alias_tokens (F-70). The scratch copies
+ * are the Finder's data fork before (as finder_sleep_item leaves it) and after. The appended words are written
+ * out here as assembled and read back with a disassembler (not taken from stage4b.c). */
+static const uint32_t fres_cave[88] = {
+    0x7C0802A6U, 0x90010008U, 0xBF61FFECU, 0x9421FDE0U, 0x7C7F1B78U, 0x7C9E2378U,
+    0x3C606E75U, 0x38636C6CU, 0x907F0000U, 0x38000000U, 0x901F0004U, 0x7FC3F378U,
+    0x4BE8AEE9U, 0x7C7D1B78U, 0x3B800001U, 0x2C1D0000U, 0x418200E0U, 0x38610050U,
+    0x7FC4F378U, 0x7F85E378U, 0x3CC02A2AU, 0x60C62A2AU, 0x38E00000U, 0x4BE8AF91U,
+    0x80010050U, 0x3C60616CU, 0x60636973U, 0x7C001840U, 0x41820040U, 0x3C806F62U,
+    0x60846A20U, 0x7C002040U, 0x4182008CU, 0x38610058U, 0x38810050U, 0x3CA0616CU,
+    0x60A56973U, 0x4BE8A451U, 0x38610050U, 0x4BE89779U, 0x80610058U, 0x8001005CU,
+    0x90610050U, 0x90010054U, 0x38600000U, 0x80810054U, 0x38A00000U, 0x38C10060U,
+    0x38E100B0U, 0x4BFF1E19U, 0x80410014U, 0x7C630735U, 0x40820064U, 0x38610110U,
+    0x38810066U, 0x4BE9A585U, 0x81228DACU, 0x80690000U, 0xA8810060U, 0x38A10110U,
+    0x80C10062U, 0x4BEBB555U, 0x2C030000U, 0x41820044U, 0x7C641B78U, 0x7FE3FB78U,
+    0x4BE8DD6DU, 0x38610050U, 0x4BE89705U, 0x3B9C0001U, 0x3BBDFFFFU, 0x4BFFFF20U,
+    0x80010228U, 0x38210220U, 0x7C0803A6U, 0xBB61FFECU, 0x4E800020U, 0x38800000U,
+    0x4BE7D971U, 0x60000000U, 0x3C6001F4U, 0x6063001DU, 0x38800000U, 0x4BE7D95DU,
+    0x60000000U, 0x60000000U, 0x60000000U, 0x60000000U
+};
+
+static void finder_resolve_run(const char *name, int mode)
+{
+    ch_buf d, r, out, again;
+    char sha[65];
+    size_t i, co;
+
+    if (!fbb20_read_pair(name, "/build/x1r/Finder_sleep_out.data", "/build/x1r/Finder_resolve.data", &d, &r))
+        return;
+    if (mode == 1)
+        d.p[d.len - 1] ^= 1;
+    if (mode == 2 || mode == 5) {
+        ch_wr32(d.p + ch_rd32(d.p + 40 + 20) + (mode == 2 ? 0x10E38u : 0x3FDCCu), 0x60000000u);
+        ch_sha256_hex(d.p, d.len, sha);
+    }
+    ch_stage4b_test_finder_resolve(&d, (mode == 2 || mode == 5) ? sha : NULL,
+                                   mode == 3 ? "0000000000000000000000000000000000000000000000000000000000000000" : NULL,
+                                   &out);
+    if (mode == 4)
+        ch_stage4b_test_finder_resolve(&out, NULL, NULL, &again);
+    if (out.len != r.len || memcmp(out.p, r.p, out.len) != 0) {
+        fprintf(stderr, "%s: not the bytes of the reference\n", name);
+        return;
+    }
+    /* the appended words, the entry branch, and nothing else of the code changed */
+    co = get32(out.p + 40 + 20);
+    for (i = 0; i < 88; i++)
+        if (get32(out.p + co + 0x184784u + 4 * i) != fres_cave[i]) {
+            fprintf(stderr, "%s: appended word %u differs\n", name, (unsigned)i);
+            return;
+        }
+    if (get32(out.p + co + 0x10E38u) != 0x4817394CU) { /* b code+0x184784 */
+        fprintf(stderr, "%s: the entry word is not the branch\n", name);
+        return;
+    }
+    for (i = 0; i < 0x184784u; i += 4)
+        if (i != 0x10E38u && get32(out.p + co + i) != get32(d.p + co + i)) {
+            fprintf(stderr, "%s: code+0x%x changed\n", name, (unsigned)i);
+            return;
+        }
+    g_hook_returned = 1;
+}
+static void case_fres_real_ok(void) { finder_resolve_run("fres_real_ok", 0); }
+static void case_fres_wrong_hash(void) { finder_resolve_run("fres_wrong_hash", 1); }
+static void case_fres_wrong_word(void) { finder_resolve_run("fres_wrong_word", 2); }
+static void case_fres_wrong_callee(void) { finder_resolve_run("fres_wrong_callee", 5); }
+static void case_fres_wrong_result(void) { finder_resolve_run("fres_wrong_result", 3); }
+static void case_fres_twice(void) { finder_resolve_run("fres_twice", 4); }
+
+/* ------------------------------------------------------------------ finder_apple_menu_doc_to_finder (F-70). The scratch
+ * copy is the Finder's data fork as finder_resolve_alias_tokens leaves it. mode 1: wrong hash; 2: a context word
+ * changed (hash taken from the changed fork); 3: the patched word changed. */
+static void finder_apmenu_run(const char *name, int mode)
+{
+    ch_buf d, r;
+    char sha[65];
+    size_t co, i;
+    ch_buf before;
+
+    if (!fbb20_read_pair(name, "/build/x1r/Finder_resolve.data", "/build/x1r/Finder_resolve.data", &d, &r))
+        return;
+    ch_buf_init(&before);
+    ch_buf_put(&before, d.p, d.len);
+    co = get32(d.p + 40 + 20);
+    if (mode == 1)
+        d.p[d.len - 1] ^= 1;
+    if (mode == 2 || mode == 3) {
+        put32(d.p + co + (mode == 2 ? 0x14C4E4u : 0x14C4C0u), 0x60000000u);
+        ch_sha256_hex(d.p, d.len, sha);
+    }
+    ch_stage4b_test_finder_apmenu_patch(&d, mode >= 2 ? sha : NULL);
+    if (get32(d.p + co + 0x14C4C0u) != 0x41820024u) {
+        fprintf(stderr, "%s: the branch is not changed\n", name);
+        return;
+    }
+    for (i = 0; i < d.len; i += 4)
+        if (i != co + 0x14C4C0u && get32(d.p + i) != get32(before.p + i)) {
+            fprintf(stderr, "%s: another word changed at 0x%x\n", name, (unsigned)i);
+            return;
+        }
+    g_hook_returned = 1;
+}
+static void case_apmenu_ok(void) { finder_apmenu_run("apmenu_ok", 0); }
+static void case_apmenu_wrong_hash(void) { finder_apmenu_run("apmenu_wrong_hash", 1); }
+static void case_apmenu_wrong_context(void) { finder_apmenu_run("apmenu_wrong_context", 2); }
+static void case_apmenu_wrong_site(void) { finder_apmenu_run("apmenu_wrong_site", 3); }
+
 /* ------------------------------------------------------------------ systemprocess_one_finder (F-55). The real
  * fragment is a scratch copy that is not in the repository: those cases are registered only where it exists. */
 #define SP_DATA "/build/b12ops/SystemProcess.data"
@@ -8609,6 +10500,402 @@ static void case_onefinder_wrong_word(void) { onefinder_run("onefinder_wrong_wor
 static void case_onefinder_twice(void) { onefinder_run("onefinder_twice", 2); }
 static void case_onefinder_real_ok(void) { onefinder_run("onefinder_real_ok", 0); }
 
+/* ------------------------------------------------------------------ quicktime_library_install (item L14). The
+ * synthetic library: cfrg 0 naming three tiny fragments in a data fork; the front one is qt_pef_fixture.h's. */
+static const char *const qt_frag_names[3] = { "QuickTimeLib", "QuickTimeComponentsLib", "QuickTimeInternalLib" };
+
+static void qt_fail(const char *what)
+{
+    fprintf(stderr, "quicktime: %s\n", what);
+    exit(2);
+}
+
+static void qt_cfrg(const uint32_t off[3], const uint32_t len[3], ch_buf *rsrc)
+{
+    ch_buf c;
+    tf_res res;
+    uint8_t *fork;
+    size_t n;
+    unsigned k;
+
+    ch_buf_init(&c);
+    ch_buf_zero(&c, 8);
+    ch_buf_u32(&c, 1); /* version */
+    ch_buf_zero(&c, 16);
+    ch_buf_u32(&c, 3);
+    for (k = 0; k < 3; k++) {
+        size_t start = c.len, nl = strlen(qt_frag_names[k]), size = (43u + nl + 3u) & ~(size_t)3u;
+        ch_buf_put(&c, "pwpc", 4);
+        ch_buf_zero(&c, 18);
+        ch_buf_u8(&c, 0); /* usage: import library */
+        ch_buf_u8(&c, 1); /* where: data fork */
+        ch_buf_u32(&c, off[k]);
+        ch_buf_u32(&c, len[k]);
+        ch_buf_zero(&c, 8);
+        ch_buf_u16(&c, (uint16_t)size);
+        ch_buf_u8(&c, (uint8_t)nl);
+        ch_buf_put(&c, qt_frag_names[k], nl);
+        ch_buf_zero(&c, size - (c.len - start));
+    }
+    memcpy(res.type, "cfrg", 4);
+    res.id = 0;
+    res.payload = c.p;
+    res.plen = c.len;
+    n = build_fork(&res, 1, 0, &fork);
+    ch_buf_init(rsrc);
+    ch_buf_put(rsrc, fork, n);
+    free(fork);
+    ch_buf_free(&c);
+}
+
+static const fx_lib qt_other_libs[1] = { { "Zeta", 2, 0, 0 } };
+
+/* data: the three fragments at 16-byte offsets; rsrc: their cfrg. */
+static void qt_library(ch_buf *data, ch_buf *rsrc, uint32_t off[3], uint32_t len[3])
+{
+    ch_buf front, other;
+    unsigned k;
+
+    qf_build(&front);
+    ch_buf_init(data);
+    for (k = 0; k < 3; k++) {
+        ch_buf_align(data, 16);
+        off[k] = (uint32_t)data->len;
+        if (k == 0) {
+            ch_buf_put(data, front.p, front.len);
+        } else {
+            fx_build(&other, qt_other_libs, 1, k, 2, NULL, 0, 0);
+            ch_buf_put(data, other.p, other.len);
+            ch_buf_free(&other);
+        }
+        len[k] = (uint32_t)data->len - off[k];
+    }
+    qt_cfrg(off, len, rsrc);
+    ch_buf_free(&front);
+}
+
+static void case_qtl_build_ok(void)
+{
+    static const char *const renamed[4][2] = {
+        { "GetVideoMediaGraphicsMode", "VideoMediaGetGraphicsMode" },
+        { "SetVideoMediaGraphicsMode", "VideoMediaSetGraphicsMode" },
+        { "GetVideoMediaStatistics", "VideoMediaGetStatistics" },
+        { "ResetVideoMediaStatistics", "VideoMediaResetStatistics" },
+    };
+    static const char *const obsolete[7] = {
+        "MusicGetController", "MusicGetInstrument", "MusicGetInstrumentNumber", "MusicSetFlatInstrument",
+        "MusicSetInstrument", "MusicStoreInstrument", "NASetFlatInstrument",
+    };
+    static const uint8_t bad_selector[12] = { 0x3C, 0x60, 0x80, 0x01, 0x38, 0x63, 0x80, 0x02,
+                                              0x4E, 0x80, 0x00, 0x20 };
+    ch_buf data, rsrc, old_data, old_rsrc, image, check;
+    uint32_t off[3], len[3], noff[3], nlen[3], tv = 0, w, i;
+    const uint8_t *pef, *code;
+    ch_cfrg_member *m = NULL;
+    size_t n = 0, ndiff = 0, k;
+    qf_export e, orig;
+
+    qt_library(&data, &rsrc, off, len);
+    ch_buf_init(&old_data);
+    ch_buf_put(&old_data, data.p, data.len);
+    ch_buf_init(&old_rsrc);
+    ch_buf_put(&old_rsrc, rsrc.p, rsrc.len);
+    ch_stage4b_test_qt_build(&data, &rsrc);
+
+    if (ch_cfrg_read(rsrc.p, rsrc.len, &m, &n) != 1 || n != 3)
+        qt_fail("cfrg no longer reads");
+    for (k = 0; k < 3; k++) {
+        noff[k] = m[k].offset;
+        nlen[k] = m[k].length;
+        if (noff[k] % 16 != 0 || noff[k] + nlen[k] > data.len)
+            qt_fail("fragment not 16-byte aligned or outside the fork");
+        if (k && (nlen[k] != len[k] || memcmp(data.p + noff[k], old_data.p + off[k], len[k]) != 0))
+            qt_fail("a fragment behind the front one changed");
+    }
+    if (noff[0] != 0 || nlen[0] <= len[0] || noff[2] + nlen[2] != data.len || rsrc.len != old_rsrc.len)
+        qt_fail("fork sizes");
+    for (i = 0; i < rsrc.len; i++)
+        ndiff += rsrc.p[i] != old_rsrc.p[i];
+    if (ndiff == 0 || ndiff > 3u * 8u)
+        qt_fail("resource fork: only the cfrg numbers may change");
+
+    pef = data.p;
+    for (i = 0; i < 4; i++) {
+        e = qf_find(pef, renamed[i][0]);
+        orig = qf_find(pef, renamed[i][1]);
+        if (!e.found || e.cls != 2 || e.section != -3 || !orig.found || e.value != orig.value)
+            qt_fail("a renamed call is not the re-export of its import");
+    }
+    for (i = 0; i < QF_IMPORTS; i++) {
+        e = qf_find(pef, qf_imports[i]);
+        if (!e.found || e.section != -3 || e.value != i)
+            qt_fail("an old export was lost");
+    }
+    e = qf_find(pef, "LocalThing");
+    if (!e.found || e.section != 1 || e.value != 0)
+        qt_fail("the old local export was lost");
+    for (i = 0; i < 7; i++) {
+        e = qf_find(pef, obsolete[i]);
+        if (!e.found || e.cls != 2 || e.section != 1 || (i && e.value != tv))
+            qt_fail("an obsolete call is not the one new transition vector");
+        tv = e.value;
+    }
+    if (ch_rd32(qf_loader(pef) + 52) != QF_IMPORTS + 1 + 11 || ch_rd32(qf_loader(pef) + 28) != QF_IMPORTS)
+        qt_fail("export or import count");
+
+    ch_buf_init(&image);
+    ch_pef_unpack_pidata(pef + ch_rd32(pef + 68 + 20), ch_rd32(pef + 68 + 16), ch_rd32(pef + 68 + 12), &image);
+    if (tv != 16 || image.len != 24 || ch_rd32(pef + 68 + 8) != 24 || image.p[8] != 0xAB)
+        qt_fail("data section");
+    if (!qf_relocate(pef, image.p, image.len, 0x10000u, 0x20000u))
+        qt_fail("unknown relocation");
+    w = ch_rd32(image.p + tv) - 0x10000u;
+    if (ch_rd32(image.p + tv + 4) != 0x20000u || ch_rd32(image.p) != 0x10000u || ch_rd32(image.p + 4) != 0x20000u)
+        qt_fail("transition vector relocation");
+    code = pef + ch_rd32(pef + 40 + 20);
+    if (w != 16 || ch_rd32(pef + 40 + 16) != 28 || ch_rd32(pef + 40 + 8) != 28 || memcmp(code + w, bad_selector, 12) != 0)
+        qt_fail("the new code");
+    /* what that code returns: lis r3,0x8001 ; addi r3,r3,-32766 */
+    if (((ch_rd32(code + w) & 0xFFFFu) << 16) + (uint32_t)(int32_t)(int16_t)ch_rd16(code + w + 6) != 0x80008002u)
+        qt_fail("return value");
+
+    /* same input, same output */
+    ch_buf_init(&check);
+    ch_buf_put(&check, data.p, data.len);
+    ch_buf_free(&data);
+    ch_buf_free(&rsrc);
+    qt_library(&data, &rsrc, off, len);
+    ch_stage4b_test_qt_build(&data, &rsrc);
+    if (data.len != check.len || memcmp(data.p, check.p, data.len) != 0)
+        qt_fail("not deterministic");
+    g_hook_returned = 1;
+}
+
+static void case_qtl_built_twice(void)
+{
+    ch_buf data, rsrc;
+    uint32_t off[3], len[3];
+
+    qt_library(&data, &rsrc, off, len);
+    ch_stage4b_test_qt_build(&data, &rsrc);
+    ch_stage4b_test_qt_build(&data, &rsrc);
+    g_hook_returned = 1;
+}
+
+static void case_qtl_wrong_layout(void)
+{
+    ch_buf data, rsrc;
+    uint32_t off[3], len[3];
+
+    qt_library(&data, &rsrc, off, len);
+    ch_buf_u8(&data, 0); /* the last fragment no longer ends the fork */
+    ch_stage4b_test_qt_build(&data, &rsrc);
+    g_hook_returned = 1;
+}
+
+static void case_qtl_no_import(void)
+{
+    ch_buf front, out;
+    static const ch_pef_alias alias[1] = { { "NewName", "NotImported" } };
+
+    qf_build(&front);
+    ch_pef_add_export_aliases(front.p, front.len, "QuickTimeComponentsLib", alias, 1, &out);
+    g_hook_returned = 1;
+}
+
+/* A container whose sections are not where the helpers would put them again. */
+static void case_qtl_not_relayable(void)
+{
+    static const uint8_t code[4] = { 0x4E, 0x80, 0x00, 0x20 };
+    static const char *const names[1] = { "NewName" };
+    ch_buf front, out;
+
+    qf_build(&front);
+    ch_buf_u32(&front, 0); /* bytes behind the last section */
+    ch_pef_add_local_function(front.p, front.len, code, sizeof code, names, 1, &out);
+    g_hook_returned = 1;
+}
+
+/* The two source files: what = 0 raw, 1 AppleDouble, 2 no .rsrc file, 3 AppleDouble without entry 2, 4 data
+ * hash wrong, 5 resource hash wrong, 6 no data file, 7 no option. */
+static void qt_read_run(int what, const char *stem)
+{
+    ch_buf data, rsrc, file, d, r;
+    uint32_t off[3], len[3];
+    char dsha[65], rsha[65], path[64], rpath[80];
+
+    qt_library(&data, &rsrc, off, len);
+    ch_sha256_hex(data.p, data.len, dsha);
+    ch_sha256_hex(rsrc.p, rsrc.len, rsha);
+    snprintf(path, sizeof path, "gp_qtl_%s", stem);
+    snprintf(rpath, sizeof rpath, "%s.rsrc", path);
+    ch_buf_init(&file);
+    if (what == 1 || what == 3) {
+        ch_buf_u32(&file, 0x00051607u);
+        ch_buf_u32(&file, 0x00020000u);
+        ch_buf_zero(&file, 16);
+        ch_buf_u16(&file, 2);
+        ch_buf_u32(&file, 9); ch_buf_u32(&file, 50); ch_buf_u32(&file, 32);
+        ch_buf_u32(&file, what == 3 ? 3u : 2u); ch_buf_u32(&file, 82); ch_buf_u32(&file, (uint32_t)rsrc.len);
+        ch_buf_zero(&file, 32);
+    }
+    ch_buf_put(&file, rsrc.p, rsrc.len);
+    remove(path);
+    remove(rpath);
+    if (what != 6 && ch_write_file(path, data.p, data.len) != 0)
+        qt_fail("cannot write the data file");
+    if (what != 2 && ch_write_file(rpath, file.p, file.len) != 0)
+        qt_fail("cannot write the resource file");
+    if (what == 4)
+        dsha[0] = dsha[0] == '0' ? '1' : '0';
+    if (what == 5)
+        rsha[0] = rsha[0] == '0' ? '1' : '0';
+    ch_stage4b_test_qt_read(what == 7 ? NULL : path, dsha, rsha, &d, &r);
+    if (d.len != data.len || memcmp(d.p, data.p, d.len) != 0 || r.len != rsrc.len || memcmp(r.p, rsrc.p, r.len) != 0)
+        qt_fail("not the bytes of the two forks");
+    g_hook_returned = 1;
+}
+static void case_qtl_read_raw_ok(void) { qt_read_run(0, "raw"); }
+static void case_qtl_read_appledouble_ok(void) { qt_read_run(1, "ad"); }
+static void case_qtl_no_rsrc(void) { qt_read_run(2, "norsrc"); }
+static void case_qtl_bad_appledouble(void) { qt_read_run(3, "badad"); }
+static void case_qtl_wrong_data(void) { qt_read_run(4, "wrongd"); }
+static void case_qtl_wrong_rsrc(void) { qt_read_run(5, "wrongr"); }
+static void case_qtl_no_file(void) { qt_read_run(6, "nofile"); }
+static void case_qtl_no_option(void) { qt_read_run(7, "noopt"); }
+
+/* A synthetic volume: 64 allocation blocks of 512 bytes behind a 4,096-byte head, bitmap in sector 3. The file
+ * has one block for its data fork (10) and one for its resource fork (20); the catalog fork is block 50. */
+enum {
+    QI_OK,         /* both forks extended where they are */
+    QI_WRONG_DATA, /* the disk's data or resource fork is not the placeholder */
+    QI_WRONG_RSRC,
+    QI_NEIGHBOUR,  /* the blocks behind both forks are taken: a second extent each */
+    QI_NO_EXTENT,  /* the data fork has three extents and the block behind the last is taken */
+    QI_NO_ROOM     /* free blocks for the data fork, then too few for the resource fork */
+};
+static void qt_install_run(int what)
+{
+    static const uint8_t old_data[100] = { 1, 2, 3 }, old_rsrc[60] = { 4, 5, 6 };
+    ch_buf work, ct, data, rsrc, back;
+    ch_hfs v;
+    ch_hfs_file ent;
+    char dsha[65], rsha[65];
+    size_t i;
+
+    ch_buf_init(&work);
+    ch_buf_zero(&work, 4096 + 64 * 512);
+    ch_buf_init(&ct);
+    ch_buf_zero(&ct, 512);
+    memset(&v, 0, sizeof v);
+    v.ab_base = 4096;
+    v.dr_vbm_st = 3;
+    v.dr_nm_al_blks = 64;
+    v.dr_al_blk_siz = 512;
+    v.ct_exts[0] = 50;
+    v.ct_exts[1] = 1;
+    v.ct_fl_sz = 512;
+    put16(work.p + 1024 + 16, 30); /* drAllocPtr */
+    put16(work.p + 1024 + 34, what == QI_NO_ROOM ? 4 : 61);
+    work.p[1536 + 1] = 0x20u; /* block 10 */
+    work.p[1536 + 2] = 0x08u; /* block 20 */
+    if (what == QI_NEIGHBOUR) {
+        work.p[1536 + 1] |= 0x10u; /* block 11 */
+        work.p[1536 + 2] |= 0x04u; /* block 21 */
+    }
+    work.p[1536 + 6] = 0x20u; /* block 50 */
+    memcpy(work.p + 4096 + 10 * 512, old_data, sizeof old_data);
+    memcpy(work.p + 4096 + 20 * 512, old_rsrc, sizeof old_rsrc);
+    memset(&ent, 0, sizeof ent);
+    ent.data_off = 100;
+    ent.d_lg_len = sizeof old_data;
+    ent.d_py_len = ent.r_py_len = 512;
+    ent.r_lg_len = sizeof old_rsrc;
+    ent.d_exts[0] = 10; ent.d_exts[1] = 1;
+    ent.r_exts[0] = 20; ent.r_exts[1] = 1;
+    if (what == QI_NO_EXTENT) {
+        ent.d_exts[2] = 12; ent.d_exts[3] = 1;
+        ent.d_exts[4] = 14; ent.d_exts[5] = 1;
+        ent.d_py_len = 1536;
+        work.p[1536 + 1] |= 0x0Bu; /* blocks 12, 14 and 15 */
+    }
+    ch_buf_init(&data);
+    for (i = 0; i < 2000; i++)
+        ch_buf_u8(&data, (uint8_t)(i * 7 + 1));
+    ch_buf_init(&rsrc);
+    for (i = 0; i < 1500; i++)
+        ch_buf_u8(&rsrc, (uint8_t)(i * 5 + 3));
+    ch_sha256_hex(old_data, sizeof old_data, dsha);
+    ch_sha256_hex(old_rsrc, sizeof old_rsrc, rsha);
+    if (what == QI_WRONG_DATA)
+        work.p[4096 + 10 * 512] ^= 1;
+    if (what == QI_WRONG_RSRC)
+        work.p[4096 + 20 * 512] ^= 1;
+    ch_stage4b_test_qt_install(&work, &v, &ent, dsha, rsha, &data, &rsrc, &ct);
+
+    /* the catalog record: lengths at +26/+30 (data) and +36/+40 (resources), extents at +74 and +86 */
+    {
+        /* the data and resource extents afterwards, in place or with a second extent each */
+        uint16_t d[6] = { 10, 4, 0, 0, 0, 0 }, r[6] = { 20, 3, 0, 0, 0, 0 };
+
+        if (what == QI_NEIGHBOUR) {
+            d[1] = 1; d[2] = 30; d[3] = 3; /* from the allocation pointer */
+            r[1] = 1; r[2] = 33; r[3] = 2;
+        }
+        if (ch_rd32(ct.p + 126) != 2000 || ch_rd32(ct.p + 130) != 2048 || ch_rd32(ct.p + 136) != 1500 ||
+            ch_rd32(ct.p + 140) != 1536 || ch_rd16(work.p + 1024 + 34) != 56)
+            qt_fail("catalog record or free count");
+        for (i = 0; i < 6; i++)
+            if (ch_rd16(ct.p + 174 + 2 * i) != d[i] || ch_rd16(ct.p + 186 + 2 * i) != r[i])
+                qt_fail("extents");
+        if (memcmp(work.p + 4096 + 50 * 512, ct.p, 512) != 0)
+            qt_fail("catalog fork not written");
+        ch_hfs_read_fork_buf(&v, &work, d, 2000, &back);
+        if (memcmp(back.p, data.p, 2000) != 0)
+            qt_fail("data fork");
+        ch_buf_free(&back);
+        ch_hfs_read_fork_buf(&v, &work, r, 1500, &back);
+        if (memcmp(back.p, rsrc.p, 1500) != 0)
+            qt_fail("resource fork");
+    }
+    g_hook_returned = 1;
+}
+static void case_qtl_install_ok(void) { qt_install_run(QI_OK); }
+static void case_qtl_wrong_placeholder(void) { qt_install_run(QI_WRONG_DATA); }
+static void case_qtl_wrong_placeholder_rsrc(void) { qt_install_run(QI_WRONG_RSRC); }
+static void case_qtl_install_neighbour_ok(void) { qt_install_run(QI_NEIGHBOUR); }
+static void case_qtl_install_no_extent(void) { qt_install_run(QI_NO_EXTENT); }
+static void case_qtl_install_no_room(void) { qt_install_run(QI_NO_ROOM); }
+
+#ifdef GOLDENPATCH_TEST_QUICKTIME_LIB
+/* The real library on the B2 source disk (neither is in the repository: registered only where both exist).
+ * times 2: the file is no longer the placeholder. */
+static void qt_real_run(int times)
+{
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    ch_hfs_check r;
+    char path[4096];
+    int i;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.quicktime_library = GOLDENPATCH_TEST_QUICKTIME_LIB;
+    for (i = 0; i < times; i++)
+        ch_stage4b_test_run_op("quicktime_library_install", &img, &v, &in);
+    if (ch_hfs_check_mem(img.p, img.len, &r) != 0 || ch_hfs_check_total(&r) != 0)
+        qt_fail("hfscheck reports problems");
+    ch_hfs_check_free(&r);
+    g_hook_returned = 1;
+}
+static void case_qtl_real_ok(void) { qt_real_run(1); }
+static void case_qtl_real_twice(void) { qt_real_run(2); }
+#endif
+
 static const tc_case g_cases[] = {
     { "104_header_past_end", 1, "header points outside the fork", case_104_header_past_end },
     { "111_type_list", 1, "type list out of range", case_111_type_list },
@@ -8628,6 +10915,18 @@ static const tc_case g_cases[] = {
     { "aedm_wrong_bytes", 1, "unexpected AEDataModel bytes at code+0xdc84", case_aedm_wrong_bytes },
     { "aedm_too_big", 1, "AEDataModel grows to", case_aedm_too_big },
     { "aedm_patch_ok", 0, NULL, case_aedm_patch_ok },
+    { "aedml_wrong_hash", 1, "AEDataModel is not the F-32 output", case_aedml_wrong_hash },
+    { "aedml_wrong_wrapper", 1, "unexpected AEDataModel bytes at code+0x181c", case_aedml_wrong_wrapper },
+    { "aedml_wrong_null", 1, "unexpected AEDataModel bytes at code+0x7b8", case_aedml_wrong_null },
+    { "aedml_wrong_reco", 1, "unexpected AEDataModel bytes at code+0x3848", case_aedml_wrong_reco },
+    { "aedml_wrong_epilogue", 1, "unexpected AEDataModel bytes at code+0x18b0", case_aedml_wrong_epilogue },
+    { "aedml_wrong_stub", 1, "unexpected AEDataModel bytes at code+0xf3d4", case_aedml_wrong_stub },
+    { "aedml_wrong_context", 1, "unexpected AEDataModel bytes at code+0x180c", case_aedml_wrong_context },
+    { "aedml_wrong_length", 1, "unexpected AEDataModel code section length", case_aedml_wrong_length },
+    { "aedml_too_big", 1, "AEDataModel grows to", case_aedml_too_big },
+    { "aedml_wrong_result", 1, "list-coercion result is not the known one", case_aedml_wrong_result },
+    { "aedml_patch_ok", 0, NULL, case_aedml_patch_ok },
+    { "aedml_real_ok", 0, NULL, case_aedml_real_ok },
     { "finder_about_wrong_hash", 1, "Finder is not the known golden-path Finder", case_finder_about_wrong_hash },
     { "finder_about_wrong_bytes", 1, "unexpected Finder bytes at code+0x14ab68", case_finder_about_wrong_bytes },
     { "finder_about_wrong_context", 1, "unexpected Finder bytes at code+0x14ab6c", case_finder_about_wrong_context },
@@ -8828,6 +11127,13 @@ static const tc_case g_cases[] = {
     { "lastclick_real_ok", 0, NULL, case_lastclick_real_ok },
     { "structres_patch_ok", 0, NULL, case_structres_patch_ok },
     { "structres_real_ok", 0, NULL, case_structres_real_ok },
+    { "gcbat_wrong_hash", 1, "refusing the Grand Central BAT patch", case_gcbat_wrong_hash },
+    { "gcbat_wrong_context", 1, "unexpected PSMotherboard bytes at code+0x60ec", case_gcbat_wrong_context },
+    { "gcbat_wrong_word", 1, "unexpected PSMotherboard bytes at code+0x60f0", case_gcbat_wrong_word },
+    { "gcbat_wrong_result", 1, "not the expected bytes", case_gcbat_wrong_result },
+    { "gcbat_second_run", 1, "refusing the Grand Central BAT patch", case_gcbat_second_run },
+    { "gcbat_patch_ok", 0, NULL, case_gcbat_patch_ok },
+    { "gcbat_real_ok", 0, NULL, case_gcbat_real_ok },
     { "alcnt_wrong_hash", 1, "refusing the Allocate slack count patch", case_alcnt_wrong_hash },
     { "alcnt_wrong_context", 1, "unexpected Files bytes at code+0x140f0", case_alcnt_wrong_context },
     { "alcnt_wrong_first", 1, "unexpected Files bytes at code+0x14104", case_alcnt_wrong_first },
@@ -8911,6 +11217,37 @@ static const tc_case g_cases[] = {
     { "hfsum_wrong_async", 1, "unexpected HFSFileSystem bytes", case_hfsum_wrong_async },
     { "hfsum_rules", 0, NULL, case_hfsum_rules },
     { "hfsum_real_ok", 0, NULL, case_hfsum_real_ok },
+    { "hfsgd_patch_ok", 0, NULL, case_hfsgd_patch_ok },
+    { "hfsgd_marked_ok", 0, NULL, case_hfsgd_marked_ok },
+    { "hfsgd_twice", 1, "not the known input", case_hfsgd_twice },
+    { "hfsgd_wrong_hash", 1, "not the known input", case_hfsgd_wrong_hash },
+    { "hfsgd_wrong_result", 1, "not the expected bytes", case_hfsgd_wrong_result },
+    { "hfsgd_wrong_ask", 1, "unexpected HFSFileSystem bytes", case_hfsgd_wrong_ask },
+    { "hfsgd_wrong_exit", 1, "unexpected HFSFileSystem bytes", case_hfsgd_wrong_exit },
+    { "hfsgd_wrong_proc", 1, "unexpected HFSFileSystem bytes", case_hfsgd_wrong_proc },
+    { "hfsgd_rules", 0, NULL, case_hfsgd_rules },
+    { "hfsgd_marked_rules", 0, NULL, case_hfsgd_marked_rules },
+    { "hfsgd_real_ok", 0, NULL, case_hfsgd_real_ok },
+    { "fsrr_wrong_hash", 0, NULL, case_fsrr_wrong_hash },
+    { "fsrr_wrong_bytes", 0, NULL, case_fsrr_wrong_bytes },
+    { "fsrr_real_ok", 0, NULL, case_fsrr_real },
+    { "hfsgc_wrong_hash", 0, NULL, case_hfsgc_wrong_hash },
+    { "hfsgc_wrong_bytes", 0, NULL, case_hfsgc_wrong_bytes },
+    { "hfsgc_stream", 0, NULL, case_hfsgc_stream },
+    { "hfsgc_mapped", 0, NULL, case_hfsgc_mapped },
+    { "hfsgc_marked", 0, NULL, case_hfsgc_marked },
+    { "indev_wrong_hash", 1, "not the known input", case_indev_wrong_hash },
+    { "indev_wrong_size", 1, "unexpected InputDevicesServer bytes", case_indev_wrong_size },
+    { "indev_wrong_keep", 1, "unexpected InputDevicesServer bytes", case_indev_wrong_keep },
+    { "indev_wrong_find", 1, "unexpected InputDevicesServer bytes", case_indev_wrong_find },
+    { "indev_wrong_none", 1, "unexpected InputDevicesServer bytes", case_indev_wrong_none },
+    { "indev_wrong_gone", 1, "unexpected InputDevicesServer bytes", case_indev_wrong_gone },
+    { "indev_wrong_call", 1, "unexpected InputDevicesServer bytes", case_indev_wrong_call },
+    { "indev_code", 0, NULL, case_indev_code },
+    { "indev_real_ok", 0, NULL, case_indev_real_ok },
+    { "indev_wrong_after", 1, "unexpected InputDevicesServer bytes", case_indev_wrong_after },
+    { "indev_return_real", 0, NULL, case_indev_return_real },
+    { "indev_real_twice", 1, "not the known input", case_indev_real_twice },
     { "sndrate_wrong_hash", 1, "SoundBundle is not the known input", case_sndrate_wrong_hash },
     { "sndrate_wrong_rsrc_hash", 1, "SoundBundle is not the known input", case_sndrate_wrong_rsrc_hash },
     { "sndrate_wrong_result", 1, "not the expected bytes", case_sndrate_wrong_result },
@@ -9044,6 +11381,11 @@ static const tc_case g_cases[] = {
     { "energyinst_ok", 0, NULL, case_energyinst_ok },
     { "energyinst_twice", 1, "is already on the disk", case_energyinst_twice },
     { "energyinst_wrong_pef", 1, "does not match its pinned hash", case_energyinst_wrong_pef },
+    { "plinst_ok", 0, NULL, case_plinst_ok },
+    { "plinst_twice", 1, "\"File Sharing\" is already on the disk", case_plinst_twice },
+    { "plinst_wrong_pef", 1, "does not match its pinned hash", case_plinst_wrong_pef },
+    { "plinst_clash", 1, "\"Text\" is already on the disk", case_plinst_clash },
+    { "plinst_no_room", 1, "no room for the placeholder panels", case_plinst_no_room },
     { "shutinst_ok", 0, NULL, case_shutinst_ok },
     { "sleepinst_ok", 0, NULL, case_sleepinst_ok },
     { "sleepinst_twice", 1, "the sleep helper is already on the disk", case_sleepinst_twice },
@@ -9054,6 +11396,16 @@ static const tc_case g_cases[] = {
     { "sleepfnd_wrong_word", 1, "unexpected Finder bytes at code+0x184638", case_sleepfnd_wrong_word },
     { "sleepfnd_wrong_result", 1, "not the expected bytes", case_sleepfnd_wrong_result },
     { "sleepfnd_twice", 1, "refusing the sleep patch", case_sleepfnd_twice },
+    { "fres_real_ok", 0, NULL, case_fres_real_ok },
+    { "fres_wrong_hash", 1, "refusing the Resolve patch", case_fres_wrong_hash },
+    { "fres_wrong_word", 1, "unexpected Finder bytes at code+0x10e38", case_fres_wrong_word },
+    { "fres_wrong_callee", 1, "unexpected Finder bytes at code+0x3fdcc", case_fres_wrong_callee },
+    { "fres_wrong_result", 1, "not the expected bytes", case_fres_wrong_result },
+    { "fres_twice", 1, "refusing the Resolve patch", case_fres_twice },
+    { "apmenu_ok", 0, NULL, case_apmenu_ok },
+    { "apmenu_wrong_hash", 1, "refusing the Apple menu document patch", case_apmenu_wrong_hash },
+    { "apmenu_wrong_context", 1, "unexpected Finder bytes at code+0x14c4e4", case_apmenu_wrong_context },
+    { "apmenu_wrong_site", 1, "unexpected Finder bytes at code+0x14c4c0", case_apmenu_wrong_site },
     { "diskrest_ok", 0, NULL, case_diskrest_ok },
     { "diskrest_twice", 0, NULL, case_diskrest_twice },
     { "diskrest_golden_ok", 0, NULL, case_diskrest_golden_ok },
@@ -9072,12 +11424,39 @@ static const tc_case g_cases[] = {
     { "shutfnd_wrong_result", 1, "not the expected bytes", case_shutfnd_wrong_result },
     { "shutfnd_twice", 1, "refusing the shut down patch", case_shutfnd_twice },
     { "soundinst_unpatched", 1, "cannot take the sound volume patch", case_soundinst_unpatched },
+    { "sbinput_wrong_hash", 1, "SoundBundle is not the known input", case_sbinput_wrong_hash },
+    { "sbinput_wrong_shell", 1, "unexpected SoundBundle bytes", case_sbinput_wrong_shell },
+    { "sbinput_twice", 1, "SoundBundle is not the known input", case_sbinput_twice },
+    { "sbinput_real_ok", 0, NULL, case_sbinput_real_ok },
     { "sfoutput_without_soundfpi", 1, "the three sound operations go together", case_sfoutput_without_soundfpi },
     { "sbvolume_without_soundfpi", 1, "the three sound operations go together", case_sbvolume_without_soundfpi },
     { "onefinder_wrong_hash", 1, "refusing the one-Finder patch", case_onefinder_wrong_hash },
     { "onefinder_wrong_word", 1, "unexpected SystemProcess layout", case_onefinder_wrong_word },
     { "onefinder_twice", 1, "refusing the one-Finder patch", case_onefinder_twice },
     { "onefinder_real_ok", 0, NULL, case_onefinder_real_ok },
+    { "qtl_build_ok", 0, NULL, case_qtl_build_ok },
+    { "qtl_built_twice", 1, "is already exported", case_qtl_built_twice },
+    { "qtl_wrong_layout", 1, "unexpected layout of the fragments", case_qtl_wrong_layout },
+    { "qtl_no_import", 1, "NotImported is not imported exactly once", case_qtl_no_import },
+    { "qtl_not_relayable", 1, "re-laying the container unchanged does not reproduce it", case_qtl_not_relayable },
+    { "qtl_read_raw_ok", 0, NULL, case_qtl_read_raw_ok },
+    { "qtl_read_appledouble_ok", 0, NULL, case_qtl_read_appledouble_ok },
+    { "qtl_no_rsrc", 1, "cannot read the QuickTime library's resource fork", case_qtl_no_rsrc },
+    { "qtl_bad_appledouble", 1, "not an AppleDouble file with a resource fork", case_qtl_bad_appledouble },
+    { "qtl_wrong_data", 1, "is not D11E4's QuickTimeLib data fork", case_qtl_wrong_data },
+    { "qtl_wrong_rsrc", 1, "does not hold D11E4's QuickTimeLib resource fork", case_qtl_wrong_rsrc },
+    { "qtl_no_file", 1, "cannot read the QuickTime library:", case_qtl_no_file },
+    { "qtl_no_option", 1, "the QuickTime library is needed: --quicktime-library", case_qtl_no_option },
+    { "qtl_install_ok", 0, NULL, case_qtl_install_ok },
+    { "qtl_install_neighbour_ok", 0, NULL, case_qtl_install_neighbour_ok },
+    { "qtl_install_no_extent", 1, "no free extent to enlarge the fork", case_qtl_install_no_extent },
+    { "qtl_install_no_room", 1, "no room on the disk to enlarge the fork", case_qtl_install_no_room },
+    { "qtl_wrong_placeholder", 1, "is not D11E4's placeholder", case_qtl_wrong_placeholder },
+    { "qtl_wrong_placeholder_rsrc", 1, "is not D11E4's placeholder", case_qtl_wrong_placeholder_rsrc },
+#ifdef GOLDENPATCH_TEST_QUICKTIME_LIB
+    { "qtl_real_ok", 0, NULL, case_qtl_real_ok },
+    { "qtl_real_twice", 1, "is not D11E4's placeholder", case_qtl_real_twice },
+#endif
 };
 
 #define N_CASES (sizeof g_cases / sizeof g_cases[0])

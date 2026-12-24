@@ -31,15 +31,19 @@ M68K_AS      ?= $(shell command -v $(M68K_PREFIX)as 2>/dev/null)
 M68K_LD      ?= $(shell command -v $(M68K_PREFIX)ld 2>/dev/null)
 M68K_OBJCOPY ?= $(shell command -v $(M68K_PREFIX)objcopy 2>/dev/null)
 M68K_NM      ?= $(shell command -v $(M68K_PREFIX)nm 2>/dev/null)
+M68K_OBJDUMP ?= $(shell command -v $(M68K_PREFIX)objdump 2>/dev/null)
 # Generated 68K stub headers (68K toolchain Phase 2; owner decision 2026-12-19, option (a)): each
-# source/copland/system/m68k/*_stub.s is assembled with the m68k binutils above and turned into a C
+# source/copland/system/m68k/*.s is assembled with the m68k binutils above and turned into a C
 # header by stub2h under $(M68K_GEN_DIR), never committed. 68kExceptionVectors.pef includes them, so
 # it is built only when as, objcopy and nm are all present; otherwise `make pef` prints a loud SKIP.
 M68K_GEN_DIR := $(BUILD_DIR)/gen/m68k
 M68K_ASFLAGS := -m68020 --register-prefix-optional
 M68K_TOOLS   := $(and $(M68K_AS),$(M68K_OBJCOPY),$(M68K_NM))
+# tests/m68k_toolchain/build.sh (make m68k-rt) links and checks the program too.
+M68K_RT_TOOLS := $(and $(M68K_TOOLS),$(M68K_LD),$(M68K_OBJDUMP))
 STUB2H       := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/stub2h
-M68K_STUB_HEADERS := $(M68K_GEN_DIR)/pack7_stub.h
+M68K_STUB_HEADERS := $(addprefix $(M68K_GEN_DIR)/,pack7_stub.h sound_dispatch_stub.h fixmath_stubs.h \
+                     resfork_stubs.h layer_dispatch_stub.h)
 PPC_CFLAGS   := $(PPC_ARCH) -mbig-endian -mcpu=601 -msoft-float -maix-struct-return \
                 -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding \
                 -O2 -std=c99 -Wall -Wextra -Werror -I$(CURDIR)/include/copland
@@ -64,12 +68,14 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/DebuggerSwitch.pef \
 	$(PEF_DIR)/AwacsGCPlugIn.pef \
 	$(PEF_DIR)/SoundFPI.pef \
+	$(PEF_DIR)/SoundInput.pef \
 	$(PEF_DIR)/PowerDebugger.pef \
 	$(PEF_DIR)/InputDevices.pef \
 	$(PEF_DIR)/Power.pef \
 	$(PEF_DIR)/PowerServer.pef \
 	$(PEF_DIR)/SoundsMonitors.pef \
 	$(PEF_DIR)/Energy.pef \
+	$(PEF_DIR)/PlaceholderPanels.pef \
 	$(PEF_DIR)/ControlPanelsStartup.pef \
 	$(PEF_DIR)/ShutdownHelper.pef \
 	$(PEF_DIR)/SleepHelper.pef \
@@ -84,7 +90,7 @@ endif
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
-        wss-corpus wss-links wss-r
+        wss-corpus wss-links wss-r m68k-guest-headers check68k m68k-rt
 
 help:
 	@echo "Copland OS Build & Verification Targets:"
@@ -100,8 +106,8 @@ help:
 	@echo "  make format            Check formatting tool availability (clang-format)"
 	@echo "  make lint              Python syntax check (py_compile); no C static analysis yet"
 	@echo "  make toolchain-eq      ADR-0009 gate: C99 elf2pef/mkcfmapp/pefdump vs the Python, identical"
-	@echo "  make check             Run configure, build, test-unit, lint, cst-guest, toolchain-eq, docs"
-	@echo "  make check-min         Reduced gate for non-reference hosts: build, test-unit, lint, docs"
+	@echo "  make check             Run configure, build, test-unit, lint, check68k, cst-guest, m68k-rt, toolchain-eq, docs"
+	@echo "  make check-min         Reduced gate for non-reference hosts: build, test-unit, lint, check68k, docs"
 	@echo "                         (cst-guest and toolchain-eq are reported as a loud SKIP, not run)"
 	@echo "  make pack-runs         Pack disk images + big logs of runs >= PACK_DAYS (3) days old, verified, lossless"
 	@echo "  make run               Show DingusPPC Copland boot invocation instructions"
@@ -162,8 +168,8 @@ $(PEF_DIR)/PageAllocator.pef: $(PEF_DIR)/page_allocator.ppc.o config/pef/page_al
 $(M68K_GEN_DIR):
 	mkdir -p $(CURDIR)/$(M68K_GEN_DIR)
 
-# $(call m68k_stub,ARRAY,BASE[,stub2h options]): assemble source/copland/system/m68k/BASE.s, take its
-# .text and symbols, and write $@ (ARRAY's header) with stub2h.
+# $(call m68k_stub,ARRAY,BASE[,stub2h options]): assemble the target's first prerequisite (BASE.s),
+# take its .text and symbols, and write $@ (ARRAY's header) with stub2h.
 define m68k_stub
 	$(M68K_AS) $(M68K_ASFLAGS) -o $(CURDIR)/$(M68K_GEN_DIR)/$(2).o $(CURDIR)/$<
 	$(M68K_OBJCOPY) -O binary -j .text $(CURDIR)/$(M68K_GEN_DIR)/$(2).o $(CURDIR)/$(M68K_GEN_DIR)/$(2).code
@@ -173,6 +179,32 @@ endef
 
 $(M68K_GEN_DIR)/pack7_stub.h: source/copland/system/m68k/pack7_stub.s $(STUB2H) | $(M68K_GEN_DIR)
 	$(call m68k_stub,gPack7Stub,pack7_stub)
+$(M68K_GEN_DIR)/sound_dispatch_stub.h: source/copland/system/m68k/sound_dispatch_stub.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,gSoundDispatchStub,sound_dispatch_stub)
+$(M68K_GEN_DIR)/fixmath_stubs.h: source/copland/system/m68k/fixmath_stubs.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,gFixMathStubs,fixmath_stubs,--rows 4)
+$(M68K_GEN_DIR)/resfork_stubs.h: source/copland/system/m68k/resfork_stubs.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,gResForkStubs,resfork_stubs,--rows 4)
+$(M68K_GEN_DIR)/layer_dispatch_stub.h: source/copland/system/m68k/layer_dispatch_stub.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,gLayerDispatchStub,layer_dispatch_stub)
+
+# The CST guest's 68K test routines (const arrays; tests/b3_stress_suite/guest68k/). The guest build scripts
+# (CST runner, WS-R, hw and mt probes) ask for them with `make m68k-guest-headers`.
+M68K_GUEST := cst14_lin cst14_sum cst14_call cst14_ticks cst15_guarded
+M68K_GUEST_HEADERS := $(M68K_GUEST:%=$(M68K_GEN_DIR)/%.h) $(M68K_GEN_DIR)/qt_open68.h
+$(M68K_GEN_DIR)/cst14_%.h: tests/b3_stress_suite/guest68k/cst14_%.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,k68_$*,cst14_$*,--const)
+$(M68K_GEN_DIR)/cst15_guarded.h: tests/b3_stress_suite/guest68k/cst15_guarded.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,k68_guarded,cst15_guarded,--const)
+$(M68K_GEN_DIR)/qt_open68.h: tests/wss/qt/guest68k/qt_open68.s $(STUB2H) | $(M68K_GEN_DIR)
+	$(call m68k_stub,k68_qt_open,qt_open68,--const)
+m68k-guest-headers:
+ifeq ($(M68K_TOOLS),)
+	@echo "ERROR: the CST guest code needs the m68k binutils (m68k-linux-gnu-as, -objcopy, -nm;"; \
+	echo "  package binutils-m68k-linux-gnu)."; exit 1
+else
+m68k-guest-headers: $(M68K_GUEST_HEADERS)
+endif
 
 $(PEF_DIR)/blue_box_68k_exception_vectors.ppc.o: source/copland/system/blue_box_68k_exception_vectors.c $(M68K_STUB_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -I$(CURDIR)/$(M68K_GEN_DIR) -c $(CURDIR)/$< -o $(CURDIR)/$@
@@ -195,14 +227,37 @@ $(PEF_DIR)/ResourceDecompressLimits.bin: $(PEF_DIR)/resource_decompress_limits.p
 		-Wl,--build-id=none -Wl,--orphan-handling=error $(CURDIR)/$< -o $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf
 	$(PPC_CC:gcc=objcopy) -O binary $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf $(CURDIR)/$@
 
+# SoundInput: the sound input library (Sound Input Manager) that SoundBundle's calls reach.
+SOUND_INPUT_OBJECTS := $(PEF_DIR)/sound_input_core.ppc.o $(PEF_DIR)/sound_input_copland.ppc.o
+$(SOUND_INPUT_OBJECTS): $(PEF_DIR)/%.ppc.o: source/copland/system/%.c include/copland/sound_input.h \
+		include/copland/sound_input_core.h include/copland/sound_input_driver.h \
+		include/copland/sound_family.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/sound_input.ppc.o: $(SOUND_INPUT_OBJECTS)
+	$(PPC_CC) -m32 -mbig-endian -nostdlib -r -o $(CURDIR)/$@ $(addprefix $(CURDIR)/,$^)
+$(PEF_DIR)/SoundInput.pef: $(PEF_DIR)/sound_input.ppc.o config/pef/sound_input.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/sound_input.json
+
 # AwacsGCPlugIn: our own sound output plug-in (AWACS/Screamer volume and mute; Power Mac 7500, Beige G3).
-$(PEF_DIR)/awacs_plugin.ppc.o: source/copland/drivers/awacs_plugin.c include/copland/awacs_codec.h | $(PEF_DIR)
+$(PEF_DIR)/awacs_plugin.ppc.o: source/copland/drivers/awacs_plugin.c include/copland/awacs_codec.h \
+		include/copland/awacs_record.h include/copland/awacs_record_message.h include/copland/sound_input_driver.h \
+		include/copland/awacs_record_task.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/AwacsGCPlugIn.pef: $(PEF_DIR)/awacs_plugin.ppc.o config/pef/awacs_plugin.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/awacs_plugin.json
 
+# AwacsPDMInput: sound input for the Power Mac 7100, called by D11E4's AwacsPlugIn (pdm_input_patch).
+$(PEF_DIR)/awacs_pdm_input.ppc.o: source/copland/drivers/awacs_pdm_input.c include/copland/amic_input.h \
+		include/copland/awacs_codec.h include/copland/awacs_record.h include/copland/awacs_record_message.h \
+		include/copland/awacs_record_task.h \
+		include/copland/sound_input_driver.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/AwacsPDMInput.pef: $(PEF_DIR)/awacs_pdm_input.ppc.o config/pef/awacs_pdm_input.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/awacs_pdm_input.json
+
 # SoundFPI: our own sound family interface library (D11E4's five output calls plus the output settings).
-$(PEF_DIR)/sound_family_interface.ppc.o: source/copland/system/sound_family_interface.c include/copland/sound_family.h | $(PEF_DIR)
+$(PEF_DIR)/sound_family_interface.ppc.o: source/copland/system/sound_family_interface.c include/copland/sound_family.h \
+		include/copland/sound_input_driver.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/SoundFPI.pef: $(PEF_DIR)/sound_family_interface.ppc.o config/pef/sound_family_interface.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/sound_family_interface.json
@@ -249,6 +304,21 @@ $(PEF_DIR)/energy.ppc.o: source/copland/system/energy.c $(EN_HEADERS) | $(PEF_DI
 	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/Energy.pef: $(PEF_DIR)/energy.ppc.o config/pef/energy.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/energy.json
+
+# Placeholder control panels: one program for every control panel whose system services are not built yet.
+PP_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/placeholder_panels_desc.h
+$(PEF_DIR)/placeholder_panels.ppc.o: source/copland/system/placeholder_panels.c $(PP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/PlaceholderPanels.pef: $(PEF_DIR)/placeholder_panels.ppc.o config/pef/placeholder_panels.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/placeholder_panels.json
+# Each panel's description, the data of its 'CpPD' 128 resource, from the host-only table: $(PP_DIR)/<creator>.cppd.
+# A copy of the panel: mkcfmapp PlaceholderPanels.pef --name ... --creator ... --resource CpPD 128 <creator>.cppd
+PP_DIR       = $(PEF_DIR)/pp
+.PHONY: placeholder-cppd
+placeholder-cppd: configure
+	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --target test_placeholder_panels_host
+	mkdir -p $(CURDIR)/$(PP_DIR)
+	$(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE)/test_placeholder_panels_host --emit $(CURDIR)/$(PP_DIR)
 
 # Control Panels Startup (type 'appe'): sets again what the two panels keep over a restart.
 $(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/control_panels_startup.c $(SM_HEADERS) $(EN_HEADERS) | $(PEF_DIR)
@@ -371,9 +441,9 @@ $(PEF_DIR)/CodeFragmentServer.pef: $(PEF_DIR)/code_fragment_server.ppc.o config/
 
 # The C99 host tools. Built with CMake directly, not through `build`: `build` runs `pef`, which needs these,
 # so going through it recursed without end under `make -B`.
-$(ELF2PEF) $(MKCFMAPP) $(PEFDUMP): $(wildcard tools/host/libcoplandhost/src/*.c tools/host/libcoplandhost/include/coplandhost/*.h tools/host/*/*.c) tools/host/CMakeLists.txt
+$(ELF2PEF) $(MKCFMAPP) $(PEFDUMP) $(STUB2H): $(wildcard tools/host/libcoplandhost/src/*.c tools/host/libcoplandhost/include/coplandhost/*.h tools/host/*/*.c) tools/host/CMakeLists.txt
 	$(MAKE) configure
-	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS) --target elf2pef mkcfmapp pefdump
+	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS) --target elf2pef mkcfmapp pefdump stub2h
 
 # ADR-0009 Phase 2 gate: the C99 elf2pef/mkcfmapp/pefdump and elf2pef.py/make_cfm_app.py/pef_dump.py must give
 # byte-identical output for every manifest whose ELF is built (PEF timestamp bytes 16..19 masked).
@@ -464,12 +534,29 @@ lint:
 # B3 CST in-guest runner (C99/PPC -> PEF -> CFM app). Needs a PowerPC cross GCC; skipped otherwise.
 cst-guest:
 	@if command -v powerpc-linux-gnu-gcc >/dev/null 2>&1 || command -v powerpc64-linux-gnu-gcc >/dev/null 2>&1; then \
+		if [ -z "$(M68K_TOOLS)" ]; then \
+			echo "SKIP (loud) cst-guest: the guest's 68K code needs m68k-linux-gnu-as, -objcopy and -nm"; \
+		else \
 		cd $(CURDIR) && bash tests/b3_stress_suite/build_guest.sh && bash tests/wss/wsr/build_wsr.sh; \
+		fi; \
 	else \
 		echo "SKIP cst-guest: no powerpc(64)-linux-gnu-gcc cross compiler found"; \
 	fi
 
-check: build test-unit lint cst-guest toolchain-eq docs
+check: build test-unit lint check68k cst-guest m68k-rt toolchain-eq docs
+
+# The 68K run-time pieces (tools/mac68k/rt: crt0, Pascal thunks, A-trap words) and the assembler-only probe
+# that uses them (68K toolchain Phase 3 preparation). Skipped loudly without the m68k binutils.
+m68k-rt:
+ifeq ($(M68K_RT_TOOLS),)
+	@echo "SKIP (loud) m68k-rt: needs m68k-linux-gnu-as, -ld, -objcopy and -objdump"
+else
+	@sh $(CURDIR)/tests/m68k_toolchain/build.sh >/dev/null && echo "m68k-rt: build/m68k_rt/RTProbe.bin built"
+endif
+
+# Fails on a new hand-encoded 68K code template in C (68K toolchain, B4): such code belongs in a .s file.
+check68k:
+	@sh $(CURDIR)/tools/scripts/check_68k_templates.sh $(CURDIR)
 
 # B2 / RV-01 (2026-12-15 repository review): the reduced contributor gate for
 # machines that are not the reference Fedora host. It runs only what works
@@ -492,7 +579,7 @@ check: build test-unit lint cst-guest toolchain-eq docs
 #                + 1 self-skip pre-fix, run 49854539610; 16 identical
 #                post-fix, build/logs/fresh_tree_toolchain_eq_20261216.log).
 # On the reference Fedora host, run the full gate: make check.
-check-min: build test-unit lint docs
+check-min: build test-unit lint check68k docs
 	@echo "=============================================================================="; \
 	echo "check-min: SKIP (loud) - cst-guest and toolchain-eq did NOT run here."; \
 	echo "  Both need the cross toolchain (powerpc(64)-linux-gnu-gcc); without it every"; \

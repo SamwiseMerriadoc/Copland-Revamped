@@ -1120,3 +1120,372 @@ void ch_pef_add_reexport(const uint8_t *pef, size_t len, const char *lib_name, c
     ch_buf_free(&ctl);
     lo_build(pef, len, lib_name, sym_name, sym_class, out);
 }
+
+/* ---------------------------------------------------------------- new exports in a fragment with code */
+
+typedef struct {
+    size_t hdr;          /* section header offset in the container */
+    uint32_t off, packed;
+    const uint8_t *body; /* new contents */
+    size_t body_len;
+} xp_sec;
+
+/* The file's sections with contents, laid out again: file order kept, each at a 16-byte offset. The
+ * alignment gaps are not always zero in D11E4's containers, so their bytes are carried over (a longer
+ * gap ends in zeros). */
+static void xp_layout(const uint8_t *pef, unsigned nsec, xp_sec *sec, ch_buf *out)
+{
+    unsigned *order = (unsigned *)ch_xmalloc_array(nsec, sizeof *order);
+    unsigned i, j, n = 0;
+    size_t old_end = 40 + 28 * (size_t)nsec;
+
+    for (i = 0; i < nsec; i++)
+        if (sec[i].packed) {
+            for (j = n++; j > 0 && sec[order[j - 1]].off > sec[i].off; j--)
+                order[j] = order[j - 1];
+            order[j] = i;
+        }
+    ch_buf_init(out);
+    ch_buf_put(out, pef, old_end);
+    for (j = 0; j < n; j++) {
+        xp_sec *s = &sec[order[j]];
+        size_t pad = (16u - (out->len & 15u)) & 15u, gap, keep;
+
+        if (s->off < old_end)
+            ch_die("PEF sections overlap");
+        gap = s->off - old_end;
+        keep = gap < pad ? gap : pad;
+        ch_buf_put(out, pef + old_end, keep);
+        ch_buf_zero(out, pad - keep);
+        ch_wr32(out->p + s->hdr + 20, (uint32_t)out->len);
+        ch_wr32(out->p + s->hdr + 16, (uint32_t)s->body_len);
+        ch_buf_put(out, s->body, s->body_len);
+        old_end = (size_t)s->off + s->packed;
+    }
+    free(order);
+}
+
+typedef struct {
+    const char *name;
+    uint32_t cls, value;
+    uint16_t section;
+} xp_new;
+
+static const uint8_t *xp_name_at(const uint8_t *strs, size_t strs_len, uint32_t off, size_t len)
+{
+    if (off > strs_len || len > strs_len - off)
+        ch_die("PEF name lies outside the loader string table");
+    return strs + off;
+}
+
+static void xp_build(const uint8_t *pef, size_t len, const char *lib, const ch_pef_alias *aliases,
+                     size_t n_alias, const uint8_t *code, size_t code_len, const char *const *names,
+                     size_t n_names, ch_buf *out)
+{
+    unsigned nsec, i, code_i = 0, data_i = 0, ld_i = 0, n_code = 0, n_data = 0, n_ld = 0;
+    xp_sec *sec;
+    const uint8_t *ld, *strs;
+    uint32_t nl, ni, nrel, rel_off, str_off, hash_off, pow, nexp, nslots, s, w, tvect_off = 0;
+    size_t packed, libs_end, imps_end, keys_off, syms_off, strs_len, k, n_new, n_all;
+    size_t data_block_end = 0, data_hdr = 0, rel_len, ins_at;
+    uint32_t data_total = 0, data_unp = 0;
+    xp_new *nw;
+    uint32_t *new_key, *new_name_off, *slot_of, *cnt, *start, *order;
+    ch_buf new_strs, loader, code_body, data_body;
+    int adding = n_alias || n_names;
+
+    if (len < 40 || memcmp(pef, "Joy!peffpwpc", 12) != 0)
+        ch_die("not a PowerPC PEF container");
+    nsec = ch_rd16(pef + 32);
+    if (nsec == 0 || 40 + 28 * (size_t)nsec > len)
+        ch_die("section headers run past the end of the PEF");
+    sec = (xp_sec *)ch_xmalloc_array(nsec, sizeof *sec);
+    for (i = 0; i < nsec; i++) {
+        xp_sec *x = &sec[i];
+        x->hdr = 40 + 28 * (size_t)i;
+        x->packed = ch_rd32(pef + x->hdr + 16);
+        x->off = ch_rd32(pef + x->hdr + 20);
+        if (x->off > len || x->packed > len - x->off)
+            ch_die("section runs past the end of the PEF");
+        x->body = pef + x->off;
+        x->body_len = x->packed;
+        switch (pef[x->hdr + 24]) {
+        case 0: code_i = i; n_code++; break;
+        case 2: data_i = i; n_data++; break;
+        case 4: ld_i = i; n_ld++; break;
+        default: break;
+        }
+    }
+    if (n_code != 1 || n_data != 1 || n_ld != 1)
+        ch_die("PEF needs one code, one pattern data and one loader section");
+
+    ld = sec[ld_i].body;
+    packed = sec[ld_i].packed;
+    if (packed < 56)
+        ch_die("loader section is too short");
+    nl = ch_rd32(ld + 24);
+    ni = ch_rd32(ld + 28);
+    nrel = ch_rd32(ld + 32);
+    rel_off = ch_rd32(ld + 36);
+    str_off = ch_rd32(ld + 40);
+    hash_off = ch_rd32(ld + 44);
+    pow = ch_rd32(ld + 48);
+    nexp = ch_rd32(ld + 52);
+    if (pow > 16)
+        ch_die("export hash table power %u is implausible", (unsigned)pow);
+    nslots = 1u << pow;
+    if ((uint64_t)nl * 24 + (uint64_t)ni * 4 + (uint64_t)nrel * 12 + 56 > packed)
+        ch_die("loader tables run past the end of the loader section");
+    libs_end = 56 + 24 * (size_t)nl;
+    imps_end = libs_end + 4 * (size_t)ni;
+    if (rel_off != imps_end + 12 * (size_t)nrel || str_off < rel_off || hash_off < str_off ||
+        hash_off > packed || (uint64_t)hash_off + 4 * (uint64_t)nslots + 14 * (uint64_t)nexp != packed)
+        ch_die("unexpected loader section layout");
+    keys_off = (size_t)hash_off + 4 * (size_t)nslots;
+    syms_off = keys_off + 4 * (size_t)nexp;
+    strs = ld + str_off;
+    strs_len = hash_off - str_off;
+    rel_len = str_off - rel_off;
+    for (k = 0; k < nrel; k++) {
+        size_t h = imps_end + 12 * k;
+        if (ch_rd16(ld + h) == data_i) {
+            data_hdr = h;
+            data_block_end = (size_t)ch_rd32(ld + h + 8) + 2 * (size_t)ch_rd32(ld + h + 4);
+        }
+    }
+
+    /* the new exports */
+    n_new = n_alias + n_names;
+    nw = (xp_new *)ch_xmalloc_array(n_new ? n_new : 1, sizeof *nw);
+    for (k = 0; k < n_alias; k++) {
+        size_t l, hits = 0, want = strlen(aliases[k].import_name);
+        lo_check_ascii(aliases[k].name, "symbol name");
+        for (l = 0; l < nl; l++) {
+            const uint8_t *e = ld + 56 + 24 * l;
+            uint32_t no = ch_rd32(e), count = ch_rd32(e + 12), first = ch_rd32(e + 16), m;
+            if (memcmp(xp_name_at(strs, strs_len, no, strlen(lib) + 1), lib, strlen(lib) + 1) != 0)
+                continue;
+            if (first > ni || count > ni - first)
+                ch_die("import library entry runs past the imported symbols");
+            for (m = first; m < first + count; m++) {
+                uint32_t sym = ch_rd32(ld + libs_end + 4 * (size_t)m), o = sym & 0xFFFFFFu;
+                if (o < strs_len && want + 1 <= strs_len - o &&
+                    memcmp(strs + o, aliases[k].import_name, want + 1) == 0) {
+                    hits++;
+                    nw[k].cls = (sym >> 24) & 0x0Fu;
+                    nw[k].value = m;
+                }
+            }
+        }
+        if (hits != 1)
+            ch_die("%s is not imported exactly once from %s", aliases[k].import_name, lib);
+        nw[k].name = aliases[k].name;
+        nw[k].section = 0xFFFDu; /* section -3: re-export of an import */
+    }
+
+    ch_buf_init(&code_body);
+    ch_buf_init(&data_body);
+    if (n_names) {
+        uint32_t code_off;
+        size_t h = sec[code_i].hdr, dh = sec[data_i].hdr;
+        ch_buf image;
+
+        if (code_len == 0 || (code_len & 3u))
+            ch_die("new code must be a non-empty multiple of 4 bytes");
+        if (ch_rd32(pef + h + 8) != sec[code_i].packed || ch_rd32(pef + h + 12) != sec[code_i].packed)
+            ch_die("unexpected code section sizes");
+        ch_buf_put(&code_body, sec[code_i].body, sec[code_i].packed);
+        ch_buf_align(&code_body, 4);
+        code_off = (uint32_t)code_body.len;
+        ch_buf_put(&code_body, code, code_len);
+
+        data_total = ch_rd32(pef + dh + 8);
+        data_unp = ch_rd32(pef + dh + 12);
+        if (data_unp > data_total || data_total > 0x1000000u)
+            ch_die("unexpected data section sizes");
+        if (!data_hdr || data_block_end != rel_len)
+            ch_die("the data section's relocations are not the last relocation block");
+        /* the packed stream stays; zero bytes up to the vector (the old zero-filled tail included), then
+         * the vector's two words as one block copy */
+        tvect_off = (data_total + 3u) & ~3u;
+        ch_buf_put(&data_body, sec[data_i].body, sec[data_i].packed);
+        if (tvect_off > data_unp)
+            pidata_op(&data_body, 0, tvect_off - data_unp);
+        pidata_op(&data_body, 1, 8);
+        ch_buf_u32(&data_body, code_off);
+        ch_buf_u32(&data_body, 0);
+        /* the new stream must give the old image followed by the vector */
+        ch_buf_init(&image);
+        ch_pef_unpack_pidata(data_body.p, data_body.len, (size_t)tvect_off + 8, &image);
+        if (ch_rd32(image.p + tvect_off) != code_off || ch_rd32(image.p + tvect_off + 4) != 0)
+            ch_die("the data section did not take the transition vector");
+        ch_buf_free(&image);
+        for (k = 0; k < n_names; k++) {
+            xp_new *x = &nw[n_alias + k];
+            lo_check_ascii(names[k], "symbol name");
+            x->name = names[k];
+            x->cls = CH_PEF_TVECT_SYMBOL;
+            x->value = tvect_off;
+            x->section = (uint16_t)data_i;
+        }
+    }
+
+    /* names: refuse duplicates, then append */
+    new_key = (uint32_t *)ch_xmalloc_array(n_new ? n_new : 1, sizeof *new_key);
+    new_name_off = (uint32_t *)ch_xmalloc_array(n_new ? n_new : 1, sizeof *new_name_off);
+    ch_buf_init(&new_strs);
+    ch_buf_put(&new_strs, strs, strs_len);
+    for (k = 0; k < n_new; k++) {
+        size_t nlen = strlen(nw[k].name), j;
+        new_key[k] = ch_pef_hash_word((const uint8_t *)nw[k].name, nlen);
+        for (j = 0; j < nexp; j++) {
+            if (ch_rd32(ld + keys_off + 4 * j) == new_key[k]) {
+                uint32_t no = ch_rd32(ld + syms_off + 10 * j) & 0xFFFFFFu;
+                if (memcmp(xp_name_at(strs, strs_len, no, nlen), nw[k].name, nlen) == 0)
+                    ch_die("%s is already exported", nw[k].name);
+            }
+        }
+        for (j = 0; j < k; j++)
+            if (strcmp(nw[j].name, nw[k].name) == 0)
+                ch_die("%s is already exported", nw[k].name);
+        new_name_off[k] = (uint32_t)new_strs.len;
+        ch_buf_put(&new_strs, nw[k].name, nlen + 1);
+    }
+
+    /* group the exports (old, then new) by hash slot, stable inside a slot */
+    n_all = (size_t)nexp + n_new;
+    slot_of = (uint32_t *)ch_xmalloc_array(n_all ? n_all : 1, sizeof *slot_of);
+    order = (uint32_t *)ch_xmalloc_array(n_all ? n_all : 1, sizeof *order);
+    cnt = (uint32_t *)ch_xmalloc_array(nslots, sizeof *cnt);
+    start = (uint32_t *)ch_xmalloc_array(nslots, sizeof *start);
+    memset(cnt, 0, (size_t)nslots * sizeof *cnt);
+    for (k = 0; k < n_all; k++) {
+        uint32_t key = k < nexp ? ch_rd32(ld + keys_off + 4 * k) : new_key[k - nexp];
+        slot_of[k] = ch_pef_hash_index(key, pow);
+        cnt[slot_of[k]]++;
+    }
+    for (s = 0, w = 0; s < nslots; s++) {
+        start[s] = w;
+        w += cnt[s];
+    }
+    for (k = 0; k < n_all; k++)
+        order[start[slot_of[k]]++] = (uint32_t)k;
+    for (s = 0, w = 0; s < nslots; s++) {
+        start[s] = w;
+        w += cnt[s];
+    }
+
+    /* the new loader */
+    ins_at = n_names ? data_block_end : rel_len;
+    ch_buf_init(&loader);
+    ch_buf_put(&loader, ld, 36);
+    ch_buf_u32(&loader, rel_off);
+    ch_buf_u32(&loader, 0); /* string table and hash table offsets: filled in below */
+    ch_buf_u32(&loader, 0);
+    ch_buf_u32(&loader, pow);
+    ch_buf_u32(&loader, nexp + (uint32_t)n_new);
+    ch_buf_put(&loader, ld + 56, rel_off - 56);
+    if (n_names)
+        ch_wr32(loader.p + data_hdr + 4, ch_rd32(loader.p + data_hdr + 4) + 4);
+    ch_buf_put(&loader, ld + rel_off, ins_at);
+    if (n_names) {
+        uint16_t set[2];
+        if (ch_pef_enc_set_position(tvect_off, set) != 0)
+            ch_die("the transition vector's offset does not fit RelocSetPosition");
+        ch_buf_u16(&loader, set[0]);
+        ch_buf_u16(&loader, set[1]);
+        ch_buf_u16(&loader, (uint16_t)(0x6600u | code_i)); /* RelocSmBySection: the code address */
+        ch_buf_u16(&loader, (uint16_t)(0x6600u | data_i)); /* RelocSmBySection: the data address */
+    }
+    ch_wr32(loader.p + 40, (uint32_t)loader.len);
+    ch_buf_put(&loader, new_strs.p, new_strs.len);
+    if (adding)
+        ch_buf_align(&loader, 4);
+    ch_wr32(loader.p + 44, (uint32_t)loader.len);
+    for (s = 0; s < nslots; s++) {
+        if (ch_pef_enc_hash_slot(cnt[s], start[s], &w) != 0)
+            ch_die("export hash slot %u: chain count or first index does not fit", (unsigned)s);
+        ch_buf_u32(&loader, w);
+    }
+    for (k = 0; k < n_all; k++) {
+        uint32_t o = order[k];
+        ch_buf_u32(&loader, o < nexp ? ch_rd32(ld + keys_off + 4 * (size_t)o) : new_key[o - nexp]);
+    }
+    for (k = 0; k < n_all; k++) {
+        uint32_t o = order[k];
+        if (o < nexp) {
+            ch_buf_put(&loader, ld + syms_off + 10 * (size_t)o, 10);
+        } else {
+            const xp_new *x = &nw[o - nexp];
+            if (ch_pef_enc_symbol(x->cls, new_name_off[o - nexp], &w) != 0)
+                ch_die("export symbol class or name offset does not fit its field");
+            ch_buf_u32(&loader, w);
+            ch_buf_u32(&loader, x->value);
+            ch_buf_u16(&loader, x->section);
+        }
+    }
+
+    sec[ld_i].body = loader.p;
+    sec[ld_i].body_len = loader.len;
+    if (n_names) {
+        sec[code_i].body = code_body.p;
+        sec[code_i].body_len = code_body.len;
+        sec[data_i].body = data_body.p;
+        sec[data_i].body_len = data_body.len;
+    }
+    xp_layout(pef, nsec, sec, out);
+    if (n_names) {
+        uint8_t *h = out->p + sec[code_i].hdr;
+        ch_wr32(h + 8, (uint32_t)code_body.len);
+        ch_wr32(h + 12, (uint32_t)code_body.len);
+        h = out->p + sec[data_i].hdr;
+        ch_wr32(h + 8, tvect_off + 8);
+        ch_wr32(h + 12, tvect_off + 8);
+    }
+    /* loader total/unpacked sizes follow only when they equalled the packed size (D11E4 often has 0) */
+    if (ch_rd32(pef + sec[ld_i].hdr + 8) == (uint32_t)packed)
+        ch_wr32(out->p + sec[ld_i].hdr + 8, (uint32_t)loader.len);
+    if (ch_rd32(pef + sec[ld_i].hdr + 12) == (uint32_t)packed)
+        ch_wr32(out->p + sec[ld_i].hdr + 12, (uint32_t)loader.len);
+
+    free(sec);
+    free(nw);
+    free(new_key);
+    free(new_name_off);
+    free(slot_of);
+    free(order);
+    free(cnt);
+    free(start);
+    ch_buf_free(&new_strs);
+    ch_buf_free(&loader);
+    ch_buf_free(&code_body);
+    ch_buf_free(&data_body);
+}
+
+/* The unchanged container must come out of the builder byte for byte. */
+static void xp_check_rebuild(const uint8_t *pef, size_t len)
+{
+    ch_buf ctl;
+
+    xp_build(pef, len, NULL, NULL, 0, NULL, 0, NULL, 0, &ctl);
+    if (ctl.len != len || memcmp(ctl.p, pef, len) != 0)
+        ch_die("PEF: re-laying the container unchanged does not reproduce it; refusing to change it");
+    ch_buf_free(&ctl);
+}
+
+void ch_pef_add_export_aliases(const uint8_t *pef, size_t len, const char *import_lib,
+                               const ch_pef_alias *aliases, size_t n, ch_buf *out)
+{
+    lo_check_ascii(import_lib, "library name");
+    xp_check_rebuild(pef, len);
+    xp_build(pef, len, import_lib, aliases, n, NULL, 0, NULL, 0, out);
+}
+
+void ch_pef_add_local_function(const uint8_t *pef, size_t len, const uint8_t *code, size_t code_len,
+                               const char *const *names, size_t n_names, ch_buf *out)
+{
+    if (n_names == 0)
+        ch_die("a new function needs at least one export name");
+    xp_check_rebuild(pef, len);
+    xp_build(pef, len, NULL, NULL, 0, code, code_len, names, n_names, out);
+}

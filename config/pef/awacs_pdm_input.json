@@ -1,0 +1,27 @@
+{
+  "elf": "build/pef/awacs_pdm_input.ppc.o",
+  "out_pef": "build/pef/AwacsPDMInput.pef",
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "imports": {
+    "DebugStr": "Debugger",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "PoolAllocateResident": "Pools",
+    "PoolDeallocate": "Pools",
+    "InstallInterruptFunctions": "Interrupts",
+    "GetKernelProcessInformation": "Kernel",
+    "DeliverKernelNotification": "Kernel",
+    "CreateEventGroup": "Kernel",
+    "DeleteEventGroup": "Kernel",
+    "SetEvents": "Kernel",
+    "WaitForEvents": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "BlockMoveDataUncached": "Kernel",
+    "SynchronizeIO": "DriverSupport"
+  },
+  "exports": [
+    "AwacsPDMInput"
+  ]
+}

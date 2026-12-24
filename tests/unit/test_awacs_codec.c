@@ -43,5 +43,17 @@ int main(void)
     eq("mute speaker", awacs_mute_register(0x01000100u, 0x01000100u, 0, 1), 0x080);
     eq("mute by zero volume", awacs_mute_register(0, 0, 0, 0), 0x280);
     eq("one channel zero does not mute", awacs_mute_register(0x00000100u, 0x01000000u, 0, 0), 0);
+    /* the input register: gains left 4-7, right 0-3, one source bit (bit places are a HYPOTHESIS) */
+    eq("in none", awacs_input_register(0, 0, 0), 0);
+    eq("in microphone", awacs_input_register(1, 15, 1), 0x4F1);
+    eq("in CD", awacs_input_register(2, 1, 15), 0x21F);
+    eq("in line", awacs_input_register(3, 8, 8), 0x888);
+    eq("in clamped", awacs_input_register(0, 99, 16), 0x0FF);
+    /* play through and the speaker: 7100 while status bit 3 is set, 7500 / G3 the whole time */
+    eq("feedback off", awacs_feedback_mute(AWACS_FEEDBACK_AMIC, 0, 0xFF), 0);
+    eq("feedback off, 7500", awacs_feedback_mute(AWACS_FEEDBACK_DBDMA, 0, 0xFF), 0);
+    eq("feedback 7100, bit 3", awacs_feedback_mute(AWACS_FEEDBACK_AMIC, 1, 0x08), 1);
+    eq("feedback 7100, other bits", awacs_feedback_mute(AWACS_FEEDBACK_AMIC, 1, 0xF7), 0);
+    eq("feedback 7500 / G3", awacs_feedback_mute(AWACS_FEEDBACK_DBDMA, 1, 0), 1);
     return g_bad;
 }

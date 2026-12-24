@@ -15,7 +15,8 @@
  *     written and before the output image is), print at least one "OP " line (so the absence of a
  *     .partial is not a vacuous pass), and leave neither <dst>.partial nor <dst>.
  *
- * argv: [1] goldenpatch exe  [2] B2 source asset  [3] work dir (build tree)  [4] PEF config dir.
+ * argv: [1] goldenpatch exe  [2] B2 source asset  [3] work dir (build tree)  [4] PEF config dir
+ *       [5] D11E4's "Optional Pieces/QuickTimeLib" (--quicktime-library).
  * Portable C99: _popen/_pclose on Windows. Needs the B2 source asset (assets/ is .gitignore'd),
  * so CTest registers it only when the asset exists. The corrupted copy (126 MB) is written to the
  * work dir in the build tree, never /tmp, and removed at the end.
@@ -142,7 +143,7 @@
  * 2026-12-23: sound_output_rate, 44.1 kHz output, with the sound driver, panel and start-up program that go with
  * it (110 numbered ops): FINAL hash from 01bfc58a… to 487c4f9b…; a candidate, not yet promoted.
  * 2026-12-23: batch 13's last ShutdownHelper.pef under all of these, and BlockStorageServer.pef, plug and play
- * slices 1 and 2 (a device that goes away; 110 numbered ops, unchanged): FINAL hash to the value below; a
+ * slices 1 and 2 (a device that goes away; 110 numbered ops, unchanged): FINAL hash to the value below (gossamer 0b5ae23a…, pm7100 6a9ba4d5…); a
  * candidate, not yet promoted.
  * 2026-12-23: ControlPanelsStartup.pef sets the Energy starting times (110 numbered ops, unchanged): FINAL hash
  * from 928bfb5d… to the value below; a candidate, not yet promoted.
@@ -159,10 +160,19 @@
  * 2026-12-23: lists_last_click_glue and intermediatelibs_struct_results, FBB-24 (two more ops).
  * 2026-12-23: batches 14 and 15 merged: FINAL hash a54908ed….
  * 2026-12-23: 68kExceptionVectors.pef leaves a current port that lies in a quitting program's released stack
- * (FBB-11 addendum; op count unchanged): FINAL hash from a54908ed… to the value below; a candidate, not yet
- * promoted. */
-#define PM7500_GOLDEN_SHA256 "f5bff4859321edff404aaf59825c788baa01e32c7016aba4de0a263046f0d221"
-#define PM7500_OPS 117
+ * (FBB-11 addendum; op count unchanged): FINAL hash from a54908ed… to f5bff485….
+ * 2026-12-23: quicktime_library_install and the 68kExceptionVectors that leaves the QuickTime traps alone, item L14
+ * (one more op): FINAL hash from f5bff485… to the value below; a candidate, not yet promoted.
+ * 2026-12-23: placeholder_panels_install, the 23 placeholder control panels (one more op).
+ * 2026-12-23: aedatamodel_list_coercion (one more op; 120 OP lines): B4 batch 16 candidate, not yet promoted.
+ * 2026-12-24: finder_resolve_alias_tokens, F-70 (one more op; 121 OP lines): FINAL hash from 0cea8d77… to the value below (gossamer 74c5c365…, pm7100 7491de33…); a candidate,
+ * not yet promoted.
+ * 2026-12-24: batch 16 candidate with F-70's finder_resolve_alias_tokens, plug and play slice 3 (four ops) and
+ * sound recording (sound_input_install): 126 OP lines; not yet promoted.
+ * 2026-12-24: finder_apple_menu_doc_to_finder (one more op; 127 OP lines): the value below; not yet promoted.
+ * 2026-12-24: B4 batch 16 promoted (05:17). */
+#define PM7500_GOLDEN_SHA256 "dbe81e10e2ad99aa74d67cf8c98fa7ac0df1e91604657600ff5bfadfc2ed112d"
+#define PM7500_OPS 127
 
 static int file_exists(const char *path)
 {
@@ -175,7 +185,7 @@ static int file_exists(const char *path)
 
 /* Run goldenpatch on src -> out; returns its exit status, counts OP lines and keeps the FINAL hash. */
 static int run_goldenpatch(const char *exe, const char *src, const char *out, const char *pefdir,
-                           int *op_lines, char final_sha[65])
+                           const char *qtlib, int *op_lines, char final_sha[65])
 {
     char cmd[4096], line[512];
     FILE *p;
@@ -185,8 +195,9 @@ static int run_goldenpatch(const char *exe, const char *src, const char *out, co
              "\"%s\" --src \"%s\" --out \"%s\" --finder-menu-title Appalachia --classic-compat "
              "--blue-box-68k-vectors \"%s/68kExceptionVectors.pef\" "
              "--gestalt-hardware \"%s/GestaltHardware.pef\" "
-             "--block-storage-server \"%s/BlockStorageServer.pef\" --system-files \"%s\"",
-             exe, src, out, pefdir, pefdir, pefdir, pefdir);
+             "--block-storage-server \"%s/BlockStorageServer.pef\" --system-files \"%s\" "
+             "--quicktime-library \"%s\"",
+             exe, src, out, pefdir, pefdir, pefdir, pefdir, qtlib);
     /* stdout is captured (the OP lines); stderr flows through to the CTest log. */
     p = gp_popen(cmd, "r");
     if (!p) {
@@ -233,20 +244,21 @@ static void write_corrupt_copy(const char *asset, const char *dst)
 
 int main(int argc, char **argv)
 {
-    const char *exe, *asset, *workdir, *pefdir;
+    const char *exe, *asset, *workdir, *pefdir, *qtlib;
     char *out_img, *partial, *bad_src, final_sha[65];
     int rc, op_lines, failures = 0;
 
     ch_set_progname("test_goldenpatch_partial_cleanup");
-    if (argc != 5) {
+    if (argc != 6) {
         fprintf(stderr,
-                "usage: %s <goldenpatch exe> <B2 asset> <work dir> <PEF config dir>\n", argv[0]);
+                "usage: %s <goldenpatch exe> <B2 asset> <work dir> <PEF config dir> <QuickTimeLib>\n", argv[0]);
         return 2;
     }
     exe = argv[1];
     asset = argv[2];
     workdir = argv[3];
     pefdir = argv[4];
+    qtlib = argv[5];
 
     if (ch_mkdirs(workdir) != 0) {
         fprintf(stderr, "FAIL: cannot create work dir: %s\n", workdir);
@@ -261,7 +273,7 @@ int main(int argc, char **argv)
     remove(bad_src);
 
     /* case 1: success */
-    rc = run_goldenpatch(exe, asset, out_img, pefdir, &op_lines, final_sha);
+    rc = run_goldenpatch(exe, asset, out_img, pefdir, qtlib, &op_lines, final_sha);
     if (rc != 0) {
         fprintf(stderr, "FAIL: success run exited %d\n", rc);
         failures++;
@@ -293,7 +305,7 @@ int main(int argc, char **argv)
     write_corrupt_copy(asset, bad_src);
     {
         int before = failures;
-        rc = run_goldenpatch(exe, bad_src, out_img, pefdir, &op_lines, final_sha);
+        rc = run_goldenpatch(exe, bad_src, out_img, pefdir, qtlib, &op_lines, final_sha);
         if (rc == 0) {
             fprintf(stderr, "FAIL: corrupted-source run exited 0; the ProcessServer guard did not stop it\n");
             failures++;

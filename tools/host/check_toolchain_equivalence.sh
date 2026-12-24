@@ -70,9 +70,9 @@ for m in config/pef/*.json tests/b3_stress_suite/manifests/*.json tests/hw_probe
     name=$(basename "$m" .json)
     mkdir -p "$TMP/py/$name" "$TMP/c/$name"
     retarget "$m" "$TMP/c/$name" "$TMP/c/$name.json"
-    if grep -qE '"(reexports|import_names)"' "$m"; then
-        # C99-only keys ("reexports", 2026-12-18; "import_names", 2026-12-23): the frozen Python
-        # reference has neither, so only the pinned canonical file is compared.
+    if grep -qE '"(reexports|import_names|code_addresses)"' "$m"; then
+        # C99-only keys ("reexports", 2026-12-18; "import_names" and "code_addresses", 2026-12-23): the frozen Python
+        # reference has none of them, so only the pinned canonical file is compared.
         echo "SKIP  $m (uses a C99-only key)"
         skipped=$((skipped + 1))
         "$C_ELF2PEF" "$TMP/c/$name.json" > "$TMP/c/$name.log" 2>&1 || { echo "FAIL  $m: C elf2pef failed"; cat "$TMP/c/$name.log"; failed=$((failed + 1)); continue; }

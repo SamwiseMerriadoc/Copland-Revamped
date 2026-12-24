@@ -40,6 +40,10 @@ target_link_libraries(elf2pef PRIVATE coplandhost)
 add_executable(mkcfmapp mkcfmapp/mkcfmapp.c)
 target_link_libraries(mkcfmapp PRIVATE coplandhost)
 
+# mkicon: a 32 x 32 PAM picture to 'ICN#', 'icl4' and 'icl8' resource data (placeholder panels' real art).
+add_executable(mkicon mkicon/mkicon.c)
+target_link_libraries(mkicon PRIVATE coplandhost)
+
 # stub2h (68K toolchain Phase 2, B4): assembled 68K stub -> C header (standard C only, no library).
 add_executable(stub2h ../mac68k/stub2h.c)
 # It links no library, so it does not inherit coplandhost's define: without it MSVC's C4996 on
@@ -65,6 +69,11 @@ target_link_libraries(wsscorpus PRIVATE coplandhost)
 # in-guest WS-R runner opens (tests/wss/wsr/), and judges a run's cst_report.json. Asset-free.
 add_executable(wssrsrc wssrsrc/wssrsrc.c)
 target_link_libraries(wssrsrc PRIVATE coplandhost)
+
+# qtmovies (QuickTime check, 2026-12-23): writes the synthetic movies that the in-guest runner plays
+# (tests/wss/qt/) and judges a run's cst_report.json. Asset-free.
+add_executable(qtmovies qtmovies/qtmovies.c)
+target_link_libraries(qtmovies PRIVATE coplandhost)
 
 # ADR-0009 Phase 3 goldenpatch tool (golden-path build: all stages ported, stage 4b+
 # installs included 2026-12-15; --json-report still refused. Claude review 2026-12-14

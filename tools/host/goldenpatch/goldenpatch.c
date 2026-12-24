@@ -31,6 +31,11 @@
  * machine-default RAM ceiling, 256 MiB expansion, perm-pool off) before any work, so the
  * tool can never silently produce a partial or divergent golden.
  *
+ * --quicktime-library PATH (item L14; required in both modes) names the data fork of D11E4's complete
+ * QuickTimeLib ("Optional Pieces/QuickTimeLib" of the user's release), PATH.rsrc its resource fork, raw
+ * or AppleDouble. It is Apple's and never in the repository; both forks are pinned in stage4b.c, and
+ * the quicktime_library_install op puts it in place of the installed placeholder.
+ *
  * End-user mode (--end-user; owner decision 2026-12-19, "Native route": the end-user patcher's B3
  * step without Python). The end-user patcher (tools/power-patcher, the patcher on Linux, Mac
  * OS X and Windows) builds a fresh B2 volume from the user's release and ran the frozen Python with
@@ -107,6 +112,7 @@ typedef struct {
     const char *gestalt_pef;  /* --gestalt-hardware; must hash canonical */
     const char *bss_pef;      /* --block-storage-server; must hash canonical */
     const char *system_dir;   /* --system-files; each file is pinned in stage4b.c */
+    const char *quicktime_library; /* --quicktime-library; both forks are pinned in stage4b.c */
     long long ram_ceiling_mb; /* --ram-ceiling-mb; absent = machine default (frozen `or`) */
     int ram_ceiling_given;    /* distinguishes absent from an explicit value */
     const char *json_report;  /* --json-report; still refused (report not ported) */
@@ -154,6 +160,8 @@ static void usage(FILE *f)
           "  --block-storage-server PEF  Replace D11E4's BlockStorageServer with the rebuild\n"
           "  --system-files DIR          Folder with the project's power, sound and panel files\n"
           "                              (config/pef/canonical)\n"
+          "  --quicktime-library PATH    Data fork of \"Optional Pieces/QuickTimeLib\" in your D11E4\n"
+          "                              release; PATH.rsrc holds its resource fork\n"
           "  --ram-ceiling-mb MB         Size the early kernel pool for this much RAM at most\n"
           "  --json-report PATH          Optional path to write JSON build report\n"
           "  --end-user                  End-user build of a fresh volume (the end-user patcher's\n"
@@ -233,11 +241,11 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
  * 999 / 1001 / 2756 @ 6899163). Golden-path validation refuses a non-canonical PEF
  * before any work runs. */
 #define CANONICAL_68K_VECTORS_SHA256 \
-    "46e56501af4dd71d1d887951e07a6483ef31b167abe51bee7172439ce8616b1e"
+    "d3e98577f6a6e7d6cf55949e7bd7ef8017dead5b5dfe871de810819b436a6337"
 #define CANONICAL_GESTALT_HW_SHA256 \
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \
-    "bf25a6c1bf7c1b7c2d7e32f674e2fe2f634efbb8fde3a83a78bd3434753ca022"
+    "2bf030fcae391d79f3c2cb5e0122d06d383718c110e5946ff96e768d885e0018"
 
 /* Rule 15 for end-user builds: their output must never land among the goldens (as enduserpatch). */
 static void refuse_golden_dir(const char *dst)
@@ -340,6 +348,8 @@ int main(int argc, char **argv)
             o.gestalt_pef = want_value(argc, argv, &i, "--gestalt-hardware", val);
         } else if (flag_is(a, "--system-files", &val)) {
             o.system_dir = want_value(argc, argv, &i, "--system-files", val);
+        } else if (flag_is(a, "--quicktime-library", &val)) {
+            o.quicktime_library = want_value(argc, argv, &i, "--quicktime-library", val);
         } else if (flag_is(a, "--block-storage-server", &val)) {
             o.bss_pef = want_value(argc, argv, &i, "--block-storage-server", val);
         } else if (flag_is(a, "--ram-ceiling-mb", &val)) {
@@ -433,6 +443,9 @@ int main(int argc, char **argv)
         ch_die("--block-storage-server PEF is required (the golden path installs it)");
     if (!o.system_dir)
         ch_die("--system-files DIR is required (the golden path installs the files in it)");
+    if (!o.quicktime_library)
+        ch_die("the QuickTime library is needed: --quicktime-library PATH (the data fork of "
+               "\"Optional Pieces/QuickTimeLib\" in your D11E4 release, its resource fork beside it as PATH.rsrc)");
     if (!o.end_user && (o.gossamer_identity || o.files_root))
         ch_die("--gossamer-identity and --files-root belong to --end-user builds");
     if (o.end_user) {
@@ -579,6 +592,7 @@ int main(int argc, char **argv)
         in4b.gestalt_pef = o.gestalt_pef;
         in4b.bss_pef = o.bss_pef;
         in4b.system_dir = o.system_dir;
+        in4b.quicktime_library = o.quicktime_library;
         in4b.ram_ceiling_mb = o.ram_ceiling_given ? o.ram_ceiling_mb
                                                   : (o.gossamer ? 768 : 1024);
         in4b.gossamer = o.gossamer || o.gossamer_identity;

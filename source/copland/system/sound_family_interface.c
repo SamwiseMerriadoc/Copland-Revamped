@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "sound_family.h"
+#include "sound_input_driver.h"
 
 typedef struct {
     uint32_t w[4];
@@ -46,6 +47,10 @@ enum {
     kWords = 7,
 };
 #define kForever 0x7FFFFFFF
+/* A recording request is answered at once. The wait still ends, so that a program gets out when the family
+ * server no longer answers: seen on the emulated 7100, where the server leaves its loop ("ReceiveMessageSync
+ * failed") during a recording. */
+#define kRecordWait 2000 /* ms */
 
 static RegEntryID s_family;
 static uint32_t s_object;
@@ -211,6 +216,29 @@ int32_t SoundFamilySetOutputInfo(uint32_t selector, uint32_t value)
     default:
         return send_setting(selector, value);
     }
+}
+
+/* ---- sound input (sound_input_driver.h) ------------------------------------------------------------ */
+
+/* One request to the sound plug-in, through the family's task. parameters: the request's five words, or 0.
+ * reply, replySize: room for what comes back ('read'), or 0, 0. The result is the plug-in's, or the send's;
+ * nothing is reported in the debugger, since "no input here" is an ordinary answer. It waits kRecordWait at
+ * most. */
+int32_t SoundFamilyRecord(uint32_t request, const uint32_t *parameters, void *reply, uint32_t *replySize)
+{
+    uint32_t message[kWords];
+    int i;
+
+    if (!ready()) {
+        return kNoSoundOutput;
+    }
+    clear(message);
+    message[0] = SOUND_RECORD_MESSAGE;
+    message[1] = request;
+    for (i = 2; i < kWords && parameters != 0; i++) {
+        message[i] = parameters[i - 2];
+    }
+    return SendMessageSync(s_object, kOpenMessage, message, sizeof message, reply, replySize, 0, kRecordWait);
 }
 
 int32_t SoundFamilyGetOutputInfo(uint32_t selector, uint32_t *value)

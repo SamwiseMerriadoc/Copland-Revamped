@@ -8,6 +8,7 @@
  *   B. --rows 2: a two-dimensional array; a patch label in the second stub is refused
  *   C. refusals, nothing written: odd code length, odd patch offset, label beyond the code, a NAME not
  *      starting with 'g', --rows that does not divide the words
+ *   D. --const: a const array, and a 'k' name only with it
  *
  * usage: test_stub2h <stub2h binary> <scratch dir>
  */
@@ -175,6 +176,20 @@ int main(int argc, char **argv)
         snprintf(args, sizeof args, "gX \"%s\" \"%s\" --rows 3 --out \"%s\"", a, b, o3);
         CHECK(run(args) != 0);
         CHECK(!exists("badrows.h"));
+    }
+
+    g_case = "D const";
+    {
+        char args[4000], o4[1200];
+        path(o4, sizeof o4, "const.h");
+        snprintf(args, sizeof args, "k68_x \"%s\" \"%s\" --const --out \"%s\"", a, b, o4);
+        CHECK(run(args) == 0);
+        CHECK(read_file("const.h", buf, sizeof buf) > 0);
+        CHECK(strstr(buf, "static const uint16_t k68_x[10] = { 0x0C6F,") != NULL);
+        path(o4, sizeof o4, "noconst.h");
+        snprintf(args, sizeof args, "k68_x \"%s\" \"%s\" --out \"%s\"", a, b, o4);
+        CHECK(run(args) != 0);
+        CHECK(!exists("noconst.h"));
     }
 
     if (failures) {

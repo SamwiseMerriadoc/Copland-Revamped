@@ -5,9 +5,8 @@
  * so the 68K code installs its own bus-error handler, as a native System 7.5.5 program does, and an
  * unhandled 68K fault is exercised in a separate helper application that must die alone.
  *
- * 68K routines are hand-assembled (C calling convention: arguments at 4(sp), 8(sp); result in D0;
- * D0-D1/A0-A1 scratch). Each word is annotated with its source instruction; encodings were checked
- * field by field against the MC68000 opcode map. Routines are copied into a non-relocatable heap
+ * 68K routines use the C calling convention (arguments at 4(sp), 8(sp); result in D0; D0-D1/A0-A1
+ * scratch) and live in the .s files of guest68k/. They are copied into a non-relocatable heap
  * block with BlockMove (which flushes the emulator's code cache) and invoked with
  * CallUniversalProc; a plain code pointer (no routine-descriptor trap word) is treated as 68K.
  */
@@ -15,96 +14,13 @@
 
 #define KB 1024u
 
-static const uint16_t k68_lin[] = {     /* f(a, b) = 3a + b */
-    0x202F, 0x0004,                     /* move.l  4(sp),d0   */
-    0x222F, 0x0008,                     /* move.l  8(sp),d1   */
-    0x2240,                             /* movea.l d0,a1      */
-    0xD080,                             /* add.l   d0,d0      */
-    0xD089,                             /* add.l   a1,d0      */
-    0xD081,                             /* add.l   d1,d0      */
-    0x4E75 };                           /* rts                */
-static const uint16_t k68_sum[] = {     /* f(n) = n + (n-1) + ... + 1  (n > 0), mod 2^32 */
-    0x222F, 0x0004,                     /* move.l  4(sp),d1   */
-    0x7000,                             /* moveq   #0,d0      */
-    0xD081,                             /* loop: add.l d1,d0  */
-    0x5381,                             /* subq.l  #1,d1      */
-    0x66FA,                             /* bne.s   loop       */
-    0x4E75 };                           /* rts                */
-static const uint16_t k68_call[] = {    /* f(upp, x) = upp(x) + 1  (68K -> Mixed Mode -> PPC) */
-    0x2F2F, 0x0008,                     /* move.l  8(sp),-(sp)   push x      */
-    0x206F, 0x0008,                     /* movea.l 8(sp),a0      upp         */
-    0x4E90,                             /* jsr     (a0)                      */
-    0x588F,                             /* addq.l  #4,sp                     */
-    0x5280,                             /* addq.l  #1,d0                     */
-    0x4E75 };                           /* rts                               */
-static const uint16_t k68_ticks[] = {   /* f() = TickCount() through the A-trap dispatcher */
-    0x42A7,                             /* clr.l   -(sp)      */
-    0xA975,                             /* _TickCount         */
-    0x201F,                             /* move.l  (sp)+,d0   */
-    0x4E75 };                           /* rts                */
-static const uint16_t k68_guarded[] = {  /* tests/b3_stress_suite/guest68k/cst15_guarded.s (GNU as, build.sh) */
-    0x48E7, 0x2020,                     /* 00 moveml d2/a2,sp@- */
-    0x226F, 0x0018,                     /* 04 moveal sp@(24),a1 */
-    0x206F, 0x0010,                     /* 08 moveal sp@(16),a0 */
-    0x222F, 0x0014,                     /* 0c movel sp@(20),d1 */
-    0x242F, 0x000C,                     /* 10 movel sp@(12),d2 */
-    0x4291,                             /* 14 clrl a1@ */
-    0x347C, 0x0008,                     /* 16 moveaw #8,a2 */
-    0x2352, 0x0014,                     /* 1a movel a2@,a1@(20) */
-    0x45FA, 0x0028,                     /* 1e lea pc@(48),a2 */
-    0x21CA, 0x0008,                     /* 22 movel a2,8 */
-    0x7000,                             /* 26 moveq #0,d0 */
-    0x4A82,                             /* 28 tstl d2 */
-    0x6604,                             /* 2a bnes 30 */
-    0x2010,                             /* 2c movel a0@,d0 */
-    0x600C,                             /* 2e bras 3c */
-    0x5382,                             /* 30 subql #1,d2 */
-    0x6604,                             /* 32 bnes 38 */
-    0x2081,                             /* 34 movel d1,a0@ */
-    0x6004,                             /* 36 bras 3c */
-    0x2210,                             /* 38 movel a0@,d1 */
-    0x2081,                             /* 3a movel d1,a0@ */
-    0x21E9, 0x0014, 0x0008,             /* 3c cont: movel a1@(20),8 */
-    0x4CDF, 0x0404,                     /* 42 moveml sp@+,d2/a2 */
-    0x4E75,                             /* 46 rts */
-    0x48E7, 0xC0C0,                     /* 48 handler: moveml d0-d1/a0-a1,sp@- */
-    0x41EF, 0x0010,                     /* 4c lea sp@(16),a0 */
-    0x5291,                             /* 50 addql #1,a1@ */
-    0x7000,                             /* 52 moveq #0,d0 */
-    0x3010,                             /* 54 movew a0@,d0 */
-    0x2340, 0x0010,                     /* 56 movel d0,a1@(16) */
-    0x2368, 0x0002, 0x000C,             /* 5a movel a0@(2),a1@(12) */
-    0x3028, 0x0006,                     /* 60 movew a0@(6),d0 */
-    0x2340, 0x0004,                     /* 64 movel d0,a1@(4) */
-    0x42A9, 0x0008,                     /* 68 clrl a1@(8) */
-    0x7200,                             /* 6c moveq #0,d1 */
-    0x3200,                             /* 6e movew d0,d1 */
-    0xE049,                             /* 70 lsrw #8,d1 */
-    0xE849,                             /* 72 lsrw #4,d1 */
-    0x0C41, 0x0007,                     /* 74 cmpiw #7,d1 */
-    0x6608,                             /* 78 bnes 82 */
-    0x2368, 0x0014, 0x0008,             /* 7a movel a0@(20),a1@(8) */
-    0x6012,                             /* 80 bras 94 */
-    0x0C41, 0x000A,                     /* 82 cmpiw #10,d1 */
-    0x6706,                             /* 86 beqs 8e */
-    0x0C41, 0x000B,                     /* 88 cmpiw #11,d1 */
-    0x6606,                             /* 8c bnes 94 */
-    0x2368, 0x0010, 0x0008,             /* 8e movel a0@(16),a1@(8) */
-    0x43FA, 0x0030,                     /* 94 lea pc@(c6),a1 */
-    0x7000,                             /* 98 moveq #0,d0 */
-    0x1031, 0x1000,                     /* 9a moveb a1@(0,d1:w),d0 */
-    0x43F0, 0x0000,                     /* 9e lea a0@(0,d0:w),a1 */
-    0x5189,                             /* a2 subql #8,a1 */
-    0x3290,                             /* a4 movew a0@,a1@ */
-    0x41FA, 0xFF94,                     /* a6 lea pc@(3c),a0 */
-    0x2348, 0x0002,                     /* aa movel a0,a1@(2) */
-    0x337C, 0x0008, 0x0006,             /* ae movew #8,a1@(6) */
-    0x206F, 0x000C,                     /* b4 moveal sp@(12),a0 */
-    0x2149, 0x0018,                     /* b8 movel a1,a0@(24) */
-    0x4CDF, 0x0303,                     /* bc moveml sp@+,d0-d1/a0-a1 */
-    0x2E69, 0x0018,                     /* c0 moveal a1@(24),sp */
-    0x4E73,                             /* c4 rte */
-    0x0808, 0x0C0C, 0x1008, 0x083C, 0x0814, 0x205C, 0x0808, 0x0808 };/* c6 fsizes: frame size by format 0-F */
+/* The 68K routines are assembled from the .s files in tests/b3_stress_suite/guest68k/ at build time (GNU as and
+ * tools/mac68k/stub2h --const, `make m68k-guest-headers`; 68K toolchain, B4). */
+#include "cst14_lin.h"       /* f(a, b) = 3a + b */
+#include "cst14_sum.h"       /* f(n) = n + ... + 1 */
+#include "cst14_call.h"      /* f(upp, x) = upp(x) + 1 */
+#include "cst14_ticks.h"     /* f() = TickCount() */
+#include "cst15_guarded.h"   /* guarded access with its own bus-error handler */
 
 static Ptr s_code;
 static UniversalProcPtr lin, sum, call, ticks, guarded;

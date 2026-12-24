@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh: assemble the CST-15 68K sources with GNU as for m68k. Outputs in build/cst68k/:
-#   cst15_guarded.{code,lst}       -> words embedded in tests/b3_stress_suite/guest/cst_bluebox.c (k68_guarded)
+#   cst15_guarded.{code,lst}       -> listing of the code the Makefile puts into build/gen/m68k/cst15_guarded.h (k68_guarded)
 #   CSTFaultHelper.bin             -> MacBinary II APPL/CSTF installed in Startup Items by run_cst.py
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

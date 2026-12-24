@@ -26,6 +26,7 @@ typedef struct {
     const char *gestalt_pef;    /* --gestalt-hardware (canonical) */
     const char *bss_pef;        /* --block-storage-server (canonical) */
     const char *system_dir;     /* --system-files: the folder with the project's own power, sound and panel PEFs */
+    const char *quicktime_library; /* --quicktime-library: data fork of D11E4's complete QuickTimeLib (+ .rsrc) */
     long long ram_ceiling_mb;   /* effective ceiling (explicit value or machine default) */
     int gossamer;
     /* End-user mode (goldenpatch --end-user; zero on the golden path): a volume the end-user

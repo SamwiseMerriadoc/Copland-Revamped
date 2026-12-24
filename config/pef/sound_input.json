@@ -1,0 +1,34 @@
+{
+  "elf": "build/pef/sound_input.ppc.o",
+  "out_pef": "build/pef/SoundInput.pef",
+  "term": "SoundInput_Term",
+  "imports": {
+    "SoundFamilyRecord": "SoundFPI",
+    "NewPtrClear": "InterfaceLib",
+    "NewPtrSysClear": "InterfaceLib",
+    "DisposePtr": "InterfaceLib",
+    "NewHandle": "InterfaceLib",
+    "GetHandleSize": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "CallUniversalProc": "InterfaceLib",
+    "TickCount": "InterfaceLib",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "GetCurrentProcess": "InterfaceLib",
+    "GetProcessInformation": "InterfaceLib",
+    "CurrentTaskID": "Kernel",
+    "AdjustKernelQueueSIHLimit": "Kernel",
+    "HasBeenInitialized": "OneTimeNames",
+    "GetCooperativeInterruptType": "Processes",
+    "CreateCooperativeInterruptType": "Processes",
+    "RegisterCooperativeInterruptHandler": "Processes",
+    "UnregisterCooperativeInterruptHandler": "Processes",
+    "GetCooperativeInterruptQID": "Processes",
+    "GetEmulatorRegisterMultiple": "MixedMode",
+    "SetEmulatorRegisterMultiple": "MixedMode"
+  },
+  "exports": [
+    "SoundInputTable",
+    "SoundInputIdle"
+  ]
+}

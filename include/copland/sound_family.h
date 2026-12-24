@@ -28,5 +28,7 @@ int32_t SoundFamilyStartOutput(uint32_t output);
 int32_t SoundFamilyStopOutput(uint32_t output);
 int32_t SoundFamilyWriteOutput(uint32_t output, uint32_t a, uint32_t b);
 int32_t SoundFPI_Init(const void *initBlock);
+/* sound input: sound_input_driver.h */
+int32_t SoundFamilyRecord(uint32_t request, const uint32_t *parameters, void *reply, uint32_t *replySize);
 
 #endif

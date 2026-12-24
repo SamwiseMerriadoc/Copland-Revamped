@@ -2,7 +2,8 @@
   "elf": "build/pef/awacs_plugin.ppc.o",
   "out_pef": "build/pef/AwacsGCPlugIn.pef",
   "import_stack_words": {
-    "CreateArea": 2
+    "CreateArea": 2,
+    "CreateTask": 1
   },
   "imports": {
     "DebugStr": "Debugger",
@@ -14,10 +15,19 @@
     "InstallInterruptFunctions": "Interrupts",
     "PrepareMemoryForIO": "Kernel",
     "CurrentAddressSpaceID": "Kernel",
+    "DeliverKernelNotification": "Kernel",
+    "CreateEventGroup": "Kernel",
+    "DeleteEventGroup": "Kernel",
+    "SetEvents": "Kernel",
+    "WaitForEvents": "Kernel",
+    "CreateTask": "Kernel",
     "CurrentKernelProcessID": "Kernel",
+    "GetKernelProcessInformation": "Kernel",
     "CreateArea": "Kernel",
     "BlockZeroUncached": "Kernel",
     "BlockMoveDataUncached": "Kernel",
+    "PoolAllocateResident": "Pools",
+    "PoolDeallocate": "Pools",
     "RegistryPropertyGet": "NameRegistryLib",
     "SynchronizeIO": "DriverSupport",
     "SoundFamilyDataPlayed": "SoundFamily"
