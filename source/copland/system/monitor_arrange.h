@@ -25,6 +25,18 @@ typedef struct {
     MaRect r[kMaMost];
 } MaLayout;
 
+/* Field by field: the panel has no memcpy. */
+MA_FN void ma_copy(MaLayout *to, const MaLayout *from)
+{
+    int i;
+
+    to->count = from->count, to->main = from->main;
+    for (i = 0; i < kMaMost; i++) {
+        to->r[i].left = from->r[i].left, to->r[i].top = from->r[i].top;
+        to->r[i].right = from->r[i].right, to->r[i].bottom = from->r[i].bottom;
+    }
+}
+
 MA_FN int ma_overlap(const MaRect *a, const MaRect *b)
 {
     return a->left < b->right && b->left < a->right && a->top < b->bottom && b->top < a->bottom;
@@ -240,6 +252,16 @@ typedef struct {
     int (*save)(void *ctx);
 } MaCalls;
 
+/* The panel defines these as direct calls before including this file: its build turns a function's address in
+ * data into a CFM routine vector, which C cannot call. */
+#ifndef MA_BEGIN
+#define MA_BEGIN(c, ctx) (c)->begin(ctx)
+#define MA_SET_MAIN(c, ctx, who) (c)->set_main(ctx, who)
+#define MA_MOVE_TO(c, ctx, who, left, top) (c)->move_to(ctx, who, left, top)
+#define MA_END(c, ctx) (c)->end(ctx)
+#define MA_SAVE(c, ctx) (c)->save(ctx)
+#endif
+
 enum { kMaDone = 0, kMaUndone, kMaUndoFailed, kMaNotSaved, kMaRefused };
 
 /* The calls that lead from *now to *want; stops at the first that fails. *at is what has been done. */
@@ -247,15 +269,17 @@ MA_FN int ma_steps(const MaCalls *c, void *ctx, MaLayout *at, const MaLayout *wa
 {
     int i;
 
+    (void)c;   /* unused where the calls are direct */
+    (void)ctx;
     if (at->main != want->main) {
-        if (c->set_main(ctx, want->main))
+        if (MA_SET_MAIN(c, ctx, want->main))
             return 1;
         ma_set_main(at, want->main);
     }
     for (i = 0; i < want->count; i++) {
         if (i == want->main || (at->r[i].left == want->r[i].left && at->r[i].top == want->r[i].top))
             continue;
-        if (c->move_to(ctx, i, want->r[i].left, want->r[i].top))
+        if (MA_MOVE_TO(c, ctx, i, want->r[i].left, want->r[i].top))
             return 1;
         ma_move(&at->r[i], want->r[i].left - at->r[i].left, want->r[i].top - at->r[i].top);
     }
@@ -266,24 +290,33 @@ MA_FN int ma_steps(const MaCalls *c, void *ctx, MaLayout *at, const MaLayout *wa
  * old arrangement is put back. */
 MA_FN int ma_apply(const MaCalls *c, void *ctx, const MaLayout *now, const MaLayout *want)
 {
-    MaLayout at = *now;
+    MaLayout at;
     int failed, undo_failed = 0;
 
+    (void)c;   /* unused where the calls are direct */
+    (void)ctx;
+
+    ma_copy(&at, now);
     if (now->count != want->count || !ma_valid(want))
         return kMaRefused;
-    if (c->begin(ctx))
+    if (MA_BEGIN(c, ctx))
         return kMaRefused;
     failed = ma_steps(c, ctx, &at, want);
     if (failed)
         undo_failed = ma_steps(c, ctx, &at, now);
-    if (c->end(ctx) && !failed) {
+    if (MA_END(c, ctx) && !failed) {
         /* the change is made but not closed: put the old one back in a new pair */
         failed = 1;
-        undo_failed = c->begin(ctx) || ma_steps(c, ctx, &at, now) || c->end(ctx);
+        undo_failed = 1;
+        if (!MA_BEGIN(c, ctx)) { /* once begun it is ended, whether the steps work or not */
+            undo_failed = ma_steps(c, ctx, &at, now);
+            if (MA_END(c, ctx))
+                undo_failed = 1;
+        }
     }
     if (failed)
         return undo_failed ? kMaUndoFailed : kMaUndone;
-    return c->save(ctx) ? kMaNotSaved : kMaDone;
+    return MA_SAVE(c, ctx) ? kMaNotSaved : kMaDone;
 }
 
 #endif

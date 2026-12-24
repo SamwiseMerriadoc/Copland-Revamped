@@ -100,7 +100,7 @@ Beta stages are named after regions of North Carolina; the four Gamma Dev stages
 - End-user disks run without a debugger attached. A crash is written to a crash log, and the "Power Debugger" panel controls the settings.
 - A new whole-system test suite was designed. Its resource-file tests already run on every image update, and since 2026-12-22 they pass completely.
 - Power management and sound output, the first two of four planned hardware systems, are in the images since 2026-12-23. They come with two new control panels, "Energy" and "Sounds & Monitors". They are tested in the emulator only.
-- Failures are fixed in batches: F-30 to F-46, F-48 to F-70 and FBB-12 to FBB-24 are cleared ([failure ledger](documentation/failures/LEDGER.md)). The latest batch, 16, went into the images on 2026-12-24. The Power Patcher 0.4 download is older than batches 12 to 16, so its disks do not have these changes yet. In the ledger, only F-03 is not cleared: Copland does not start with 16 MB of memory, so 32 MB is the minimum.
+- Failures are fixed in batches: F-30 to F-46, F-48 to F-70 and FBB-12 to FBB-24 are cleared ([failure ledger](documentation/failures/LEDGER.md)). The latest batches, 16 and 17, went into the images on 2026-12-24. The Power Patcher 0.4 download is older than batches 12 to 17, so its disks do not have these changes yet. In the ledger, only F-03 is not cleared: Copland does not start with 16 MB of memory, so 32 MB is the minimum.
 
 **Still to do:**
 - The rest of the four hardware systems, built like Copland's own driver families: plug-and-play (first steps done: the disk server handles a disk that is removed) and a redesign of the USB support ([details](documentation/mvp/roadmap.md#beta-b4-hardware-systems)).

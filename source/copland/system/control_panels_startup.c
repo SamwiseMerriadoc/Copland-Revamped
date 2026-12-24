@@ -8,6 +8,7 @@
  *     only for keys that are there, through the calls the panel uses;
  *  3. the three Energy times, through our Power library: the starting times (screen 15 minutes, disk 30
  *     minutes, sleep never), each replaced by its line of "Energy Preferences".
+ *  4. double-click time and caret time ("Mouse Preferences", "General Controls Preferences").
  * For 1 and 2 a missing file or key means that nothing is done; without a library that part is left out. It
  * never sounds or shows an error.
  *
@@ -137,6 +138,27 @@ static void energy(void)
     en_write(&power, &t, (1 << kEnTimes) - 1); /* all three; no file is written here */
 }
 
+/* "Mouse" and "General Controls": read with the panels' own parsers. */
+#include "mouse_panel_logic.h"
+#include "general_controls_logic.h"
+
+extern void LMSetDoubleTime(uint32_t value);
+extern void LMSetCaretTime(uint32_t value);
+
+/* Double-click time and caret time: each only where its file has an allowed value. */
+static void mouse_and_general_controls(void)
+{
+    char buf[128];
+    int32_t n = load(MP_PREFS_NAME, buf);
+    int32_t ticks = mp_prefs_parse(buf, (int)n);
+    if (ticks >= 0)
+        LMSetDoubleTime((uint32_t)ticks);
+    n = load(GC_PREFS_NAME, buf);
+    ticks = gc_prefs_parse(buf, (int)n);
+    if (ticks >= 0)
+        LMSetCaretTime((uint32_t)ticks);
+}
+
 void ControlPanelsStartupMain(void)
 {
     for (int i = 0; !finder_runs(); i++) {
@@ -147,4 +169,5 @@ void ControlPanelsStartupMain(void)
     sleep_seconds(kSettleSeconds); /* the desktop is drawn just after the Finder appears */
     sounds_and_monitors();
     energy();
+    mouse_and_general_controls();
 }

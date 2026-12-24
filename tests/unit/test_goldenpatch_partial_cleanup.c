@@ -170,9 +170,16 @@
  * 2026-12-24: batch 16 candidate with F-70's finder_resolve_alias_tokens, plug and play slice 3 (four ops) and
  * sound recording (sound_input_install): 126 OP lines; not yet promoted.
  * 2026-12-24: finder_apple_menu_doc_to_finder (one more op; 127 OP lines): the value below; not yet promoted.
- * 2026-12-24: B4 batch 16 promoted (05:17). */
-#define PM7500_GOLDEN_SHA256 "dbe81e10e2ad99aa74d67cf8c98fa7ac0df1e91604657600ff5bfadfc2ed112d"
-#define PM7500_OPS 127
+ * 2026-12-24: B4 batch 16 promoted (05:17).
+ * 2026-12-24: SoundsMonitors.pef of the "Arrange" page candidate (same 127 ops as batch 16),
+ * not promoted. The goldens in assets/ keep the batch 16 hash until then.
+ * 2026-12-24: SoundsMonitors.pef with the level meter repair (same 127 ops as batch 16): the value below;
+ * not promoted.
+ * 2026-12-24: small_panels_install, the nine control panels, and their ControlPanelsStartup.pef (one more op;
+ * 128 OP lines): the value below; not promoted.
+ * 2026-12-24: B4 batch 17 promoted (10:58). */
+#define PM7500_GOLDEN_SHA256 "252dffd09260cd896982fad542659ebc5331c77fdee9895576186302cd3def4c"
+#define PM7500_OPS 128
 
 static int file_exists(const char *path)
 {

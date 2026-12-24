@@ -50,6 +50,20 @@ PK_FN int pk_line_number(const char *buf, int n, int at, const char *key, int li
     return value;
 }
 
+/* found: the call that makes `spec`. n: left as it was without a file, else the bytes read into buf; 0 if
+ * the read failed (end of file, -39, is how a short file is reported). Outside the Toolbox part so that a
+ * host test can give it its own file calls. */
+#define PK_PREFS_READ(found, spec, ref, buf, n) \
+    do { \
+        if ((found) == noErr && FSpOpenDF(&spec, fsRdPerm, &ref) == noErr) { \
+            n = (int32_t)sizeof buf; \
+            int pk_read = FSRead(ref, &n, buf); \
+            if (pk_read != noErr && pk_read != -39) \
+                n = 0; \
+            (void)FSClose(ref); \
+        } \
+    } while (0)
+
 #endif /* COPLAND_PANEL_KIT_H */
 
 #if defined(PANEL_KIT_TOOLBOX) && !defined(COPLAND_PANEL_KIT_TOOLBOX_H)
@@ -169,16 +183,6 @@ extern void DisposeRoutineDescriptor(UniversalProcPtr upp);
     if (err != noErr) \
         return err; \
     return FSMakeFSSpec(vref, dir, name, spec)
-
-/* found: the call that makes `spec`. n: left as it was without a file, else the bytes read into buf. */
-#define PK_PREFS_READ(found, spec, ref, buf, n) \
-    do { \
-        if ((found) == noErr && FSpOpenDF(&spec, fsRdPerm, &ref) == noErr) { \
-            n = (int32_t)sizeof buf; \
-            (void)FSRead(ref, &n, buf); /* a short file reports end of file and the bytes read */ \
-            (void)FSClose(ref); \
-        } \
-    } while (0)
 
 /* err: what making `spec` returned. Ends the function that uses it when the file cannot be written. */
 #define PK_PREFS_WRITE(err, spec, ref, buf, n) \

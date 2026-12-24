@@ -48,6 +48,7 @@
  * Then psmotherboard_gc_bat_supervisor (Beige G3 only), 2026-12-23: F-22's DBAT3 over Grand Central is no longer
  * readable or writable in user mode.
  * Then placeholder_panels_install, 2026-12-23, after batches 14 and 15: the 23 placeholder control panels.
+ * Then small_panels_install, 2026-12-24: the nine working and partly working control panels.
  * Then hfsfs_gone_disk_unmount (plug and play, B4 2.10), 2026-12-23: a volume whose disk is gone can be put away.
  * Then inputdevices_removed_ends_plugin (B4 2.10), 2026-12-23: a removed input device's plug-in is ended and unloaded.
  * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
@@ -10134,9 +10135,9 @@ typedef struct {
 
 static const ch_own_program panel_programs[2] = {
     { "Control Panels", PANEL_NAME, "APPL", "SoundsMonitors.pef",
-      "6e12fc1f51e73327882b44f5e2b21020ad21404725fb001f5e6240393f10a2e2", 512, 0x58E0u, "SMon" },
+      "eb1caed63af3509ab8ae92d28d2de2aff1aadc77fc0712998f001bd3733a29ae", 512, 0x58E0u, "SMon" },
     { "Extensions", PANEL_STARTUP_NAME, "appe", "ControlPanelsStartup.pef",
-      "5cc8d57060750ad684943d2ebacebfd5d7b3e8ce2f92fdfa7d2b7d849722ab58", 256, 0x1480u, "SMon" },
+      "28716e507f168c8f29a6af35e3fa501729264c32a7424ce254813ed778984cbe", 256, 0x1480u, "SMon" },
 };
 
 static const ch_own_program energy_program = {
@@ -12274,6 +12275,68 @@ static void apply_placeholder_panels_install(ch_buf *work, ch_hfs *v, const ch_s
     ch_buf_free(&pef);
 }
 
+/* ------------------------------------------------------------------ small_panels_install.
+ * Nine control panels that work, in whole or in part (owner approval 2026-12-23), each its own program in "Control
+ * Panels" beside the 23 placeholders, none of which has one of these names. What "Control Panels Startup" sets
+ * again for them is in that program, which sounds_monitors_install has already put in "Extensions". */
+#define SMALL_PANEL_COUNT 9
+
+static const ch_own_program small_panel_programs[SMALL_PANEL_COUNT] = {
+    { "Control Panels", "Extensions Manager", "APPL", "ExtensionsManager.pef",
+      "b16f4b3ef0644f8171951a51bdac9d7c2fee746e53ffef3259433316f33255c0", 384, 0x58E0u, "CpXM" },
+    { "Control Panels", "Mouse", "APPL", "MousePanel.pef",
+      "5429012b610528fa95145394431f416a5f9648e53cef1e2ff92769c3fd6871e8", 384, 0x58E0u, "CpMs" },
+    { "Control Panels", "General Controls", "APPL", "GeneralControls.pef",
+      "4e7a7888be75d2b6c1ee96b56762c7262d80d7c289a1bb70306315fa224d4dea", 384, 0x58E0u, "CpGC" },
+    { "Control Panels", "Launcher", "APPL", "LauncherPanel.pef",
+      "963a2920b0ceb271b9c2b9052ca8d9cbce3996f95f0fdd04793df7790fcbe9c5", 384, 0x58E0u, "CpLn" },
+    { "Control Panels", "ColorSync", "APPL", "ColorSyncPanel.pef",
+      "706a49a3c849894ec5ee91210aec5aab082575e9d7fa30b18b884a3984a5b3d7", 384, 0x58E0u, "CpCy" },
+    { "Control Panels", "Date & Time", "APPL", "DateTimePanel.pef",
+      "a7b462a17f4ba82bf90b5f7211d684bc229cdfcb1ef1e29ebcb502d0db825a06", 384, 0x58E0u, "CpDT" },
+    { "Control Panels", "Keyboard", "APPL", "KeyboardPanel.pef",
+      "a7a30c0c44615e9fd0d6c3c364d54b9c80b2915cedb1475efa0e2f832e59a544", 384, 0x58E0u, "CpKb" },
+    { "Control Panels", "Memory", "APPL", "MemoryPanel.pef",
+      "e87b54aa87328db8cb488a6d184c32810d6c74f85fe7ec97db15c52e967e551c", 384, 0x58E0u, "CpMm" },
+    { "Control Panels", "File Synchronization", "APPL", "FileSyncPanel.pef",
+      "45c71992e5233d8f16b3a3b00362ed6c1912e6f3f475b845fcdb818897c8bfe1", 384, 0x58E0u, "CpSy" },
+};
+
+static void apply_small_panels_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    uint32_t system, folder, block, free_blocks, need = 0;
+    int i;
+
+    (void)files;
+    (void)n_files;
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    folder = system != 0 ? ch_hcopy_child_folder(ct, system, "Control Panels") : 0;
+    for (i = 0; folder != 0 && i < SMALL_PANEL_COUNT; i++) /* all names checked before the first write */
+        if (ch_hcopy_has_child(ct, folder, small_panel_programs[i].name))
+            ch_die("\"%s\" is already on the disk; refusing to install the control panels",
+                   small_panel_programs[i].name);
+
+    /* room: the forks in whole allocation blocks, and a free catalog node for every record */
+    block = ch_rd32(work->p + v->hfs_base + 1024 + 20);
+    free_blocks = ch_rd16(work->p + v->hfs_base + 1024 + 34);
+    if (block == 0)
+        ch_die("bad volume allocation block size");
+    for (i = 0; i < SMALL_PANEL_COUNT; i++) {
+        const ch_own_program *prog = &small_panel_programs[i];
+        ch_buf pef, rsrc;
+
+        read_own_pef(in, prog->pef, prog->pef_sha, &pef); /* every program is checked here too */
+        ch_cfmapp_rsrc(prog->name, 0, prog->size_kb, prog->size_flags, &rsrc);
+        need += (uint32_t)((pef.len + block - 1) / block + (rsrc.len + block - 1) / block);
+        ch_buf_free(&pef);
+        ch_buf_free(&rsrc);
+    }
+    if (need > free_blocks || ct->len < 512 || ch_rd32(ct->p + 40) < (uint32_t)SMALL_PANEL_COUNT + ch_rd16(ct->p + 14))
+        ch_die("the disk has no room for the control panels (%u allocation blocks)", (unsigned)need);
+    install_own_programs(work, v, in, ct, small_panel_programs, SMALL_PANEL_COUNT);
+}
+
 /* ------------------------------------------------------------------ hfsfs_gone_disk_unmount (B4 2.10).
  * A mounted volume whose disk has been taken away can be put away only while nothing is unwritten: VolumeUnmount
  * flushes first and gives up on the error for ever. DEVIATION from D11E4: VolumeUnmount asks the store for its
@@ -13025,6 +13088,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "quicktime_library_install", 0, apply_quicktime_library_install },
     { "psmotherboard_gc_bat_supervisor", 1, apply_psmotherboard_gc_bat_supervisor },
     { "placeholder_panels_install", 0, apply_placeholder_panels_install },
+    { "small_panels_install", 0, apply_small_panels_install },
     { "aedatamodel_list_coercion", 0, apply_aedatamodel_list_coercion },
     { "finder_resolve_alias_tokens", 0, apply_finder_resolve_alias_tokens },
     { "finder_apple_menu_doc_to_finder", 0, apply_finder_apple_menu_doc_to_finder },
@@ -13156,6 +13220,16 @@ const char *const ch_stage4b_test_added_files[] = {
     ":Mac OS Folder:Control Panels:Remote Access",
     ":Mac OS Folder:Control Panels:DialAssist",
     ":Mac OS Folder:Control Panels:Web Sharing",
+    /* small_panels_install */
+    ":Mac OS Folder:Control Panels:Extensions Manager",
+    ":Mac OS Folder:Control Panels:Mouse",
+    ":Mac OS Folder:Control Panels:General Controls",
+    ":Mac OS Folder:Control Panels:Launcher",
+    ":Mac OS Folder:Control Panels:ColorSync",
+    ":Mac OS Folder:Control Panels:Date & Time",
+    ":Mac OS Folder:Control Panels:Keyboard",
+    ":Mac OS Folder:Control Panels:Memory",
+    ":Mac OS Folder:Control Panels:File Synchronization",
 };
 const size_t ch_stage4b_test_n_added_files =
     sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];

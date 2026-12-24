@@ -21,7 +21,9 @@
     "GetGDevice": "InterfaceLib",
     "SetGDevice": "InterfaceLib",
     "GetNextProcess": "InterfaceLib",
-    "GetProcessInformation": "InterfaceLib"
+    "GetProcessInformation": "InterfaceLib",
+    "LMSetDoubleTime": "InterfaceLib",
+    "LMSetCaretTime": "InterfaceLib"
   },
   "exports": []
 }

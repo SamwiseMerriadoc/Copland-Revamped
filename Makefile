@@ -77,6 +77,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/SoundsMonitors.pef \
 	$(PEF_DIR)/Energy.pef \
 	$(PEF_DIR)/PlaceholderPanels.pef \
+	$(PEF_DIR)/ExtensionsManager.pef \
 	$(PEF_DIR)/ControlPanelsStartup.pef \
 	$(PEF_DIR)/ShutdownHelper.pef \
 	$(PEF_DIR)/SleepHelper.pef \
@@ -88,6 +89,10 @@ PEF_TARGETS  := \
 ifneq ($(M68K_TOOLS),)
 PEF_TARGETS  += $(PEF_DIR)/68kExceptionVectors.pef
 endif
+PEF_TARGETS  += $(PEF_DIR)/MousePanel.pef $(PEF_DIR)/GeneralControls.pef
+PEF_TARGETS  += $(PEF_DIR)/LauncherPanel.pef $(PEF_DIR)/ColorSyncPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/DateTimePanel.pef $(PEF_DIR)/KeyboardPanel.pef $(PEF_DIR)/MemoryPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/FileSyncPanel.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
@@ -340,7 +345,9 @@ $(PEF_DIR)/PowerDebugger.pef: $(PEF_DIR)/power_debugger.ppc.o config/pef/power_d
 # SoundsMonitors: the "Sounds & Monitors" control panel. No automatic inlining or block copying, for size
 # (-Os would call register save routines); it provides no memcpy and needs no jump table.
 PANEL_CFLAGS = -fno-inline-functions -fno-inline-small-functions -fno-reorder-blocks -fno-jump-tables -fno-tree-loop-distribute-patterns
-SM_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/sounds_monitors_shared.h
+SM_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/sounds_monitors_shared.h \
+               source/copland/system/monitor_arrange.h source/copland/system/sm_extras.h source/copland/system/sm_monitors.h \
+               source/copland/system/sm_input.h source/copland/system/sm_options.h
 EN_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/energy_settings.h
 $(PEF_DIR)/sounds_monitors.ppc.o: source/copland/system/sounds_monitors.c $(SM_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
@@ -359,6 +366,63 @@ $(PEF_DIR)/placeholder_panels.ppc.o: source/copland/system/placeholder_panels.c 
 	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/PlaceholderPanels.pef: $(PEF_DIR)/placeholder_panels.ppc.o config/pef/placeholder_panels.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/placeholder_panels.json
+
+# Extensions Manager: the control panel that switches the items of the Extensions folder on and off.
+EM_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/extensions_manager_logic.h
+# (panel_kit.h's text() and group() are not used by this panel.)
+# No switch tables of constants: gcc puts them in .rodata.cst*, which elf2pef does not lay out.
+$(PEF_DIR)/extensions_manager.ppc.o: source/copland/system/extensions_manager.c $(EM_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -Wno-unused-function -fno-tree-switch-conversion -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ExtensionsManager.pef: $(PEF_DIR)/extensions_manager.ppc.o config/pef/extensions_manager.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/extensions_manager.json
+
+# Mouse and General Controls: two small control panels of the same family; they share their rules and program side.
+SP_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h \
+               source/copland/system/small_panel_rules.h source/copland/system/small_panel_program.h
+SP_CFLAGS    = $(PANEL_CFLAGS) -Wno-unused-function -fno-tree-switch-conversion
+$(PEF_DIR)/mouse_panel.ppc.o: source/copland/system/mouse_panel.c source/copland/system/mouse_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/MousePanel.pef: $(PEF_DIR)/mouse_panel.ppc.o config/pef/mouse_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/mouse_panel.json
+$(PEF_DIR)/general_controls.ppc.o: source/copland/system/general_controls.c source/copland/system/general_controls_logic.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/GeneralControls.pef: $(PEF_DIR)/general_controls.ppc.o config/pef/general_controls.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/general_controls.json
+# Control Panels Startup reads both panels' preferences with their own parsers.
+$(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/mouse_panel_logic.h \
+    source/copland/system/general_controls_logic.h source/copland/system/small_panel_rules.h
+
+# Launcher and ColorSync: the two that list files.
+LS_HEADERS   = $(SP_HEADERS) source/copland/system/small_panel_names.h source/copland/system/small_panel_files.h
+$(PEF_DIR)/launcher_panel.ppc.o: source/copland/system/launcher_panel.c source/copland/system/launcher_panel_logic.h $(LS_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/LauncherPanel.pef: $(PEF_DIR)/launcher_panel.ppc.o config/pef/launcher_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/launcher_panel.json
+$(PEF_DIR)/colorsync_panel.ppc.o: source/copland/system/colorsync_panel.c source/copland/system/colorsync_panel_logic.h $(LS_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ColorSyncPanel.pef: $(PEF_DIR)/colorsync_panel.ppc.o config/pef/colorsync_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/colorsync_panel.json
+
+# Date & Time, Keyboard and Memory, of the same family; Memory reads a folder.
+$(PEF_DIR)/date_time_panel.ppc.o: source/copland/system/date_time_panel.c source/copland/system/date_time_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/DateTimePanel.pef: $(PEF_DIR)/date_time_panel.ppc.o config/pef/date_time_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/date_time_panel.json
+$(PEF_DIR)/keyboard_panel.ppc.o: source/copland/system/keyboard_panel.c source/copland/system/keyboard_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/KeyboardPanel.pef: $(PEF_DIR)/keyboard_panel.ppc.o config/pef/keyboard_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/keyboard_panel.json
+$(PEF_DIR)/memory_panel.ppc.o: source/copland/system/memory_panel.c source/copland/system/memory_panel_logic.h $(SP_HEADERS) source/copland/system/small_panel_files.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/MemoryPanel.pef: $(PEF_DIR)/memory_panel.ppc.o config/pef/memory_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/memory_panel.json
+
+# File Synchronization: its own logic and engine headers; it reads folders.
+$(PEF_DIR)/file_sync_panel.ppc.o: source/copland/system/file_sync_panel.c source/copland/system/file_sync_logic.h source/copland/system/file_sync_engine.h $(LS_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/FileSyncPanel.pef: $(PEF_DIR)/file_sync_panel.ppc.o config/pef/file_sync_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/file_sync_panel.json
+
 # Each panel's description, the data of its 'CpPD' 128 resource, from the host-only table: $(PP_DIR)/<creator>.cppd.
 # A copy of the panel: mkcfmapp PlaceholderPanels.pef --name ... --creator ... --resource CpPD 128 <creator>.cppd
 PP_DIR       = $(PEF_DIR)/pp

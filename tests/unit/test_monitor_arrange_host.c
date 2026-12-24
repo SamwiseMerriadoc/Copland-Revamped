@@ -35,16 +35,16 @@ static MaLayout two(void)
 /* a system that keeps its own arrangement; call number `fail` (from 1) fails */
 typedef struct {
     MaLayout sys;
-    int calls, fail, fail_from, begins, ends, saved;
+    int calls, fail, fail_from, fail_too, begins, ends, end_calls, saved;
 } Fake;
 
 static int bad(Fake *f)
 {
     f->calls++;
-    return f->calls == f->fail || (f->fail_from && f->calls >= f->fail_from);
+    return f->calls == f->fail || f->calls == f->fail_too || (f->fail_from && f->calls >= f->fail_from);
 }
 static int f_begin(void *c) { Fake *f = c; if (bad(f)) return 1; f->begins++; return 0; }
-static int f_end(void *c) { Fake *f = c; if (bad(f)) return 1; f->ends++; return 0; }
+static int f_end(void *c) { Fake *f = c; f->end_calls++; if (bad(f)) return 1; f->ends++; return 0; }
 static int f_save(void *c) { Fake *f = c; if (bad(f)) return 1; f->saved++; return 0; }
 static int f_main(void *c, int who) { Fake *f = c; if (bad(f)) return 1; ma_set_main(&f->sys, who); return 0; }
 static int f_move(void *c, int who, int32_t x, int32_t y)
@@ -162,6 +162,17 @@ static void test_apply(void)
     f.sys = now;
     f.fail_from = 3; /* the second change and everything after it */
     CHECK(ma_apply(&calls, &f, &now, &want) == kMaUndoFailed && !f.saved, "undo failed too");
+    /* the end fails and then a step of the way back: the second change is ended all the same */
+    memset(&f, 0, sizeof f);
+    f.sys = now;
+    (void)ma_apply(&calls, &f, &now, &want);
+    k = f.calls - 1; /* the call before "save" is the end */
+    memset(&f, 0, sizeof f);
+    f.sys = now;
+    f.fail = k;
+    f.fail_too = k + 2; /* begin again works, the first step back does not */
+    CHECK(ma_apply(&calls, &f, &now, &want) == kMaUndoFailed && f.begins == 2 && f.end_calls == 2,
+          "no change is left open");
     want.r[1] = rect(5000, 0, 640, 480);
     memset(&f, 0, sizeof f);
     CHECK(ma_apply(&calls, &f, &now, &want) == kMaRefused && f.calls == 0, "a bad arrangement is not applied");

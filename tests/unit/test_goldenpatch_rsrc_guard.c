@@ -10036,6 +10036,78 @@ static void case_plinst_wrong_pef(void) { placeholder_run(PL_WRONG_PEF); }
 static void case_plinst_clash(void) { placeholder_run(PL_CLASH); }
 static void case_plinst_no_room(void) { placeholder_run(PL_NO_ROOM); }
 
+/* ------------------------------------------------------------------ small_panels_install, on the B2 source disk
+ * after the 23 placeholders: all nine there with their programs, the placeholders untouched, clean by hfscheck. */
+static void small_panels_run(int mode)
+{
+    static const char *const panels[9][2] = {
+        { "Extensions Manager", "ExtensionsManager.pef" }, { "Mouse", "MousePanel.pef" },
+        { "General Controls", "GeneralControls.pef" }, { "Launcher", "LauncherPanel.pef" },
+        { "ColorSync", "ColorSyncPanel.pef" }, { "Date & Time", "DateTimePanel.pef" },
+        { "Keyboard", "KeyboardPanel.pef" }, { "Memory", "MemoryPanel.pef" },
+        { "File Synchronization", "FileSyncPanel.pef" },
+    };
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096], name[4096];
+    ch_buf ct, pef, data;
+    ch_hfs_file *files = NULL;
+    size_t n_files, i;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    ch_stage4b_test_run_op("placeholder_panels_install", &img, &v, &in);
+    if (mode == PL_WRONG_PEF)
+        in.system_dir = bad_dir("ExtensionsManager.pef");
+    if (mode == PL_NO_ROOM)
+        ch_wr16(img.p + v.hfs_base + 1024 + 34, 17); /* drFreeBks: less than nine files with two forks */
+    ch_stage4b_test_run_op("small_panels_install", &img, &v, &in);
+    if (mode == PL_TWICE)
+        ch_stage4b_test_run_op("small_panels_install", &img, &v, &in);
+
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    for (i = 0; i < 9; i++) {
+        const ch_hfs_file *f;
+
+        snprintf(name, sizeof name, ":" PL_PANELS "%s", panels[i][0]);
+        f = ch_hfs_find(files, n_files, name);
+        snprintf(name, sizeof name, OWN_DIR "/%s", panels[i][1]);
+        ch_buf_init(&pef);
+        ch_buf_init(&data);
+        if (ch_read_file(name, &pef) != 0)
+            ch_die("cannot read %s", name);
+        ch_hfs_read_fork_buf(&v, &img, f->d_exts, f->d_lg_len, &data);
+        if (data.len != pef.len || memcmp(data.p, pef.p, pef.len) != 0 || f->r_lg_len == 0) {
+            fprintf(stderr, "small panels: %s is not as it should be\n", panels[i][0]);
+            return;
+        }
+    }
+    if (ch_hfs_find(files, n_files, ":" PL_PANELS "File Sharing") == NULL) {
+        fprintf(stderr, "small panels: a placeholder is gone\n");
+        return;
+    }
+    if (ch_write_file("gp_small_panels.img", img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system("\"" GOLDENPATCH_TEST_HFSCHECK "\" gp_small_panels.img") != 0) {
+        fprintf(stderr, "small panels: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove("gp_small_panels.img");
+    g_hook_returned = 1;
+}
+
+static void case_smallinst_ok(void) { small_panels_run(PL_OK); }
+static void case_smallinst_twice(void) { small_panels_run(PL_TWICE); }
+static void case_smallinst_wrong_pef(void) { small_panels_run(PL_WRONG_PEF); }
+static void case_smallinst_no_room(void) { small_panels_run(PL_NO_ROOM); }
+
 /* ------------------------------------------------------------------ disk_rest (B4 batch 14). On the B2 source disk
  * (PowerServer is D11E4's there, so power_family_install runs first) and on the pm7500 golden. */
 #define GOLDEN_ASSET "/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img"
@@ -11383,6 +11455,10 @@ static const tc_case g_cases[] = {
     { "plinst_wrong_pef", 1, "does not match its pinned hash", case_plinst_wrong_pef },
     { "plinst_clash", 1, "\"Text\" is already on the disk", case_plinst_clash },
     { "plinst_no_room", 1, "no room for the placeholder panels", case_plinst_no_room },
+    { "smallinst_ok", 0, NULL, case_smallinst_ok },
+    { "smallinst_twice", 1, "\"Extensions Manager\" is already on the disk", case_smallinst_twice },
+    { "smallinst_wrong_pef", 1, "does not match its pinned hash", case_smallinst_wrong_pef },
+    { "smallinst_no_room", 1, "no room for the control panels", case_smallinst_no_room },
     { "shutinst_ok", 0, NULL, case_shutinst_ok },
     { "sleepinst_ok", 0, NULL, case_sleepinst_ok },
     { "sleepinst_twice", 1, "the sleep helper is already on the disk", case_sleepinst_twice },

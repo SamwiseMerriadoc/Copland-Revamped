@@ -3,6 +3,10 @@
  * "Monitors & Sound" control panel of later systems: a window with three pages, "Monitor", "Sound" and
  * "Alerts".
  *
+ * With two or more monitors there is a fourth page, "Arrange" (sm_monitors.h, monitor_arrange.h). The
+ * "Monitor" page also names the video card and its gamma tables, and the "Sound" page has "Sound Input"
+ * (sm_input.h).
+ *
  * An ordinary program kept in "Control Panels": one movable window with a close box and an own event loop,
  * public Toolbox, Sound Manager and Display Manager calls only. Every change acts at once, and what is
  * shown afterwards is read back from the system. All pictures are drawn here or are our own (the arrays
@@ -26,12 +30,14 @@
 #include "display_bw.h"
 #include "panel_kit.h"
 #include "sounds_monitors_shared.h"
+#include "sm_extras.h"
 
 /* ====================================================================== pure logic */
 enum { kMaxAlerts = 8, kMaxModes = 16, kDepthCount = 6, kMaxModeDepths = 8 };
 enum { kKeepTicks = 15 * 60 };
 enum { kRepeatDelayTicks = 24, kRepeatTicks = 8 };
 enum { kRowHeight = 12 };
+enum { kPageArrange = 3 }; /* not kept in the preferences: the panel always starts on one of the others */
 
 static const uint8_t kDepthBits[kDepthCount] = {1, 2, 4, 8, 16, 32};
 static const char *const kDepthNames[kDepthCount] = {"Black & White", "4", "16", "256", "Thousands",
@@ -598,7 +604,24 @@ static UniversalProcPtr g_keep_upp, g_scroll_upp, g_mode_upp;
 static uint32_t g_scroll_tick, g_keep_start;
 static int g_repeating, g_scrolling; /* g_scrolling: the list whose scroll bar is held */
 
+extern int32_t GetHandleSize(Handle h);
+static void redraw(void);
+static void draw_window(void);
+
 /* ---- preferences ---- */
+static int g_saved_source_pref(const char *buf, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (i && buf[i - 1] != '\r' && buf[i - 1] != '\n')
+            continue;
+        int value = pk_line_number(buf, n, i, "source=", 100);
+        if (value > 0)
+            return value;
+    }
+    return 0;
+}
+
+static int g_pref_source; /* "source=": the input source chosen last, 0 = never */
 static OSErr prefs_spec(FSSpec *spec, Boolean create)
 {
     PK_PREFS_SPEC(kPrefsName, spec, create);
@@ -612,6 +635,7 @@ static void read_prefs(void)
     int32_t n = 0;
     PK_PREFS_READ(prefs_spec(&spec, 0), spec, ref, buf, n);
     sm_prefs_parse(buf, (int)n, &g_prefs);
+    g_pref_source = g_saved_source_pref(buf, (int)n);
 }
 
 static void write_prefs(void)
@@ -619,7 +643,16 @@ static void write_prefs(void)
     FSSpec spec;
     int16_t ref;
     char buf[128];
+    int page = g_prefs.page;
+    if (page == kPageArrange)
+        g_prefs.page = kPageMonitor;
     int32_t n = sm_prefs_format(buf, &g_prefs);
+    g_prefs.page = page;
+    if (g_pref_source > 0 && g_pref_source < 10) {
+        n = sm_put(buf, (int)n, "source=");
+        n = sm_put_dec(buf, (int)n, (uint32_t)g_pref_source);
+        buf[n++] = '\r';
+    }
     OSErr err = prefs_spec(&spec, 1);
     PK_PREFS_WRITE(err, spec, ref, buf, n);
 }
@@ -872,12 +905,29 @@ static void bevel(int top, int left, int bottom, int right, int light, int dark)
     box(top, right - 1, bottom, right);
 }
 
-/* Page button i (0..2), pressed in and dark when it is the page shown or held by the mouse. */
+static int sys_begin(void);
+static int sys_set_main(int who);
+static int sys_move(int who, int32_t left, int32_t top);
+static int sys_end(void);
+static int sys_save(void);
+/* monitor_arrange.h calls these directly */
+#define MA_BEGIN(c, ctx) ((void)(c), (void)(ctx), sys_begin())
+#define MA_SET_MAIN(c, ctx, who) sys_set_main(who)
+#define MA_MOVE_TO(c, ctx, who, left, top) sys_move(who, left, top)
+#define MA_END(c, ctx) sys_end()
+#define MA_SAVE(c, ctx) sys_save()
+#include "monitor_arrange.h"
+
+static void greyed(int h, int v, const char *s);
+#include "sm_monitors.h"
+#include "sm_input.h"
+
+/* Page button i from the left, pressed in and dark when it is the page shown or held by the mouse. */
 static void draw_tab(int i, int pressed)
 {
     static const uint8_t *const art[kPages] = {kArtSun, kArtSpeaker, kArtAlert};
-    static const char *const name[kPages] = {"Monitor", "Sound", "Alerts"};
-    int left = 78 + 48 * i;
+    static const char *const name[kPages + 1] = {"Monitor", "Sound", "Alerts", "Arrange"};
+    int left = 78 + 48 * i, page = sx_tab_page(i, g_monitors);
     Rect r = {9, (int16_t)left, 45, (int16_t)(left + 36)};
     set_back(0xDD);
     EraseRect(&r);
@@ -889,22 +939,40 @@ static void draw_tab(int i, int pressed)
         box(10, left + 1, 44, left + 35);
         bevel(10, left + 1, 44, left + 35, pressed ? 0x44 : 0xFF, pressed ? 0xAA : 0x99);
     }
-    draw_art(art[i], 32, left + 2, 11, pressed && !g_mono, 0);
+    if (page < kPages) {
+        draw_art(art[page], 32, left + 2, 11, pressed && !g_mono, 0);
+    } else { /* two screens, the left one with the menu bar */
+        for (int m = 0; m < 2; m++) {
+            int x = left + 5 + 14 * m, y = 19 + 3 * m;
+            grey(0);
+            box(y, x, y + 12, x + 13);
+            mini_fill(m ? 51 : 85, m ? 153 : 102, m ? 102 : 187, 255);
+            box(y + 2, x + 2, y + 10, x + 11);
+        }
+        grey(255);
+        box(21, left + 7, 23, left + 16);
+    }
     grey(0);
     FrameRoundRect(&r, 8, 8);
     if (pressed && g_mono)
         frame(10, left + 1, 44, left + 35);
     small_font(1);
     grey(0);
-    text(left + 18, 56, name[i], 1);
+    text(left + 18, 56, name[page], 1);
     small_font(0);
 }
 
 static void draw_strip(void)
 {
     draw_art(kArtMonitor, 40, 12, 6, 0, 0);
-    for (int i = 0; i < kPages; i++)
-        draw_tab(i, i == g_prefs.page);
+    if (g_monitors > 1) { /* which monitor the "Monitor" page is about */
+        char number[4];
+        number[sm_put_dec(number, 0, (uint32_t)g_sel + 1)] = 0;
+        grey(g_mono ? 0 : 255);
+        text(32, 25, number, 1);
+    }
+    for (int i = 0; i < sx_tabs(g_monitors); i++)
+        draw_tab(i, sx_tab_page(i, g_monitors) == g_prefs.page);
     Rect help = {9, 400, 27, 418};
     grey(0xEE);
     box(10, 401, 26, 417);
@@ -1019,6 +1087,7 @@ static void draw_page(void)
         draw_list(kDepthListIndex);
         draw_list(kModeListIndex);
         draw_colour_strip();
+        draw_card();
     } else if (g_prefs.page == kPageSound) {
         group(9, 78, 211, 150, "Main Volume");
         group(220, 78, 422, 150, "Balance");
@@ -1033,19 +1102,23 @@ static void draw_page(void)
         draw_slider(kBalanceSlider, -1);
         if (g_rate_popup)
             group(9, 165, 211, 215, "Sound Output Quality");
+        draw_input();
     } else if (g_prefs.page == kPageAlerts) {
         group(9, 78, 211, 150, "Alert Volume");
         group(220, 78, 422, 257, "Alert Sound");
         draw_volume(kAlertSlider);
         draw_list(kAlertListIndex);
+    } else if (g_prefs.page == kPageArrange) {
+        draw_arrange();
     }
 }
 
 static void draw_window(void)
 {
     SetPort(g_window);
-    g_mono = g_gd && (depth_now() < 4 || bw_now());
-    g_one = g_gd && depth_now() == 1;
+    GDHandle screen = main_device(); /* the panel's own screen */
+    g_mono = screen && (dbw_bits(screen) < 4 || dbw_is_on(screen));
+    g_one = screen && dbw_bits(screen) == 1;
     set_back(0xDD);
     EraseRect(&kAll);
     small_font(0);
@@ -1076,6 +1149,7 @@ static void show_monitor(void)
         return;
     int colour = colour_now(), any_colours = 0;
     g_shown_state = display_state();
+    read_card();
     g_depths[0] = 0; /* Black & White, on every display */
     g_ndepths = 1;
     for (int i = 0; i < kDepthCount; i++) {
@@ -1132,15 +1206,27 @@ static void show_sound(void)
 
 static void show_page(void)
 {
+    if (g_prefs.page == kPageSound) {
+        g_in_refused = 0;
+        if (!g_in_probed)
+            make_input_controls();
+    }
     const struct {
         ControlRef control;
         int page;
     } all[] = {{g_grays, kPageMonitor}, {g_colors, kPageMonitor}, {g_show, kPageMonitor},
                {g_bar[kDepthListIndex], kPageMonitor}, {g_bar[kModeListIndex], kPageMonitor},
                {g_mute, kPageSound}, {g_rate_popup, kPageSound},
+               {g_options, kPageMonitor}, {g_gamma, kPageMonitor}, {g_identify, kPageArrange},
+               {g_start, kPageArrange}, {g_source_popup, kPageSound}, {g_thru, kPageSound},
                {g_alert_mute, kPageAlerts}, {g_bar[kAlertListIndex], kPageAlerts}};
     SetPort(g_window);
     set_back(0xDD);
+    if (g_prefs.page != kPageArrange) {
+        identify_off();
+        if (g_identify)
+            SetControlValue(g_identify, 0); /* the numbers are gone: the box says so */
+    }
     for (int i = 0; i < (int)(sizeof all / sizeof all[0]); i++) {
         if (!all[i].control)
             continue;
@@ -1150,10 +1236,15 @@ static void show_page(void)
             HideControl(all[i].control);
     }
     g_list = g_prefs.page == kPageAlerts ? kAlertListIndex : kDepthListIndex;
-    if (g_prefs.page == kPageMonitor)
+    if (g_prefs.page == kPageMonitor) {
         show_monitor();
-    else
+    } else if (g_prefs.page == kPageArrange) {
+        g_note = 0;
+        show_startup();
+        redraw();
+    } else {
         show_sound();
+    }
 }
 
 /* ---- dialogs, built in memory (no resources needed) ---- */
@@ -1255,7 +1346,7 @@ static Callback volatile g_callbacks[3] = {(Callback)sm_keep_filter, (Callback)s
  * program. The panel has no error window yet: a record that is not written sounds the alert. */
 static void display_changed(void)
 {
-    g_prefs.bw = dbw_is_on(g_gd);
+    g_prefs.bw = dbw_is_on(main_device()); /* what the start-up program sets again is the first screen */
     if (DMSaveScreenPrefs(0, 0, 0) != noErr)
         SysBeep(1);
     write_prefs();
@@ -1470,12 +1561,12 @@ static void track_slider(int k)
 /* Follow a page button until the mouse goes up; 1 = it went up inside. */
 static int track_tab(int i)
 {
-    int inside = 1, shown = i == g_prefs.page;
+    int inside = 1, shown = sx_tab_page(i, g_monitors) == g_prefs.page;
     draw_tab(i, 1);
     while (StillDown()) {
         Point p;
         GetMouse(&p);
-        int now = sm_strip_hit(p.h, p.v) == i;
+        int now = sx_tab_hit(p.h, p.v, g_monitors) == i;
         if (now != inside) {
             inside = now;
             draw_tab(i, inside || shown);
@@ -1485,6 +1576,10 @@ static int track_tab(int i)
     return inside;
 }
 
+static void run_options(void); /* sm_options.h */
+static void watch_displays(void);
+static int g_displays_stale; /* look at the monitors again even if none has moved */
+
 static void click(uint32_t global)
 {
     uint32_t where = global;
@@ -1493,14 +1588,20 @@ static void click(uint32_t global)
     GlobalToLocal(&where);
     int v = (int16_t)(where >> 16), h = (int16_t)where;
 
-    int hit = sm_strip_hit(h, v);
+    int hit = sx_tab_hit(h, v, g_monitors); /* the help button is not one of them: its window comes later */
     if (hit >= 0) {
-        if (hit < kPages && track_tab(hit) && hit != g_prefs.page) {
-            g_prefs.page = hit;
+        int page = sx_tab_page(hit, g_monitors);
+        if (track_tab(hit) && page != g_prefs.page) {
+            g_prefs.page = page;
             write_prefs();
             show_page();
         }
-        return; /* the help window comes later */
+        return;
+    }
+    if (g_prefs.page == kPageArrange && h >= kArrangeArea.left && h < kArrangeArea.right && v >= kArrangeArea.top &&
+        v < kArrangeArea.bottom) {
+        arrange_click(h, v);
+        return;
     }
     ControlRef c = 0;
     int16_t part = FindControl(where, g_window, &c);
@@ -1517,12 +1618,45 @@ static void click(uint32_t global)
             }
             return;
         }
-        if (c == g_show) {
+        if (c == g_options) {
+            if (TrackControl(c, where, 0))
+                run_options();
+        } else if (c == g_show) {
             if (TrackControl(c, where, (UniversalProcPtr)(intptr_t)-1) && GetControlValue(c) - 1 != g_prefs.show) {
                 g_prefs.show = GetControlValue(c) == 2 ? kShowAll : kShowRecommended;
                 write_prefs();
                 show_monitor();
             }
+        } else if (c == g_start) {
+            if (TrackControl(c, where, (UniversalProcPtr)(intptr_t)-1))
+                choose_startup(GetControlValue(c) - 1);
+        } else if (c == g_gamma) {
+            int16_t was = GetControlValue(c);
+            if (TrackControl(c, where, (UniversalProcPtr)(intptr_t)-1)) {
+                if (!choose_gamma(GetControlValue(c) - 1))
+                    SetControlValue(c, was);
+                redraw();
+            }
+        } else if (c == g_source_popup) {
+            int16_t was = GetControlValue(c);
+            if (TrackControl(c, where, (UniversalProcPtr)(intptr_t)-1)) {
+                if (!choose_source(GetControlValue(c)))
+                    SetControlValue(c, was);
+                g_pref_source = g_saved_source;
+                write_prefs();
+            }
+        } else if (c == g_identify) {
+            if (TrackControl(c, where, 0)) {
+                if (g_identifying)
+                    identify_off();
+                else
+                    identify_on();
+                SetControlValue(g_identify, (int16_t)g_identifying);
+                SetPort(g_window);
+            }
+        } else if (c == g_thru) {
+            if (TrackControl(c, where, 0))
+                toggle_thru();
         } else if (c == g_rate_popup) {
             if (TrackControl(c, where, (UniversalProcPtr)(intptr_t)-1))
                 change_rate(GetControlValue(c) - 1);
@@ -1569,7 +1703,7 @@ static void handle(EventRecord *ev)
         if (part == 1) { /* inMenuBar */
             menu(MenuSelect(ev->where));
         } else if (w != g_window) {
-            return;
+            return; /* an "Identify" window, or nothing of ours */
         } else if (part == 4) { /* inDrag */
             static const Rect limit = {-32000, -32000, 32000, 32000};
             DragWindow(w, ev->where, &limit);
@@ -1577,7 +1711,7 @@ static void handle(EventRecord *ev)
             if (TrackGoAway(w, ev->where))
                 g_quit = 1;
         } else if (part == 3) { /* inContent */
-            if (FrontWindow() != w)
+            if (FrontWindow() != w && identify_index(FrontWindow()) < 0)
                 SelectWindow(w);
             else
                 click(ev->where);
@@ -1586,14 +1720,23 @@ static void handle(EventRecord *ev)
         uint8_t c = (uint8_t)ev->message;
         if (ev->modifiers & 0x0100u)
             menu(MenuKey(c));
+        else if (g_prefs.page == kPageArrange && ev->what == 3)
+            arrange_key(c);
         else if ((c == kKeyUp || c == kKeyDown) && g_prefs.page == list_page(g_list) && g_gd)
             choose(g_list, sm_list_step(list_selected(g_list), c == kKeyUp ? -1 : 1, list_count(g_list)));
+    } else if (ev->what == 6 && identify_index((WindowRef)(uintptr_t)ev->message) >= 0) {
+        int i = identify_index((WindowRef)(uintptr_t)ev->message);
+        BeginUpdate(g_id_window[i]);
+        identify_draw(i);
+        EndUpdate(g_id_window[i]);
     } else if (ev->what == 6 && (WindowRef)(uintptr_t)ev->message == g_window) { /* updateEvt */
         BeginUpdate(g_window);
         draw_window();
         EndUpdate(g_window);
     }
 }
+
+#include "sm_options.h"
 
 static void make_controls(void)
 {
@@ -1617,6 +1760,42 @@ static void make_controls(void)
     /* pop-up control: min = the menu, max = the title's width */
     g_show = NewControl(g_window, &kShowPopup, (const uint8_t *)"\x05" "Show:", 0, 0, kShowMenu, 40, kPopupProc,
                         0);
+    make_monitor_controls();
+    g_saved_source = g_pref_source;
+    make_input_controls();
+}
+
+/* Look again at the monitors: one may have been moved, switched or unplugged by somebody else. */
+static void watch_displays(void)
+{
+    int monitors = g_monitors;
+    if (!read_displays() && !g_displays_stale)
+        return;
+    g_displays_stale = 0;
+    g_gd = chosen_device();
+    if (monitors != g_monitors) { /* another row of buttons: the Arrange page's controls are made or unmade */
+        identify_off();
+        if (g_identify)
+            DisposeControl(g_identify);
+        if (g_start) {
+            DisposeControl(g_start);
+            drop_menu(kStartMenu, &g_start_menu);
+        }
+        if (g_options)
+            DisposeControl(g_options);
+        g_identify = g_start = g_options = 0;
+        make_monitor_controls();
+        if (g_prefs.page == kPageArrange && g_monitors < 2)
+            g_prefs.page = kPageMonitor;
+        show_page();
+    }
+    if (g_identifying)
+        identify_on();
+    read_modes(); /* on every page: the chosen monitor may be another one now */
+    if (g_prefs.page == kPageMonitor)
+        show_monitor();
+    else
+        redraw();
 }
 
 /* ---- the program ---- */
@@ -1641,6 +1820,10 @@ void SoundsMonitorsMain(void)
     read_alerts();
     make_menus();
     g_gd = DMGetFirstScreenDevice(1);
+    (void)read_displays();
+    if (g_monitors > 1) {
+        select_monitor(g_layout.main);
+    }
     read_modes();
 
     static const Rect bounds = {kFirstTop, kFirstLeft, kFirstTop + kHeight, kFirstLeft + kWidth};
@@ -1651,10 +1834,17 @@ void SoundsMonitorsMain(void)
         make_controls();
         if (g_grays && g_colors && g_bar[0] && g_bar[1] && g_bar[2]) {
             show_page();
+            uint32_t looked = TickCount();
+            int metering = 0;
             while (!g_quit) {
                 EventRecord ev;
-                if (WaitNextEvent(0xFFFF, &ev, 30, 0))
+                if (WaitNextEvent(0xFFFF, &ev, metering ? 6 : 30, 0))
                     handle(&ev);
+                metering = input_idle(!g_quit && g_prefs.page == kPageSound && FrontWindow() == g_window && in_front());
+                if ((uint32_t)(TickCount() - looked) >= 30u) {
+                    looked = TickCount();
+                    watch_displays();
+                }
                 if (g_channel && (uint32_t)(TickCount() - g_tone_tick) > 30u)
                     end_tone();
                 if (g_prefs.page == kPageMonitor && display_state() != g_shown_state)
@@ -1665,6 +1855,11 @@ void SoundsMonitorsMain(void)
     }
 
     end_tone();
+    identify_off();
+    input_close();
+    if (g_in_buffer)
+        DisposePtr(g_in_buffer);
+    forget_gammas();
     write_prefs();
     if (g_family_set)
         DisposeRoutineDescriptor(g_family_set);

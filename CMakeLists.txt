@@ -370,6 +370,8 @@ if(COPLAND_BUILD_TESTS)
     # Two or more monitors in "Sounds & Monitors": snapping, the menu bar, undo. Asset-free.
     add_executable(test_monitor_arrange_host tests/unit/test_monitor_arrange_host.c)
     add_test(NAME unit_monitor_arrange_host COMMAND test_monitor_arrange_host)
+    add_executable(test_sm_extras_host tests/unit/test_sm_extras_host.c)
+    add_test(NAME unit_sm_extras_host COMMAND test_sm_extras_host)
     # "Energy" control panel and "Control Panels Startup": stops, limits, preferences and the check of the Power
     # library, also on the canonical Power.pef. Asset-free.
     add_executable(test_energy_host tests/unit/test_energy_host.c)
@@ -378,6 +380,33 @@ if(COPLAND_BUILD_TESTS)
     # Placeholder control panels: the table they are drawn from (creators, strings, layout, disclaimer). Asset-free.
     add_executable(test_placeholder_panels_host tests/unit/test_placeholder_panels_host.c)
     add_test(NAME unit_placeholder_panels_host COMMAND test_placeholder_panels_host)
+    # Extensions Manager: kinds, required items, the merged list of the two folders, scrolling, sizes, the order
+    # of the restart tries. Asset-free.
+    add_executable(test_extensions_manager_host tests/unit/test_extensions_manager_host.c)
+    add_test(NAME unit_extensions_manager_host COMMAND test_extensions_manager_host)
+    # Mouse and General Controls: values and radio buttons, preferences text, disclaimers, hit testing. Asset-free.
+    add_executable(test_mouse_panel_host tests/unit/test_mouse_panel_host.c)
+    add_test(NAME unit_mouse_panel_host COMMAND test_mouse_panel_host)
+    add_executable(test_general_controls_host tests/unit/test_general_controls_host.c)
+    add_test(NAME unit_general_controls_host COMMAND test_general_controls_host)
+    # What "Control Panels Startup" takes from the two panels' preferences files. Asset-free.
+    add_executable(test_cp_startup_times_host tests/unit/test_cp_startup_times_host.c)
+    add_test(NAME unit_cp_startup_times_host COMMAND test_cp_startup_times_host)
+    # Launcher and ColorSync: order and cut names, the grid and its scrolling, the 'prof' filter. Asset-free.
+    add_executable(test_launcher_panel_host tests/unit/test_launcher_panel_host.c)
+    add_test(NAME unit_launcher_panel_host COMMAND test_launcher_panel_host)
+    add_executable(test_colorsync_panel_host tests/unit/test_colorsync_panel_host.c)
+    add_test(NAME unit_colorsync_panel_host COMMAND test_colorsync_panel_host)
+    # Date & Time, Keyboard and Memory: the calendar, the megabytes, the greyed parts. Asset-free.
+    add_executable(test_date_time_panel_host tests/unit/test_date_time_panel_host.c)
+    add_test(NAME unit_date_time_panel_host COMMAND test_date_time_panel_host)
+    add_executable(test_keyboard_panel_host tests/unit/test_keyboard_panel_host.c)
+    add_test(NAME unit_keyboard_panel_host COMMAND test_keyboard_panel_host)
+    add_executable(test_memory_panel_host tests/unit/test_memory_panel_host.c)
+    add_test(NAME unit_memory_panel_host COMMAND test_memory_panel_host)
+    # File Synchronization: the walk on a fake file system, paths, preferences, hit testing. Asset-free.
+    add_executable(test_file_sync_panel_host tests/unit/test_file_sync_panel_host.c)
+    add_test(NAME unit_file_sync_panel_host COMMAND test_file_sync_panel_host)
     # mkicon, the artists' icon converter: synthetic pictures, exact resource bytes, refusals. Asset-free.
     add_executable(test_mkicon_host tests/unit/test_mkicon_host.c)
     target_link_libraries(test_mkicon_host PRIVATE coplandhost)
@@ -453,9 +482,10 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (dbe81e10… = sha256sum,
-    # the pm7500 image of B4 batch 16 (QuickTime, sound recording, plug and play slice 3, placeholder panels, F-69,
-    # F-70, 2026-12-24); the previous pins start with f5bff485…, the golden of B4 batches 14 and 15 (2026-12-23), kept
+    # at configure time; on this machine it runs against the tracked golden (252dffd0… = sha256sum,
+    # the pm7500 image of B4 batch 17 ("Sounds & Monitors" with monitor arrangement and sound input, nine control
+    # panels, 2026-12-24); the previous pins start with dbe81e10…, kept as *.pre_b4b17.img, the golden of B4 batch 16 (QuickTime, sound recording, plug and play slice 3, placeholder panels, F-69,
+    # F-70, 2026-12-24), followed by f5bff485…, the golden of B4 batches 14 and 15 (2026-12-23), kept
     # as *.pre_b4b16.img, followed by f9d2fe16…, the B4 batch-13 golden (F-58, F-59), kept as *.pre_b4b14.img, followed by c8dacc91…, the B4 batch-12 golden
     # (power, sound, F-48 to F-53 and F-55 to F-57, 2026-12-23), followed by 6bf1206f…, the B4 batch-11 golden of 2026-12-22 (F-41 to F-45, F-38 and F-46), kept as *.pre_b4b12.img,
     # followed by 93b7166b…, the B4 batch-10 golden of 2026-12-22 (FBB-22, FBB-23, F-39), followed by e90a158b…, the
@@ -477,7 +507,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         dbe81e10e2ad99aa74d67cf8c98fa7ac0df1e91604657600ff5bfadfc2ed112d)
+                         252dffd09260cd896982fad542659ebc5331c77fdee9895576186302cd3def4c)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -880,6 +910,7 @@ if(COPLAND_BUILD_TESTS)
         foreach(gp_case powerinst_twice powerinst_no_dir powerinst_wrong_pef panelinst_twice panelinst_wrong_pef
                 energyinst_twice energyinst_wrong_pef
                 plinst_twice plinst_wrong_pef plinst_clash plinst_no_room
+                smallinst_twice smallinst_wrong_pef smallinst_no_room
                         soundinst_unpatched sfoutput_without_soundfpi sbvolume_without_soundfpi
                         shutinst_twice shutinst_wrong_pef shutfnd_no_helper diskrest_no_power diskrest_unknown
                         diskrest_wrong_pef diskrest_no_dir diskrest_part diskrest_no_room
@@ -888,7 +919,7 @@ if(COPLAND_BUILD_TESTS)
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
             set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
         endforeach()
-        foreach(gp_case powerinst_ok panelinst_ok energyinst_ok plinst_ok shutinst_ok sleepinst_ok diskrest_ok diskrest_twice)
+        foreach(gp_case powerinst_ok panelinst_ok energyinst_ok plinst_ok smallinst_ok shutinst_ok sleepinst_ok diskrest_ok diskrest_twice)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
         endforeach()
