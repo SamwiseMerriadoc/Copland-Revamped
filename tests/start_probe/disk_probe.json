@@ -1,0 +1,29 @@
+{
+  "elf": "build/start_probe/disk_probe.ppc.o",
+  "out_pef": "build/start_probe/DiskProbe.pef",
+  "main": "DiskProbeMain",
+  "imports": {
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "SetFPos": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "PBHGetVInfoSync": "InterfaceLib",
+    "ExitToShell": "InterfaceLib",
+    "InitGraf": "InterfaceLib",
+    "InitFonts": "InterfaceLib",
+    "InitWindows": "InterfaceLib",
+    "InitMenus": "InterfaceLib",
+    "TEInit": "InterfaceLib",
+    "InitDialogs": "InterfaceLib",
+    "InitCursor": "InterfaceLib",
+    "TickCount": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib",
+    "GetDefaultStartup": "InterfaceLib",
+    "SetDefaultStartup": "InterfaceLib",
+    "StartStatus": "Start"
+  },
+  "exports": []
+}

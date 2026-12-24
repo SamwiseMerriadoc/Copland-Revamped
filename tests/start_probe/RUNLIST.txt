@@ -1,0 +1,55 @@
+Test programs of the Start library. Build: make build/pef/Start.pef && tests/start_probe/build_start_probe.sh.
+On a COPY of an image put Start.pef in place of the data fork of "Mac OS Folder:System Libraries:Start" (keep
+the resource fork, type and creator) and one program (MacBinary) into "Mac OS Folder:Startup Items".
+Initial values below are those of build/b2s_stress_env/golden/nvram.bin (the harness's seed for pm7500 and
+pmg3dt); if the ROM changes them at a start, the "before", Get and restore lines move together. A last line
+"SP > ..." means that call never returned.
+
+=== 1. Start Probe (build/start_probe/StartProbe.bin): one boot, "Start Probe Results" ===
+Every setting is read, changed to another value, read back, put back and read back. Each call has a line
+"SP > name" before it. Seen on the emulated 7500 and Beige G3 on 2026-12-23 (with the version before this
+one, which wrote the same values): all of the lines between BEGIN and END except "restored".
+
+The result lines, in order, on pm7500 and pmg3dt (without the "SP > ..." and "pram" lines):
+SP GetDefaultStartup=00000000 status=0
+SP GetOSDefault=0001 status=0
+SP GetTimeout=0 status=0
+SP ReadLocation=000000000000000000000000 status=0
+SP SetTimeout status=0
+SP GetTimeout=5 status=0
+SP SetTimeout status=0
+SP GetTimeout=0 status=0
+SP SetDefaultStartup status=0
+SP GetDefaultStartup=0000ffdf status=0
+SP SetDefaultStartup status=0
+SP GetDefaultStartup=00000000 status=0
+SP SetOSDefault status=0
+SP GetOSDefault=0002 status=0
+SP SetOSDefault status=0
+SP GetOSDefault=0001 status=0
+SP ReadLocation=1c71c71ccb60b60b00ffb9b0 status=0
+SP ReadLocation=000000000000000000000000 status=0
+The "pram" lines, before and after alike: 01=40, 0c=4e754d63, 76..7b=000100000000, e4..ef=24 zeros, err=0.
+Last: SP restored=yes, then SP END.
+pm7100 has no seed: its own starting values, the same after as before, every status 0, restored=yes.
+
+=== 2. Disk Probe (build/start_probe/DiskProbe.bin): does another chosen disk start the Mac? ===
+Two copies of one image with Disk Probe in Startup Items, on one SCSI bus: the emulator takes "A:B" after
+--hdd_img (pm7500, pm7100) or --hdd_img2 (pmg3dt) and gives A SCSI ID 0 and B ID 1. Two boots. The harness
+has no Restart (after one the Mac would wait at the Open Firmware prompt again), so the second boot is a new
+emulator start with the parameter RAM the first one saved (nvram.bin; pram.bin on pm7100), which the emulator
+writes when it is ended with SIGINT. The runner is build/start_work/disk_boot_test.py (scratch).
+
+What must be seen:
+  boot 1: the results file is on one disk only (that is the disk started from, "F"). It lists two volumes
+          with different "driver" numbers, record=00000000, then "now=0000xxxx" with the OTHER volume's number.
+          The saved parameter RAM holds the same four bytes.
+  boot 2: the results file is on the OTHER disk, with record=0000xxxx. That is the proof.
+Anything else is a result too:
+  one volume only            Copland did not mount the second disk: nothing is written. Try --record.
+  boot 2 on F again          the ROM did not take the record: wrong form of the number, or not honoured.
+                             Try --record 0000ffdf and --record 0000ffde (classic numbers of ID 0 and ID 1),
+                             each against a run without --record.
+  driver numbers not -33/-34 note them: they are what a panel would have to store (bytes 2..3).
+Not known before the run: which disk a zero record starts, whether the ROM's numbers and the ones Copland
+reports are the same, and whether Copland takes two volumes of the same name.

@@ -1,0 +1,18 @@
+{
+  "elf": "build/pef/start_library.ppc.o",
+  "out_pef": "build/pef/Start.pef",
+  "imports": {
+    "NVRAMAccessSync": "NVRAM"
+  },
+  "exports": [
+    "GetDefaultStartup",
+    "GetOSDefault",
+    "GetTimeout",
+    "GetVideoDefault",
+    "SetDefaultStartup",
+    "SetOSDefault",
+    "SetTimeout",
+    "SetVideoDefault",
+    "StartStatus"
+  ]
+}

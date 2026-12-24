@@ -259,6 +259,10 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_mkicon_host PRIVATE coplandhost)
     add_test(NAME unit_mkicon_host
              COMMAND test_mkicon_host $<TARGET_FILE:mkicon> ${CMAKE_CURRENT_BINARY_DIR}/mkicon_test)
+    # Start library: parameter RAM and Open Firmware's "boot-device" against a fake NVRAM family. Asset-free.
+    add_executable(test_start_library_host tests/unit/test_start_library_host.c)
+    target_include_directories(test_start_library_host PRIVATE include/copland)
+    add_test(NAME unit_start_library_host COMMAND test_start_library_host)
     add_executable(test_shutdown_helper_host tests/unit/test_shutdown_helper_host.c)
     add_test(NAME unit_shutdown_helper_host COMMAND test_shutdown_helper_host)
     add_executable(test_sleep_helper_host tests/unit/test_sleep_helper_host.c)

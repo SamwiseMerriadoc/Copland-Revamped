@@ -72,6 +72,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/PowerDebugger.pef \
 	$(PEF_DIR)/InputDevices.pef \
 	$(PEF_DIR)/Power.pef \
+	$(PEF_DIR)/Start.pef \
 	$(PEF_DIR)/PowerServer.pef \
 	$(PEF_DIR)/SoundsMonitors.pef \
 	$(PEF_DIR)/Energy.pef \
@@ -363,6 +364,13 @@ $(PEF_DIR)/power_server.ppc.o: source/copland/system/power_server.c include/copl
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/PowerServer.pef: $(PEF_DIR)/power_server.ppc.o config/pef/power_server.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/power_server.json
+
+# Start: D11E4's Start Manager library completed (parameter RAM, Open Firmware's boot-device). The data fork of
+# the file is replaced by the new PEF, as for Power.
+$(PEF_DIR)/start_library.ppc.o: source/copland/system/start_library.c include/copland/start_manager.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-tree-loop-distribute-patterns -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/Start.pef: $(PEF_DIR)/start_library.ppc.o config/pef/start_library.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/start_library.json
 
 # InputDevices, D11E4's library rewritten, plus the user activity notice to the power server.
 # (-fno-reorder-blocks: smallest code without the out-of-line register routines -Os would need)
