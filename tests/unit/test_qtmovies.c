@@ -49,6 +49,14 @@ static int log_has(const char *s)
     if (ch_read_file(g_log, &b) != 0)
         return 0;
     ch_buf_u8(&b, 0);
+    /* The tool's redirected output ends its lines in CR LF on Windows. */
+    char *to = (char *)b.p;
+    for (const char *from = to;; from++) {
+        if (*from != '\r')
+            *to++ = *from;
+        if (*from == '\0')
+            break;
+    }
     int found = strstr((const char *)b.p, s) != NULL;
     ch_buf_free(&b);
     return found;
