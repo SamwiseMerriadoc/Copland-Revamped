@@ -242,6 +242,20 @@ if(COPLAND_BUILD_TESTS)
     add_test(NAME unit_hfsinject_fixture
              COMMAND test_hfsinject_fixture $<TARGET_FILE:hfsinject> ${CMAKE_CURRENT_BINARY_DIR}/hfsinject_fixture)
 
+    # ISO suite (B4 isolation proof, 2026-12-23): the suite's pure logic and report on synthetic data
+    # (asset-free, Rule 17); isoreport reads a run's log. The guest half is tests/iso_suite/build_guest.sh.
+    add_library(iso_suite_host STATIC tests/iso_suite/guest/iso_core.c tests/iso_suite/host/isoreport.c)
+    target_include_directories(iso_suite_host PUBLIC tests/iso_suite/guest tests/iso_suite/host)
+    target_link_libraries(iso_suite_host PUBLIC coplandhost)
+    if(MSVC)
+        target_compile_definitions(iso_suite_host PUBLIC _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_executable(isoreport tests/iso_suite/host/isoreport_main.c)
+    target_link_libraries(isoreport PRIVATE iso_suite_host)
+    add_executable(test_iso tests/iso_suite/host/test_iso.c)
+    target_link_libraries(test_iso PRIVATE iso_suite_host)
+    add_test(NAME unit_iso_suite COMMAND test_iso)
+
     # mkcfmapp --size-flags (2026-12-18, the background-only Debugger Switch 'appe'): asset-free,
     # synthetic PEF; default flags unchanged, 0x1480 applied, bad values refused.
     add_executable(test_mkcfmapp_flags tests/unit/test_mkcfmapp_flags.c)

@@ -592,7 +592,7 @@ cst-guest:
 		if [ -z "$(M68K_TOOLS)" ]; then \
 			echo "SKIP (loud) cst-guest: the guest's 68K code needs m68k-linux-gnu-as, -objcopy and -nm"; \
 		else \
-		cd $(CURDIR) && bash tests/b3_stress_suite/build_guest.sh && bash tests/wss/wsr/build_wsr.sh; \
+		cd $(CURDIR) && bash tests/b3_stress_suite/build_guest.sh && bash tests/wss/wsr/build_wsr.sh && bash tests/iso_suite/build_guest.sh; \
 		fi; \
 	else \
 		echo "SKIP cst-guest: no powerpc(64)-linux-gnu-gcc cross compiler found"; \

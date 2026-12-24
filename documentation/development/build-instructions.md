@@ -3,7 +3,7 @@
 ## Quick Start (Debian / Linux)
 ```bash
 make info     # Inspect detected CMake, GCC, powerpc-linux-gnu-gcc, Python
-make check    # Build Release host library + CTest + 12 PPC601 PEF binaries + lint + docs
+make check    # Build Release host library + CTest + PPC601 PEF binaries + lint + 68K checks + guests + docs
 make debug    # Build Debug host library + CTest + 12 PPC601 PEF binaries
 make clean    # Remove build/ artifacts safely
 ```
@@ -16,7 +16,15 @@ make clean    # Remove build/ artifacts safely
 ## PowerPC 601 PEF Cross-Build
 `make pef` compiles all the freestanding C99 Copland modules with `powerpc-linux-gnu-gcc` (`-mbig-endian -mcpu=601 -msoft-float -maix-struct-return -msdata=none -ffixed-r2 -ffixed-r13 -fno-pic -ffreestanding -O2 -std=c99 -Wall -Wextra -Werror`) and links them into Apple PEF containers via the C99 `tools/host/elf2pef` (ADR-0009 Phase 2; the frozen Python reference stays the equivalence gate via `make toolchain-eq`). `NameRegistryServer`, `HFSFileSystem` and `CodeFragmentServer` are built here but not shipped: no image contains them (see `source/copland/README.md`).
 
-## Developer Play Mode (interim)
+## 68K Code (GNU m68k binutils)
+
+68K code is written in `.s`/`.S` files and assembled at build time with `binutils-m68k-linux-gnu`; no 68K C compiler is needed (see the [toolchain brief](B4_68K_Toolchain_Research_Brief.md)).
+
+- `make pef` turns `source/copland/system/m68k/*.s` into C headers under `build/gen/m68k/`.
+- The CST, WS-R, hardware-probe and multitasking-probe build scripts get their 68K test routines the same way (`make m68k-guest-headers`); without the m68k tools they fail, and `make cst-guest` prints a loud SKIP.
+- `make check68k` fails on a new hand-encoded 68K template in C.
+- `make m68k-rt` builds the 68K run-time probe, `build/m68k_rt/RTProbe.bin`.
+
 
 `tools/host/copland_play` (B4 step 3, ADR-0009 Phase 3) is an **interim developer tool**, not a
 product: it boots one of the three current builds (`pm7500`, `pmg3dt`, `pm7100`) under DingusPPC

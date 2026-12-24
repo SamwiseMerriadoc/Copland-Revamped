@@ -74,7 +74,13 @@ Execute in order once Beta B4 ("Appalachia") begins.
 - Step 1: done. `tools/mac68k/stub2h.c` (C99, CMake target `stub2h` in `tools/host/CMakeLists.txt`) and the asset-free CTest `tests/unit/test_stub2h.c` (`unit_stub2h`, `unit_stub2h_run`: exact header text for the `gPack7Stub` words, `--rows` output, five refusals) pass. The header names the input by its base name only, so no build path ends up in a committed file.
 - Step 2: **decided by the owner on 2026-12-19: option (a).** The generated header lives under `build/`, and building `68kExceptionVectors.pef` requires the m68k assembler, skipped loudly when it is missing, as with `PPC_CC`.
 - Step 3: **done (2026-12-19, about 23:44).** `gPack7Stub` now lives in `source/copland/system/m68k/pack7_stub.s`. The Makefile assembles it with the host's `binutils-m68k-linux-gnu` 2.47 (installed by the owner the same evening), runs `stub2h` into `build/gen/m68k/pack7_stub.h`, and `blue_box_68k_exception_vectors.c` includes that header in place of the hand array; the install code uses the generated `kPack7StubPatch_*_WordOffset` names. Checks (`VERIFIED`): the generated array equals the hand array; the PowerPC object `blue_box_68k_exception_vectors.ppc.o` is byte-identical to the one built from the hand array (`cb3f6a15…`); `make toolchain-eq` reports the canonical `68kExceptionVectors.pef` equal to the C build (timestamp masked), 18 identical, 0 different. With `M68K_AS` empty, `make pef` builds the other 17 PEFs and prints a loud SKIP. CI's Ubuntu and Fedora 45 lanes now install the package.
-- Step 4 (the other stubs, then CST-15's `k68_guarded` words): next.
+- Step 4 (the other stubs, then CST-15's `k68_guarded` words): done on 2026-12-23, see below.
+
+**Progress (2026-12-23, Claude; local commits, nothing run on a machine):**
+- Step 4: **done.** Every hand-encoded 68K template of `blue_box_68k_exception_vectors.c` now lives in `source/copland/system/m68k/*.s`: `gPack7Stub` (10 words), `gSoundDispatchStub` (12), `gFixMathStubs` (4 × 10), `gResForkStubs` (4 × 45) and `gLayerDispatchStub` (15). The install code uses the generated `k<Stub>Patch_<Name>_WordOffset` names. All PEFs, PowerPC objects and guest programs (78 files, built with `SOURCE_DATE_EPOCH=0`) are byte-identical to the build before (`VERIFIED`); `68kExceptionVectors.pef` is `bf33d2b5…` before and after.
+- The CST guest had five such arrays, not one: `k68_lin` (9 words), `k68_sum` (7), `k68_call` (8), `k68_ticks` (4) and `k68_guarded` (107). All come from `.s` files in `tests/b3_stress_suite/guest68k/` now (`stub2h --const`, `make m68k-guest-headers`, used by the CST, WS-R and both probe build scripts). `CSTRunner.bin` is byte-identical (`503e1435…`).
+- `make check` runs `make check68k` (`tools/scripts/check_68k_templates.sh`), which fails on a new template in C. It counts 68K control-flow opcodes outside comments against a short allow-list with reasons; code without any of them would pass.
+- One 68K byte template is left in C, on the allow-list: `commtoolbox_new_tail` (70 bytes, FBB-15) in `tools/host/goldenpatch/stage4b.c`, a patch into Apple's code pinned by SHA-256. Moving it is a separate step.
 
 ### Phase 3: Track 2 — `2B` first; `2A` only if `2B`'s ABI gaps prove costly
 
@@ -85,7 +91,18 @@ Execute in order once Beta B4 ("Appalachia") begins.
    - `mk68kapp.c` extensions only if multi-segment code or resources are needed.
 2. **Option 2A (Retro68 / `m68k-apple-macos-gcc`) only if 2B's thunks and `crt0` prove costly.** If evaluated: use only the free Multiversal Interfaces (never Apple's Universal Interfaces), and record build time, disk footprint and Windows/WSL reproducibility.
 3. **Answer the CFM-68K question before choosing Target B.** Find out whether 2B (or 2A) can produce a CFM-68K fragment at all; Retro68's CFM-68K support is `UNKNOWN`. If neither can, Target B is a custom `WDEF`/`CDEF`.
-4. **Validation artifacts (scratch only until approved):**
+**Preparation done without a C compiler (2026-12-23, Claude):**
+- `tools/mac68k/rt/crt0.S`: clears the program's globals below `A5`, starts the managers, calls `main68k`, ends with `_ExitToShell`. The jump table entry itself is the one `mk68kapp.c` already writes (entry 0 of `CODE 1`).
+- `tools/mac68k/rt/pascal.inc`: `PASCAL_IN` (the Toolbox calls a C function) and `PASCAL_OUT` (C calls a Pascal routine) for byte, word, long and pointer parameters and results. GCC's m68k convention returns pointers in `A0`; both macros handle that.
+- `tools/mac68k/rt/atraps.h`: trap words for `.S` files and static inline functions for GCC. The trap-calling templates were assembled with register operands filled in by hand; **no 68K C compiler has compiled the header**.
+- `tests/m68k_toolchain/` (`make m68k-rt`, part of `make check`): "M68K RT Probe", assembler only, which uses all of the above, including two QuickDraw bottleneck callbacks from the Toolbox. Assembled and linked only; **not run** on Copland or System 7.5.5.
+
+**What Phase 3 still needs (owner decision: install or not):**
+- Package `gcc-m68k-linux-gnu`, version **16.2.1-1.fc45** (Fedora repository; 32.2 MiB download, 104.3 MiB installed, GPL; `dnf info`, 2026-12-23). Its binutils are already installed; its `gmp-devel`, `mpfr-devel` and `libmpc-devel` requirements are too. Command: `sudo dnf install gcc-m68k-linux-gnu`.
+- What it is for: compiling C to 68K code for test programs, probes and possibly definition procedures.
+- Fedora describes its cross compiler as supporting kernel builds only. That fits our freestanding use, but whether it ships `libgcc.a` is `UNKNOWN` (needed for 64-bit arithmetic, or for `-m68000` multiplication and division).
+- To find out once it is installed: where writable globals go (`-mpcrel` alone puts them in the code segment; whether `-msep-data` or a linker script gives `A5`-relative data is `UNKNOWN`), the 2-byte struct alignment (`-mno-align-int` and Mac layout), and whether `atraps.h` compiles and behaves.
+
    - **Target A (Classic `APPL` + `pascal` callbacks + `A5` data):** a C99 companion to `GestaltProbe` or a dialog-callback test, run on Copland's Blue Box and on the 68K reference (`QEMU q800`, System 7.5.5).
    - **Target B (chosen after step 3):** a minimal CFM-68K library binding (`gestaltMixedModeCFM68K`) if a toolchain can emit one, otherwise a custom `WDEF`/`CDEF`, on Copland and System 7.5.5.
 

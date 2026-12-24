@@ -20,7 +20,7 @@ make debug    # host Debug build + CTest + the 18 PEFs
 
 The `Makefile` picks `powerpc-linux-gnu-gcc` when it is present (Debian) and otherwise `powerpc64-linux-gnu-gcc -m32` (Fedora). No PowerPC `libc` headers are needed, because `source/copland/` compiles with `-ffreestanding`.
 
-`binutils-m68k-linux-gnu` assembles the Blue Box's small 68K stubs (`source/copland/system/m68k/*.s`) into C headers under `build/gen/m68k/` (owner decision 2026-12-19: generated, never committed). Without it, `make pef` builds the other 17 PEFs and prints a loud SKIP for `68kExceptionVectors.pef`.
+`binutils-m68k-linux-gnu` assembles the Blue Box's small 68K stubs (`source/copland/system/m68k/*.s`) into C headers under `build/gen/m68k/` (owner decision 2026-12-19: generated, never committed). Without it, `make pef` builds the other PEFs and prints a loud SKIP for `68kExceptionVectors.pef`, and the CST guest programs and the 68K run-time probe are skipped.
 
 ## Debian 12 and Ubuntu
 

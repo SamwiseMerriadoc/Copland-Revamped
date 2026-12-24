@@ -30,7 +30,7 @@ All in-guest parts reuse the CST runtime (`tests/b3_stress_suite/guest/`, its `c
 | ISO-3 | **Kernel and server areas.** For each address space from `GetAddressSpacesInSystem`, list its areas and their logical ranges. Probe the same logical addresses from the Blue Box. | No page of another space's area is writable from the Blue Box. A readable page is reported with its area, so shared read-only mappings (system code, ROM) can be told apart from leaks. |
 | ISO-4 | **Reverse direction.** A task owned by another kernel process (or a server, if user code cannot create one) reads a canary that a Blue Box program placed in its own heap, at the address the program reports. | The task faults or reads other data, never the canary. If no user-level path can create such a task, the test is `NOT APPLICABLE` and says why. |
 | ISO-5 | **68K view.** Repeat ISO-1's classification for a sample of 256 addresses through the 68K probe path of CST-15. | Every 68K result matches the native result at the same address. |
-| ISO-6 | **Under load.** Run ISO-1 and ISO-2 again while CST-04 (task storm) and CST-13 (file system) run. | The same results as at rest. |
+| ISO-6 | **Under load.** Run ISO-1 and ISO-2 again while CST-04 (task storm) and CST-13 (file system) run. | The same results as at rest. Because areas come and go under load, a finding of a sweep counts only when no look-up at once, after 1 s and after 5 s shows a change (an area appearing or vanishing, or the address no longer behaving as found); otherwise it is reported as "changed while testing". |
 
 **Expected run time:** ISO-1 costs one exception per unmapped probe. At 64 KiB steps that is at most 65,536 probes; how long one takes in DingusPPC is `UNKNOWN` and is the first thing to measure.
 

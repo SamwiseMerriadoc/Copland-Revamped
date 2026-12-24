@@ -8,6 +8,13 @@
 
 ---
 
+> **Correction, 2026-12-23.** This report gives the size of the `DBAT3` block as 512 KB. The register value the
+> repair writes (`gGrandCentralBase | 7`) means **256 KB**: in `DBAT3U` the low two bits are `Vs` and `Vp`, and the
+> block length field above them is then 1, which is 256 KB (for 512 KB it would be 3, the value `0x0F` with both
+> valid bits). So the range in section 2.3 ends at `base + 0x3FFFF`, not `base + 0x7FFFF`, and "`BL = 512 KB`" in
+> section 3 should read 256 KB. The text below is left as written. The same value sets `Vp = 1`, which gave user
+> mode access to the block; a later operation (`psmotherboard_gc_bat_supervisor`, [F-69](F-69_beige-g3-grand-central-user-access.md)) clears that bit.
+
 ## 1. Executive Summary
 
 Failure **F-22** blocked Copland D11E4 Beta B2-S bring-up on the Beige Power Mac G3 (`pmg3dt`) at **`> 128 MB` RAM** (`192 MB` and `256 MB` configurations) after Failures **F-19 through F-21** cleared `64 MB` and `128 MB` live Finder desktop boots.
