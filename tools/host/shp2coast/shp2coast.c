@@ -10,7 +10,6 @@
  * Anything malformed is refused, and no output is written then. The header is written as OUT.h.tmp and
  * takes the place of OUT.h only when all of it is written.
  */
-#define _CRT_SECURE_NO_WARNINGS
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
