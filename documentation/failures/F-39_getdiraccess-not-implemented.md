@@ -12,7 +12,7 @@
 
 ## 1. Executive Summary
 
-**Symptom (`VERIFIED`).** A native program that asks for a folder's access rights gets the debugger message `Files: _ePBHGetDirAccessSync: Not implemented. This is an Apple internal-only message` and the result −50 (`paramErr`); none of the answer fields is written. It was first noted on 2026-12-18, when StuffIt Expander ran on the Carbon proof of concept ([§6](../research/findings/Carbon_Proof_of_Concept_2026-12-18.md#6-open-items-and-limits), item 4), and came back on 2026-12-21 in a side session's program tests. On an image with the debugger on, the message stops the calling task until something continues it.
+**Symptom (`VERIFIED`).** A native program that asks for a folder's access rights gets the debugger message `Files: _ePBHGetDirAccessSync: Not implemented. This is an Apple internal-only message` and the result −50 (`paramErr`); none of the answer fields is written. It was first noted on 2026-12-18, when StuffIt Expander ran on the OpenCarbon proof of concept ([§6](../research/findings/OpenCarbon_Proof_of_Concept_2026-12-18.md#6-open-items-and-limits), item 4), and came back on 2026-12-21 in a side session's program tests. On an image with the debugger on, the message stops the calling task until something continues it.
 
 **Root cause (`VERIFIED`, disassembly).** The entry points `_ePBHGetDirAccessSync` and `_ePBHGetDirAccessAsync` compare a constant 0 with a constant flag. The flag is 0, so they always take the "Not implemented" branch. The code behind the branch is complete: it dispatches File System selector `$32` to `GetDirAccessComn`, which finds the folder and reports full access.
 

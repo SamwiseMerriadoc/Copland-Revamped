@@ -1,18 +1,25 @@
 /* ---------------------------------------------------------------------------------------------------
- * CarbonLib (proof of concept) -- a clean-room Carbon compatibility library for Copland D11E4.
+ * OpenCarbon (proof of concept) -- a clean-room Carbon compatibility library for Copland D11E4.
  *
- * Owner decision 2026-12-18: Carbon support is a long-term roadmap item (after LT-2); this proof of
- * concept is written and tested now. Target: the two Carbon programs in the owner's "PPC Testers"
+ * Name: the library is OpenCarbon (owner decision 2026-12-23); until then it was called CarbonLib (proof
+ * of concept). Its code fragment name, in the 'cfrg' resource, stays "CarbonLib", because Carbon programs
+ * import a fragment of that name and the Code Fragment Manager looks a library up by it. Likewise the Open
+ * Transport part keeps the fragment name "Apple;Carbon;Networking". Only the Mac file names, sources and
+ * build outputs carry the OpenCarbon name.
+ *
+ * Owner decision 2026-12-18: Carbon support is a long-term roadmap item (now GM-3, after GM-2, both in the
+ * planned release 2.0 "Williams": owner, 2026-12-23); this proof of concept is written and tested now.
+ * Target: the two Carbon programs in the owner's "PPC Testers"
  * archive, StuffIt Expander 6 and DropStuff 6, which today stop at launch with "Can't load CarbonLib"
  * (CFM error -2804), and the Carbon fragments of the StuffIt Engine both of them load (Mac OS 9.2.1
  * CD, "Aladdin System Folder:Extensions"): 28 fragments, StuffItEngineLibCarbon and SitEng*.
  *
  * How it is built. On Mac OS 8.6-9 Apple's CarbonLib was a library layered over the classic Toolbox;
- * this one is the same idea, and the same construction as D11E4's own InterfaceLib, whose 2,477
+ * OpenCarbon is the same idea, and the same construction as D11E4's own InterfaceLib, whose 2,477
  * exports are all re-exports (PEF section -3) of the Dialogs, Windows, Controls, Files... libraries
  * (VERIFIED with pefdump, 2026-12-18). So:
  *   - 381 Carbon names that a D11E4 library already exports under the same name are re-exported
- *     (manifest config/pef/carbonlib.json, key "reexports"): no code here, no calling-convention glue;
+ *     (manifest config/pef/opencarbon.json, key "reexports"): no code here, no calling-convention glue;
  *   - this file implements the rest: the two the test programs import as required
  *     (GetDialogItemAsControl, StandardAlert) and the optional ones (accessors, callback wrappers,
  *     menu enabling, theme drawing state, the top resource file). Optional imports are not safe to
@@ -22,9 +29,9 @@
  *     programs import is provided; the Carbon areas this proof of concept does not implement (Carbon
  *     Printing, Navigation Services, Internet Config, Unicode conversion, custom list and control
  *     definitions, menu command IDs) answer "not available" (unimpErr, -4; NavServicesCanRun false).
- *     Open Transport is a separate library, "Apple;Carbon;Networking" (carbon_networking.c).
+ *     Open Transport is a separate library, fragment "Apple;Carbon;Networking" (opencarbon_networking.c).
  *   - Carbon programs do not call InitGraf/InitFonts/InitWindows/InitMenus/TEInit/InitDialogs (they
- *     are not part of Carbon); CarbonLib's initialization routine does it for each program that loads
+ *     are not part of Carbon); OpenCarbon's initialization routine does it for each program that loads
  *     it, with QuickDraw globals in this library's per-process data.
  *
  * Clean room: structure offsets are the classic layouts documented in Inside Macintosh (GrafPort,
@@ -136,7 +143,7 @@ static uint32_t g_qd[52];                    /* 208 bytes, word aligned */
 #define QD_THEPORT_FIELD (QD_BYTES + 202)
 #define QD_SCREEN_BOUNDS (QD_BYTES + 80 + 6)
 
-OSErr CarbonLibInit(const void *initBlock)
+OSErr OpenCarbonInit(const void *initBlock)
 {
     (void)initBlock;
     InitGraf(QD_THEPORT_FIELD);
@@ -642,7 +649,8 @@ void *CFBundleCreate(void) { return 0; }
 void *CFBundleGetFunctionPointerForName(void) { return 0; }
 void CFRelease(const void *cf) { (void)cf; }
 
-/* HFS Plus FSRef calls (roadmap LT-2), the Carbon Scrap Manager and more Internet Config: not available. */
+/* HFS Plus FSRef calls (roadmap GM-2, release 2.0 "Williams"), the Carbon Scrap Manager and more Internet
+ * Config: not available. */
 OSErr FSpMakeFSRef(void) { return unimpErr; }
 OSErr FSGetCatalogInfo(void) { return unimpErr; }
 OSErr FSSetCatalogInfo(void) { return unimpErr; }

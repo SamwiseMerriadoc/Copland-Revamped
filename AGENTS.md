@@ -79,7 +79,7 @@ make debug      # Verify Debug configuration
     - **Discord:** `.github/workflows/discord-pdf.yml` posts every PDF that a push to `develop` adds or changes under `documentation/`. The commit message's text becomes the summary in the post.
 
 ## 5. Numbered Permanent Project Rules
-`AGENTS.md` is the only rules file (owner decision D7, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). The rules below were kept until then in a separate workspace file, `COPLAND_PROJECT_RULES.md`, now retired; their text is unchanged, except Rule 14's `0x044c` wording, corrected by the owner on 2026-12-20. They keep their numbers because code, tests and skills cite them (for example the patchers' "Rule 15" refusals).
+`AGENTS.md` is the only rules file (owner decision D7, 2026-12-17, [ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). The rules below were kept until then in a separate workspace file, `COPLAND_PROJECT_RULES.md`, now retired; their text is unchanged, except Rule 14's `0x044c` wording, corrected by the owner on 2026-12-20, and Rule 23, added on 2026-12-23. They keep their numbers because code, tests and skills cite them (for example the patchers' "Rule 15" refusals).
 - Rules 1–13 were never written down as a numbered list; their substance is in §4 above.
 - Rules 18–19 were one-time fixes from the B2-S adversarial review (no hardcoded `/working_dir` paths, the GPL-3.0 header on `dingusppc_copland.patch`, live stress halt classification).
 - Rule 20 ("update the chronology on every milestone/change") is **superseded** by owner decision D3 (2026-12-17): the chronology changes only when the stage changes (rule 6 above).
@@ -94,6 +94,12 @@ make debug      # Verify Debug configuration
 **Rule 17 — Asset-Free CI Synthetic Fixture Tests.** Maintain asset-free synthetic fixture tests so CI/unit verification (`make check`) passes without requiring proprietary Apple ROMs or Copland disk images.
 
 **Rule 21 — Milestone-Close Adversarial Stress Test Reevaluation.** At the close of every Milestone, reevaluate and update all stress tests to force failures of the OS by any means necessary, find weak points in code, document failures and debug codes, and design/execute new tests whenever deemed necessary.
+
+**Rule 23 — The Menu Names the Stage (owner decision, 2026-12-23).** The milestone menu in Copland's Finder must read the codename of the stage the project is in. In Beta B4 it reads "Appalachia"; in GD1 it reads "Wilmington".
+- **The names** are the owner's, in the [roadmap](documentation/mvp/roadmap.md): B4 Appalachia, GD1 Wilmington, GD2 Durham, GD3 Charlotte, GD4 Asheville, release 2.0 Williams. The Golden Master has no codename; ask the owner before its first image is built.
+- **When it changes:** with the first images built after a stage opens, golden and end-user alike, on all current builds. No image of a new stage is promoted or released with the old name. Images of earlier stages keep theirs.
+- **Where it is set:** `--finder-menu-title` of `goldenpatch`, which accepts only the current stage's name (`tools/host/goldenpatch/goldenpatch.c`), and the same option in the Power Patcher (`tools/power-patcher/gp_core.c`). The stage name in the play package (`tools/scripts/make_play_package.sh`) changes with them.
+- **Check:** a screenshot of the menu on each current build, before promotion.
 
 **Agent behavioural rules:**
 - **SYS-01 — Comment & Docstring Preservation.** Preserve all existing comments and docstrings unrelated to code changes unless explicitly instructed otherwise.

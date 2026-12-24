@@ -1,6 +1,6 @@
 {
-  "elf": "build/pef/carbon_networking.ppc.o",
-  "out_pef": "build/pef/CarbonNetworking.pef",
+  "elf": "build/pef/opencarbon_networking.ppc.o",
+  "out_pef": "build/pef/OpenCarbonNetworking.pef",
   "imports": {
     "NewRoutineDescriptor": "InterfaceLib",
     "DisposeRoutineDescriptor": "InterfaceLib"

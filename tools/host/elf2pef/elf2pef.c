@@ -16,9 +16,9 @@
  * C99-only manifest key (2026-12-18; not in elf2pef.py, so the equivalence gate skips manifests that
  * use it): "reexports": {"Symbol": "Library", ...} adds each symbol to the imports (a TOC slot, no call
  * glue) and exports it as a re-exported import (PEF section index -3, value = imported-symbol index),
- * the form D11E4's own TextCommon uses for TECCreateConverter. The Carbon proof of concept (CarbonLib)
- * uses it to pass most Carbon names straight to the D11E4 library that already exports them. Manifests
- * without the key produce the same bytes and report line as before.
+ * the form D11E4's own TextCommon uses for TECCreateConverter. The OpenCarbon library (fragment
+ * "CarbonLib") uses it to pass most Carbon names straight to the D11E4 library that already exports them.
+ * Manifests without the key produce the same bytes and report line as before.
  *
  * C99-only manifest key (2026-12-23): "import_names": {"SourceName": "PEFName", ...} imports the source's
  * symbol under another name, for a plug-in that uses a library's export of the same name as one of its

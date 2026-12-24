@@ -107,7 +107,7 @@ malformed header) and `tools/host/pefdump/pefdump.c` (port of `pef_dump.py`: sam
   also lists each C-built PEF with `pef_dump.py` and `pefdump` (text and `--json`): identical.
 * **C99-only additions (2026-12-18):** the Python references are frozen, so three later options have no Python
   counterpart: `mkcfmapp --size-flags` (Debugger Switch), `mkcfmapp --library`, and the `elf2pef` manifest key
-  `"reexports"` (both for the Carbon proof of concept). The equivalence gate skips manifests that use `"reexports"`
+  `"reexports"` (both for OpenCarbon, then called the Carbon proof of concept). The equivalence gate skips manifests that use `"reexports"`
   and says so (2 skipped, 17 identical on 2026-12-18). They are covered instead by `unit_elf2pef_synthetic`,
   `unit_mkcfmapp_flags` and `elf2pef`'s own check of every re-export after writing.
 * **`pefdump` on real D11E4 fragments, VERIFIED:** all 430 PEF data forks in the local D11E4 release tree

@@ -1,16 +1,20 @@
 /* ---------------------------------------------------------------------------------------------------
- * Apple;Carbon;Networking (proof of concept) -- the Open Transport part of the Carbon proof of concept.
+ * OpenCarbonNetworking (proof of concept) -- the Open Transport part of OpenCarbon (opencarbon.c).
+ *
+ * Name: OpenCarbon since the owner's decision of 2026-12-23; until then this was part of the CarbonLib
+ * proof of concept. Its code fragment name stays "Apple;Carbon;Networking", because Carbon programs import
+ * a fragment of that name and the Code Fragment Manager looks a library up by it.
  *
  * Carbon programs import Open Transport from a library fragment named "Apple;Carbon;Networking", not
  * from CarbonLib. StuffIt Expander 6 imports 34 names from it (all optional) and calls one of them,
  * OTInetGetInterfaceInfo, without checking it exists: with no such library the call is a null
- * transition vector (fourth CarbonLib test, 2026-12-18, return address matching that call).
+ * transition vector (fourth OpenCarbon test, 2026-12-18, return address matching that call).
  *
  * 25 of the 34 are exported by D11E4's own OpenTransportLib fragments (OTClientLib, OTClientUtilLib)
- * and are re-exported (config/pef/carbon_networking.json, "reexports"). This file provides the other
+ * and are re-exported (config/pef/opencarbon_networking.json, "reexports"). This file provides the other
  * nine: the notifier callback wrappers, and the Carbon "InContext" setup calls and TCP/IP (OTInet...)
  * calls, which answer "not available" (unimpErr, -4; no endpoint, no services). D11E4 has no TCP/IP
- * client library (OTInetClientLib); TCP/IP is on the Golden Master networking plan, so a Carbon
+ * client library (OTInetClientLib); TCP/IP is on Gamma Dev's networking leg, so a Carbon
  * program here runs without networking. Clean room: public Open Transport signatures only.
  * --------------------------------------------------------------------------------------------------- */
 #include <stdint.h>

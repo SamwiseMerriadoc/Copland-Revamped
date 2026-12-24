@@ -1,24 +1,26 @@
-# Carbon Proof of Concept: a Clean-Room `CarbonLib` for D11E4
+# OpenCarbon: Proof of Concept of a Clean-Room Carbon Library for D11E4
 
 | Field | Value |
 | --- | --- |
 | Document ID | `CARBON-POC-2026-12-18` |
 | Date | 2026-12-18 |
 | Requested by | Owner, answering the Carbon feasibility question: "Yes, long-term item with the proof-of-concept being written and tested now." |
-| Roadmap | **LT-3: Carbon compatibility layer**, after LT-2 ([roadmap](../../mvp/roadmap.md)) |
-| Question | Can D11E4 run Carbon programs written for Mac OS 8.6–9 through a small clean-room `CarbonLib`, and how much of Carbon does that take? |
+| Roadmap | **GM-3: Carbon compatibility layer**, after GM-2, both in the planned release 2.0 "Williams" ([roadmap](../../mvp/roadmap.md#release-20-williams)); they were LT-3 and LT-2 when this was written |
+| Question | Can D11E4 run Carbon programs written for Mac OS 8.6–9 through a small clean-room Carbon library, and how much of Carbon does that take? |
 | Test programs | StuffIt Expander 6 and DropStuff 6 (Aladdin Systems, 2000), the only two Carbon programs among the 13 in the owner's "PPC Testers" archive; the StuffIt Engine they load, from the owner's Mac OS 9.2.1 CD |
 | Machines | All three current builds: Power Mac 7500 (`pm7500`), Beige G3 (`pmg3dt`), Power Mac 7100/80 (`pm7100`) |
 | Images | Scratch copies of the PPC Testers images only. The goldens are unchanged. The libraries are in no image, and neither patcher adds them. |
-| Status | **Proof of concept works.** It is uncommitted and waiting for the owner. |
+| Status | **Proof of concept works.** In the repository since 2026-12-18; in no image. |
+
+> **Name (owner, 2026-12-23): this library is called OpenCarbon.** Until then it was called `CarbonLib`, or "the Carbon proof of concept". In this record, **OpenCarbon** and **OpenCarbonNetworking** are the project's two libraries. **`CarbonLib`** and **`Apple;Carbon;Networking`** are the names Carbon programs ask the system for. They stay as the libraries' internal lookup names (their code fragment names), because no Carbon program would find them otherwise. OpenCarbon is the Carbon part of **OpenCarbon Server**, the owner's name for the whole Mac OS 8.5–9.2 Toolbox layer. The tests below ran on 2026-12-18 with the files' old names; run folders and hashes are given as they were recorded.
 
 Evidence classes: `VERIFIED`, `STRONGLY SUPPORTED`, `HYPOTHESIS`, `UNKNOWN`, `DISPROVEN`. Research, not a failure series: no F-numbers.
 
 ## 1. Summary
 
 **Two small libraries were enough for both test programs:**
-- **`CarbonLib`** (39,712 bytes): 602 names, 482 of them re-exports;
-- **`Apple;Carbon;Networking`** (2,528 bytes): 34 names, 25 of them re-exports.
+- **OpenCarbon** (39,712 bytes; answers to the name `CarbonLib`): 602 names, 482 of them re-exports;
+- **OpenCarbonNetworking** (2,528 bytes; answers to the name `Apple;Carbon;Networking`): 34 names, 25 of them re-exports.
 
 Most of what the Aladdin programs import from `CarbonLib` already exists in D11E4 under the same name. A PEF library can re-export another library's function without any code of its own, so 482 of the 602 names are re-exports. The other 120 are implemented in 655 lines of C99. About 50 of those answer "not available" for Carbon areas D11E4 does not have.
 
@@ -36,7 +38,7 @@ DropStuff 6 runs to its registration dialog, takes "Not Yet" and quits back to t
 | `pmg3dt` | **Pass** | Pass | Pass | Pass |
 | `pm7100` | **Pass** | Pass | Pass | Pass |
 
-**What this says about LT-3:** a Carbon program that sticks to the classic calls Carbon kept can run in D11E4 with a thin layer, in days rather than months. Full Carbon cannot. A program written for Mac OS X first needs Core Foundation, Carbon Events, ATSUI, Navigation Services, `FSRef` and Carbon Printing, and D11E4 has none of them. The Aladdin programs touch all of these areas but tolerate "not available". That is why full Carbon stays a long-term item after LT-2 (§7).
+**What this says about GM-3:** a Carbon program that sticks to the classic calls Carbon kept can run in D11E4 with a thin layer, in days rather than months. Full Carbon cannot. A program written for Mac OS X first needs Core Foundation, Carbon Events, ATSUI, Navigation Services, `FSRef` and Carbon Printing, and D11E4 has none of them. The Aladdin programs touch all of these areas but tolerate "not available". That is why full Carbon stays a long-term item after GM-2 (§7).
 
 ## 2. Survey: what the programs need (`VERIFIED`, from the binaries)
 
@@ -61,20 +63,20 @@ DropStuff 6 runs to its registration dialog, takes "Not Yet" and quits back to t
 
 ### 3.1 Two libraries, mostly re-exports
 
-A PEF export can point at an **imported** symbol instead of the library's own code: export section index −3, value = the import's index. The Code Fragment Manager resolves such an export to whatever the named library exports. So `CarbonLib` exports `NewWindow` by importing it from `InterfaceLib` and re-exporting it. No glue code and no copy are involved, and the call goes straight to D11E4's own routine.
+A PEF export can point at an **imported** symbol instead of the library's own code: export section index −3, value = the import's index. The Code Fragment Manager resolves such an export to whatever the named library exports. So OpenCarbon exports `NewWindow` by importing it from `InterfaceLib` and re-exporting it. No glue code and no copy are involved, and the call goes straight to D11E4's own routine.
 
 | Library | Source | Names | Re-exported | Implemented | Imports |
 | --- | --- | --- | --- | --- | --- |
-| `CarbonLib` | `source/copland/system/carbonlib.c` (655 lines) + `config/pef/carbonlib.json` | 602 | 482, from 18 D11E4 libraries (`InterfaceLib` 421, `ThreadsLib` 13, `MathLib` 12, …) | 120 | 48 |
-| `Apple;Carbon;Networking` | `source/copland/system/carbon_networking.c` (64 lines) + `config/pef/carbon_networking.json` | 34 | 25, from `OTClientLib` and `OTClientUtilLib` | 9 | 2 |
+| OpenCarbon | `source/copland/system/opencarbon.c` (655 lines on 2026-12-18) + `config/pef/opencarbon.json` | 602 | 482, from 18 D11E4 libraries (`InterfaceLib` 421, `ThreadsLib` 13, `MathLib` 12, …) | 120 | 48 |
+| OpenCarbonNetworking | `source/copland/system/opencarbon_networking.c` (64 lines on 2026-12-18) + `config/pef/opencarbon_networking.json` | 34 | 25, from `OTClientLib` and `OTClientUtilLib` | 9 | 2 |
 
 Each library provides exactly the names the 30 fragments import from it, no more and none missing (`VERIFIED`, checked against `pefdump` of all 30). Both are clean room: public Inside Macintosh and Universal Interfaces signatures and the classic record layouts only, no Apple code.
 
 **Why optional imports cannot be left out (`VERIFIED`, first test).** The Code Fragment Manager sets an unresolved optional import to 0. Both programs call `NewIOCompletionUPP` without checking that it exists, so the call jumps through a null transition vector. The result is an illegal instruction at `*(0)` = `0x012EA468` with r12 = 0. The return address matched that one call in each program (StuffIt Expander code+`0x3E524`, 1 page-offset match of 127 candidate call sites; DropStuff code+`0x21740`, 1 of 92). So every name a fragment imports is provided, even where the answer is "not available".
 
-### 3.2 What `CarbonLib` implements
+### 3.2 What OpenCarbon implements
 
-- **Initialization:** Carbon programs do not call `InitGraf`, `InitFonts`, `InitWindows`, `InitMenus`, `TEInit` or `InitDialogs`, because Carbon dropped them. `CarbonLib`'s initialization routine calls them for each program that loads it, with QuickDraw globals in the library's per-process data.
+- **Initialization:** Carbon programs do not call `InitGraf`, `InitFonts`, `InitWindows`, `InitMenus`, `TEInit` or `InitDialogs`, because Carbon dropped them. OpenCarbon's initialization routine calls them for each program that loads it, with QuickDraw globals in the library's per-process data.
 - **Version:** it registers `Gestalt('cbon')` = `0x0104`. That is the minimum the programs accept; it does not mean all of CarbonLib 1.0.4 is implemented.
 - **Accessors** that Carbon added for opaque structures, read from the classic layouts:
   - ports: bounds, visible region, text font/face/mode/size, pixel map;
@@ -105,22 +107,22 @@ About 50 of the 120 implemented names return `unimpErr` (−4), or the Carbon ar
 - Unicode conversion;
 - custom list and control definitions (`CreateCustomList`, `RegisterControlDefinition`);
 - the Carbon Scrap Manager;
-- HFS Plus `FSRef` calls (LT-2);
+- HFS Plus `FSRef` calls (GM-2);
 - menu command IDs (no-ops);
 - the root control and keyboard focus (no embedding hierarchy).
 
 Core Foundation is reduced to the six calls the Engine makes. It uses `CFBundle` only to reach Mac OS X frameworks, so here no bundle is ever found, and a constant string is its C string.
 
-`Apple;Carbon;Networking` provides the Open Transport notifier routine descriptors. Its "InContext" setup and `OTInet…` calls answer "not available": D11E4 has no TCP/IP client library (`OTInetClientLib`), and TCP/IP is on the Golden Master networking plan. A Carbon program here therefore runs without networking.
+OpenCarbonNetworking provides the Open Transport notifier routine descriptors. Its "InContext" setup and `OTInet…` calls answer "not available": D11E4 has no TCP/IP client library (`OTInetClientLib`), and TCP/IP is planned for Gamma Dev. A Carbon program here therefore runs without networking.
 
 ### 3.4 Tool changes
 
 | Tool | Change | Tests |
 | --- | --- | --- |
-| C99 `elf2pef` | New manifest key `"reexports": {"Symbol": "Library"}`: emits an import and a section −3 export, and verifies each one after writing (hash entry, class `TVect`, section `0xFFFD`, import index, name, owning library). Re-export-only imports get no glue. A name may not be both exported and re-exported, nor imported from one library and re-exported from another. Import relocation runs are now split at 512, the instruction's limit (`CarbonLib` has 501 imports). | `unit_elf2pef_synthetic`: 3 new cases (re-exports, the two conflicts, 600 re-exports split into two runs) |
+| C99 `elf2pef` | New manifest key `"reexports": {"Symbol": "Library"}`: emits an import and a section −3 export, and verifies each one after writing (hash entry, class `TVect`, section `0xFFFD`, import index, name, owning library). Re-export-only imports get no glue. A name may not be both exported and re-exported, nor imported from one library and re-exported from another. Import relocation runs are now split at 512, the instruction's limit (OpenCarbon has 501 imports). | `unit_elf2pef_synthetic`: 3 new cases (re-exports, the two conflicts, 600 re-exports split into two runs) |
 | `mkcfmapp` | `--library`: writes a `cfrg` member of usage 0 (import library) with no stack size and no `SIZE` resource. Default type `shlb`. | `unit_mkcfmapp_flags`: new case E |
 | `check_toolchain_equivalence.sh` | Skips manifests that use `reexports`, which the Python reference `elf2pef.py` (frozen under ADR-0009) does not know, and says so | `make check`: 17 identical, 0 different, 2 skipped |
-| `Makefile` | `make pef` builds `CarbonLib.pef` and `CarbonNetworking.pef` | — |
+| `Makefile` | `make pef` builds `OpenCarbon.pef` and `OpenCarbonNetworking.pef` | — |
 
 `make check` passes with these changes (`EXIT=0`, 27 of 27 unit tests). A rebuild of either library differs from the tested file only in the PEF header's build time (offsets `0x12`–`0x13`).
 
@@ -130,7 +132,7 @@ Each row is one boot, launching the two programs with the libraries then current
 
 | Run | What was new | Result | Fix that followed |
 | --- | --- | --- | --- |
-| `114927_pm7500_carbon` | First `CarbonLib` (only the names the programs need, optional ones left out) | Both programs load it and get a task; both crash at `0x12EA468` (null transition vector, §3.1). The machine survives (−2,418 alert). | Provide every imported name |
+| `114927_pm7500_carbon` | First OpenCarbon (only the names the programs need, optional ones left out) | Both programs load it and get a task; both crash at `0x12EA468` (null transition vector, §3.1). The machine survives (−2,418 alert). | Provide every imported name |
 | `120007_pm7500_carbon2` | All names provided | Both programs run their own code and show their own alert: "requires CarbonLib 1.0.4 or later" | Register `Gestalt('cbon')` = `0x0104` |
 | `120727_pm7500_carbon3` | `'cbon'` registered | **DropStuff passes its checks** and shows its own alert: it needs the StuffIt Engine (error −43, not installed). **StuffIt Expander** crashes at `0xAAFE0700` (a routine descriptor called as code, §3.2). | Thread callbacks as plain pointers; install the Engine |
 | `121625_pm7500_carbon4` | Thread fix; still no Engine or networking library | No crash at `0xAAFE0700`. A new null-vector crash at `0x12EA468`, whose return address matches one call site: `OTInetGetInterfaceInfo` (code+`0x34860`, 1 of 50), an optional `Apple;Carbon;Networking` import called without a check. | `Apple;Carbon;Networking`; the Engine's 28 Carbon fragments mapped and covered |
@@ -143,7 +145,7 @@ Each row is one boot, launching the two programs with the libraries then current
 ## 5. End-to-end test on all three current builds
 
 **Script:** `carbon_poc_test.py` (scratch, `build/ppc_testers_20261218/`), on images made by `make_carbon_images.sh`. Each image is the PPC Testers image with these additions:
-- `CarbonLib` and `Apple;Carbon;Networking` in `System Libraries`;
+- OpenCarbon and OpenCarbonNetworking (then under their old names) in `System Libraries`;
 - the StuffIt Engine in `Extensions` and its preference file in `Preferences`, as Aladdin's installer places them;
 - `CarbonNote` in the StuffIt Expander folder: a MacBinary (`BINA`/`SITx`) of a 2,260-byte text file `Carbon Test Note` (`TEXT`/`ttxt`, SHA-256 `add9d192…`).
 
@@ -154,7 +156,7 @@ Each row is one boot, launching the two programs with the libraries then current
 4. Quit DropStuff and check that the Finder is in front again.
 5. After shutdown, read the emulator's own disk with `hfsutils`. The decoded `Carbon Test Note` must be there, with type `TEXT`/`ttxt` and exactly the original bytes.
 
-**Files under test:** `CarbonLib.pef` 39,712 bytes, SHA-256 `b8a5b311…`; `CarbonNetworking.pef` 2,528 bytes, SHA-256 `e53e3d12…`. Copies are in `build/carbon_poc/tested_20261218/`.
+**Files under test (old names):** `CarbonLib.pef` 39,712 bytes, SHA-256 `b8a5b311…`; `CarbonNetworking.pef` 2,528 bytes, SHA-256 `e53e3d12…`. Copies are in `build/carbon_poc/tested_20261218/`.
 
 | Machine | Run | Decoded, bytes match | Finder in front after the decode | DropStuff "Not Yet" (found at) | DropStuff quits to Finder | Exceptions (`0x044d`) | Debug messages (`0x0451`) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -172,13 +174,15 @@ The 26 debug messages are the same on all three machines, and all are items in �
 
 One boot per machine, one emulator at a time, memory gate each time; goldens unchanged.
 
+**Renamed files, 2026-12-23 (`pm7500` only):** run `20261223_110032_pm7500_carbonpoc`, on the same test disk with only the two libraries swapped for `OpenCarbon` and `OpenCarbonNetworking`: PASS on every step, 0 exceptions, 26 debug messages, as above. D11E4 finds a library by its fragment name, whatever its file is called.
+
 ## 6. Open items and limits
 
 The debug log shows these messages. None of them stopped a test.
 
 1. **Folder Manager error −35** ("no such volume"; `FolderMgr.c` lines 776 and 2877, `CantMakeRootObj`), at every Carbon launch.
    - **Cause (`VERIFIED`, from the code):** both programs pass the Carbon domain constants to `FindFolder` as the volume, as well as the classic −32768 (system disk). D11E4's Folder Manager takes these values as volume numbers. Expander's arguments are −32763 (user) twice, −32764 (network), −32765 (local), −32766 (system) and −32768 six times.
-   - **Fix (not done):** a `CarbonLib` `FindFolder` that maps the domains to the system disk. It needs either an `elf2pef` way to export a wrapper under the name it imports, or a run-time symbol lookup.
+   - **Fix (not done):** an OpenCarbon `FindFolder` that maps the domains to the system disk. It needs either an `elf2pef` way to export a wrapper under the name it imports, or a run-time symbol lookup.
 2. **One control StuffIt Expander creates is rejected** by D11E4's Control Manager. The asserts are `Controls.c` line 942, "`exception_NewControlRefWithProcID_MapDefProcReference_Fail`", followed by a series of `ControlAccessors.c` asserts on the missing control.
    - `VERIFIED`: Expander imports `RegisterControlDefinition` (answered "not available" here), and its custom `CDEF` resources 137 and 160 are 68K code.
    - `HYPOTHESIS`: the rejected control is one of these custom controls, and a real `RegisterControlDefinition` would fix it.
@@ -196,30 +200,32 @@ The debug log shows these messages. None of them stopped a test.
    - users would install it themselves, the same way.
 8. **Harness:** the PPC Testers launch runner's "alive" heuristic reported False for runs where the Finder recovered. The end-to-end test checks the Finder's menu with OCR instead.
 
-## 7. Assessment for LT-3
+## 7. Assessment for GM-3 (was LT-3)
 
 - **Within reach:** Carbon programs from 1999–2001 that were built to run on Mac OS 8.6/9 with CarbonLib and use the classic calls Carbon kept. For these, most of the work is the re-export table, which a script derives from the programs' own import lists. The rest is a few dozen accessors and "not available" answers. Each new program needs a survey (§2) and a few boots.
-- **Long-term:** Carbon programs that depend on Mac OS X-era services: Carbon Events, Core Foundation beyond stubs, ATSUI, Navigation Services dialogs, `FSRef`, Carbon Printing, the HIToolbox. These overlap LT-2's Appearance, Navigation, HFS Plus and TCP/IP work. That is why the owner placed LT-3 after LT-2.
-- **Next steps, if LT-3 work continues:**
+- **Long-term:** Carbon programs that depend on Mac OS X-era services: Carbon Events, Core Foundation beyond stubs, ATSUI, Navigation Services dialogs, `FSRef`, Carbon Printing, the HIToolbox. These overlap GM-2's Appearance, Navigation, HFS Plus and TCP/IP work. That is why the owner placed GM-3 after GM-2.
+- **Next steps, if the work continues:**
   1. the `FindFolder` domain mapping;
   2. a real `RegisterControlDefinition`;
   3. survey more Carbon programs from the period to grow the re-export table;
-  4. decide with the owner whether and how `CarbonLib` reaches the images (probably the end-user patcher, like the Debugger Switch).
+  4. decide with the owner whether and how OpenCarbon reaches the images (probably the end-user patcher, like the Debugger Switch).
 
 ## 8. Reproduction
 
 From `copland-os/` on the reference host:
 
 ```bash
-make build/pef/CarbonLib.pef build/pef/CarbonNetworking.pef
-build/Release/tools/host/mkcfmapp build/pef/CarbonLib.pef --name CarbonLib --library --creator CpCL --out build/carbon_poc/CarbonLib.bin
-build/Release/tools/host/mkcfmapp build/pef/CarbonNetworking.pef --name "Apple;Carbon;Networking" --library --creator CpCL --out build/carbon_poc/CarbonNetworking.bin
+make build/pef/OpenCarbon.pef build/pef/OpenCarbonNetworking.pef
+build/Release/tools/host/mkcfmapp build/pef/OpenCarbon.pef --name CarbonLib --file-name OpenCarbon --library --creator CpCL --out build/opencarbon/OpenCarbon.bin
+build/Release/tools/host/mkcfmapp build/pef/OpenCarbonNetworking.pef --name "Apple;Carbon;Networking" --file-name OpenCarbonNetworking --library --creator CpCL --out build/opencarbon/OpenCarbonNetworking.bin
 ```
+
+`--name` is the lookup name and must stay as it is; `--file-name` is the name of the file on the disk. Create `build/opencarbon/` first.
 
 Then copy both files into `Mac OS Folder:System Libraries` on a scratch copy of an image (never a golden), with `hcopy -m`. The test images, the Engine extraction and the end-to-end script are scratch tools in `build/ppc_testers_20261218/`:
 - `make_carbon_images.sh`;
 - `carbon_poc_test.py`;
-- the import mapping `carbon_map.py`, from which `build/carbon_poc/gen_manifest.py` writes `config/pef/carbonlib.json`.
+- the import mapping `carbon_map.py`, from which `build/carbon_poc/gen_manifest.py` wrote the manifest, now `config/pef/opencarbon.json`.
 
 They read the owner's archives and are not part of the repository.
 

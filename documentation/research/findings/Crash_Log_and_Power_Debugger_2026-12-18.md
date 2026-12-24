@@ -135,7 +135,7 @@ log=1
 
 Defaults when the file is missing: debugger off, crash log on.
 
-Build lesson (VERIFIED, session `20261218_162616_panel2` with register capture): the first build crashed inside `NewDialog` (`_eNewColorDialog` → `CreatePrivateDialogForOldDialogRef`, kUnmappedMemoryException). `NewDialog`'s ninth argument (the item list) is passed on the stack, and the manifest lacked `"import_stack_words": {"NewDialog": 1}`, which CarbonLib's manifest has. With that line the panel works. Every import with more than eight arguments needs this entry.
+Build lesson (VERIFIED, session `20261218_162616_panel2` with register capture): the first build crashed inside `NewDialog` (`_eNewColorDialog` → `CreatePrivateDialogForOldDialogRef`, kUnmappedMemoryException). `NewDialog`'s ninth argument (the item list) is passed on the stack, and the manifest lacked `"import_stack_words": {"NewDialog": 1}`, which OpenCarbon's manifest has. With that line the panel works. Every import with more than eight arguments needs this entry.
 
 ## 5. Tests
 

@@ -191,6 +191,8 @@ Mac-on-Linux runs the Mac OS natively on a PowerPC Linux host: it needs a PowerP
 
 Owner decision of 2026-12-14: networking moves from "after the Golden Master" (inside [LT-2](../../mvp/roadmap.md)) to a scoped target for the first leg of the Golden Master stage. This section is scoping only: read-only checks of scratch copies and a static link test. No guest was networked, and no guest reached the internet.
 
+> **Changed on 2026-12-23 (owner):** 1.0 gets the project's own TCP/IP, with support for modern protocols, in Gamma Dev's GD1 (the "first leg" of this section). So §6.6 (no Apple files at all) is now the plan, and the user-supplied TCP/IP of §6.2 and of row 3 in §6.7 is not. The emulator path (§6.3, §6.4) is still needed. Current text: [roadmap](../../mvp/roadmap.md#gamma-dev-stage).
+
 ### 6.1 What our images have
 
 On the `pm7500` golden (`VERIFIED`, scratch copy):

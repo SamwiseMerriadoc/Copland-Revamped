@@ -23,7 +23,7 @@ The three machines show the same screens program for program (VERIFIED, contact 
 | HyperCard Player | Starts; Home stack | its own window |
 | Netscape Communicator 4 | Starts; New Profile wizard, page 1 of 10 | its own window |
 | Outlook Express 5 | Starts, then stops: "requires Mac OS 8.1" | its own alert |
-| StuffIt Expander 6, DropStuff 6 | Do not load: `CarbonLib` missing (−2804) | loader message; see the Carbon proof of concept |
+| StuffIt Expander 6, DropStuff 6 | Do not load: `CarbonLib` missing (−2804) | loader message; see the OpenCarbon proof of concept |
 | WorldText | Does not load: `ATSUnicodeLib` missing (−2804) | loader message |
 | WhatRoute 1.7 | Does not load: `OTInetClientLib` missing (−2804) | loader message |
 | Sherlock 2 | Does not load: `AppearanceLib` missing (−2804) | loader message |
@@ -59,7 +59,7 @@ Runs (one per program per machine; the machine stayed up every time; each run al
 **Conclusion (VERIFIED):** Mac OS 9.2.1's libraries do not make these three programs load on D11E4. WhatRoute is one call short
 (`OTExitPatchPriv`), but this D11E4 build has no TCP/IP stack, so it could not trace a route even if it loaded. Sherlock 2
 and WorldText need the Mac OS 8–9 Toolbox (Appearance Manager generation), which cannot be borrowed from Mac OS 9 without
-its QuickDraw. Running them would take a compatibility layer of our own, of the same kind as the Carbon proof of concept
+its QuickDraw. Running them would take a compatibility layer of our own, of the same kind as the OpenCarbon proof of concept
 (roadmap decision for the owner; not started).
 
 ## 3. Apple Printer Utility-PPC: system crash
@@ -198,7 +198,7 @@ Images `ia_<machine>.img` are golden copies with an `IA Testers` folder. Runner 
 - Macintosh on RISC SDK (Dec 1993): its only native program, Graphing Calculator, is byte-identical to the
   "GraphCalc 1993" already tested (VERIFIED, SHA-256 of both forks). Its other programs are 68K tools (MPW Shell
   3.3, ToolServer, SourceBug, ResEdit 2.1.2b5) or disk/ROM tools that are never run (Flasher, Apple HD SC Setup).
-- Mac OS 9.2.1 CD: the StuffIt Engine (Carbon proof of concept), the QuickTime installers, and the libraries in §2.
+- Mac OS 9.2.1 CD: the StuffIt Engine (OpenCarbon proof of concept), the QuickTime installers, and the libraries in §2.
 
 ## 7. Open items
 
@@ -210,8 +210,8 @@ Numbered by the owner on 2026-12-19, who also chose the fixes ([failure ledger](
 | **FBB-14, fixed 2026-12-22, and this row corrected** ([deep dive](../../failures/FBB-14_quicktime-installer-aux-test.md)). Mixed Mode "bad calling convention, E->N" in both QuickTime installers | QuickTime 2.5 traced (§7.3, VERIFIED): the installer calls its own trap `$ABF9`; D11E4 never installs a program's handler on an unimplemented trap, so the call reaches the unimplemented marker and is fatal. QuickTime 5.0.5 (`0xA88F/0x40`) related, not traced | Owner: number; fix (accept handlers on unimplemented traps) or leave |
 | **F-33, fixed** ([deep dive](../../failures/F-33_printer-utility-lang-resource.md)). Apple Printer Utility-PPC crashes the system | D11E4's resource server parses every file's `'lang'` resources as Copland language descriptors without checks; the program's own `'lang'` 128 breaks it (VERIFIED, 12-19) | Owner: number; fix option (a) validate, (b) catch, (c) leave |
 | **F-31, fixed** ([deep dive](../../failures/F-31_pm7100-disk-copy-dctl-range.md)). Disk Copy 6 crashes on `pm7100` only | 3 of 3; `ddsk`, kExcludedMemoryException. Every PC ends in `…A48`. Crash log on an end-user image: PC `0x55DA6A48`, LR `0x55DA6A24`, data address `0x73616D42` (`'samB'` as ASCII) | Map the PC to Disk Copy's code; capture registers |
-| `NewGestaltValue` missing from D11E4's InterfaceLib | Stops Internet Explorer 5.1.7 after `OTInetClientLib` | Owner's call: add it in our own layer (as CarbonLib does). **Done, B4 batch 3:** goldenpatch op `interfacelib_newgestaltvalue` (a re-export of `Gestalt`'s) |
-| Mac OS 8.5–9 Toolbox (`AppearanceLib`, `WindowsLib`, `NQD`/`QuickdrawLib`) | Sherlock 2 and WorldText stop there; the libraries do not load on D11E4 | Roadmap decision for the owner, like LT-3 |
+| `NewGestaltValue` missing from D11E4's InterfaceLib | Stops Internet Explorer 5.1.7 after `OTInetClientLib` | Owner's call: add it in our own layer (as OpenCarbon does). **Done, B4 batch 3:** goldenpatch op `interfacelib_newgestaltvalue` (a re-export of `Gestalt`'s) |
+| Mac OS 8.5–9 Toolbox (`AppearanceLib`, `WindowsLib`, `NQD`/`QuickdrawLib`) | Sherlock 2 and WorldText stop there; the libraries do not load on D11E4 | **Decided:** part of B4 (owner, 2026-12-19), as an experimental feature named OpenCarbon Server, for Mac OS 8.5–9.2; full release in 2.0 "Williams" (owner, 2026-12-23) |
 | `TEGetHiliteRgn` not in D11E4's `DragLib` | Stops SoundApp PPC 2.6.1 at load (−2807). D11E4 has the call, but in its fragment `Drag` (40 exports), not in `DragLib` (39 exports, no `TE…` call) (VERIFIED, export survey) | Owner's call: a `DragLib` entry that forwards to `Drag`'s. **Done, B4 batch 3:** goldenpatch op `draglib_tegethiliteregion`. `Drag`'s own entry re-exports `TextEdit`'s (section −3, VERIFIED), so `DragLib` imports it from `TextEdit` directly: the same code, one step shorter |
 | **F-34.** MacBench 5.0 takes the Finder down | Traced (§7.4, VERIFIED): D11E4 registers the fonts of every file it opens; `CountUniqueStyles` follows an unchecked offset in one of two private `FOND` records in MacBench. Same crash on an end-user image (crash log). The `pm7100` CoreResources panic not re-traced | Owner: number; fix (check `FOND` offsets) or leave |
 | **FBB-15, FBB-16, FBB-17.** 68K programs crash at launch (GraphicConverter 2.0.6, Speedometer 3.06, SimpleText 1.3) | All three builds; unmapped memory or stack overflow. 12-19: no `TrapAddress.c` assert before the crash in the 12-18 runs, so not the §7.3 case | Belongs with the Blue Box (FBB) work; the owner numbers |

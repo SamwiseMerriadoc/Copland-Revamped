@@ -73,8 +73,8 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/ControlPanelsStartup.pef \
 	$(PEF_DIR)/ShutdownHelper.pef \
 	$(PEF_DIR)/SleepHelper.pef \
-	$(PEF_DIR)/CarbonLib.pef \
-	$(PEF_DIR)/CarbonNetworking.pef \
+	$(PEF_DIR)/OpenCarbon.pef \
+	$(PEF_DIR)/OpenCarbonNetworking.pef \
 	$(PEF_DIR)/templates/ExamplePanel.pef \
 	$(PEF_DIR)/templates/ExampleHelper.pef \
 	$(PEF_DIR)/ResourceDecompressLimits.bin
@@ -270,17 +270,18 @@ $(PEF_DIR)/sleep_helper.ppc.o: source/copland/system/sleep_helper.c include/copl
 $(PEF_DIR)/SleepHelper.pef: $(PEF_DIR)/sleep_helper.ppc.o config/pef/sleep_helper.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/sleep_helper.json
 
-# CarbonLib: Carbon proof of concept (owner decision 2026-12-18: long-term item, PoC now). Most Carbon
+# OpenCarbon: the project's Carbon compatibility library, a proof of concept (owner decision 2026-12-18:
+# long-term item, PoC now). Its fragment name stays "CarbonLib", which Carbon programs import. Most Carbon
 # names are re-exports of D11E4 libraries ("reexports", a C99-only elf2pef key).
-$(PEF_DIR)/carbonlib.ppc.o: source/copland/system/carbonlib.c | $(PEF_DIR)
+$(PEF_DIR)/opencarbon.ppc.o: source/copland/system/opencarbon.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
-$(PEF_DIR)/CarbonLib.pef: $(PEF_DIR)/carbonlib.ppc.o config/pef/carbonlib.json $(ELF2PEF)
-	cd $(CURDIR) && $(ELF2PEF) config/pef/carbonlib.json
+$(PEF_DIR)/OpenCarbon.pef: $(PEF_DIR)/opencarbon.ppc.o config/pef/opencarbon.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/opencarbon.json
 # Apple;Carbon;Networking: the Open Transport fragment Carbon programs import (same proof of concept).
-$(PEF_DIR)/carbon_networking.ppc.o: source/copland/system/carbon_networking.c | $(PEF_DIR)
+$(PEF_DIR)/opencarbon_networking.ppc.o: source/copland/system/opencarbon_networking.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
-$(PEF_DIR)/CarbonNetworking.pef: $(PEF_DIR)/carbon_networking.ppc.o config/pef/carbon_networking.json $(ELF2PEF)
-	cd $(CURDIR) && $(ELF2PEF) config/pef/carbon_networking.json
+$(PEF_DIR)/OpenCarbonNetworking.pef: $(PEF_DIR)/opencarbon_networking.ppc.o config/pef/opencarbon_networking.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/opencarbon_networking.json
 
 # Power management: the Power library and PowerServer, D11E4's two fragments rewritten. Each file's
 # data fork is replaced by the new PEF; the resource fork ('cfrg': whole data fork) stays.

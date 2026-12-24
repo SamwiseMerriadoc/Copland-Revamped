@@ -1,7 +1,7 @@
 {
-  "elf": "build/pef/carbonlib.ppc.o",
-  "out_pef": "build/pef/CarbonLib.pef",
-  "init": "CarbonLibInit",
+  "elf": "build/pef/opencarbon.ppc.o",
+  "out_pef": "build/pef/OpenCarbon.pef",
+  "init": "OpenCarbonInit",
   "imports": {
     "InitGraf": "InterfaceLib",
     "InitFonts": "InterfaceLib",

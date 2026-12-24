@@ -9,9 +9,12 @@
  *      MacBinary type/creator appe/CpDS, data fork = the input
  *   C. --size-flags=5248 (decimal, '=' form): flags 0x1480
  *   D. --size-flags 0x10000 and --size-flags zz: refused, no output written
- *   E. --library (2026-12-18, Carbon proof of concept): type/creator shlb/CSTS by default, no SIZE
+ *   E. --library (2026-12-18, for the OpenCarbon library): type/creator shlb/CSTS by default, no SIZE
  *      resource, cfrg member usage 0 (import library) with a zero stack-size field and the fragment
  *      name from --name; case A's cfrg keeps usage 1 (application)
+ *   F. --file-name (2026-12-23, OpenCarbon): the MacBinary header's file name is OpenCarbon while the cfrg
+ *      member keeps the fragment name CarbonLib; empty, over 31 bytes and non-ASCII names are refused and
+ *      nothing is written; without the option the bytes equal those with --file-name equal to --name
  *
  * usage: test_mkcfmapp_flags <mkcfmapp binary> <scratch dir>
  */
@@ -175,8 +178,39 @@ int main(int argc, char **argv)
     CHECK(cf && ch_rd32(cf + 32 + 16) == 0 && cf[32 + 42] == 9 && memcmp(cf + 32 + 43, "CarbonLib", 9) == 0);
     ch_buf_free(&mb);
 
+    g_case = "F file name apart from fragment name";
+    snprintf(out, sizeof out, "%s/f.bin", g_dir);
+    snprintf(args, sizeof args, "\"%s\" --name CarbonLib --file-name OpenCarbon --library --out \"%s\"", pef, out);
+    CHECK(run(args) == 0);
+    CHECK(ch_read_file(out, &mb) == 0 && mb.len >= 128 && mb.p[1] == 10 && memcmp(mb.p + 2, "OpenCarbon", 10) == 0);
+    cf = NULL;
+    CHECK(resource_body(&mb, "cfrg", 0, &cf) >= 32 + 43 && cf[32 + 42] == 9 && memcmp(cf + 32 + 43, "CarbonLib", 9) == 0);
+    ch_buf_free(&mb);
+
+    /* refused: empty, 32 bytes, non-ASCII (a byte >= 0x80) */
+    static const char *const bad[] = {"\"\"", "abcdefghijklmnopqrstuvwxyz012345", "Open\x80" "Carbon"};
+    snprintf(out, sizeof out, "%s/g.bin", g_dir);
+    remove(out);
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        snprintf(args, sizeof args, "\"%s\" --name CarbonLib --file-name %s --library --out \"%s\"", pef, bad[i], out);
+        CHECK(run(args) != 0);
+        CHECK(!ch_path_exists(out));
+    }
+
+    /* without the option == with --file-name equal to --name */
+    ch_buf same;
+    snprintf(out, sizeof out, "%s/h.bin", g_dir);
+    snprintf(args, sizeof args, "\"%s\" --name CarbonLib --file-name=CarbonLib --library --out \"%s\"", pef, out);
+    CHECK(run(args) == 0);
+    CHECK(ch_read_file(out, &same) == 0);
+    snprintf(out, sizeof out, "%s/e.bin", g_dir);
+    CHECK(ch_read_file(out, &mb) == 0 && mb.len == same.len && memcmp(mb.p, same.p, mb.len) == 0);
+    ch_buf_free(&mb);
+    ch_buf_free(&same);
+
     char f[1024];
-    static const char *const files[] = {"synthetic.pef", "a.bin", "b.bin", "c.bin", "e.bin", "mkcfmapp_test.log"};
+    static const char *const files[] = {"synthetic.pef", "a.bin", "b.bin", "c.bin", "e.bin", "f.bin",
+                                        "h.bin", "mkcfmapp_test.log"};
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         snprintf(f, sizeof f, "%s/%s", g_dir, files[i]);
         remove(f);

@@ -74,7 +74,7 @@ The Power Patcher can also write a disk for a BlueSCSI adapter in a real Power M
 
 ## Roadmap
 
-Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages will be named after its major cities. The full plan, with each stage's exit criteria, is in the [roadmap](documentation/mvp/roadmap.md).
+Beta stages are named after regions of North Carolina; the four Gamma Dev stages after its cities. The full plan, with each stage's exit criteria, is in the [roadmap](documentation/mvp/roadmap.md).
 
 | Stage | Codename | Focus | Status |
 | --- | --- | --- | --- |
@@ -84,9 +84,10 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 | Beta B2 | Outer Banks | Runs on four PowerPC processors (601, 604, 604e, 750); survives the first stress tests | Done, 2026-11-22 |
 | Beta B2-S | — | The beige Power Mac G3; the first drivers written by the project (USB storage) | Done, 2026-11-30 |
 | Beta B3 | Piedmont | System 7.5.5 programs run in the Blue Box as on a real Mac; the 15-stage stress suite | Done, 2026-12-08 |
-| **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, power management, sound, plug-and-play and USB, QuickDraw GX and OpenDoc** | **In progress since 2026-12-08** |
-| Gamma Dev | Cities of North Carolina (not yet named) | Networking, a universal motherboard expert, PearPC, HFS+ and modern disk formats; ends with a full cleanup to shrink the system | Planned |
-| Golden Master | — | The final stage: three closing gates | Planned |
+| **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, power management, sound, plug-and-play and USB, QuickDraw GX, QuickDraw 3D and OpenDoc** | **In progress since 2026-12-08** |
+| Gamma Dev | Wilmington, Durham, Charlotte, Asheville | Networking, a universal motherboard expert, PearPC, HFS+ and modern disk formats, a System Installer, Blue Box on demand, and supplied programs; ends with debugging and a full cleanup to shrink the system | Planned |
+| Golden Master | — | The 1.0 release: seven closing gates | Planned |
+| Release 2.0 | Williams | Preemptive multitasking for programs, Mac OS 8.5–9.2 features, Carbon, kernel hardening, New World Macs, more than one processor | Planned, after 1.0 |
 
 ### Beta B4 "Appalachia"
 
@@ -101,24 +102,33 @@ Beta stages are named after regions of North Carolina; the Gamma Dev sub-stages 
 - Four hardware systems, built like Copland's own driver families: power management, sound drivers, plug-and-play, and a redesign of the USB support. They were added to the plan on 2026-12-22 ([details](documentation/mvp/roadmap.md#beta-b4-hardware-systems)).
 - Put two of the project's own libraries in the images: `PageAllocator` (memory) and `B2S_Drivers` (USB storage and other drivers).
 - Prove that the Blue Box and the native system cannot reach each other's memory (isolation tests ISO-1 to ISO-6, [design](documentation/testing/B4_Isolation_and_Soak_Design.md)).
+- Fully protected memory, and hardened servers. The isolation tests show what has to be fixed.
 - Build the rest of the whole-system test suite. Run 8-hour endurance tests on every machine.
-- QuickDraw GX (D11E4 has it) and OpenDoc document containers (D11E4 has no OpenDoc; it is to be added).
-- Document the developer templates (a control-panel program and a background helper), and continue the 68K toolchain.
+- QuickDraw GX (D11E4 has it) and OpenDoc document containers (D11E4 has no OpenDoc; it is to be added as a part of the system). QuickDraw 3D and GX printing are to be tested and completed.
+- Sound recording, and an About This Macintosh box that names the machine it runs on.
+- Document the developer templates (a control-panel program and a background helper), grow them into the first part of an SDK, and continue the 68K toolchain.
+- OpenCarbon Server, a compatibility layer for programs that need the Mac OS 8.5–9.2 Toolbox, as an **experimental** and optional feature. The full release comes in 2.0 "Williams".
 - **Exit gate:** every Python tool in the repository replaced by C99 or POSIX shell, or removed ([ADR-0009](documentation/decisions/architecture-decision-records/ADR-0009-python-deprecation-and-native-tooling.md)).
 
 ### After Beta
 
 **Gamma Dev:**
-- **Networking first.** TCP/IP on the Power Mac 7500 model, using Apple's TCP/IP from the user's own Mac OS 7.5 or later install (never included here).
-- **GD1, the universal motherboard expert.** One editable, project-written motherboard driver for many Power Mac models, starting with the beige G3.
-- **GD1, PearPC.** Make Copland run on the PearPC emulator as well as DingusPPC.
-- **GD1, HFS+ system volume and modern disk formats.** Start and run Copland from an HFS+ disk, and read (not write) the disk formats of current Windows, Mac and Linux systems. A [study](documentation/research/findings/Modern_File_Systems_Study_2026-12-21.md) and a [plan](documentation/research/findings/HFSPlus_System_Volume_Plan_2026-12-21.md) exist; the work in Copland itself has not started.
-- **Closing gate: a full cleanup of the code.** Gamma Dev ends with a full cleanup of the code, to make the system as small as possible. The target is a Power Mac with the smallest memory it supports (32 MB today) and a hard disk of no more than 500 MB. Where a target cannot be met, the cleanup gets as close to it as it can ([details](documentation/mvp/roadmap.md#gamma-dev-closing-gate-footprint-cleanup)).
+- **GD1 "Wilmington": networking.** The project's own TCP/IP, with support for modern protocols (IPv6, TLS 1.3), on every supported model, starting with the Power Mac 7500.
+- **GD2 "Durham", the universal motherboard expert.** One editable, project-written motherboard driver for many Power Mac models, starting with the beige G3.
+- **GD2, PearPC.** Make Copland run on the PearPC emulator as well as DingusPPC.
+- **GD2, HFS+ system volume and modern disk formats.** Start and run Copland from an HFS+ disk, and read (not write) the disk formats of current Windows, Mac and Linux systems. A [study](documentation/research/findings/Modern_File_Systems_Study_2026-12-21.md) and a [plan](documentation/research/findings/HFSPlus_System_Volume_Plan_2026-12-21.md) exist; the work in Copland itself has not started. For 1.0, HFS+ is to replace HFS as the system's disk format.
+- **GD2, disk checker.** A program that checks and repairs disks.
+- **GD3 "Charlotte"** ([details](documentation/mvp/roadmap.md#gamma-dev-stage)): a Blue Box that starts only when needed (and up to two side by side), servers that restart by themselves, an audio player, a picture viewer, a voice recorder and a text editor, an optional eMail and Web program, and the full SDK.
+- **GD4 "Asheville":** a System Installer modeled on Apple's, starting without extensions, built-in updates, and on-screen help (its texts written by a person).
+- **Closing gate: debugging and a full cleanup of the code.** Gamma Dev ends with finding and fixing the defects that are left, and with a full cleanup of the code to make the system as small as possible. The target is a Power Mac with 16 MB of memory (32 MB, today's minimum, is acceptable if 16 MB proves unfeasible) and a hard disk of no more than 500 MB. Where a target cannot be met, the cleanup gets as close to it as it can ([details](documentation/mvp/roadmap.md#gamma-dev-closing-gate-cleanup-and-debugging)).
 
-**Golden Master closing gates.** The Golden Master is finished only when all three pass:
+**Golden Master: the 1.0 release.** It is finished only when all seven closing gates pass: Copland runs on a real Power Macintosh, a System Installer, the final list of supported machines, the final Power Patcher, distribution rights, user documentation, and a release candidate tried by outside testers ([details](documentation/mvp/roadmap.md#golden-master-stage-closing-gates)).
+
+**Release 2.0 "Williams", planned after 1.0:**
 1. **GM-1: preemptive multitasking for applications.** Make the Toolbox safe to run in preemptive tasks.
-2. **GM-2: Mac OS 8.5–9.1 features in the Blue Box,** rewritten clean-room: Appearance, Navigation Services, HFS Plus, TCP/IP and a QuickTime core.
-3. **GM-3: Carbon.** A clean-room `CarbonLib`, so that Carbon programs for Mac OS 8.6–9 run. A proof of concept already runs StuffIt Expander 6 and DropStuff 6 ([details](documentation/research/findings/Carbon_Proof_of_Concept_2026-12-18.md)).
+2. **GM-2: Mac OS 8.5–9.2 features in the Blue Box,** rewritten clean-room: Appearance, Navigation Services, HFS Plus and a QuickTime core. Together with GM-3 this is the full release of OpenCarbon Server, which is experimental in B4.
+3. **GM-3: Carbon.** OpenCarbon, the clean-room Carbon library of OpenCarbon Server, so that Carbon programs for Mac OS 8.6–9 run. A proof of concept already runs StuffIt Expander 6 and DropStuff 6 ([details](documentation/research/findings/OpenCarbon_Proof_of_Concept_2026-12-18.md)).
+4. **Also planned:** full kernel hardening, one window and event server for all Blue Boxes, full support for New World Macs, writing to modern disk formats, and more than one processor ([details](documentation/mvp/roadmap.md#release-20-williams)).
 
 ## Supported Host Platforms
 

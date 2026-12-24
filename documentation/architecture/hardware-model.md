@@ -53,6 +53,6 @@ flowchart TB
 | Boot to the Finder, disk writes, CST-01…15 | All three machines (CST batch on all current builds, [CST specification](../testing/CST_Suite_Specification.md) §7) |
 | Blue Box (68K programs) | System 7.5.5-era programs; open defects in the [failure ledger](../failures/LEDGER.md) (FBB series) |
 | USB storage | Published to Block Storage on `pmg3dt` through the emulator's OHCI card ([finding](../research/findings/USB_MSC_Block_Storage_Publication.md)) |
-| Ethernet | None: DingusPPC's MACE and BMac have no packet path. Planned for the first leg of Gamma Dev, the stage after Beta ([roadmap](../mvp/roadmap.md)) |
+| Ethernet | None: DingusPPC's MACE and BMac have no packet path. Planned for GD1 of Gamma Dev, the stage after Beta ([roadmap](../mvp/roadmap.md)) |
 | Running with no debugger host | Freezes on unhandled exceptions; open ([current status](../progress/current-status.md)) |
 | Other emulators | None runs Copland; the `pm7500` golden also boots on mist64's DingusPPC without our patch ([study](../research/findings/Copland_Alternative_Emulators_Study.md)) |
