@@ -1,0 +1,39 @@
+# Calling rules of the developer kit: one call a line, "library name rule" (see tools/host/sdkbuild).
+#   plain      at most 8 words of arguments, nothing passed specially
+#   stack=N    N more words go on the stack
+#   data       a data symbol
+#   no=REASON  cannot be made yet
+# A call without a rule stops the build. These lines cover the calls of the two templates; each was run
+# with them on the pm7500 (templates/README.md, Verification).
+InterfaceLib DisposeDialog plain
+InterfaceLib FSClose plain
+InterfaceLib FSMakeFSSpec plain
+InterfaceLib FSRead plain
+InterfaceLib FSWrite plain
+InterfaceLib FSpCreate plain
+InterfaceLib FSpOpenDF plain
+InterfaceLib FindFolder plain
+InterfaceLib FlushEvents plain
+InterfaceLib FlushVol plain
+InterfaceLib GetControlValue plain
+InterfaceLib GetDialogItem plain
+InterfaceLib GetEOF plain
+InterfaceLib InitCursor plain
+InterfaceLib InitDialogs plain
+InterfaceLib InitFonts plain
+InterfaceLib InitGraf plain
+InterfaceLib InitMenus plain
+InterfaceLib InitWindows plain
+InterfaceLib ModalDialog plain
+InterfaceLib NewDialog stack=1
+InterfaceLib NewHandle plain
+InterfaceLib SetControlValue plain
+InterfaceLib SetDialogCancelItem plain
+InterfaceLib SetDialogDefaultItem plain
+InterfaceLib SetEOF plain
+InterfaceLib SetFPos plain
+InterfaceLib TEInit plain
+InterfaceLib WaitNextEvent plain
+Kernel CreateTask stack=1
+Kernel CurrentKernelProcessID plain
+Kernel DelayFor plain

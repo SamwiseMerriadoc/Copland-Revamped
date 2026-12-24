@@ -1,0 +1,19 @@
+{
+  "name": "SDKPushButton",
+  "kit": "application",
+  "kind": "program",
+  "sources": [
+    "push_button.c",
+    "../../lib/sdk_call.c"
+  ],
+  "main": "PushButtonMain",
+  "prefer": [
+    "InterfaceLib"
+  ],
+  "creator": "SDKb",
+  "size_kb": 512,
+  "rules": [
+    "button.rules",
+    "../../rules/som.rules"
+  ]
+}

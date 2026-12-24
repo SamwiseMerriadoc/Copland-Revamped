@@ -1,0 +1,9 @@
+{
+  "name": "Example Panel",
+  "kit": "application",
+  "sources": ["example_panel.c"],
+  "main": "ExamplePanelMain",
+  "prefer": ["InterfaceLib"],
+  "creator": "XPnl",
+  "rules": ["../../sdk/rules/base.rules"]
+}

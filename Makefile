@@ -598,7 +598,7 @@ cst-guest:
 		echo "SKIP cst-guest: no powerpc(64)-linux-gnu-gcc cross compiler found"; \
 	fi
 
-check: build test-unit lint check68k cst-guest m68k-rt toolchain-eq docs
+check: build test-unit lint check68k cst-guest m68k-rt toolchain-eq sdk-templates docs
 
 # The 68K run-time pieces (tools/mac68k/rt: crt0, Pascal thunks, A-trap words) and the assembler-only probe
 # that uses them (68K toolchain Phase 3 preparation). Skipped loudly without the m68k binutils.
@@ -665,3 +665,99 @@ clean:
 	rm -rf $(BUILD_DIR)/Release $(BUILD_DIR)/Debug $(BUILD_DIR)/pef $(BUILD_DIR)/debug $(BUILD_DIR)/release
 	rm -f $(MDLINKCHECK)
 	@echo "Cleaned build artifacts (source, tools, tests, assets, and documentation untouched)."
+
+# Developer kit, step 0: three short tests on the machine (tests/sdk_probes): a server of our own with
+# its client program, and one HIControls push button called from C. Not part of `make pef`.
+SDK_PROBES := $(PEF_DIR)/sdk_probes
+# The developer kit's helper for calls through Apple's pointers, run on a PowerPC user-mode emulator.
+.PHONY: sdk-call-test
+sdk-call-test: | $(SDK_PROBES)
+	$(PPC_CC) $(PPC_CFLAGS) -Isdk/lib -nostdlib -static tests/sdk_probes/call_test.c sdk/lib/sdk_call.c \
+		-o $(SDK_PROBES)/call_test
+	qemu-ppc-static $(SDK_PROBES)/call_test
+	@echo "sdk-call-test: passed"
+
+# The developer kit's samples (sdk/samples), built against Apple's headers with the kit check. They need the
+# headers (sdk/apple/README.md), the kit lists (make_kits.sh) and the generated rules (make_rules.sh).
+SDK_SAMPLES := echo/server echo/program worker/worker button/button
+# The kit lists: Apple's names, made locally (tools/sdk/make_kits.sh), never committed.
+SDK_KITS  ?= $(BUILD_DIR)/sdk_kits
+.PHONY: sdk-samples sdk-echo-lib-test
+sdk-samples: build
+ifeq ($(and $(wildcard sdk/apple/copland/ConditionalMacros.h),$(wildcard $(SDK_KITS)/headers.rules)),)
+	@echo "sdk-samples: SKIPPED, needs Apple's headers and the kit lists with headers.rules (sdk/README.md)"
+else
+	set -e; for s in $(SDK_SAMPLES); do \
+		$(SDKBUILD) --kits "$(SDK_KITS)" --sdk sdk --build $(BUILD_DIR)/sdk/samples/$$s sdk/samples/$$s.sdk.json; \
+	done
+endif
+
+# The echo client library's error handling, run on a PowerPC user-mode emulator with a made-up server.
+sdk-echo-lib-test: | $(SDK_PROBES)
+ifeq ($(wildcard sdk/apple/copland/Kernel.h),)
+	@echo "sdk-echo-lib-test: SKIPPED, Apple's headers are not installed (sdk/apple/README.md)"
+else
+	$(PPC_CC) $(PPC_CFLAGS) -include sdk/compat.h -isystem sdk/include -isystem sdk/apple/copland \
+		-isystem sdk/apple/som -Wno-multichar -Isdk/samples/echo -nostdlib -static \
+		tests/sdk_probes/echo_lib_test.c sdk/samples/echo/echo_lib.c -o $(SDK_PROBES)/echo_lib_test
+	qemu-ppc-static $(SDK_PROBES)/echo_lib_test
+	@echo "sdk-echo-lib-test: passed"
+endif
+
+# Structure layouts of Apple's headers as GCC reads them (compile only). The headers are not in the
+# repository (sdk/apple/README.md); without them this says so and does nothing.
+.PHONY: sdk-layout-check
+sdk-layout-check:
+ifeq ($(wildcard sdk/apple/copland/ConditionalMacros.h),)
+	@echo "sdk-layout-check: SKIPPED, Apple's headers are not installed (sdk/apple/README.md)"
+else
+	$(PPC_CC) $(PPC_CFLAGS) -include sdk/compat.h -isystem sdk/include -isystem sdk/apple/copland \
+		-isystem sdk/apple/som -Wno-multichar -fsyntax-only tests/sdk_probes/layout_check.c
+	@echo "sdk-layout-check: passed"
+endif
+
+.PHONY: sdk-probes
+sdk-probes: $(SDK_PROBES)/EchoServer.bin $(SDK_PROBES)/EchoServerMinimal.bin $(SDK_PROBES)/EchoClient.bin
+$(SDK_PROBES):
+	mkdir -p $(CURDIR)/$(SDK_PROBES)
+$(SDK_PROBES)/%.ppc.o: tests/sdk_probes/%.c tests/sdk_probes/sdk_probe.h tests/sdk_probes/sdk_probe_program.h \
+		tests/sdk_probes/echo_protocol.h | $(SDK_PROBES)
+	$(PPC_CC) $(PPC_CFLAGS) -c $< -o $@
+$(SDK_PROBES)/EchoServer.pef: $(SDK_PROBES)/echo_server.ppc.o tests/sdk_probes/echo_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) tests/sdk_probes/echo_server.json
+$(SDK_PROBES)/echo_server_minimal.ppc.o: tests/sdk_probes/echo_server.c tests/sdk_probes/sdk_probe.h \
+		tests/sdk_probes/echo_protocol.h | $(SDK_PROBES)
+	$(PPC_CC) $(PPC_CFLAGS) -DECHO_MINIMAL -c $< -o $@
+$(SDK_PROBES)/EchoServerMinimal.pef: $(SDK_PROBES)/echo_server_minimal.ppc.o tests/sdk_probes/echo_server_minimal.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) tests/sdk_probes/echo_server_minimal.json
+$(SDK_PROBES)/EchoClient.pef: $(SDK_PROBES)/echo_client.ppc.o tests/sdk_probes/echo_client.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) tests/sdk_probes/echo_client.json
+$(SDK_PROBES)/EchoServer.bin: $(SDK_PROBES)/EchoServer.pef $(MKCFMAPP)
+	$(MKCFMAPP) $< --name "SDK Echo Server" --server "SDK Echo Server" --task-name SDKe --stack-size 0x10000 --out $@
+$(SDK_PROBES)/EchoServerMinimal.bin: $(SDK_PROBES)/EchoServerMinimal.pef $(MKCFMAPP)
+	$(MKCFMAPP) $< --name "SDK Echo Server" --server "SDK Echo Server" --task-name SDKe --stack-size 0x10000 --out $@
+$(SDK_PROBES)/EchoClient.bin: $(SDK_PROBES)/EchoClient.pef $(MKCFMAPP)
+	$(MKCFMAPP) $< --name "SDK Echo Client" --creator SDKc --size-kb 512 --out $@
+
+# Developer kit, step 1: the two templates through the kit's build command (tools/host/sdkbuild). The
+# results must be the same bytes as `make templates` plus mkcfmapp. The kit lists hold Apple's names and
+# stay local (tools/sdk/make_kits.sh); without them in SDK_KITS the kit check is skipped, and says so.
+SDKBUILD  := $(BUILD_DIR)/$(BUILD_TYPE)/tools/host/sdkbuild
+SDK_OUT   := $(BUILD_DIR)/sdk_templates
+SDK_MODE   = $(if $(wildcard $(SDK_KITS)/application.kit),--kits "$(SDK_KITS)",--no-check)
+SDK_BUILD  = SOURCE_DATE_EPOCH=0 $(SDKBUILD) $(SDK_MODE) --build $(SDK_OUT)/kit --cc "$(PPC_CC)" --cflags "$(PPC_CFLAGS)"
+.PHONY: sdk-templates
+sdk-templates: build
+	rm -rf $(SDK_OUT)
+	mkdir -p $(SDK_OUT)/plain
+	$(SDK_BUILD) templates/control-panel-program/example_panel.sdk.json
+	$(SDK_BUILD) templates/background-helper/example_helper.sdk.json
+	rm -f $(PEF_DIR)/templates/ExamplePanel.pef $(PEF_DIR)/templates/ExampleHelper.pef
+	SOURCE_DATE_EPOCH=0 $(MAKE) --no-print-directory templates
+	$(MKCFMAPP) $(PEF_DIR)/templates/ExamplePanel.pef --name "Example Panel" --creator XPnl \
+		--out $(SDK_OUT)/plain/panel.bin
+	$(MKCFMAPP) $(PEF_DIR)/templates/ExampleHelper.pef --name "Example Helper" --type appe --creator XHlp \
+		--size-kb 256 --size-flags 0x1480 --out $(SDK_OUT)/plain/helper.bin
+	cmp "$(SDK_OUT)/kit/Example Panel.bin" $(SDK_OUT)/plain/panel.bin
+	cmp "$(SDK_OUT)/kit/Example Helper.bin" $(SDK_OUT)/plain/helper.bin
+	@echo "sdk-templates: both templates are identical through sdkbuild ($(if $(wildcard $(SDK_KITS)/application.kit),kit check run,KIT CHECK SKIPPED: no lists in $(SDK_KITS)))"

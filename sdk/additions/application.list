@@ -1,0 +1,6 @@
+# The same for programs (see server.list). LookupServer finds a server by its name.
+Servers	LookupServer	function
+# A SOM class used from C (no list of Apple's has them; D11E4's own programs call them).
+SOM	somGetGlobalEnvironment	function
+SOM	somGetStaticClassReference	function
+SOM	somNewObjectInstance	function

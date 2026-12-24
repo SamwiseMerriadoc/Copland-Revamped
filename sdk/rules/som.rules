@@ -1,0 +1,10 @@
+# Calling rules for the few SOM calls of a program that uses a class from C (the SOM library and the class
+# data blocks of the HI classes). The three calls are used by sdk/samples/button.
+SOM somGetGlobalEnvironment plain
+SOM somGetStaticClassReference plain
+SOM somNewObjectInstance plain
+HIBaseClass HIObjectClassData data
+HIControls HIPushButtonClassData data
+HIWindows HIWindowClassData data
+HIBaseClass HIPanelClassData data
+HIEmbeddingPanels HIEmbeddingPanelClassData data

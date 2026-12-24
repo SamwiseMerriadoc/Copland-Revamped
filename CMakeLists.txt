@@ -264,6 +264,24 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_wsscorpus $<TARGET_FILE:wsscorpus> ${CMAKE_CURRENT_BINARY_DIR}/wsscorpus_test)
     add_test(NAME unit_wsscorpus_manifest
              COMMAND wsscorpus lint ${CMAKE_CURRENT_SOURCE_DIR}/tests/wss/corpus/manifest.tsv)
+    # Developer kit (2026-12-23): the export index and the build command with its kit check; asset-free,
+    # made-up names in synthetic PEF, ELF and HFS.
+    add_executable(test_sdkindex tests/unit/test_sdkindex.c)
+    target_link_libraries(test_sdkindex PRIVATE coplandhost)
+    add_test(NAME unit_sdkindex COMMAND test_sdkindex $<TARGET_FILE:sdkindex> ${CMAKE_CURRENT_BINARY_DIR}/sdkindex_test)
+    add_executable(test_sdkbuild tests/unit/test_sdkbuild.c)
+    target_link_libraries(test_sdkbuild PRIVATE coplandhost)
+    add_test(NAME unit_sdkbuild COMMAND test_sdkbuild $<TARGET_FILE:sdkbuild> ${CMAKE_CURRENT_BINARY_DIR}/sdkbuild_test)
+    add_executable(test_sdkrules tests/unit/test_sdkrules.c)
+    target_link_libraries(test_sdkrules PRIVATE coplandhost)
+    add_test(NAME unit_sdkrules COMMAND test_sdkrules $<TARGET_FILE:sdkrules> ${CMAKE_CURRENT_BINARY_DIR}/sdkrules_test)
+    add_executable(test_sdkheaders tests/unit/test_sdkheaders.c)
+    target_link_libraries(test_sdkheaders PRIVATE coplandhost)
+    add_test(NAME unit_sdkheaders
+             COMMAND test_sdkheaders $<TARGET_FILE:sdkheaders> ${CMAKE_CURRENT_BINARY_DIR}/sdkheaders_test)
+    add_executable(test_sdkworker tests/unit/test_sdkworker.c)
+    add_test(NAME unit_sdkworker COMMAND test_sdkworker)
+
     # WS-L link closure (WSS step 0c, 2026-12-20): asset-free; synthetic PEF fragments and 'cfrg'
     # resources, the "system" a host folder (--system). Also the cfrg, PEF linkage and folder readers.
     add_executable(test_wslinks tests/unit/test_wslinks.c)

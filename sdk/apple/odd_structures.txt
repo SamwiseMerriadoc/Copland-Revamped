@@ -1,0 +1,12 @@
+# Structures of Apple's headers that hold single bytes only, have an odd size under "align=mac68k" and so
+# would differ: Apple's compilers round them up to an even size, "#pragma pack(2)" does not. The header
+# tool marks each with an alignment of 2 (sdkheaders install --pad). One a line: header file, structure.
+# Found by searching every header that could be made to compile, alone or after another (2026-12-23).
+# Left alone: the unnamed one-byte union at the end of AppleTalk.h's ATPmisc1 (the structure holding it is
+# the same size either way). No structure had a "double" or 64-bit field that GCC would place otherwise.
+CMApplication.h CMMultichannel5Color
+CMApplication.h CMMultichannel7Color
+OpenTptAppleTalk.h NBPEntity
+PCCardTuples.h Level1VersionTuple
+PCCardTuples.h LinkTargetTuple
+PCCardTuples.h SoftwareInterleaveTuple

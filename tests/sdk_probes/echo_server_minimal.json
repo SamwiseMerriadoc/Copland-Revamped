@@ -1,0 +1,13 @@
+{
+  "elf": "build/pef/sdk_probes/echo_server_minimal.ppc.o",
+  "out_pef": "build/pef/sdk_probes/EchoServerMinimal.pef",
+  "main": "EchoServerMain",
+  "imports": {
+    "CreatePort": "Kernel",
+    "CreateObject": "Kernel",
+    "ReceiveMessageSync": "Kernel",
+    "ReplyToMessage": "Kernel",
+    "ServerCreated": "Servers"
+  },
+  "exports": []
+}

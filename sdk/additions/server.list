@@ -1,0 +1,10 @@
+# Calls that Apple's link libraries do not list and programs or servers need. One a line:
+# library TAB name TAB function|data. make_kits.sh stops if D11E4 does not export one of them.
+# Seen in use: ServerCreated and LookupServer by Apple's SimpleSerialServer and SimpleSerialClient;
+# FindFolderFSObject by ProcessServer and ServerMgr (it is in Apple's program list, not the server list).
+Folders	FindFolderFSObject	function
+Servers	LookupServer	function
+Servers	ServerCreated	function
+# DeregisterServer: exported by D11E4; no use of it by one of Apple's programs has been seen. The echo
+# server sample calls it before it gives up.
+Servers	DeregisterServer	function

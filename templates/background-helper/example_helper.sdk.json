@@ -1,0 +1,13 @@
+{
+  "name": "Example Helper",
+  "kit": "application",
+  "sources": ["example_helper.c"],
+  "main": "ExampleHelperMain",
+  "exports": ["ExampleHelperTask"],
+  "prefer": ["InterfaceLib"],
+  "type": "appe",
+  "creator": "XHlp",
+  "size_kb": 256,
+  "size_flags": 5248,
+  "rules": ["../../sdk/rules/base.rules"]
+}

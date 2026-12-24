@@ -130,3 +130,20 @@ if(NOT WIN32)
     target_link_libraries(copland_play PRIVATE coplandhost)
     target_include_directories(copland_play PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
+
+# sdkindex: the export index of the developer kit and the call lists made from it. Read-only on images.
+add_executable(sdkindex sdkindex/sdkindex.c)
+target_link_libraries(sdkindex PRIVATE coplandhost)
+
+# sdkbuild: the developer kit's build command with the kit check.
+add_executable(sdkbuild sdkbuild/sdkbuild.c)
+target_link_libraries(sdkbuild PRIVATE coplandhost)
+add_dependencies(sdkbuild elf2pef mkcfmapp)
+
+# sdkrules: calling rules worked out from the headers, with the PowerPC compiler's help.
+add_executable(sdkrules sdkrules/sdkrules.c)
+target_link_libraries(sdkrules PRIVATE coplandhost)
+
+# sdkheaders: checked and converted copies of header files read from original discs.
+add_executable(sdkheaders sdkheaders/sdkheaders.c)
+target_link_libraries(sdkheaders PRIVATE coplandhost)

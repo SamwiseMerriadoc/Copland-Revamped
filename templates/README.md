@@ -33,6 +33,10 @@ build/Release/tools/host/mkcfmapp build/pef/templates/ExampleHelper.pef --name "
 
 The output is MacBinary. Copy it into the folder named in the table above, on a **scratch copy** of a disk image (never on a golden image, Rule 15), for example with hfsutils: `hcopy -m ExampleHelper.bin ":Mac OS Folder:Extensions:"`.
 
+## Building through the developer kit
+
+Each template also has a small description file (`*.sdk.json`) for the developer kit's one-command build, [`sdkbuild`](../sdk/README.md), which checks every outside call on the way. `make sdk-templates` builds both that way and compares the results byte for byte with the steps above.
+
 ## Making your own
 
 1. Copy the template's folder and rename the `.c` and `.json` files.
