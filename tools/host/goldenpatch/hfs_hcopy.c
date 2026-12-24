@@ -417,6 +417,52 @@ static unsigned key_make(uint8_t *out, uint32_t parid, const char *name)
     return key_skip(out);
 }
 
+/* Take the leaf record with key (a packed catalog key) out of the subtree of n. Returns 1 if n's first key is
+ * now another one, so that the index record above has to follow. A node is never emptied. */
+static int tree_removex(hc_tree *t, hc_node *n, const uint8_t *key)
+{
+    int found = node_search(n, key);
+    if (n->type == ND_INDEX) {
+        uint8_t *rec;
+        hc_node child;
+        if (n->rnum < 0)
+            ch_die("catalog: no record to remove under node %u", n->nnum);
+        rec = n->data + n->roff[n->rnum];
+        if ((size_t)(rec - n->data) + key_skip(rec) + 4u > NODE_SZ)
+            ch_die("catalog: index record runs past node %u", n->nnum);
+        node_get(t, ch_rd32(rec + key_skip(rec)), &child);
+        if (!tree_removex(t, &child, key))
+            return 0;
+        if ((unsigned)(n->roff[n->rnum + 1] - n->roff[n->rnum]) != CAT_INDEX_RECLEN)
+            ch_die("catalog: unexpected index record length in node %u", n->nnum);
+        node_index(&child, rec, NULL);
+        node_put(t, n);
+        return n->rnum == 0;
+    }
+    if (n->type != ND_LEAF || !found)
+        ch_die("catalog: no record to remove in node %u", n->nnum);
+    if (n->nrecs < 2)
+        ch_die("catalog: removing a record would empty node %u (not supported)", n->nnum);
+    found = n->rnum;
+    n->data[n->roff[found]] = 0;
+    node_compact(n);
+    node_put(t, n);
+    return found == 0;
+}
+
+static void tree_remove(hc_tree *t, uint32_t parid, const char *name)
+{
+    hc_node root;
+    uint8_t key[38];
+    if (t->root == 0)
+        ch_die("catalog: empty B*-tree");
+    key_make(key, parid, name);
+    node_get(t, t->root, &root);
+    (void)tree_removex(t, &root, key);
+    t->nrecs--;
+    t->hdr_dirty = 1;
+}
+
 /* The leaf record with key (parid, name); dies if there is none. */
 static void tree_find(const hc_tree *t, uint32_t parid, const char *name, hc_node *n)
 {
@@ -885,8 +931,8 @@ static void vol_mount(hc_vol *volp, hc_tree *cat, ch_buf *img, const ch_hfs *v, 
     *volp = vol;
 }
 
-/* dirVal of folder_id + 1; dies if the folder or its thread record is not as expected. */
-static void folder_add_child(hc_tree *cat, uint32_t folder_id)
+/* dirVal of folder_id changed by delta; dies if the folder or its thread record is not as expected. */
+static void folder_count_child(hc_tree *cat, uint32_t folder_id, int delta)
 {
     hc_node n;
     uint8_t *d;
@@ -909,7 +955,7 @@ static void folder_add_child(hc_tree *cat, uint32_t folder_id)
     d = rec_data(&n, 18);
     if (d[0] != CDR_DIR)
         ch_die("can't find parent directory");
-    ch_wr16(d + 4, (uint16_t)(ch_rd16(d + 4) + 1)); /* dirVal; dirMdDat is restored below */
+    ch_wr16(d + 4, (uint16_t)(ch_rd16(d + 4) + delta)); /* dirVal; dirMdDat is restored below */
     node_put(cat, &n);
 }
 
@@ -991,6 +1037,7 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
     d[0] = CDR_FILE;
     memcpy(d + 4, f->type, 4);
     memcpy(d + 8, f->creator, 4);
+    ch_wr16(d + 12, f->finder_flags);
     ch_wr32(d + 20, cnid);
     ch_wr16(d + 24, dfork.ext[0]);
     ch_wr32(d + 26, dfork.lglen);
@@ -1009,7 +1056,7 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
     vol.filcnt++;
     if (f->folder_id == ROOT_FOLDER_ID)
         vol.nmfls++;
-    folder_add_child(&cat, f->folder_id);
+    folder_count_child(&cat, f->folder_id, 1);
     tree_close(&cat);
 
     vol_unmount(&vol, m);
@@ -1020,6 +1067,71 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
         ch_wr32(ct.p + offs[i] + 14, folder_md);
     ch_hfs_write_fork(v, img, v->ct_exts, ct.p, ct.len);
     ch_buf_free(&ct);
+    memcpy(m + 6, ls_mod, 4);
+    alt_off = v->hfs_base + (uint64_t)v->hfs_part_secs * 512 - 1024;
+    if (alt_off + 10 <= img->len && img->p[alt_off] == 'B' && img->p[alt_off + 1] == 'D')
+        memcpy(img->p + alt_off + 6, ls_mod, 4);
+    memcpy(v->mdb, m, sizeof(v->mdb));
+}
+
+void ch_hcopy_delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent)
+{
+    hc_vol vol;
+    hc_tree cat;
+    uint64_t mdb_off = v->hfs_base + 1024, alt_off;
+    size_t rec = (size_t)ent->leaf_node * NODE_SZ + ent->data_off;
+    size_t offs[16], n_offs, i;
+    uint32_t held, folder_md;
+    uint16_t ext[2][6];
+    uint8_t *m, ls_mod[4], thread;
+    const uint8_t *key;
+    char name[32];
+    int f, k;
+
+    if (mdb_off + NODE_SZ > img->len || rec + FILE_DATA_LEN > ct->len || ct->p[rec] != CDR_FILE ||
+        ch_rd32(ct->p + rec + 20) != ent->cnid)
+        ch_die("%s: not a file record of this volume", ent->name);
+    m = img->p + mdb_off;
+    /* the name as the catalog holds it (Mac Roman), from the record's key */
+    key = ct->p + (size_t)ent->leaf_node * NODE_SZ + ent->record_off;
+    if (key[6] == 0 || key[6] > 31)
+        ch_die("%s: unexpected catalog key", ent->name);
+    memcpy(name, key + 7, key[6]);
+    name[key[6]] = 0;
+    thread = (uint8_t)(ct->p[rec + 2] & 0x02u);
+    for (f = 0; f < 2; f++) {
+        for (k = 0; k < 6; k++)
+            ext[f][k] = ch_rd16(ct->p + rec + (f ? 86u : 74u) + 2u * (unsigned)k);
+        held = (uint32_t)ext[f][1] + ext[f][3] + ext[f][5];
+        if ((uint64_t)held * ch_rd32(m + 20) != ch_rd32(ct->p + rec + (f ? 40u : 30u)))
+            ch_die("%s: a fork is not held by three extents; not removed", ent->name);
+    }
+    if (!folder_mddat_offsets(ct, ent->par_id, offs, sizeof(offs) / sizeof(offs[0]), &i))
+        ch_die("%s: its folder record is not there", ent->name);
+    folder_md = ch_rd32(ct->p + i + 14);
+    memcpy(ls_mod, m + 6, 4);
+
+    vol_mount(&vol, &cat, img, v, ct, m);
+    vol_dirty(&vol);
+    for (f = 0; f < 2; f++)
+        for (k = 0; k < 3; k++)
+            if (ext[f][2 * k + 1] != 0)
+                vol_free(&vol, ext[f][2 * k], ext[f][2 * k + 1]);
+    tree_remove(&cat, ent->par_id, name);
+    if (thread)
+        tree_remove(&cat, ent->cnid, "");
+    vol.filcnt--;
+    if (ent->par_id == ROOT_FOLDER_ID)
+        vol.nmfls--;
+    folder_count_child(&cat, ent->par_id, -1);
+    tree_close(&cat);
+    vol_unmount(&vol, m);
+
+    /* dates as before: the folder's, and drLsMod (as ch_hcopy_add_file) */
+    n_offs = folder_mddat_offsets(ct, ent->par_id, offs, sizeof(offs) / sizeof(offs[0]), NULL);
+    for (i = 0; i < n_offs; i++)
+        ch_wr32(ct->p + offs[i] + 14, folder_md);
+    ch_hfs_write_fork(v, img, v->ct_exts, ct->p, ct->len);
     memcpy(m + 6, ls_mod, 4);
     alt_off = v->hfs_base + (uint64_t)v->hfs_part_secs * 512 - 1024;
     if (alt_off + 10 <= img->len && img->p[alt_off] == 'B' && img->p[alt_off + 1] == 'D')
@@ -1123,7 +1235,7 @@ uint32_t ch_hcopy_add_folder(ch_buf *img, ch_hfs *v, uint32_t parent_id, const c
     ch_wr32(m + 88, ch_rd32(m + 88) + 1); /* drDirCnt */
     if (parent_id == ROOT_FOLDER_ID)
         ch_wr16(m + 82, (uint16_t)(ch_rd16(m + 82) + 1)); /* drNmRtDirs */
-    folder_add_child(&cat, parent_id);
+    folder_count_child(&cat, parent_id, 1);
     tree_close(&cat);
     vol_unmount(&vol, m);
 

@@ -32,6 +32,7 @@ typedef struct {
     const uint8_t *rsrc;     /* resource fork (may be NULL when rsrc_len is 0) */
     size_t rsrc_len;
     uint32_t cr_dat, md_dat; /* the MacBinary header dates hcopy stores on the file */
+    uint16_t finder_flags;   /* fdFlags; 0 as hcopy leaves a program */
     const char *label;       /* the frozen error label (sibling path) */
 } ch_hcopy_file;
 
@@ -44,6 +45,12 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f);
  * the resource fork stay. Dies when the fork has an extents-overflow record or the volume is full. */
 void ch_hcopy_grow_data_fork(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent, const uint8_t *data,
                              size_t len);
+
+/* Remove the file ent: its blocks freed, its catalog record (and thread record, if it has one) taken out of *ct
+ * (the catalog fork as read from *img), the folder's count and the MDB's counts lowered, *ct written back. The
+ * folder's date and drLsMod stay. Dies when a fork has an extents-overflow record or a catalog node would become
+ * empty. */
+void ch_hcopy_delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent);
 
 /* Create the empty folder name (Mac Roman bytes) in folder parent_id, as ch_hcopy_add_file does a file
  * (the parent's dirMdDat and drLsMod are kept). Returns its CNID. */

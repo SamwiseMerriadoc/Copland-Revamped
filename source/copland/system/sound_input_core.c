@@ -295,7 +295,7 @@ int16_t si_open(SICore *core, const uint8_t *name, int16_t permission, int32_t *
     si_reap(core); /* what a gone program left open does not stand in the way */
     for (i = 0; i < SI_MAX_REFS; i++) {
         if (!core->ref[i].used) {
-            if (r == 0) {
+            if (r == 0 && !si_host_write_busy(core->context, i)) {
                 r = &core->ref[i];
             }
         } else if (permission == siWritePermission && core->ref[i].write && core->ref[i].device == device) {
@@ -315,6 +315,12 @@ int16_t si_open(SICore *core, const uint8_t *name, int16_t permission, int32_t *
     r->last_error = noErr;
     r->meter = 0;
     r->stage = 0;
+    r->ring = 0;
+    r->ring_size = r->ring_in = r->ring_out = r->ring_used = 0;
+    r->in_flight = r->written = r->mark = 0;
+    r->write_error = r->end_error = noErr;
+    r->close_after = 0;
+    r->file = 0;
     if (r->write) {
         r->stage = si_host_alloc(core->context, SI_STAGE_BYTES);
         if (r->stage == 0) {
@@ -423,6 +429,9 @@ static int gone(SICore *core, SIRef *r)
         core->device[r->device].thru = 0;
     }
     r->stage = 0;
+    r->ring = 0; /* that program's memory; a write under way is the system's business */
+    r->ring_size = r->ring_used = r->in_flight = 0;
+    r->close_after = 0;
     r->owned = 0;
     r->closing = 0;
     r->used = 0;
@@ -441,6 +450,206 @@ void si_reap(SICore *core)
     }
 }
 
+/* May a synchronous file call be made, and the disk be waited for? Not on the cooperative interrupt, neither in
+ * our handler nor in any routine of the program's that runs there. */
+static int may_wait(const SICore *core)
+{
+    return core->background == 0 && si_host_own_task(core->context) != 0;
+}
+
+/* ---- the bytes on their way into a file --------------------------------------------------------------------- */
+/* Take note of a write that has ended. This and finish() are not re-entrant: the caller's lock keeps the
+ * cooperative interrupt out while the program is in the core (enter and leave in sound_input_copland.c). */
+static void file_poll(SICore *core, SIRef *r)
+{
+    uint32_t written = 0;
+    int32_t state;
+
+    if (r->in_flight == 0) {
+        return;
+    }
+    state = si_host_write_state(core->context, (int)(r - core->ref), &written);
+    if (state > 0) {
+        return;
+    }
+    if (state < 0) {
+        r->write_error = (int16_t)state;
+        r->written += written < r->in_flight ? written : r->in_flight;
+        r->ring_used = 0; /* nothing more goes into this file */
+    } else {
+        r->written += r->in_flight;
+        r->ring_used -= r->in_flight;
+        r->ring_out = (r->ring_out + r->in_flight) % r->ring_size;
+    }
+    r->in_flight = 0;
+}
+
+/* Start the next write, if there is enough for one. flush: the last bytes too. */
+static void file_start(SICore *core, SIRef *r, int flush)
+{
+    uint32_t n, run, end;
+    int32_t err;
+
+    if (r->in_flight != 0 || r->write_error != noErr || r->ring_used == 0) {
+        return;
+    }
+    run = r->ring_size - r->ring_out; /* to the end of the buffer, which is a boundary of the file too */
+    n = r->ring_used < run ? r->ring_used : run;
+    if (n < SI_WRITE_MIN && n < run && !flush) {
+        return;
+    }
+    if (n > SI_WRITE_MAX) {
+        n = SI_WRITE_MAX;
+    }
+    if (n < run && !(flush && n == r->ring_used)) {
+        end = (r->ring_out + n) & ~511u;
+        if (end > r->ring_out) {
+            n = end - r->ring_out;
+        }
+    }
+    if (n < SI_WRITE_MIN && n < run && !flush) {
+        return; /* cut to the boundary, it is not enough yet */
+    }
+    err = si_host_write_begin(core->context, (int)(r - core->ref), r->file, r->ring + r->ring_out, n);
+    if (err != 0) {
+        r->write_error = (int16_t)err;
+        r->ring_used = 0;
+        return;
+    }
+    r->in_flight = n;
+}
+
+static void file_service(SICore *core, SIRef *r)
+{
+    file_poll(core, r);
+    file_start(core, r, r->state == SI_DRAINING);
+}
+
+/* Everything still in the buffer into the file, and wait for it. On the program's own task only: nothing here
+ * depends on that task running, but the cooperative interrupt is not held up. */
+static void file_drain(SICore *core, SIRef *r)
+{
+    for (;;) {
+        file_poll(core, r);
+        file_start(core, r, 1);
+        if (r->in_flight == 0) {
+            return; /* all written, or the file takes no more */
+        }
+        si_host_wait(core->context);
+    }
+}
+
+/* 0: no room, on the cooperative interrupt. */
+static int file_put(SICore *core, SIRef *r, const uint8_t *from, uint32_t bytes)
+{
+    uint32_t first;
+
+    while (r->ring_size - r->ring_used < bytes) {
+        file_service(core, r);
+        if (r->write_error != noErr) {
+            return 1; /* the recording ends with that error */
+        }
+        if (r->ring_size - r->ring_used >= bytes) {
+            break;
+        }
+        if (!may_wait(core)) {
+            return 0;
+        }
+        si_host_wait(core->context); /* the program's own task can wait for the disk */
+    }
+    first = r->ring_size - r->ring_in;
+    if (first > bytes) {
+        first = bytes;
+    }
+    copy_bytes(r->ring + r->ring_in, from, first);
+    copy_bytes(r->ring, from + first, bytes - first);
+    r->ring_in = (r->ring_in + bytes) % r->ring_size;
+    r->ring_used += bytes;
+    return 1;
+}
+
+/* The buffer for a recording into 'file', before anything starts. */
+static int16_t file_prepare(SICore *core, SIRef *r, const SIDevice *d, int16_t file)
+{
+    uint32_t want, least, size;
+    uint32_t mark;
+
+    want = (SI_RING_SECONDS * byte_rate(d) + 4095u) & ~4095u;
+    least = (SI_RING_LEAST_SECONDS * byte_rate(d) + 4095u) & ~4095u;
+    if (want < SI_RING_MIN) {
+        want = SI_RING_MIN;
+    }
+    if (least < SI_RING_MIN) {
+        least = SI_RING_MIN;
+    }
+    if (r->ring == 0 || r->ring_size < want) {
+        if (!may_wait(core)) {
+            /* no memory is asked for on the cooperative interrupt: the buffer there is, however small */
+            if (r->ring == 0) {
+                return memFullErr;
+            }
+        } else {
+            if (r->ring != 0) {
+                si_host_release(core->context, r->ring);
+                r->ring = 0;
+            }
+            size = want;
+            r->ring = si_host_alloc(core->context, size);
+            if (r->ring == 0) {
+                size = least;
+                r->ring = si_host_alloc(core->context, size);
+            }
+            if (r->ring == 0) {
+                /* A small program still records, as on 7.5.5, where nothing is allocated. 64 KB is 0.37 s at
+                 * 176,400 bytes a second: a disk that stalls longer ends the recording with SI_OVERFLOW_ERR. */
+                size = SI_RING_MIN;
+                r->ring = si_host_alloc(core->context, size);
+            }
+            if (r->ring == 0) {
+                r->ring_size = 0;
+                return memFullErr;
+            }
+            r->ring_size = size;
+        }
+    }
+    /* The mark is asked for only where a synchronous call may be made. From a completion routine on the
+     * cooperative interrupt the next recording into the same file begins where the last one stopped. */
+    if (may_wait(core)) {
+        mark = si_host_file_position(core->context, file);
+    } else {
+        mark = file == r->file ? r->mark + r->written : 0;
+    }
+    r->mark = mark;
+    r->ring_in = r->ring_out = mark & 511u;
+    r->ring_used = r->in_flight = r->written = 0;
+    r->write_error = r->end_error = noErr;
+    return noErr;
+}
+
+static void ring_release(SICore *core, SIRef *r)
+{
+    if (r->ring != 0 && r->in_flight == 0) { /* a write that did not end keeps its bytes */
+        si_host_release(core->context, r->ring);
+    }
+    r->ring = 0;
+    r->ring_size = 0;
+}
+
+/* The device is given back. */
+static void release_ref(SICore *core, SIRef *r)
+{
+    if (r->write) {
+        (void)drive(core, r, SOUND_RECORD_CLOSE, 0, 0);
+        si_host_release(core->context, r->stage);
+        r->stage = 0;
+        ring_release(core, r);
+        core->device[r->device].thru = 0; /* 'clos' has ended play through */
+    }
+    r->used = 0;
+    r->closing = 0;
+    r->close_after = 0;
+}
+
 /* ---- the recording ----------------------------------------------------------------------------------------- */
 /* The one place a recording ends, however it ends: complete, error, stop, no data, close, end of program.
  * tell = 0: the program is ending, nothing of it is written or called. The completion routine of an
@@ -450,6 +659,7 @@ static void end_recording(SICore *core, SIRef *r, int16_t error, int tell)
 {
     SPB *spb = r->spb;
     int async = r->async;
+    uint32_t count = r->to_file ? r->written : r->done;
 
     if (r->state == SI_IDLE || (tell && gone(core, r))) { /* before the SPB is written and its routine called */
         return;
@@ -459,21 +669,60 @@ static void end_recording(SICore *core, SIRef *r, int16_t error, int tell)
     r->pumping = 0;
     r->spb = 0;
     r->meter = 0;
+    r->ring_used = 0;
+    if (r->to_file) {
+        r->done = r->written; /* after a write error the status call too says what is in the file */
+    }
     r->last_error = error;
     r->stop_owed = drive(core, r, SOUND_RECORD_STOP, 0, 0) != 0;
     if (!tell) {
         return;
     }
-    spb->count = r->done;
-    spb->milliseconds = bytes_to_ms(&core->device[r->device], r->done);
+    spb->count = count;
+    spb->milliseconds = bytes_to_ms(&core->device[r->device], count);
     spb->error = error;
+    if (r->close_after) {
+        release_ref(core, r); /* SPBCloseDevice has been answered: now it is closed */
+    }
     if (async && spb->completionRoutine != 0) {
         si_host_completion(core->context, spb->completionRoutine, spb);
     }
 }
 
+/* The recording is over. Into a file, it has ended only when its bytes are there: the program's own task writes
+ * them and waits, the cooperative interrupt leaves the recording draining. */
 static void finish(SICore *core, SIRef *r, int16_t error)
 {
+    if (r->state == SI_IDLE) {
+        return;
+    }
+    if (r->state == SI_DRAINING) {
+        error = r->end_error; /* decided when it began to drain */
+    }
+    if (r->to_file) {
+        if (gone(core, r)) {
+            return;
+        }
+        file_poll(core, r);
+        if (r->write_error == noErr && (r->ring_used != 0 || r->in_flight != 0)) {
+            if (!may_wait(core)) {
+                r->state = SI_DRAINING;
+                r->end_error = error;
+                r->meter = 0;
+                file_start(core, r, 1);
+                if (r->write_error == noErr) {
+                    return;
+                }
+            } else {
+                r->state = SI_DRAINING; /* no more bytes are taken */
+                r->end_error = error;
+                file_drain(core, r);
+            }
+        }
+        if (r->write_error != noErr) {
+            error = r->write_error;
+        }
+    }
     end_recording(core, r, error, 1);
 }
 
@@ -508,12 +757,29 @@ static void pump_ref(SICore *core, SIRef *r, int callbacks)
     }
     r->pumping = 1;
     for (;;) {
+        if (r->to_file && (r->ring_used != 0 || r->in_flight != 0 || r->state == SI_DRAINING)) {
+            if (gone(core, r)) {
+                return;
+            }
+            file_service(core, r);
+            if (r->write_error != noErr) {
+                finish(core, r, r->write_error);
+                break;
+            }
+            if (r->state == SI_DRAINING && r->ring_used == 0 && r->in_flight == 0) {
+                finish(core, r, r->end_error);
+                break;
+            }
+        }
         spb = r->spb;
         frame = frame_bytes(d);
         frames = SI_STAGE_BYTES / 4u;
         if (r->state == SI_RECORDING) {
             if (r->target - r->done < frame) {
                 finish(core, r, noErr);
+                if (r->generation == generation && r->state == SI_DRAINING) {
+                    continue;
+                }
                 return;
             }
             if (frames > (r->target - r->done) / frame) {
@@ -524,18 +790,23 @@ static void pump_ref(SICore *core, SIRef *r, int callbacks)
         read.capacity = 4u * frames;
         read.got = read.dropped = read.stalls = 0;
         err = drive(core, r, SOUND_RECORD_READ, &read, (uint32_t)sizeof read);
+        if (r->state == SI_DRAINING) {
+            if (err != 0 || read.got == 0) {
+                break;
+            }
+            continue; /* thrown away: the input runs on so that the driver's messages keep coming */
+        }
         if (err != 0) {
             if (core->background != 0 && !stalled_for_good(core, r)) {
                 break; /* left to the program's own calls */
             }
             finish(core, r, (int16_t)err);
-            return;
+            break;
         }
         if (read.got == 0) {
             /* paused: nothing is waited for, except inside a synchronous call, which nothing else would end */
             if (callbacks && (r->state == SI_RECORDING || !r->async) && stalled_for_good(core, r)) {
                 finish(core, r, siInputDeviceErr);
-                return;
             }
             break;
         }
@@ -550,16 +821,21 @@ static void pump_ref(SICore *core, SIRef *r, int callbacks)
         bytes = si_frames_to_output(r->stage, read.got / 4u, d->channels, d->size, d->twos, &peak);
         r->meter = (uint8_t)(!d->meter_on ? 0 : peak >= 0x8000 ? 255 : peak >> 7);
         if (r->to_file) {
-            err = si_host_file_write(core->context, r->file, r->stage, bytes);
-            if (err != 0) {
-                finish(core, r, (int16_t)err);
-                return;
+            if (!file_put(core, r, r->stage, bytes)) {
+                finish(core, r, SI_OVERFLOW_ERR); /* what is in the buffer is still written */
+                continue;
+            }
+            if (r->write_error != noErr) {
+                continue; /* ends at the top */
             }
         } else if (spb->bufferPtr != 0) {
             copy_bytes(spb->bufferPtr + r->done, r->stage, bytes);
         }
         r->done += bytes;
         r->heard = si_host_ticks(core->context);
+        if (r->to_file) {
+            file_service(core, r);
+        }
         if (callbacks && spb->interruptRoutine != 0) {
             si_host_interrupt(core->context, spb->interruptRoutine, spb,
                                  !r->to_file && spb->bufferPtr != 0 ? spb->bufferPtr + r->done - bytes : r->stage,
@@ -569,7 +845,9 @@ static void pump_ref(SICore *core, SIRef *r, int callbacks)
             }
         }
     }
-    r->pumping = 0;
+    if (r->generation == generation) {
+        r->pumping = 0;
+    }
 }
 
 void si_pump_background(SICore *core)
@@ -586,7 +864,7 @@ void si_pump(SICore *core)
     si_reap(core); /* also a reference with nothing to move: the input does not stay taken */
 
     for (i = 0; i < SI_MAX_REFS; i++) {
-        if (core->ref[i].used && !core->ref[i].closing) {
+        if (core->ref[i].used && (!core->ref[i].closing || core->ref[i].state == SI_DRAINING)) {
             pump_ref(core, &core->ref[i], 1);
         }
     }
@@ -644,6 +922,13 @@ static int16_t record(SICore *core, SPB *spb, int async, int to_file, int16_t fi
     if (target == 0 || target > SI_UNLIMITED) {
         target = SI_UNLIMITED;
     }
+    if (to_file) {
+        int16_t no_room = file_prepare(core, r, d, file);
+
+        if (no_room != noErr) {
+            return not_started(spb, no_room);
+        }
+    }
     start.rate = d->rate;
     device_levels(d, &start.levels);
     err = drive(core, r, SOUND_RECORD_START, &start, (uint32_t)sizeof start);
@@ -681,11 +966,14 @@ static int16_t record(SICore *core, SPB *spb, int async, int to_file, int16_t fi
         if (r->generation != generation) {
             break;
         }
-        stalled = r->done != before ? 0 : stalled + 1u;
+        stalled = r->done != before || r->state == SI_DRAINING ? 0 : stalled + 1u;
         if (stalled >= SI_STALL_LOOKS) {
             finish(core, r, siInputDeviceErr);
         } else if (si_host_idle(core->context) != 0) {
             finish(core, r, abortErr);
+        }
+        if (r->generation == generation && r->state == SI_DRAINING && may_wait(core)) {
+            finish(core, r, r->end_error); /* nothing else would end a synchronous call: write and wait */
         }
     }
     return spb->error;
@@ -750,7 +1038,7 @@ static void stop(SICore *core, SIRef *r)
         pay_stop(core, r);
         return;
     }
-    if (!r->pumping) {
+    if (!r->pumping && r->state != SI_DRAINING) {
         pump_ref(core, r, 0); /* may fill the buffer: then the recording ends by itself */
     }
     if (r->generation == generation) {
@@ -782,14 +1070,11 @@ int16_t si_close(SICore *core, int32_t refnum)
         r->closing = 0;
         return noErr; /* its program is gone: dropped */
     }
-    if (r->write) {
-        (void)drive(core, r, SOUND_RECORD_CLOSE, 0, 0);
-        si_host_release(core->context, r->stage);
-        r->stage = 0;
-        core->device[r->device].thru = 0; /* 'clos' has ended play through */
+    if (r->state == SI_DRAINING) {
+        r->close_after = 1; /* on the cooperative interrupt: closed when the last byte is written */
+        return noErr;
     }
-    r->used = 0;
-    r->closing = 0;
+    release_ref(core, r);
     return noErr;
 }
 
@@ -802,17 +1087,21 @@ void si_close_all(SICore *core)
 
     for (i = 0; i < SI_MAX_REFS; i++) {
         r = &core->ref[i];
-        if (!r->used || r->closing) {
+        if (!r->used || (r->closing && r->state != SI_DRAINING)) {
             continue;
         }
         end_recording(core, r, abortErr, 0); /* whoever is in the middle of this reference stops */
-        if (r->write) {
-            (void)drive(core, r, SOUND_RECORD_CLOSE, 0, 0);
-            si_host_release(core->context, r->stage);
-            r->stage = 0;
-            core->device[r->device].thru = 0;
+        if (r->in_flight != 0) {
+            /* its bytes and the block that describes it are this program's: the write ends first */
+            uint32_t since = si_host_ticks(core->context);
+
+            while (r->in_flight != 0 && si_host_ticks(core->context) - since < SI_WRITE_LIMIT_TICKS) {
+                si_host_wait(core->context);
+                file_poll(core, r);
+                r->ring_used = 0;
+            }
         }
-        r->used = 0;
+        release_ref(core, r);
     }
 }
 
@@ -883,16 +1172,6 @@ int16_t si_bytes_to_ms(SICore *core, int32_t refnum, int32_t *value)
     }
     *value = (int32_t)bytes_to_ms(&core->device[r->device], (uint32_t)*value);
     return noErr;
-}
-
-int16_t si_snd_record(const SICore *core, int to_file)
-{
-    if (device_count(core) == 0) {
-        return to_file ? (int16_t)SI_R1_SND_RECORD_TO_FILE : (int16_t)SI_R1_SND_RECORD;
-    }
-    /* NOT BUILT YET: the recording window (Record, Stop, Pause, Play, level, time, Cancel, Save), which 7.5.5
-     * shows for both calls. Until then they answer as if Cancel had been pressed (measured on 7.5.5: -128). */
-    return userCanceledErr;
 }
 
 /* ---- settings ---------------------------------------------------------------------------------------------- */

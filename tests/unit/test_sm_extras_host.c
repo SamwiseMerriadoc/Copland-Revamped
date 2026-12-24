@@ -18,7 +18,6 @@ static int checks, failures;
 int main(void)
 {
     static const uint32_t ids[4] = { 30, 10, 40, 20 };
-    static const uint16_t keys[3] = { 0x0180, 0x0D80, 0x0E80 }, bad[2] = { 0x0180, 0x0180 }, none[2] = { 0x0080, 0x0180 };
     static const uint8_t list[] = "\000\002" "\003Mic" "\002CD";
     uint8_t a[12 + 3 * 4], b[12 + 3 * 4];
     int order[4], i;
@@ -32,11 +31,6 @@ int main(void)
 
     sx_number(ids, 4, order);
     CHECK(order[0] == 1 && order[1] == 3 && order[2] == 0 && order[3] == 2, "numbered by id");
-
-    CHECK(sx_startup_possible(keys, 3), "three slots");
-    CHECK(!sx_startup_possible(bad, 2) && !sx_startup_possible(none, 2) && !sx_startup_possible(keys, 1),
-          "same slot, no slot, one monitor");
-    CHECK(sx_startup_index(keys, 3, 0x0D80) == 1 && sx_startup_index(keys, 3, 0x0F80) == -1, "stored screen");
 
     for (i = 0; i < (int)sizeof a; i++)
         a[i] = 0;

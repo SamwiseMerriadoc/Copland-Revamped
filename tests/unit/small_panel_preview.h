@@ -103,6 +103,10 @@ static void put_words(int h, int v, const char *s, const char *anchor)
             (unsigned)gLevel, (unsigned)gLevel, (unsigned)gLevel, gSmall ? 10 : 12, gSmall, anchor, h, v);
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s; /* the strings are MacRoman, ImageMagick reads UTF-8 */
+        if (c == 0xA1) {
+            fputs("\xC2\xB0", gOut); /* degree */
+            continue;
+        }
         if (c == 0xC9) {
             fputs("\xE2\x80\xA6", gOut); /* ellipsis */
             continue;

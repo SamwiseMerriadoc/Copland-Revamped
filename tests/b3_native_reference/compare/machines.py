@@ -214,6 +214,13 @@ class Machine:
     def events(self) -> list[dict]:
         return []
 
+    def _shutdown_after_failed_boot(self) -> None:
+        """For boot()'s except path: stop what this machine started; the boot error stays the one raised."""
+        try:
+            self.shutdown()
+        except Exception as exc:
+            print(f"[compare] shutdown after a failed boot also failed: {exc!r}", file=sys.stderr)
+
 
 # ---------------------------------------------------------------------------------------------- 68K reference
 class Ref68K(Machine):
@@ -241,10 +248,14 @@ class Ref68K(Machine):
         self._install_into(self.WORK / self.disk)
         shutil.copyfile(self.WORK / self.pram, self.WORK / "cmp_pram.img")
         env = dict(os.environ, S755_68K_WORK=str(self.WORK), DISK=self.disk, PRAM="cmp_pram.img", CD="none")
-        subprocess.run([str(TOOLS / "m68k/boot.sh")], env=env, check=True, capture_output=True)
-        time.sleep(25)
-        self.settle(300, 4)
-        self.note(step="boot", image=self.image)
+        try:
+            subprocess.run([str(TOOLS / "m68k/boot.sh")], env=env, check=True, capture_output=True)
+            time.sleep(25)
+            self.settle(300, 4)
+            self.note(step="boot", image=self.image)
+        except BaseException:
+            self._shutdown_after_failed_boot()
+            raise
 
     def shutdown(self) -> None:
         self._sh("stop.sh")
@@ -331,13 +342,17 @@ class RefPPC(Machine):
         # 256-colour starting state (plan §6.4): DingusPPC keeps the depth in its NVRAM/PRAM files
         shutil.copyfile(self.WORK / self.nvram, self.WORK / "nvram.bin")
         shutil.copyfile(self.WORK / self.pram, self.WORK / "pram.bin")
-        subprocess.run([str(TOOLS / "ppc/boot.sh"), "--hdd_img", self.disk], env=self._env(), check=True,
-                       capture_output=True)
-        time.sleep(20)
-        self.settle(300, 4)
-        self.key("ret")          # dismiss the Energy Saver notice shown at every boot (plan §3)
-        self.settle(30, 2)
-        self.note(step="boot", image=self.image)
+        try:
+            subprocess.run([str(TOOLS / "ppc/boot.sh"), "--hdd_img", self.disk], env=self._env(), check=True,
+                           capture_output=True)
+            time.sleep(20)
+            self.settle(300, 4)
+            self.key("ret")          # dismiss the Energy Saver notice shown at every boot (plan §3)
+            self.settle(30, 2)
+            self.note(step="boot", image=self.image)
+        except BaseException:
+            self._shutdown_after_failed_boot()
+            raise
 
     def shutdown(self) -> None:
         self._sh("stop.sh")
@@ -454,23 +469,25 @@ class Copland(Machine):
             self._install_into(src)
         self.s.cfg.golden_img = src
         if self.colors256:
-            self.panel, old_panel = self.find_panels(src)
-            if not self.panel and not old_panel:
-                raise RuntimeError('the disk has neither "Sounds & Monitors" nor Apple\'s Monitors panel: '
-                                   "cannot set 256 colours")
-        booted = self.s.start_and_boot_desktop()
-        self.s.drain(5.0, handle_llnub=True)
-        self.note(step="boot", image=str(self.image), booted=booted, stress_run=str(self.s.run_dir),
-                  image_sha256=E.sha256_file(self.image), provenance=self.s.provenance)
-        if self.colors256:
-            self.set_256_colors()
+            if not self.has_panel(src):
+                raise RuntimeError('the disk has no "Sounds & Monitors": cannot set 256 colours')
+        try:
+            booted = self.s.start_and_boot_desktop()
+            self.s.drain(5.0, handle_llnub=True)
+            self.note(step="boot", image=str(self.image), booted=booted, stress_run=str(self.s.run_dir),
+                      image_sha256=E.sha256_file(self.image), provenance=self.s.provenance)
+            if self.colors256:
+                self.set_256_colors()
+        except BaseException:
+            self._shutdown_after_failed_boot()
+            self.s = None               # done: a later shutdown() of the caller does nothing
+            raise
 
     PANEL_PATH = "Mac OS Folder:Control Panels:Sounds & Monitors"
-    OLD_PANEL_PATH = "Mac OS 8 Applications:MonitorsCP.ppc"
 
     @staticmethod
-    def find_panels(image: Path) -> tuple[bool, bool]:
-        """(our panel, Apple's) on the disk, read without writing it. Only the leaf nodes the catalog still
+    def has_panel(image: Path) -> bool:
+        """Whether "Sounds & Monitors" is on the disk, read without writing it. Only the leaf nodes the catalog still
         chains together count: a freed node keeps the records of files deleted since."""
         sys.path.insert(0, str(REPO / "tools/image-analysis"))
         import b2s_golden_patcher as gp  # noqa: E402
@@ -487,7 +504,7 @@ class Copland(Machine):
                 ct[512 * i + 8] = 0
         _, files = gp._parse_catalog_raw(ct)
         below = {f.path.split(":", 1)[-1] for f in files}
-        return Copland.PANEL_PATH in below, Copland.OLD_PANEL_PATH in below
+        return Copland.PANEL_PATH in below
 
     @staticmethod
     def strip_levels(png: Path) -> tuple[list[int], bool]:
@@ -504,39 +521,28 @@ class Copland(Machine):
         return levels, red
 
     def set_256_colors(self) -> None:
-        """Plan §6.4: Copland at 256 colours for 68K comparison runs (the golden stays untouched), set in our
-        "Sounds & Monitors" panel; Apple's Monitors panel only on disks from before it. Positions from
-        source/copland/system/sounds_monitors.c: content at 104,60; kDepthList rows of 12 from 85, the first
-        "Black & White"; the 7100 (PDM) also has 4 and 16 colours, so 256 is its row 3, elsewhere row 1."""
+        """Plan §6.4: Copland at 256 colours for 68K comparison runs (the golden stays untouched), set in the
+        "Sounds & Monitors" panel. Positions from source/copland/system/sounds_monitors.c: content at 104,60;
+        kDepthList rows of 12 from 85, the first "Black & White"; the 7100 (PDM) also has 4 and 16 colours, so
+        256 is its row 3, elsewhere row 1."""
         s = self.s
-        if not self.panel:
-            print('no "Sounds & Monitors" on this disk: using Apple\'s Monitors panel (for old disks only)')
-            if self.machine in ("pm6100", "pm7100", "pm8100"):
-                print("WARNING: on a Power Mac 7100 that panel's click gives Black & White, not 256 colours")
-            s.open_by_name("copland", 4.0)
-            s.open_by_name("mac os 8", 4.0)
-            s.open_by_name("mon", 10.0)
-            s.seek_click(116, 145, wait=3.0)
-            s.seek_click(190, 127, wait=3.0)
-            self.shot("00_monitors_256")
-        else:
-            row = 3 if self.machine in ("pm6100", "pm7100", "pm8100") else 1
-            s.open_by_name("copland", 4.0)
-            s.open_by_name("mac os f", 4.0)
-            s.open_by_name("control p", 4.0)
-            s.open_by_name("sounds", 10.0)
-            s.seek_click(104 + 140, 60 + 85 + 1 + row * 12 + 6, wait=3.0)
-            levels, red = self.strip_levels(self.shot("00_monitors_256"))
-            if not red or not all(10 <= n <= 24 for n in levels):
-                raise RuntimeError("the screen is not at 256 colours: the panel's colour strip shows "
-                                   f"{'/'.join(map(str, levels))} levels{'' if red else ', not in colour'} "
-                                   "(16 expected; see 00_monitors_256.png)")
+        row = 3 if self.machine in ("pm6100", "pm7100", "pm8100") else 1
+        s.open_by_name("copland", 4.0)
+        s.open_by_name("mac os f", 4.0)
+        s.open_by_name("control p", 4.0)
+        s.open_by_name("sounds", 10.0)
+        s.seek_click(104 + 140, 60 + 85 + 1 + row * 12 + 6, wait=3.0)
+        levels, red = self.strip_levels(self.shot("00_monitors_256"))
+        if not red or not all(10 <= n <= 24 for n in levels):
+            raise RuntimeError("the screen is not at 256 colours: the panel's colour strip shows "
+                               f"{'/'.join(map(str, levels))} levels{'' if red else ', not in colour'} "
+                               "(16 expected; see 00_monitors_256.png)")
         s.cmd_key("w")
         s.drain(2.0, handle_llnub=True)
         for _ in range(4):
             s.cmd_key("w")
             s.drain(0.6, handle_llnub=True)
-        self.note(step="set_256_colors", panel="Sounds & Monitors" if self.panel else "Monitors")
+        self.note(step="set_256_colors", panel="Sounds & Monitors")
 
     def shutdown(self) -> None:
         if self.s:

@@ -23,6 +23,17 @@
     "GetNextProcess": "InterfaceLib",
     "GetProcessInformation": "InterfaceLib",
     "LMSetDoubleTime": "InterfaceLib",
+    "CurResFile": "InterfaceLib",
+    "UseResFile": "InterfaceLib",
+    "ResError": "InterfaceLib",
+    "FSpOpenResFile": "InterfaceLib",
+    "CloseResFile": "InterfaceLib",
+    "Get1Resource": "InterfaceLib",
+    "FollowFinderAlias": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "SetEOF": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
     "LMSetCaretTime": "InterfaceLib"
   },
   "exports": []

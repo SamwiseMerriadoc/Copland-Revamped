@@ -394,6 +394,16 @@ If they do not match, see Part 13.
 
 ## Part 10. Start the two Macs
 
+> **Note (2026-12-24).** STRESS-07 of the current project tree opens the "Sounds & Monitors" panel. The disks
+> that Part 9 makes do not have it, so the current test reports `PANEL_NOT_OPENED` on them. Before the two test
+> commands, switch the project folder to the tree that fits this guide (13 December 2026):
+>
+> ```bash
+> cd ~/Copland-Restore && git checkout da12cef1
+> ```
+>
+> Git prints a note about a "detached HEAD"; that is expected. After Part 11, go back with `git checkout -`.
+
 Each command below starts one emulated Mac, boots Copland to the desktop, opens the Monitors control
 panel and changes the screen's colour depth several times (this is stress test "STRESS-07"), takes
 screenshots, and then shuts the Mac down. Each one takes about **3 minutes**. Nothing appears on
@@ -588,6 +598,9 @@ Results:
 own `hfsutils` and `binutils-m68k-linux-gnu` 2.42): both Part 9 commands, run exactly as
 written, gave the two fingerprints above; and the 68K test program for Part 12 came out byte-identical
 to the project's. Parts 7 and 10 did not change in this update and were not repeated.
+
+**24 December 2026:** the note in Part 10 was added. The `git checkout da12cef1` step has not been run in the
+test container, and the results above are from the trees of the dates given.
 
 See the notes in [`development-log.md`](../progress/development-log.md). The full Part 12 suite was
 not run inside the test container; its expected result is the project's own (runs `20261201_164300`

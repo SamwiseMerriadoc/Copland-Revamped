@@ -342,5 +342,117 @@ class RunnerOptionTests(unittest.TestCase):
                 cs.assert_not_called()
 
 
+def _have_pil() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("PIL") is not None
+
+
+class StressScriptChecksTests(unittest.TestCase):
+    """The stress and smoke scripts' picture checks and verdicts (2026-12-24), on small made-up 640x480
+    pictures; the numbers are those of the pm7500 runs of 2026-12-24."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+        import copland_stress_env
+        import run_b2s_standardized_stress
+        import smoke_verify_env
+        cls.E, cls.S, cls.M = copland_stress_env, run_b2s_standardized_stress, smoke_verify_env
+
+    def setUp(self):
+        import tempfile
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._td.name)
+        self.addCleanup(self._td.cleanup)
+
+    def picture(self, name, boxes):
+        from PIL import Image, ImageDraw
+        im = Image.new("RGB", (640, 480), (220, 220, 220))
+        d = ImageDraw.Draw(im)
+        for x, y, w, h, colour in boxes:
+            d.rectangle((x, y, x + w - 1, y + h - 1), fill=colour)
+        im.save(self.tmp / name)
+        return self.tmp / name
+
+    @unittest.skipUnless(_have_pil(), "Pillow not installed")
+    def test_finder_menu_bar(self):
+        black = (0, 0, 0)
+        finder = self.picture("f.png", [(42, 4, 22, 10, black), (155, 4, 70, 10, black)])
+        pointer = self.picture("p.png", [(42, 4, 22, 10, black), (155, 4, 70, 10, black), (41, 2, 4, 5, black),
+                                         (100, 200, 300, 100, black)])
+        slideshow = self.picture("g.png", [(42, 4, 22, 10, black), (113, 4, 30, 10, black),
+                                           (141, 4, 46, 10, black), (199, 4, 36, 10, black)])
+        self.assertTrue(self.E.finder_in_front(finder, finder))
+        self.assertTrue(self.E.finder_in_front(finder, pointer))     # the pointer and a window do not matter
+        self.assertFalse(self.E.finder_in_front(finder, slideshow))
+        self.assertGreater(self.E.finder_menu_difference(finder, slideshow), 0.1)
+
+    @unittest.skipUnless(_have_pil(), "Pillow not installed")
+    def test_colour_strip_saturation_ignores_the_slide(self):
+        slide = (0, 0, 640, 480, (0, 0, 0))
+        grey = self.picture("grey.png", [slide, (143, 223, 140, 15, (128, 128, 128))])
+        colour = self.picture("colour.png", [slide, (143, 223, 140, 15, (255, 127, 127))])
+        self.assertEqual(self.E.colour_strip_saturation(grey), 0.0)
+        self.assertGreater(self.E.colour_strip_saturation(colour), 0.2)
+        self.assertLess(self.E.frame_saturation(colour), 0.05)       # what the whole screen said
+
+    @unittest.skipUnless(_have_pil(), "Pillow not installed")
+    def test_colour_strip_levels_wants_three_ramps(self):
+        def bands(name, colour_of):
+            return self.picture(name, [(143 + x, 223 + 5 * b, 1, 5, colour_of(b, x * 255 // 139))
+                                       for b in range(3) for x in range(140)])
+
+        def one(band, v):
+            return tuple(v if c == band else 0 for c in range(3))
+
+        levels = self.E.colour_strip_levels
+        self.assertEqual(levels(bands("colours.png", one)), [140, 140, 140])
+        self.assertEqual(levels(bands("greys.png", lambda b, v: (v, v, v))), [140, 140, 140])
+        self.assertEqual(levels(bands("steps.png", lambda b, v: one(b, v // 17 * 17))), [16, 16, 16])
+        # the mouse pointer over part of one band changes nothing
+        pointed = bands("pointer.png", one)
+        from PIL import Image, ImageDraw
+        im = Image.open(pointed).convert("RGB")
+        ImageDraw.Draw(im).rectangle((249, 223, 258, 227), fill=(0, 0, 0))
+        im.save(pointed)
+        self.assertGreaterEqual(min(levels(pointed)), 10)
+        # many colours, but no ramps of one channel: what a coloured picture behind shows
+        self.assertEqual(levels(bands("slide.png", lambda b, v: (255, v, 219 - v // 2))), [0, 0, 0])
+        self.assertEqual(levels(bands("down.png", lambda b, v: one(b, 255 - v))), [0, 0, 0])
+        self.assertEqual(levels(bands("mixed.png", lambda b, v: one(b, v) if b else (v, v, v))), [0, 0, 0])
+
+    @unittest.skipUnless(_have_pil(), "Pillow not installed")
+    def test_about_window_empty_or_filled(self):
+        black = (0, 0, 0)
+        title = (130, 62, 115, 5, black)                              # 575 dark pixels
+        empty = self.picture("e.png", [title, (133, 140, 33, 16, black)])      # 528: the scroll bar
+        filled = self.picture("a.png", [title, (133, 140, 150, 16, black)])    # 2400: name, memory, list
+        self.assertFalse(self.E.about_window_filled(empty))
+        self.assertTrue(self.E.about_window_filled(filled))
+        self.assertFalse(self.E.about_window_filled(self.picture("none.png", [])))
+
+    def test_verdicts(self):
+        step, target = self.S.panel_step_verdict, self.S.target_verdict
+        self.assertEqual(step("SURVIVED", True), "SURVIVED")
+        self.assertEqual(step("SURVIVED", False), "PANEL_NOT_OPENED")
+        self.assertEqual(step("SURVIVED", False, False), "FINDER_NOT_IN_FRONT")
+        self.assertEqual(step("FATAL_EXCEPTION", False, False), "FATAL_EXCEPTION")
+        self.assertEqual(target("SURVIVED", False), "TARGET_NOT_EXERCISED")
+        self.assertEqual(target("SURVIVED", True), "SURVIVED")
+        self.assertEqual(target("PANEL_NOT_OPENED", False), "PANEL_NOT_OPENED")
+
+    def test_smoke_counts_only_the_about_assert_as_known(self):
+        about = ('Assert Failed, Component\t"txto"\rAssert\t"textObjectListH != 0"\rException\t'
+                 '"NIL_TEXT_OBJECT_LIST"\rFile ":TextObjectUtilitiesBlue.c"; Line 172 #')
+        events = [{"type_hex": "0x0451", "msg": about}]
+        self.M.mark_smoke_known(events)
+        self.assertEqual(self.E.classify_llnub_events(events)[0], "SURVIVED")
+        self.assertEqual(self.E.classify_llnub_events(events, count_known_benign=True)[0], "DEBUG_ASSERT_HALT")
+        other = [{"type_hex": "0x0451", "msg": about.replace("Line 172", "Line 173")}]
+        self.M.mark_smoke_known(other)
+        self.assertEqual(self.E.classify_llnub_events(events + other)[0], "DEBUG_ASSERT_HALT")
+        self.assertIsNone(self.E.known_benign_id(about))              # not in the list the other suites use
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

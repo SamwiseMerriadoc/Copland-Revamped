@@ -249,6 +249,13 @@ void ch_stage4b_test_finder_sleep(const ch_buf *fork, const char *sha_in_overrid
 /* finder_resolve_alias_tokens (F-70): the Finder's data fork after finder_sleep_item. NULL overrides = the pins. */
 void ch_stage4b_test_finder_resolve(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                     ch_buf *out);
+/* finder_apple_menu_folder_alias_submenu (F-70 family): the Finder fork through the op; empty override sha = skip that pin. */
+void ch_stage4b_test_finder_fsub(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                 ch_buf *out);
+/* themes_default_menu_scroll_arrows: "Default Theme"'s resource fork through the op. sha_in NULL = the real pins; else
+ * sha_in/sha_out are the test fork's own hashes and sha_layo (NULL or two strings) pin its old 'layo' 0x100/0x101. */
+void ch_stage4b_test_theme_arrows(const ch_buf *fork, const char *sha_in, const char *sha_out, const char *const *sha_layo,
+                                  ch_buf *out);
 /* finder_apple_menu_doc_to_finder (F-70): one word; sha_override as for the About patch. */
 void ch_stage4b_test_finder_apmenu_patch(ch_buf *fork, const char *sha_override);
 /* privateinterfacelib_fragregisterfilelibs (F-43): adds the re-export to the loader-only fork; max_len = the fork's
@@ -313,6 +320,12 @@ void ch_stage4b_test_sound_component_patch(const ch_buf *fork, ch_buf *rsrc, con
 /* systemprocess_one_finder (F-55): the SystemProcess data fork to *out; NULL overrides = the real pins. */
 void ch_stage4b_test_one_finder_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                       ch_buf *out);
+
+/* kernelcore_msg_timer_cancel (failure F-71): the three-site KernelCore patch on a synthetic fork whose
+ * section-0 container offset is read from the PEF header at +60. NULL overrides = the real input and
+ * output SHA-256. ch_die (exit 1) on a wrong hash, wrong bytes at any site, or a result with another hash;
+ * nothing is written unless every site matches. */
+void ch_stage4b_test_kcore_timer(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
 /* Run one operation of the table by name on the image in *work, as the apply loop does. */
 void ch_stage4b_test_run_op(const char *name, ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in);

@@ -9,6 +9,7 @@
  *  3. the three Energy times, through our Power library: the starting times (screen 15 minutes, disk 30
  *     minutes, sleep never), each replaced by its line of "Energy Preferences".
  *  4. double-click time and caret time ("Mouse Preferences", "General Controls Preferences").
+ *  5. the theme in use ("Appearance Panel Preferences")
  * For 1 and 2 a missing file or key means that nothing is done; without a library that part is left out. It
  * never sounds or shows an error.
  *
@@ -159,6 +160,14 @@ static void mouse_and_general_controls(void)
         LMSetCaretTime((uint32_t)ticks);
 }
 
+#include "appearance_theme_files.h"
+
+/* "Appearance": records the theme that the system started with, for the panel to read. */
+static void theme_in_use(void)
+{
+    ap_record_start();
+}
+
 void ControlPanelsStartupMain(void)
 {
     for (int i = 0; !finder_runs(); i++) {
@@ -170,4 +179,5 @@ void ControlPanelsStartupMain(void)
     sounds_and_monitors();
     energy();
     mouse_and_general_controls();
+    theme_in_use();
 }

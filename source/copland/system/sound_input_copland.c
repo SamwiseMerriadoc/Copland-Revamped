@@ -32,10 +32,12 @@
  * queue and the driver's owner check already end with the process. A kernel ID is not given out again while
  * the machine is up: a freed one comes back with a higher generation number.
  */
+#include <stddef.h>
 #include <stdint.h>
 
 #include "sound_family.h"
 #include "sound_input_core.h"
+#include "sound_recorder.h"
 
 typedef int16_t OSErr;
 
@@ -45,6 +47,11 @@ extern void *NewPtrSysClear(int32_t bytes);
 extern uint8_t **NewHandle(int32_t bytes);
 extern int32_t GetHandleSize(uint8_t **handle);
 extern OSErr FSWrite(int16_t file, int32_t *count, const void *buffer);
+extern OSErr PBWriteAsync(void *block);
+/* Kernel. 8: "is this the program's cooperative task", the question PBWriteSync itself asks (PBWriteAsync asks
+ * 0x18: that task or the cooperative interrupt's). */
+extern uint8_t IsCurrentExecutionSafe(uint32_t levels);
+extern OSErr GetFPos(int16_t file, int32_t *position);
 extern int32_t CallUniversalProc(void *routine, uint32_t procInfo, ...);
 extern int32_t DelayFor(int32_t duration); /* Kernel: a positive duration is milliseconds */
 extern OSErr GetCurrentProcess(SIProgram *program);
@@ -80,6 +87,18 @@ extern void SetEmulatorRegisterMultiple(uint32_t mask, const uint32_t *registers
 #define SI_PROC_INTERRUPT  (2u | (19u << 11) | (23u << 16) | (2u << 21) | (7u << 26))
 
 static SICore s_core;
+static SIFileBlock s_block[SI_MAX_REFS]; /* one write at a time for each reference */
+
+/* The offsets the File Manager reads. Only where pointers have the target's size; MSVC never sees this. */
+#if defined(__powerpc__) && !defined(__powerpc64__)
+typedef char si_block_result[offsetof(SIFileBlock, result) == 16 ? 1 : -1];
+typedef char si_block_refnum[offsetof(SIFileBlock, refnum) == 24 ? 1 : -1];
+typedef char si_block_buffer[offsetof(SIFileBlock, buffer) == 32 ? 1 : -1];
+typedef char si_block_request[offsetof(SIFileBlock, request) == 36 ? 1 : -1];
+typedef char si_block_actual[offsetof(SIFileBlock, actual) == 40 ? 1 : -1];
+typedef char si_block_mode[offsetof(SIFileBlock, pos_mode) == 44 ? 1 : -1];
+typedef char si_block_size[sizeof(SIFileBlock) == 80 ? 1 : -1];
+#endif
 static int s_ready;
 #define REPLY_BYTES ((uint32_t)sizeof(SoundRecordReply) + SOUND_RECORD_DATA_BYTES)
 static uint32_t *s_reply; /* made at the first recording: most programs never record */
@@ -269,12 +288,70 @@ void si_host_interrupt(void *context, SIInterruptUPP routine, SPB *spb, void *da
     SetEmulatorRegisterMultiple(SI_ALL_REGISTERS, registers);
 }
 
-int32_t si_host_file_write(void *context, int16_t file, const void *data, uint32_t bytes)
+/* PBWriteAsync, never FSWrite: this runs on the cooperative interrupt task too, where Devices allows only the
+ * asynchronous call. Without a completion routine the File Manager's server puts the result into the block
+ * itself, so looking at the block is enough and nothing of ours is ever called back. */
+int32_t si_host_write_begin(void *context, int slot, int16_t file, const void *data, uint32_t bytes)
 {
-    int32_t count = (int32_t)bytes;
+    SIFileBlock *block = &s_block[slot];
+    volatile uint8_t *at = (volatile uint8_t *)block;
+    uint32_t i;
+    int16_t err;
 
     (void)context;
-    return FSWrite(file, &count, data);
+    if (block->result > 0) {
+        return SI_OVERFLOW_ERR; /* never touch a block that is under way (the core does not pick such a slot) */
+    }
+    for (i = 0; i < (uint32_t)sizeof *block; i++) {
+        at[i] = 0; /* volatile: no call to memset */
+    }
+    block->refnum = file;
+    block->buffer = data;
+    block->request = (int32_t)bytes;
+    err = PBWriteAsync(block);
+    if (err != 0 && block->result > 0) {
+        block->result = err; /* not taken, so nothing will ever end it: the slot must not stay busy */
+    }
+    return err;
+}
+
+int si_host_write_busy(void *context, int slot)
+{
+    (void)context;
+    return s_block[slot].result > 0;
+}
+
+int32_t si_host_write_state(void *context, int slot, uint32_t *written)
+{
+    const SIFileBlock *block = &s_block[slot];
+    int16_t result = block->result;
+
+    (void)context;
+    if (result > 0) {
+        return 1;
+    }
+    *written = block->actual > 0 ? (uint32_t)block->actual : 0u;
+    return result;
+}
+
+void si_host_wait(void *context)
+{
+    (void)context;
+    (void)DelayFor(1);
+}
+
+int si_host_own_task(void *context)
+{
+    (void)context;
+    return IsCurrentExecutionSafe(8u) != 0;
+}
+
+uint32_t si_host_file_position(void *context, int16_t file)
+{
+    int32_t position = 0;
+
+    (void)context;
+    return GetFPos(file, &position) == 0 && position > 0 ? (uint32_t)position : 0u;
 }
 
 /* Between two looks of a synchronous recording: let others run. It is never given up: like the input DMA of
@@ -563,23 +640,16 @@ OSErr SPBBytesToMilliseconds(int32_t inRefNum, int32_t *byteCount)
     return leave(si_bytes_to_ms(enter(), inRefNum, byteCount));
 }
 
-/* 'corner' is a Point: four bytes by value, one register. */
+/* The recording window (sound_recorder.h). Not between enter() and leave(): the window stays up for as long as
+ * the user likes and makes the calls above itself. 'corner' is a Point: four bytes by value, one register. */
 OSErr SndRecord(void *filterProc, uint32_t corner, uint32_t quality, void *sndHandle)
 {
-    (void)filterProc;
-    (void)corner;
-    (void)quality;
-    (void)sndHandle;
-    return leave(si_snd_record(enter(), 0));
+    return sr_mac_record(filterProc, corner, quality, (void ***)sndHandle);
 }
 
 OSErr SndRecordToFile(void *filterProc, uint32_t corner, uint32_t quality, int16_t fRefNum)
 {
-    (void)filterProc;
-    (void)corner;
-    (void)quality;
-    (void)fRefNum;
-    return leave(si_snd_record(enter(), 1));
+    return sr_mac_record_to_file(filterProc, corner, quality, fRefNum);
 }
 
 /* SoundBundle has a routine of its own for this one; it is here for the library's own use. */

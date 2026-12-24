@@ -28,7 +28,7 @@ from copland_stress_env import (  # noqa: E402
     hfs_catalog_summary,
     xdo,
 )
-from run_b2s_standardized_stress import format_fault_summary  # noqa: E402
+from run_b2s_standardized_stress import format_fault_summary, target_verdict  # noqa: E402
 
 
 def _click_at(s: CoplandStressSession, x: int, y: int, wait: float = 1.2) -> None:
@@ -205,7 +205,8 @@ def run_stress_12_trash_files_hfs_delete() -> dict[str, Any]:
     # >= 3 folders + the duplicated folder and its 3 applications = 7 new catalog IDs
     evidence["target_exercised"] = bool(evidence["cnids_consumed"] >= 7 and not leftovers
                                         and not evidence["catalog_error"])
-    report = s.save_report({"id": "STRESS-12", "steps": steps_log, "evidence": evidence})
+    verdict = target_verdict(verdict, evidence["target_exercised"])
+    report = s.save_report({"id": "STRESS-12", "steps": steps_log, "evidence": evidence, "verdict": verdict})
     return {
         "id": "STRESS-12",
         "name": "Trash-with-Files & HFS Deletion Torture (128 MB, 601)",

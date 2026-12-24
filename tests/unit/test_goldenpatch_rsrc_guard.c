@@ -50,6 +50,7 @@
 # define fd_fileno(f) fileno(f)
 #endif
 
+#include "coplandhost/hfs_write.h"
 #include "coplandhost/rsrc.h"
 #include "coplandhost/sha256.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
@@ -1716,6 +1717,271 @@ static void case_soundbundle_patch_ok(void)
     }
     g_hook_returned = 1;
 }
+
+/* ------------------------------------------------------------------ kernelcore_msg_timer_cancel (failure F-71)
+ * A synthetic KernelCore data fork: section 0 (code) at container offset 0x80, 0x60000 B long, a word
+ * pattern that differs everywhere, with the three sites of the operation (code+0x4A14: 28 zero bytes, and
+ * the two `li r3,1; clrlwi r3,r3,24` pairs at code+0x57644 and code+0x572E0). The real SHA-256 cannot be
+ * matched, so the cases substitute the fork's own hash (input) and the hash of an independently built
+ * expected fork (output). The expected words are written out here independently of stage4b.c: the three
+ * branch words come from kt_branch below, not from ch_ppc_branch. No Apple bytes are in this test. */
+#define KT_CODE_OFF 0x80u
+#define KT_CODE_LEN 0x60000u
+#define KT_STUB 0x4A14u
+#define KT_RECV 0x57644u
+#define KT_SEND 0x572E0u
+#define KT_CANCEL 0xE318u /* CancelSyncTimer, code-relative */
+
+/* b / bl: opcode 18, 24-bit word displacement (signed), AA = 0, LK = link; independent of ch_ppc_branch */
+static uint32_t kt_branch(uint32_t from, uint32_t to, int link)
+{
+    int64_t d = (int64_t)to - (int64_t)from;
+    if (d % 4 != 0 || d < -(1 << 25) || d >= (1 << 25)) {
+        fprintf(stderr, "kt_branch: displacement %lld cannot be encoded\n", (long long)d);
+        exit(2);
+    }
+    return (18u << 26) | ((uint32_t)(d & 0x03FFFFFC)) | (link ? 1u : 0u);
+}
+
+static const uint32_t kt_stub_head[6] = { 0x80A10044u, 0x88C5000Cu, 0x2C060000u, 0x4D820020u, 0x80610038u,
+                                          0x8881003Cu };
+
+static void kt_fork(ch_buf *b, int corrupt)
+{
+    uint8_t *p;
+    size_t i;
+    ch_buf_init(b);
+    ch_buf_zero(b, KT_CODE_OFF + KT_CODE_LEN);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, KT_CODE_LEN, KT_CODE_LEN, KT_CODE_LEN, KT_CODE_OFF, 0);
+    for (i = 0; i < KT_CODE_LEN; i += 4)
+        put32(p + KT_CODE_OFF + i, 0x60000000u + (uint32_t)i);
+    for (i = 0; i < 32; i += 4) /* the zero run 0x4A14..0x4A33 */
+        put32(p + KT_CODE_OFF + KT_STUB + i, 0);
+    put32(p + KT_CODE_OFF + KT_RECV, 0x38600001u);
+    put32(p + KT_CODE_OFF + KT_RECV + 4, 0x5463063Eu);
+    put32(p + KT_CODE_OFF + KT_SEND, 0x38600001u);
+    put32(p + KT_CODE_OFF + KT_SEND + 4, 0x5463063Eu);
+    if (corrupt == 1)
+        p[KT_CODE_OFF + KT_RECV + 7] ^= 0x01; /* the receive handler's clrlwi */
+    if (corrupt == 2)
+        p[KT_CODE_OFF + KT_SEND + 3] ^= 0x01; /* the send handler's li */
+    if (corrupt == 3)
+        p[KT_CODE_OFF + KT_STUB + 27] = 0x04; /* the stub run is not all zero (last byte) */
+    if (corrupt == 4)
+        p[KT_CODE_OFF + KT_STUB] = 0x01; /* the stub run is not all zero (first byte) */
+}
+
+/* expected result, built from the independent words */
+static void kt_expected(ch_buf *e, const ch_buf *b)
+{
+    size_t i;
+    ch_buf_init(e);
+    ch_buf_put(e, b->p, b->len);
+    for (i = 0; i < 6; i++)
+        put32(e->p + KT_CODE_OFF + KT_STUB + 4 * i, kt_stub_head[i]);
+    put32(e->p + KT_CODE_OFF + KT_STUB + 24, kt_branch(KT_STUB + 24, KT_CANCEL, 0));
+    put32(e->p + KT_CODE_OFF + KT_RECV, kt_branch(KT_RECV, KT_STUB, 1));
+    put32(e->p + KT_CODE_OFF + KT_RECV + 4, 0x38600001u);
+    put32(e->p + KT_CODE_OFF + KT_SEND, kt_branch(KT_SEND, KT_STUB, 1));
+    put32(e->p + KT_CODE_OFF + KT_SEND + 4, 0x38600001u);
+}
+
+/* all-or-nothing: on a refusal (ch_die) the buffer must be exactly as it was handed over; checked at exit */
+static ch_buf g_kt_orig;
+static ch_buf *g_kt_live;
+static void kt_untouched_atexit(void)
+{
+    if (g_kt_live && (g_kt_live->len != g_kt_orig.len ||
+                      memcmp(g_kt_live->p, g_kt_orig.p, g_kt_orig.len) != 0)) {
+        fprintf(stderr, "kct: the refused buffer was modified\n");
+        g_hook_returned = 1; /* the verdict then reports "guard did not fire" and fails the case */
+    }
+}
+
+static void kt_refusal(int corrupt, int bad_hash, int bad_result, int twice)
+{
+    static ch_buf b;
+    char sha[65], other[65];
+    kt_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    memset(other, '0', 64);
+    other[64] = '\0';
+    ch_buf_init(&g_kt_orig);
+    ch_buf_put(&g_kt_orig, b.p, b.len);
+    g_kt_live = bad_result ? NULL : &b;
+    atexit(kt_untouched_atexit);
+    if (twice) {
+        ch_buf e;
+        kt_expected(&e, &b);
+        ch_sha256_hex(e.p, e.len, other);
+        ch_stage4b_test_kcore_timer(&b, sha, other); /* first run succeeds */
+        ch_sha256_hex(b.p, b.len, sha);              /* the patched file is the new "input" */
+        ch_buf_free(&g_kt_orig);
+        ch_buf_init(&g_kt_orig);
+        ch_buf_put(&g_kt_orig, b.p, b.len);
+        ch_stage4b_test_kcore_timer(&b, sha, other); /* second run must refuse */
+    } else {
+        ch_stage4b_test_kcore_timer(&b, bad_hash ? NULL : sha, bad_result ? other : NULL);
+    }
+    g_hook_returned = 1;
+}
+
+static void case_kct_wrong_hash(void) { kt_refusal(0, 1, 0, 0); }
+static void case_kct_wrong_recv(void) { kt_refusal(1, 0, 0, 0); }
+static void case_kct_wrong_send(void) { kt_refusal(2, 0, 0, 0); }
+static void case_kct_wrong_stub_last(void) { kt_refusal(3, 0, 0, 0); }
+static void case_kct_wrong_stub_first(void) { kt_refusal(4, 0, 0, 0); }
+/* right bytes but the result is pinned to another hash: refused. The in-memory buffer is already patched
+ * when this check fires; the apply function dies before writing the fork back (the next case is the
+ * exit-time check of the buffer for the refusals that fire before any write). */
+static void case_kct_twice(void) { kt_refusal(0, 0, 0, 1); }
+static void case_kct_wrong_result(void) { kt_refusal(0, 0, 1, 0); }
+
+static void case_kct_patch_ok(void)
+{
+    ch_buf b, e;
+    char sha_in[65], sha_out[65];
+    size_t i, diff = 0;
+    kt_fork(&b, 0);
+    kt_expected(&e, &b);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_kcore_timer(&b, sha_in, sha_out);
+    if (b.len != e.len || memcmp(b.p, e.p, e.len) != 0) {
+        fprintf(stderr, "kct_patch_ok: the result is not the expected fork\n");
+        return;
+    }
+    {
+        ch_buf orig;
+        kt_fork(&orig, 0);
+        for (i = 0; i < b.len; i++)
+            if (b.p[i] != orig.p[i]) {
+                size_t c = i - KT_CODE_OFF;
+                if (!((c >= KT_STUB && c < KT_STUB + 28) || (c >= KT_RECV && c < KT_RECV + 8) ||
+                      (c >= KT_SEND && c < KT_SEND + 8))) {
+                    fprintf(stderr, "kct_patch_ok: byte at code+0x%lx outside the sites changed\n",
+                            (unsigned long)c);
+                    return;
+                }
+                diff++;
+            }
+        if (diff == 0 || diff > 44) {
+            fprintf(stderr, "kct_patch_ok: %lu bytes differ (expected 1..44)\n", (unsigned long)diff);
+            return;
+        }
+        /* the four bytes after the stub stay zero */
+        for (i = 28; i < 32; i++)
+            if (b.p[KT_CODE_OFF + KT_STUB + i] != 0) {
+                fprintf(stderr, "kct_patch_ok: the padding after the stub changed\n");
+                return;
+            }
+    }
+    g_hook_returned = 1;
+}
+
+/* independent recomputation of the three branch words, and of what they mean */
+static void case_kct_branch_words(void)
+{
+    ch_buf b, e;
+    uint32_t w_stub = kt_branch(KT_STUB + 24, KT_CANCEL, 0);
+    uint32_t w_recv = kt_branch(KT_RECV, KT_STUB, 1);
+    uint32_t w_send = kt_branch(KT_SEND, KT_STUB, 1);
+    int32_t li;
+
+    if (w_stub != 0x480098ECu || w_recv != 0x4BFAD3D1u || w_send != 0x4BFAD735u) {
+        fprintf(stderr, "kct_branch_words: %08x %08x %08x\n", (unsigned)w_stub, (unsigned)w_recv,
+                (unsigned)w_send);
+        return;
+    }
+    /* decode the patched fork: each branch lands where it must */
+    kt_fork(&b, 0);
+    kt_expected(&e, &b);
+    li = (int32_t)(get32(e.p + KT_CODE_OFF + KT_RECV) & 0x03FFFFFCu);
+    if (li & 0x02000000)
+        li -= 0x04000000;
+    if ((uint32_t)((int32_t)KT_RECV + li) != KT_STUB || (get32(e.p + KT_CODE_OFF + KT_RECV) & 3u) != 1u) {
+        fprintf(stderr, "kct_branch_words: receive bl does not reach the stub\n");
+        return;
+    }
+    li = (int32_t)(get32(e.p + KT_CODE_OFF + KT_SEND) & 0x03FFFFFCu);
+    if (li & 0x02000000)
+        li -= 0x04000000;
+    if ((uint32_t)((int32_t)KT_SEND + li) != KT_STUB || (get32(e.p + KT_CODE_OFF + KT_SEND) & 3u) != 1u) {
+        fprintf(stderr, "kct_branch_words: send bl does not reach the stub\n");
+        return;
+    }
+    /* the runtime addresses, checked by the compiler (as an "if" this is MSVC's C4127) */
+#if KT_CANCEL + 0xC0002000u != 0xC0010318u || KT_RECV + 0xC0002000u != 0xC0059644u || \
+    KT_SEND + 0xC0002000u != 0xC00592E0u
+#error "kct_branch_words: runtime addresses"
+#endif
+    g_hook_returned = 1;
+}
+
+/* the real file (COPLAND_TEST_KERNELCORE_EVNT: KernelCore as kernelcore_evnt_max leaves it; not in the
+ * repository): skipped cleanly when the variable or the file is missing. runs: 1 = patch it and check the
+ * exact hash and that only the three sites changed; 2 = patch twice (the second run must refuse). */
+static void kt_real(int runs)
+{
+    const char *path = getenv("COPLAND_TEST_KERNELCORE_EVNT");
+    uint8_t tmp[4096];
+    ch_buf d, o;
+    size_t n, i, diff = 0;
+    char sha[65];
+    FILE *f;
+
+    f = path ? fopen(path, "rb") : NULL;
+    if (!f) {
+        printf("SKIP kernelcore timer real: COPLAND_TEST_KERNELCORE_EVNT not set or file missing\n");
+        g_skipped = 1;
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&d);
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0)
+        ch_buf_put(&d, tmp, n);
+    fclose(f);
+    ch_buf_init(&o);
+    ch_buf_put(&o, d.p, d.len);
+    ch_stage4b_test_kcore_timer(&d, NULL, NULL);
+    if (runs == 2) {
+        ch_stage4b_test_kcore_timer(&d, NULL, NULL);
+        g_hook_returned = 1;
+        return;
+    }
+    ch_sha256_hex(d.p, d.len, sha);
+    if (d.len != o.len || strcmp(sha, "59ceddafb8debdfba34859f94eee524013e1d7be024066ab921667aa9ac29e19") != 0) {
+        fprintf(stderr, "kct_real_ok: size or hash of the result is not the expected one (%s)\n", sha);
+        return;
+    }
+    {
+        uint32_t co = get32(o.p + 40 + 20);
+        for (i = 0; i < d.len; i++)
+            if (d.p[i] != o.p[i]) {
+                size_t c = i - co;
+                if (i < co || !((c >= KT_STUB && c < KT_STUB + 28) || (c >= KT_RECV && c < KT_RECV + 8) ||
+                                (c >= KT_SEND && c < KT_SEND + 8))) {
+                    fprintf(stderr, "kct_real_ok: byte 0x%lx outside the sites changed\n", (unsigned long)i);
+                    return;
+                }
+                diff++;
+            }
+    }
+    if (diff == 0 || diff > 44) {
+        fprintf(stderr, "kct_real_ok: %lu bytes differ\n", (unsigned long)diff);
+        return;
+    }
+    printf("kct_real_ok: %lu bytes differ, sha256 %s\n", (unsigned long)diff, sha);
+    ch_buf_free(&d);
+    ch_buf_free(&o);
+    g_hook_returned = 1;
+}
+static void case_kct_real_ok(void) { kt_real(1); }
+static void case_kct_real_twice(void) { kt_real(2); }
 
 /* ------------------------------------------------------------------ memory_purge_debugger_and_memazerr
  * (FBB-19 fix C + memAZErr). A synthetic Memory data fork: section 0 (code) at container offset 0x80, 0x10000 B
@@ -10020,13 +10286,16 @@ static void placeholder_run(int mode)
         fprintf(stderr, "placeholder panels: a panel is not as it should be\n");
         return;
     }
-    if (ch_write_file("gp_placeholder_panels.img", img.p, img.len) != 0)
+    char disk[64], check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80];
+    snprintf(disk, sizeof disk, "gp_placeholder_panels_%d.img", mode); /* one file per case: ctest runs them at the same time */
+    snprintf(check, sizeof check, "\"%s\" %s", GOLDENPATCH_TEST_HFSCHECK, disk);
+    if (ch_write_file(disk, img.p, img.len) != 0)
         ch_die("cannot write the disk for hfscheck");
-    if (system("\"" GOLDENPATCH_TEST_HFSCHECK "\" gp_placeholder_panels.img") != 0) {
+    if (system(check) != 0) {
         fprintf(stderr, "placeholder panels: hfscheck does not find the disk clean\n");
         return;
     }
-    remove("gp_placeholder_panels.img");
+    remove(disk);
     g_hook_returned = 1;
 }
 
@@ -10037,15 +10306,16 @@ static void case_plinst_clash(void) { placeholder_run(PL_CLASH); }
 static void case_plinst_no_room(void) { placeholder_run(PL_NO_ROOM); }
 
 /* ------------------------------------------------------------------ small_panels_install, on the B2 source disk
- * after the 23 placeholders: all nine there with their programs, the placeholders untouched, clean by hfscheck. */
+ * after the 23 placeholders: all eleven there with their programs, the placeholders untouched, clean by hfscheck. */
 static void small_panels_run(int mode)
 {
-    static const char *const panels[9][2] = {
+    static const char *const panels[11][2] = {
         { "Extensions Manager", "ExtensionsManager.pef" }, { "Mouse", "MousePanel.pef" },
         { "General Controls", "GeneralControls.pef" }, { "Launcher", "LauncherPanel.pef" },
         { "ColorSync", "ColorSyncPanel.pef" }, { "Date & Time", "DateTimePanel.pef" },
         { "Keyboard", "KeyboardPanel.pef" }, { "Memory", "MemoryPanel.pef" },
-        { "File Synchronization", "FileSyncPanel.pef" },
+        { "File Synchronization", "FileSyncPanel.pef" }, { "Appearance", "AppearancePanel.pef" },
+        { "Map", "MapPanel.pef" },
     };
     static ch_buf img;
     static ch_hfs v;
@@ -10065,7 +10335,7 @@ static void small_panels_run(int mode)
     if (mode == PL_WRONG_PEF)
         in.system_dir = bad_dir("ExtensionsManager.pef");
     if (mode == PL_NO_ROOM)
-        ch_wr16(img.p + v.hfs_base + 1024 + 34, 17); /* drFreeBks: less than nine files with two forks */
+        ch_wr16(img.p + v.hfs_base + 1024 + 34, 17); /* drFreeBks: less than the eleven files with two forks */
     ch_stage4b_test_run_op("small_panels_install", &img, &v, &in);
     if (mode == PL_TWICE)
         ch_stage4b_test_run_op("small_panels_install", &img, &v, &in);
@@ -10073,7 +10343,7 @@ static void small_panels_run(int mode)
     ch_buf_init(&ct);
     ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
     n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
-    for (i = 0; i < 9; i++) {
+    for (i = 0; i < 11; i++) {
         const ch_hfs_file *f;
 
         snprintf(name, sizeof name, ":" PL_PANELS "%s", panels[i][0]);
@@ -10093,13 +10363,16 @@ static void small_panels_run(int mode)
         fprintf(stderr, "small panels: a placeholder is gone\n");
         return;
     }
-    if (ch_write_file("gp_small_panels.img", img.p, img.len) != 0)
+    char disk[64], check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80];
+    snprintf(disk, sizeof disk, "gp_small_panels_%d.img", mode); /* one file per case: ctest runs them at the same time */
+    snprintf(check, sizeof check, "\"%s\" %s", GOLDENPATCH_TEST_HFSCHECK, disk);
+    if (ch_write_file(disk, img.p, img.len) != 0)
         ch_die("cannot write the disk for hfscheck");
-    if (system("\"" GOLDENPATCH_TEST_HFSCHECK "\" gp_small_panels.img") != 0) {
+    if (system(check) != 0) {
         fprintf(stderr, "small panels: hfscheck does not find the disk clean\n");
         return;
     }
-    remove("gp_small_panels.img");
+    remove(disk);
     g_hook_returned = 1;
 }
 
@@ -10107,6 +10380,218 @@ static void case_smallinst_ok(void) { small_panels_run(PL_OK); }
 static void case_smallinst_twice(void) { small_panels_run(PL_TWICE); }
 static void case_smallinst_wrong_pef(void) { small_panels_run(PL_WRONG_PEF); }
 static void case_smallinst_no_room(void) { small_panels_run(PL_NO_ROOM); }
+
+/* ------------------------------------------------------------------ apple_menu_control_panels_alias, on the B2
+ * source disk after the placeholder panels made its "Control Panels" folder. */
+enum { AM_OK, AM_AGAIN, AM_USER_FOLDER, AM_NO_ROOM, AM_NO_PANELS };
+
+/* The alias file and its record, read field by field, against what the image itself says. */
+static int am_alias_ok(const ch_buf *img, const ch_hfs *v, const char *volume)
+{
+    ch_buf ct, rsrc;
+    ch_hfs_file *files = NULL;
+    const ch_hfs_file *f;
+    const uint8_t *d, *r = NULL;
+    size_t n_files, len = 0, vlen = strlen(volume);
+    uint32_t system, panels;
+    char path[96];
+
+    ch_buf_init(&ct);
+    ch_buf_init(&rsrc);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    f = ch_hfs_find(files, n_files, ":Mac OS Folder:Apple Menu Items:Control Panels");
+    system = ch_hcopy_child_folder(&ct, 2, "Mac OS Folder");
+    panels = ch_hcopy_child_folder(&ct, system, "Control Panels");
+    d = ct.p + (size_t)f->leaf_node * 512 + f->data_off;
+    if (f->d_lg_len != 0 || memcmp(d + 4, "dropMACS", 8) != 0 || ch_rd16(d + 12) != 0x8100)
+        return 0;
+    ch_hfs_read_fork_buf(v, img, f->r_exts, f->r_lg_len, &rsrc);
+    if (ch_rsrc_get(rsrc.p, rsrc.len, "alis", 0, &r, &len) != 1 || len < 150 || ch_rd16(r + 4) != len)
+        return 0;
+    snprintf(path, sizeof path, "%s:Mac OS Folder:Control Panels", volume);
+    return ch_rd16(r + 6) == 2 && ch_rd16(r + 8) == 1 && r[10] == vlen && memcmp(r + 11, volume, vlen) == 0 &&
+           memcmp(r + 38, img->p + v->hfs_base + 1024 + 2, 4) == 0 && ch_rd16(r + 42) == 0x4244 &&
+           ch_rd32(r + 46) == system && r[50] == 14 && memcmp(r + 51, "Control Panels", 14) == 0 &&
+           ch_rd32(r + 114) == panels &&
+           ch_rd32(r + 118) == ch_rd32(ct.p + ch_hcopy_folder_record(&ct, panels) + 10) &&
+           ch_rd16(r + len - 4) == 0xFFFF && ch_rd16(r + len - 2) == 0 &&
+           /* the full path, tag 2, ends the record before the terminator (padded to even) */
+           memcmp(r + len - 4 - (strlen(path) + (strlen(path) & 1)), path, strlen(path)) == 0;
+}
+
+/* "Control Panels" in Mac OS Folder gets another last letter in its leaf record. */
+static void am_rename_panels(ch_buf *img, ch_hfs *v)
+{
+    ch_buf ct;
+    uint8_t key[19];
+    size_t i;
+    unsigned done = 0;
+
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
+    ch_wr32(key, ch_hcopy_child_folder(&ct, 2, "Mac OS Folder"));
+    memcpy(key + 4, "\x0e" "Control Panels", 15);
+    for (i = 0; i + sizeof key <= ct.len; i++)
+        if (memcmp(ct.p + i, key, sizeof key) == 0) {
+            ct.p[i + sizeof key - 1] = 'z';
+            done++;
+        }
+    if (done == 0)
+        ch_die("no \"Control Panels\" record to rename");
+    ch_hfs_write_fork(v, img, v->ct_exts, ct.p, ct.len);
+    ch_buf_free(&ct);
+}
+
+static void apple_alias_run(int mode)
+{
+    static const char renamed[] = "A disk named by its owner"; /* any volume name */
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    ch_buf ct, before;
+    uint8_t name[28];
+    uint8_t *m;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    ch_stage4b_test_run_op("placeholder_panels_install", &img, &v, &in);
+    if (mode == AM_NO_PANELS)
+        am_rename_panels(&img, &v); /* as a user who renamed the folder would leave it */
+    m = img.p + v.hfs_base + 1024;
+    if (mode == AM_NO_ROOM)
+        ch_wr16(m + 34, 0); /* drFreeBks */
+    if (mode == AM_USER_FOLDER) {
+        uint32_t system, menu;
+
+        ch_buf_init(&ct);
+        ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+        system = ch_hcopy_child_folder(&ct, 2, "Mac OS Folder");
+        menu = ch_hcopy_child_folder(&ct, system, "Apple Menu Items");
+        ch_buf_free(&ct);
+        (void)ch_hcopy_add_folder(&img, &v, menu, "control panels", 1, 1); /* HFS takes it for the same name */
+    }
+    memcpy(name, m + 36, sizeof name);
+    if (mode == AM_OK) {
+        m[36] = (uint8_t)(sizeof renamed - 1);
+        memcpy(m + 37, renamed, sizeof renamed - 1);
+    }
+    ch_buf_init(&before);
+    if (mode == AM_USER_FOLDER)
+        ch_buf_put(&before, img.p, img.len);
+    ch_stage4b_test_run_op("apple_menu_control_panels_alias", &img, &v, &in);
+    if (mode == AM_AGAIN) {
+        ch_buf_put(&before, img.p, img.len);
+        ch_stage4b_test_run_op("apple_menu_control_panels_alias", &img, &v, &in);
+    }
+    if (mode == AM_USER_FOLDER || mode == AM_AGAIN) {
+        if (before.len != img.len || memcmp(before.p, img.p, img.len) != 0) {
+            fprintf(stderr, "apple menu alias: an item of that name was not left alone\n");
+            return;
+        }
+    }
+    if (mode == AM_OK) {
+        if (!am_alias_ok(&img, &v, renamed)) {
+            fprintf(stderr, "apple menu alias: the alias is not as it should be\n");
+            return;
+        }
+        memcpy(m + 36, name, sizeof name);
+    }
+    char disk[64], check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80];
+    snprintf(disk, sizeof disk, "gp_apple_alias_%d.img", mode); /* one file per case: ctest runs them at the same time */
+    snprintf(check, sizeof check, "\"%s\" %s", GOLDENPATCH_TEST_HFSCHECK, disk);
+    if (ch_write_file(disk, img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system(check) != 0) {
+        fprintf(stderr, "apple menu alias: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove(disk);
+    g_hook_returned = 1;
+}
+
+static void case_amalias_ok(void) { apple_alias_run(AM_OK); }
+static void case_amalias_again(void) { apple_alias_run(AM_AGAIN); }
+static void case_amalias_user_folder(void) { apple_alias_run(AM_USER_FOLDER); }
+static void case_amalias_no_room(void) { apple_alias_run(AM_NO_ROOM); }
+static void case_amalias_no_panels(void) { apple_alias_run(AM_NO_PANELS); }
+
+/* ------------------------------------------------------------------ old_monitors_panel_remove, on the B2 source
+ * disk after sounds_monitors_install: Apple's panel gone and clean by hfscheck (mode 0), a second run changes
+ * nothing (1), a panel that is not D11E4's stays (2); without ours it refuses (3). */
+static void old_panel_run(int mode)
+{
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    ch_buf ct, before;
+    ch_hfs_file *files = NULL;
+    size_t n_files, i, n_before;
+    int old = 0, ours = 0;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    if (mode != 3)
+        ch_stage4b_test_run_op("sounds_monitors_install", &img, &v, &in);
+
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+    n_before = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    if (mode == 2) {
+        const ch_hfs_file *f = ch_hfs_find(files, n_before, ":Mac OS 8 Applications:MonitorsCP.ppc");
+        img.p[v.ab_base + (size_t)f->d_exts[0] * v.dr_al_blk_siz] ^= 1u;
+    }
+    ch_hfs_free_catalog(files, n_before);
+    ch_stage4b_test_run_op("old_monitors_panel_remove", &img, &v, &in);
+    ch_buf_init(&before);
+    ch_buf_put(&before, img.p, img.len);
+    if (mode == 1) {
+        ch_stage4b_test_run_op("old_monitors_panel_remove", &img, &v, &in);
+        if (memcmp(before.p, img.p, img.len) != 0) {
+            fprintf(stderr, "old panel: the second run changed the disk\n");
+            return;
+        }
+    }
+
+    ch_buf_free(&ct);
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    for (i = 0; i < n_files; i++) {
+        old += strcmp(files[i].name, "MonitorsCP.ppc") == 0;
+        ours += strcmp(files[i].name, "Sounds & Monitors") == 0;
+    }
+    if (old != (mode == 2) || ours != 1 || n_files != n_before - (mode != 2)) {
+        fprintf(stderr, "old panel: the files are not as they should be\n");
+        return;
+    }
+    char disk[64], check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80];
+    snprintf(disk, sizeof disk, "gp_old_panel_%d.img", mode); /* one file per case: ctest runs them at the same time */
+    snprintf(check, sizeof check, "\"%s\" %s", GOLDENPATCH_TEST_HFSCHECK, disk);
+    if (ch_write_file(disk, img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system(check) != 0) {
+        fprintf(stderr, "old panel: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove(disk);
+    g_hook_returned = 1;
+}
+
+static void case_oldpanel_ok(void) { old_panel_run(0); }
+static void case_oldpanel_twice(void) { old_panel_run(1); }
+static void case_oldpanel_changed(void) { old_panel_run(2); }
+static void case_oldpanel_no_ours(void) { old_panel_run(3); }
 
 /* ------------------------------------------------------------------ disk_rest (B4 batch 14). On the B2 source disk
  * (PowerServer is D11E4's there, so power_family_install runs first) and on the pm7500 golden. */
@@ -10535,6 +11020,714 @@ static void case_apmenu_ok(void) { finder_apmenu_run("apmenu_ok", 0); }
 static void case_apmenu_wrong_hash(void) { finder_apmenu_run("apmenu_wrong_hash", 1); }
 static void case_apmenu_wrong_context(void) { finder_apmenu_run("apmenu_wrong_context", 2); }
 static void case_apmenu_wrong_site(void) { finder_apmenu_run("apmenu_wrong_site", 3); }
+
+/* ------------------------------------------------------------------ finder_apple_menu_folder_alias_submenu. The scratch copies are
+ * the Finder's data fork before (as finder_apple_menu_doc_to_finder leaves it) and after. The appended words are
+ * written out here as assembled and read back with a disassembler (not taken from stage4b.c). */
+/* A cave that a hook branches to runs in the middle of the hooked function. The words stored through r1 must stay out of
+ * that function's frame: its saved registers (stmw ...,-8(r1), then the frame is pushed) and its parameter area sit
+ * right above the new stack pointer. Decodes every word of a cave: until the cave has pushed a frame of its own
+ * (stwu r1,-N(r1)) it may store through r1 only to the places named in `allow` (and never into [save_lo, save_hi));
+ * after the push it may store only between 0x38 (behind the linkage and parameter area) and N; the frame must be popped
+ * (addi r1,r1,N) before the end. Stores through r1 that cannot be decoded (indexed forms, update forms) are refused.
+ * Returns 1 if the cave is fine, 0 (with a message) if not. */
+#define CAVE_N(a) (sizeof(a) / sizeof((a)[0]))
+struct cave_allow {
+    unsigned off, size;
+};
+static int cave_store_check(const char *name, const uint32_t *w, size_t n, const struct cave_allow *allow,
+                            size_t n_allow, unsigned save_lo, unsigned save_hi)
+{
+    unsigned depth = 0;
+    size_t i, k;
+
+    for (i = 0; i < n; i++) {
+        uint32_t x = w[i], op = x >> 26, rs = (x >> 21) & 31u, ra = (x >> 16) & 31u, xo = (x >> 1) & 1023u;
+        int d = (int16_t)(x & 0xFFFFu);
+        unsigned size = 0;
+
+        if (op == 37u && ra == 1u && rs == 1u) { /* stwu r1,-N(r1) */
+            if (d >= 0 || depth != 0 || (unsigned)(-d) < 0x40u || ((unsigned)(-d) & 7u) != 0) {
+                fprintf(stderr, "%s: word %u: a frame push that is not stwu r1,-N(r1) with N >= 0x40\n", name, (unsigned)i);
+                return 0;
+            }
+            depth = (unsigned)(-d);
+            continue;
+        }
+        if (op == 14u && ra == 1u && rs == 1u) { /* addi r1,r1,N */
+            if (depth == 0 || d != (int)depth) {
+                fprintf(stderr, "%s: word %u: a frame pop that does not undo the push\n", name, (unsigned)i);
+                return 0;
+            }
+            depth = 0;
+            continue;
+        }
+        if (op == 31u && ra == 1u &&
+            (xo == 150u || xo == 151u || xo == 183u || xo == 215u || xo == 247u || xo == 407u || xo == 439u ||
+             xo == 661u || xo == 662u || xo == 663u || xo == 695u || xo == 725u || xo == 727u || xo == 759u ||
+             xo == 918u || xo == 983u)) {
+            fprintf(stderr, "%s: word %u: an indexed store through r1\n", name, (unsigned)i);
+            return 0;
+        }
+        if (ra != 1u)
+            continue;
+        switch (op) {
+        case 36u: case 52u: size = 4; break; /* stw, stfs */
+        case 38u: size = 1; break;           /* stb */
+        case 44u: size = 2; break;           /* sth */
+        case 54u: size = 8; break;           /* stfd */
+        case 47u: size = 4u * (32u - rs); break; /* stmw */
+        case 37u: case 39u: case 45u: case 53u: case 55u:
+            fprintf(stderr, "%s: word %u: an update-form store through r1\n", name, (unsigned)i);
+            return 0;
+        default: continue;
+        }
+        if (depth == 0) {
+            int found = 0;
+
+            for (k = 0; k < n_allow; k++)
+                if ((unsigned)d == allow[k].off && size == allow[k].size)
+                    found = 1;
+            if (!found || ((unsigned)d < save_hi && (unsigned)d + size > save_lo)) {
+                fprintf(stderr, "%s: word %u: a store at %d(r1) into the hooked function's frame (its saved registers "
+                        "are at %u..%u)\n", name, (unsigned)i, d, save_lo, save_hi);
+                return 0;
+            }
+        } else if (d < 0x38 || (unsigned)d + size > depth) {
+            fprintf(stderr, "%s: word %u: a store at %d(r1) outside the cave's own locals (0x38..0x%x)\n", name,
+                    (unsigned)i, d, depth);
+            return 0;
+        }
+    }
+    if (depth != 0) {
+        fprintf(stderr, "%s: the cave ends with its frame still pushed\n", name);
+        return 0;
+    }
+    return 1;
+}
+
+static const uint32_t fsub_cave[82] = {
+    0x38000000U, 0x901F0158U, 0x881E001EU, 0x70000010U, 0x40820134U, 0xA01E0028U,
+    0x70008000U, 0x41820128U, 0x9421FF50U, 0x3800FFFFU, 0x9001008CU, 0x4BFEF7DDU,
+    0x80410014U, 0xB0610038U, 0x7FE3FB78U, 0x38800001U, 0x4BFF22B9U, 0x80410014U,
+    0xB061003AU, 0x7C600735U, 0x41820080U, 0x2C00FFFFU, 0x41820078U, 0x4BFEF7ADU,
+    0x80410014U, 0x7C630734U, 0xA801003AU, 0x7C030000U, 0x40820060U, 0xA8610038U,
+    0x7C030000U, 0x41820054U, 0x3C60616CU, 0x60636973U, 0x38800000U, 0x4BFF091DU,
+    0x80410014U, 0x9061003CU, 0x2C030000U, 0x41820028U, 0x7FE3FB78U, 0x8081003CU,
+    0x38A00000U, 0x38C10044U, 0x38E10040U, 0x4BFF1CA5U, 0x80410014U, 0x7C630734U,
+    0x9061008CU, 0xA861003AU, 0x4BFF1979U, 0x80410014U, 0xA8610038U, 0x4BFEF855U,
+    0x80410014U, 0x8001008CU, 0x2C000000U, 0x4082005CU, 0xA8010044U, 0xB01E0016U,
+    0x80010046U, 0x901E0030U, 0x3801004AU, 0x901E0012U, 0x38000000U, 0xB01E001CU,
+    0x7FC3F378U, 0x4BFF17E5U, 0x80410014U, 0x7C600735U, 0x40820028U, 0x881E001EU,
+    0x70000010U, 0x4182001CU, 0x801E0030U, 0x901F0160U, 0xA8010044U, 0xB01F0050U,
+    0x38000001U, 0x981F015CU, 0x382100B0U, 0x4BFC7898U
+};
+
+/* Runs the appended words from the start for an alias file and reports what they do with the resource file:
+ * `current` is the current resource file before, `opened` the number FSpOpenResFile returns. A file that was not
+ * open before becomes the current one; one that was already open keeps the current file as it is (ResourcesLib).
+ * Returns bit 0: 'alis' was asked for, bit 1: the file was closed. Only the instructions the cave uses up to
+ * UseResFile are known; anything else is refused. */
+static int fsub_resource_flow(const uint32_t *w, size_t n, int current, int opened, int already_open)
+{
+    uint32_t reg[32] = { 0 }, frame[64] = { 0 }; /* halfword slots of the cave's frame */
+    int cur = current, done = 0, eq = 0;
+    size_t i = 0, steps;
+
+    for (steps = 0; steps < 200 && i < n; steps++) {
+        uint32_t x = w[i], op = x >> 26, rt = (x >> 21) & 31u, ra = (x >> 16) & 31u;
+        int32_t d = (int16_t)(x & 0xFFFFu);
+
+        if (x == 0x7C600735U || x == 0x7C630734U) { /* extsh. r0,r3 and extsh r3,r3 */
+            reg[ra] = (uint32_t)(int32_t)(int16_t)reg[rt];
+            if (x & 1u)
+                eq = reg[ra] == 0;
+        } else if (x == 0x7C030000U) { /* cmpw r3,r0 */
+            eq = reg[3] == reg[0];
+        } else if (x == 0x7FE3FB78U) { /* mr r3,r31 */
+            reg[3] = reg[31];
+        } else if (op == 14u) { /* li, addi */
+            reg[rt] = (ra ? reg[ra] : 0u) + (uint32_t)d;
+        } else if (op == 11u) { /* cmpwi */
+            eq = (int32_t)reg[ra] == d;
+        } else if (op == 28u) { /* andi. */
+            reg[ra] = reg[rt] & (x & 0xFFFFu);
+            eq = reg[ra] == 0;
+        } else if (x == 0x881E001EU) { /* lbz r0,30(r30): a file */
+            reg[0] = 0;
+        } else if (x == 0xA01E0028U) { /* lhz r0,40(r30): an alias */
+            reg[0] = 0x8000u;
+        } else if (op == 44u && ra == 1u) { /* sth */
+            frame[d / 2] = reg[rt] & 0xFFFFu;
+        } else if (op == 42u && ra == 1u) { /* lha */
+            reg[rt] = (uint32_t)(int32_t)(int16_t)frame[d / 2];
+        } else if (x == 0x80410014U || op == 36u || op == 37u || op == 15u || op == 24u) {
+            /* TOC reload, stw, stwu, lis, ori: nothing the flow depends on */
+        } else if (op == 16u) { /* beq, bne */
+            if (((x >> 21) & 31u) == 12u ? eq : !eq) {
+                i = (size_t)((int32_t)i + (int16_t)(x & 0xFFFCu) / 4);
+                continue;
+            }
+        } else if (op == 18u && (x & 1u)) { /* bl: by the callee */
+            int32_t off = (int32_t)((x & 0x03FFFFFCu) << 6) >> 6;
+            uint32_t to = 0x184908u + 4u * (uint32_t)i + (uint32_t)off;
+
+            if (to == 0x174110u) { /* CurResFile */
+                reg[3] = (uint32_t)cur;
+            } else if (to == 0x176C00u) { /* FSpOpenResFile */
+                reg[3] = (uint32_t)opened;
+                if (!already_open)
+                    cur = opened;
+            } else if (to == 0x1752B0u) { /* Get1Resource: no 'alis' */
+                done |= 1;
+                reg[3] = 0;
+            } else if (to == 0x176348u) { /* CloseResFile */
+                done |= 2;
+            } else if (to == 0x174230u) { /* UseResFile: the end of the flow looked at */
+                return (int)reg[3] == current ? done : -1;
+            } else {
+                return -1;
+            }
+        } else {
+            fprintf(stderr, "fsub_resource_flow: unknown word %08x at %u\n", (unsigned)x, (unsigned)i);
+            return -1;
+        }
+        i++;
+    }
+    return -1;
+}
+
+static void case_fsub_open_flow(void)
+{
+    /* a fresh open: read and closed; already open: left alone, whether or not it was the current file */
+    if (fsub_resource_flow(fsub_cave, CAVE_N(fsub_cave), 2, 5, 0) != 3 ||
+        fsub_resource_flow(fsub_cave, CAVE_N(fsub_cave), 2, 5, 1) != 0 ||
+        fsub_resource_flow(fsub_cave, CAVE_N(fsub_cave), 5, 5, 1) != 0)
+        return;
+    g_hook_returned = 1;
+}
+
+static void finder_fsub_run(const char *name, int mode)
+{
+    ch_buf d, r, out, again;
+    char sha[65];
+    size_t i, co;
+
+    if (!fbb20_read_pair(name, "/build/x1r/Finder_fsub_in.data", "/build/x1r/Finder_fsub_out.data", &d, &r))
+        return;
+    if (mode == 1)
+        d.p[d.len - 1] ^= 1;
+    if (mode == 2 || mode == 5) {
+        ch_wr32(d.p + ch_rd32(d.p + 40 + 20) + (mode == 2 ? 0x14C2DCu : 0x176660u), 0x60000000u);
+        ch_sha256_hex(d.p, d.len, sha);
+    }
+    ch_stage4b_test_finder_fsub(&d, (mode == 2 || mode == 5) ? sha : NULL,
+                                mode == 3 ? "0000000000000000000000000000000000000000000000000000000000000000" : NULL,
+                                &out);
+    if (mode == 4)
+        ch_stage4b_test_finder_fsub(&out, NULL, NULL, &again);
+    if (out.len != r.len || memcmp(out.p, r.p, out.len) != 0) {
+        fprintf(stderr, "%s: not the bytes of the reference\n", name);
+        return;
+    }
+    co = get32(out.p + 40 + 20);
+    for (i = 0; i < CAVE_N(fsub_cave); i++)
+        if (get32(out.p + co + 0x184908u + 4 * i) != fsub_cave[i]) {
+            fprintf(stderr, "%s: appended word %u differs\n", name, (unsigned)i);
+            return;
+        }
+    if (get32(out.p + co + 0x14C2DCu) != 0x4803862CU) { /* b code+0x184908 */
+        fprintf(stderr, "%s: the hook word is not the branch\n", name);
+        return;
+    }
+    for (i = 0; i < 0x184908u; i += 4)
+        if (i != 0x14C2DCu && get32(out.p + co + i) != get32(d.p + co + i)) {
+            fprintf(stderr, "%s: code+0x%x changed\n", name, (unsigned)i);
+            return;
+        }
+    if (!cave_store_check(name, fsub_cave, CAVE_N(fsub_cave), NULL, 0, 0, 0))
+        return;
+    g_hook_returned = 1;
+}
+static void case_fsub_real_ok(void) { finder_fsub_run("fsub_real_ok", 0); }
+static void case_fsub_wrong_hash(void) { finder_fsub_run("fsub_wrong_hash", 1); }
+static void case_fsub_wrong_word(void) { finder_fsub_run("fsub_wrong_word", 2); }
+static void case_fsub_wrong_callee(void) { finder_fsub_run("fsub_wrong_callee", 5); }
+static void case_fsub_wrong_result(void) { finder_fsub_run("fsub_wrong_result", 3); }
+static void case_fsub_twice(void) { finder_fsub_run("fsub_twice", 4); }
+
+/* ------------------------------------------------------------------ themes_default_menu_scroll_arrows. A synthetic fork
+ * (clut 7105, 'layo' 0x100 and 0x101, 'pxm#' 100, in a data order that differs from the map order, a name list, zero slack
+ * behind the map) and the real "Default Theme" fork (a scratch copy, as the theme picture list op leaves it). The
+ * checks decode the result with a parser of their own and re-implement DrawLayout's element test (AppearanceUtil Draw:
+ * (1 << table[part]) & mask, required inside flags, excluded outside), table = 0,1,2,3,4,6,7,5 for parts < 8. */
+typedef struct {
+    uint32_t type;
+    int id;
+    uint8_t attr;
+    const uint8_t *p;
+    uint32_t len;
+} ta_item;
+
+static int ta_parse(const uint8_t *f, size_t flen, ta_item *it, int max)
+{
+    uint32_t dof = get32(f), mof = get32(f + 4), tl, nt, t, k, n = 0;
+    const uint8_t *m;
+
+    if (mof >= flen)
+        return -1;
+    m = f + mof;
+    tl = ((uint32_t)m[24] << 8) | m[25];
+    nt = (((uint32_t)m[tl] << 8) | m[tl + 1]) + 1u;
+    for (t = 0; t < nt; t++) {
+        const uint8_t *te = m + tl + 2 + 8 * t;
+        uint32_t cnt = (((uint32_t)te[4] << 8) | te[5]) + 1u, refs = tl + (((uint32_t)te[6] << 8) | te[7]);
+        for (k = 0; k < cnt; k++) {
+            const uint8_t *re = m + refs + 12 * k;
+            uint32_t off = get32(re + 4) & 0xFFFFFFu;
+            if ((int)n >= max)
+                return -1;
+            it[n].type = get32(te);
+            it[n].id = (int16_t)(((unsigned)re[0] << 8) | re[1]);
+            it[n].attr = re[4];
+            it[n].len = get32(f + dof + off);
+            it[n].p = f + dof + off + 4;
+            n++;
+        }
+    }
+    return (int)n;
+}
+static const ta_item *ta_find(const ta_item *it, int n, uint32_t type, int id)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (it[i].type == type && it[i].id == id)
+            return &it[i];
+    return NULL;
+}
+/* the elements of a 'layo' that a request for (part, flags) draws: bit i = element i (at most 64 elements) */
+static uint64_t ta_match(const uint8_t *lay, unsigned part, uint32_t flags)
+{
+    static const unsigned tab[8] = { 0, 1, 2, 3, 4, 6, 7, 5 };
+    uint32_t n = ((uint32_t)lay[6] << 8) | lay[7], count, i;
+    const uint8_t *el;
+    uint64_t r = 0;
+    unsigned bit = part < 8 ? tab[part] : part;
+
+    el = lay + 8 + 16 * n;
+    count = ((uint32_t)el[0] << 8) | el[1];
+    el += 2;
+    for (i = 0; i < count && i < 64; i++, el += 40) {
+        uint32_t req = get32(el), exc = get32(el + 4), mask = get32(el + 8);
+        if (((1u << bit) & mask) != 0 && (~flags & req) == 0 && (flags & exc) == 0)
+            r |= (uint64_t)1 << i;
+    }
+    return r;
+}
+/* Compares one layout before and after; 1 if everything the proof needs holds. */
+static int ta_layo_proof(const char *name, const uint8_t *o, uint32_t olen, const uint8_t *nw, uint32_t nlen)
+{
+    uint32_t n = ((uint32_t)o[6] << 8) | o[7], nn = ((uint32_t)nw[6] << 8) | nw[7], count, ncount, i;
+    const uint8_t *oe, *ne;
+    unsigned part;
+    uint32_t flags;
+
+    if (nn != n + 7u || memcmp(o, nw, 6) != 0 || memcmp(o + 8, nw + 8, 16u * n) != 0) {
+        fprintf(stderr, "%s: the header entries 1..%u changed or the count is not n + 7\n", name, n);
+        return 0;
+    }
+    oe = o + 8 + 16 * n;
+    ne = nw + 8 + 16 * nn;
+    count = ((uint32_t)oe[0] << 8) | oe[1];
+    ncount = ((uint32_t)ne[0] << 8) | ne[1];
+    if (olen != 8u + 16u * n + 2u + 40u * count || nlen != 8u + 16u * nn + 2u + 40u * ncount || ncount != count + 2u ||
+        memcmp(oe + 2, ne + 2, 40u * count) != 0) {
+        fprintf(stderr, "%s: the old elements are not the first %u of the new ones, byte for byte\n", name, count);
+        return 0;
+    }
+    for (i = 0; i < count; i++)
+        if ((get32(oe + 2 + 40 * i + 8) & ~0x300u) != 0) {
+            fprintf(stderr, "%s: an old element has a mask outside 0x100/0x300\n", name);
+            return 0;
+        }
+    for (i = 0; i < 2; i++) {
+        const uint8_t *e = ne + 2 + 40 * (count + i);
+        if (get32(e) != 0 || get32(e + 4) != 0 || get32(e + 8) != (i ? 4u : 2u) || get32(e + 24) != 0x70786D23u) {
+            fprintf(stderr, "%s: new element %u is not mask %u, no flags, 'pxm#'\n", name, i, i ? 4u : 2u);
+            return 0;
+        }
+    }
+    /* every new boundary refers only to earlier entries (a later one would be read before it is resolved) */
+    for (i = 0; i < 7; i++) {
+        const uint8_t *e = nw + 8 + 16 * (n + i);
+        int a = (int16_t)(((unsigned)e[4] << 8) | e[5]), b = (int16_t)(((unsigned)e[10] << 8) | e[11]);
+        unsigned kind = ((unsigned)e[0] << 8) | e[1];
+        if (a > (int)(n + i) || (kind == 2 && b > (int)(n + i)) || a < -4 || b < -4 || (kind != 0 && kind != 2)) {
+            fprintf(stderr, "%s: new header entry %u refers forward or to a wrong boundary\n", name, i);
+            return 0;
+        }
+    }
+    for (part = 0; part < 12; part++)
+        for (flags = 0; flags < 64; flags++) {
+            uint64_t before = ta_match(o, part, flags), after = ta_match(nw, part, flags);
+            uint64_t old_mask = count >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << count) - 1u);
+            if ((after & old_mask) != before) {
+                fprintf(stderr, "%s: part %u flags %u selects other old elements\n", name, part, (unsigned)flags);
+                return 0;
+            }
+            if ((after & ~old_mask) != (part == 1 ? ((uint64_t)1 << count) : part == 2 ? ((uint64_t)1 << (count + 1)) : 0)) {
+                fprintf(stderr, "%s: part %u flags %u selects a new element it should not (or none)\n", name, part,
+                        (unsigned)flags);
+                return 0;
+            }
+        }
+    return 1;
+}
+
+#define TA_SLACK 1200u
+static void ta_layo(ch_buf *b, unsigned n, const uint32_t *masks, unsigned count)
+{
+    unsigned i;
+    ch_buf_zero(b, 6);
+    ch_buf_u16(b, (uint16_t)n);
+    for (i = 0; i < n * 16u; i++)
+        ch_buf_u8(b, (uint8_t)(i * 7u + n));
+    ch_buf_u16(b, (uint16_t)count);
+    for (i = 0; i < count; i++) {
+        unsigned k;
+        ch_buf_u32(b, 0);
+        ch_buf_u32(b, 0);
+        ch_buf_u32(b, masks[i]);
+        for (k = 0; k < 7; k++)
+            ch_buf_u32(b, 0x01020304u * (i + 1u) + k);
+    }
+}
+/* variant: 1 compressed 'pxm#', 2 id 7234 already there, 3 byte behind the map, 4 an arrow element already there,
+ * 5 slack of 10 bytes only, 6 'tdat' 1 has no entry for the colour table, 7 'tdat' 1 already has an entry for 7234,
+ * 8 no 'tdat' 1 at all */
+static void ta_fork(ch_buf *f, unsigned variant)
+{
+    static const uint32_t m0[1] = { 0x300 }, m1[2] = { 0x300, 0x100 }, m1x[3] = { 0x300, 0x100, 0x4 };
+    ch_buf d, lay0, lay1, map;
+    uint32_t off[6] = { 0 };
+    uint8_t pxm[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }, clut[4] = { 9, 9, 9, 9 };
+    unsigned k;
+    uint32_t refs[4] = { 0 };
+    ch_buf tdat;
+    unsigned nt = variant == 8 ? 3u : 4u;
+
+    ch_buf_init(&d);
+    ch_buf_init(&lay0);
+    ch_buf_init(&lay1);
+    ch_buf_init(&map);
+    ta_layo(&lay0, 1, m0, 1);
+    if (variant == 4)
+        ta_layo(&lay1, 2, m1x, 3);
+    else
+        ta_layo(&lay1, 2, m1, 2);
+    /* data order: clut, layo 0x100, pxm# 100 (+ 7234), layo 0x101 */
+    off[0] = (uint32_t)d.len; ch_buf_u32(&d, 4); ch_buf_put(&d, clut, 4);
+    off[1] = (uint32_t)d.len; ch_buf_u32(&d, (uint32_t)lay0.len); ch_buf_put(&d, lay0.p, lay0.len);
+    off[2] = (uint32_t)d.len; ch_buf_u32(&d, 8); ch_buf_put(&d, pxm, 8);
+    off[4] = (uint32_t)d.len;
+    if (variant == 2) { ch_buf_u32(&d, 8); ch_buf_put(&d, pxm, 8); }
+    off[3] = (uint32_t)d.len; ch_buf_u32(&d, (uint32_t)lay1.len); ch_buf_put(&d, lay1.p, lay1.len);
+    /* 'tdat' 1: entries of 16 bytes: type, id, physical id, 8 bytes of 0 */
+    ch_buf_init(&tdat);
+    if (variant != 6) { ch_buf_put(&tdat, "clut", 4); ch_buf_u16(&tdat, 7105); ch_buf_u16(&tdat, 7105); ch_buf_zero(&tdat, 8); }
+    ch_buf_put(&tdat, "pxm#", 4); ch_buf_u16(&tdat, 100); ch_buf_u16(&tdat, 100); ch_buf_zero(&tdat, 8);
+    if (variant == 7) { ch_buf_put(&tdat, "pxm#", 4); ch_buf_u16(&tdat, 7234); ch_buf_u16(&tdat, 7234); ch_buf_zero(&tdat, 8); }
+    off[5] = (uint32_t)d.len; ch_buf_u32(&d, (uint32_t)tdat.len); ch_buf_put(&d, tdat.p, tdat.len);
+    /* map: 28 header, type list at 28: 3 types, then reference lists, then names */
+    ch_buf_zero(&map, 28);
+    ch_buf_u16(&map, (uint16_t)(nt - 1u));
+    refs[0] = 2u + 8u * nt;
+    refs[1] = refs[0] + 12u;
+    refs[2] = refs[1] + 24u;
+    refs[3] = refs[2] + (variant == 2 ? 24u : 12u);
+    ch_buf_put(&map, "clut", 4); ch_buf_u16(&map, 0); ch_buf_u16(&map, (uint16_t)refs[0]);
+    ch_buf_put(&map, "layo", 4); ch_buf_u16(&map, 1); ch_buf_u16(&map, (uint16_t)refs[1]);
+    ch_buf_put(&map, "pxm#", 4); ch_buf_u16(&map, variant == 2 ? 1 : 0); ch_buf_u16(&map, (uint16_t)refs[2]);
+    if (variant != 8) { ch_buf_put(&map, "tdat", 4); ch_buf_u16(&map, 0); ch_buf_u16(&map, (uint16_t)refs[3]); }
+    ch_buf_u16(&map, 7105); ch_buf_u16(&map, 0xFFFF); ch_buf_u32(&map, off[0]); ch_buf_u32(&map, 0);
+    ch_buf_u16(&map, 0x100); ch_buf_u16(&map, 0); ch_buf_u32(&map, off[1]); ch_buf_u32(&map, 0);
+    ch_buf_u16(&map, 0x101); ch_buf_u16(&map, 0xFFFF); ch_buf_u32(&map, off[3]); ch_buf_u32(&map, 0);
+    ch_buf_u16(&map, 100); ch_buf_u16(&map, 0xFFFF); ch_buf_u32(&map, ((variant == 1 ? 1u : 0u) << 24) | off[2]); ch_buf_u32(&map, 0);
+    if (variant == 2) { ch_buf_u16(&map, 7234); ch_buf_u16(&map, 0xFFFF); ch_buf_u32(&map, off[4]); ch_buf_u32(&map, 0); }
+    if (variant != 8) { ch_buf_u16(&map, 1); ch_buf_u16(&map, 0xFFFF); ch_buf_u32(&map, off[5]); ch_buf_u32(&map, 0); }
+    put16(map.p + 24, 28);
+    put16(map.p + 26, (uint16_t)map.len);
+    ch_buf_u8(&map, 4); ch_buf_put(&map, "Menu", 4); ch_buf_u8(&map, 0);
+    ch_buf_init(f);
+    ch_buf_zero(f, 256);
+    ch_buf_put(f, d.p, d.len);
+    ch_buf_put(f, map.p, map.len);
+    put32(f->p, 256);
+    put32(f->p + 4, 256 + (uint32_t)d.len);
+    put32(f->p + 8, (uint32_t)d.len);
+    put32(f->p + 12, (uint32_t)map.len);
+    put32(f->p + 256 + d.len, 256);
+    put32(f->p + 256 + d.len + 4, 256 + (uint32_t)d.len);
+    put32(f->p + 256 + d.len + 8, (uint32_t)d.len);
+    put32(f->p + 256 + d.len + 12, (uint32_t)map.len);
+    ch_buf_zero(f, variant == 5 ? 10u : TA_SLACK);
+    if (variant == 3)
+        f->p[f->len - 1] = 1;
+    (void)k;
+    ch_buf_free(&d); ch_buf_free(&lay0); ch_buf_free(&lay1); ch_buf_free(&map); ch_buf_free(&tdat);
+}
+/* GetThemeData finds a picture only through a 16 byte entry of 'tdat' 0 (AppearanceBundle) or 'tdat' 1 (the theme).
+ * Returns 1 when every picture (pxm#, ppat, clut) that the elements first..last of the 'layo' name in the layouts
+ * of `fork` refer to is in tdat1 (of the fork) or in tdat0 (may be NULL); prints the first one that is not. */
+static int ta_tab_has(const uint8_t *t, uint32_t len, uint32_t type, int id)
+{
+    uint32_t i;
+
+    for (i = 0; t && i + 16u <= len; i += 16u)
+        if (get32(t + i) == type && (int16_t)(((unsigned)t[i + 4] << 8) | t[i + 5]) == id)
+            return 1;
+    return 0;
+}
+static int ta_pictures_registered(const char *name, const uint8_t *fork, size_t flen, const uint8_t *t0, uint32_t l0,
+                                  unsigned from_last)
+{
+    static ta_item it[400];
+    int n = ta_parse(fork, flen, it, 400), id;
+    const ta_item *t1 = ta_find(it, n, 0x74646174u, 1);
+
+    if (n < 0 || !t1) {
+        fprintf(stderr, "%s: no 'tdat' 1\n", name);
+        return 0;
+    }
+    for (id = 0x100; id <= 0x101; id++) {
+        const ta_item *l = ta_find(it, n, 0x6C61796Fu, id);
+        uint32_t nn, count, i, first;
+        const uint8_t *e;
+
+        if (!l) {
+            fprintf(stderr, "%s: no 'layo' %d\n", name, id);
+            return 0;
+        }
+        nn = ((uint32_t)l->p[6] << 8) | l->p[7];
+        e = l->p + 8 + 16 * nn;
+        count = ((uint32_t)e[0] << 8) | e[1];
+        first = from_last && count >= from_last ? count - from_last : 0;
+        for (i = first; i < count; i++) {
+            const uint8_t *el = e + 2 + 40 * i;
+            uint32_t type = get32(el + 24);
+            int pid = (int16_t)(((unsigned)el[28] << 8) | el[29]);
+
+            if (type != 0x70786D23u && type != 0x70706174u && type != 0x636C7574u)
+                continue; /* 'NULL' */
+            if (!ta_tab_has(t1->p, t1->len, type, pid) && !ta_tab_has(t0, l0, type, pid)) {
+                fprintf(stderr, "%s: 'layo' 0x%x element %u wants %.4s %d, which no 'tdat' lists\n", name, id, i,
+                        (const char *)(el + 24), pid);
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+static void ta_sha(const ch_buf *b, char *sha) { ch_sha256_hex(b->p, b->len, sha); }
+static int ta_run(unsigned variant, int wrong_in, int wrong_layo, int wrong_out, ch_buf *f, ch_buf *out)
+{
+    char sin[65], sl0[65], sl1[65];
+    const char *lay[2];
+    ta_item it[16];
+    int n;
+    const ta_item *l0, *l1;
+
+    ta_fork(f, variant);
+    ta_sha(f, sin);
+    if (wrong_in)
+        sin[0] = sin[0] == '0' ? '1' : '0';
+    n = ta_parse(f->p, f->len, it, 16);
+    l0 = ta_find(it, n, 0x6C61796Fu, 0x100);
+    l1 = ta_find(it, n, 0x6C61796Fu, 0x101);
+    if (!l0 || !l1) {
+        fprintf(stderr, "ta_run: the synthetic fork has no layouts\n");
+        return 0;
+    }
+    ch_sha256_hex(l0->p, l0->len, sl0);
+    ch_sha256_hex(l1->p, l1->len, sl1);
+    if (wrong_layo)
+        sl1[0] = sl1[0] == '0' ? '1' : '0';
+    lay[0] = sl0;
+    lay[1] = sl1;
+    ch_stage4b_test_theme_arrows(f, sin, wrong_out ? "0000000000000000000000000000000000000000000000000000000000000000" : NULL,
+                                 lay, out);
+    return 1;
+}
+static void case_tharrow_wrong_hash(void) { ch_buf f, o; if (ta_run(0, 1, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_wrong_layo(void) { ch_buf f, o; if (ta_run(0, 0, 1, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_wrong_result(void) { ch_buf f, o; if (ta_run(0, 0, 0, 1, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_compressed(void) { ch_buf f, o; if (ta_run(1, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_id_clash(void) { ch_buf f, o; if (ta_run(2, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_tail_data(void) { ch_buf f, o; if (ta_run(3, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_has_arrow(void) { ch_buf f, o; if (ta_run(4, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_no_clut(void) { ch_buf f, o; if (ta_run(6, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_tdat_clash(void) { ch_buf f, o; if (ta_run(7, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_no_tdat(void) { ch_buf f, o; if (ta_run(8, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_no_room(void) { ch_buf f, o; if (ta_run(5, 0, 0, 0, &f, &o)) g_hook_returned = 1; }
+static void case_tharrow_twice(void)
+{
+    ch_buf f, o, o2;
+    char sha[65];
+
+    if (!ta_run(0, 0, 0, 0, &f, &o))
+        return;
+    ta_sha(&o, sha);
+    ch_stage4b_test_theme_arrows(&o, sha, NULL, NULL, &o2); /* the pictures (and the layouts) are there now */
+    g_hook_returned = 1;
+}
+static void case_tharrow_patch_ok(void)
+{
+    ch_buf f, o, f2;
+    ta_item a[16], b[16];
+    int na, nb, i;
+    const ta_item *l, *p;
+    uint32_t t;
+
+    if (!ta_run(0, 0, 0, 0, &f, &o))
+        return;
+    ta_fork(&f2, 0);
+    if (memcmp(f.p, f2.p, f.len) != 0) {
+        fprintf(stderr, "tharrow_patch_ok: the input was changed\n");
+        return;
+    }
+    if (o.len != f.len) {
+        fprintf(stderr, "tharrow_patch_ok: the fork length changed\n");
+        return;
+    }
+    na = ta_parse(f.p, f.len, a, 16);
+    nb = ta_parse(o.p, o.len, b, 16);
+    if (na != 5 || nb != 7) {
+        fprintf(stderr, "tharrow_patch_ok: %d resources before, %d after\n", na, nb);
+        return;
+    }
+    for (i = 0; i < na; i++) {
+        const ta_item *x = ta_find(b, nb, a[i].type, a[i].id);
+        if (!x || x->attr != a[i].attr)
+            ch_die("a resource is gone or changed its attributes");
+        if (a[i].type == 0x74646174u) {
+            if (x->len != a[i].len + 32u || memcmp(x->p, a[i].p, a[i].len) != 0 ||
+                !ta_tab_has(x->p, x->len, 0x70786D23u, 7234) || !ta_tab_has(x->p, x->len, 0x70786D23u, 7235)) {
+                fprintf(stderr, "tharrow_patch_ok: 'tdat' 1 is not the old table plus two entries\n");
+                return;
+            }
+        } else if (!(a[i].type == 0x6C61796Fu) && (x->len != a[i].len || memcmp(x->p, a[i].p, a[i].len) != 0)) {
+            fprintf(stderr, "tharrow_patch_ok: a resource other than a layout changed\n");
+            return;
+        }
+    }
+    for (t = 0x100; t <= 0x101; t++) {
+        const ta_item *x = ta_find(a, na, 0x6C61796Fu, (int)t), *y = ta_find(b, nb, 0x6C61796Fu, (int)t);
+        if (!ta_layo_proof(t == 0x100 ? "layo 0x100" : "layo 0x101", x->p, x->len, y->p, y->len))
+            return;
+    }
+    for (i = 7234; i <= 7235; i++) {
+        p = ta_find(b, nb, 0x70786D23u, i);
+        if (!p || p->len != 72 || p->attr != a[3].attr) {
+            fprintf(stderr, "tharrow_patch_ok: 'pxm#' %d missing or not 72 bytes\n", i);
+            return;
+        }
+    }
+    l = ta_find(b, nb, 0x6C61796Fu, 0x100);
+    (void)l;
+    if (!ta_pictures_registered("tharrow_patch_ok", o.p, o.len, NULL, 0, 2))
+        return;
+    /* the name list and the unused tail */
+    if (memcmp(o.p + get32(o.p + 4) + get32(o.p + 12) - 6, "\4Menu\0", 6) != 0) {
+        fprintf(stderr, "tharrow_patch_ok: the name list moved wrongly\n");
+        return;
+    }
+    for (t = get32(o.p + 4) + get32(o.p + 12); t < o.len; t++)
+        if (o.p[t] != 0)
+            ch_die("the tail is not zero");
+    g_hook_returned = 1;
+}
+/* the real fork: the 1,125 spare bytes take 592 more; everything but the two layouts and the two additions is byte-equal */
+static void case_tharrow_real_ok(void)
+{
+    ch_buf b, r, out, ab, r2;
+    static ta_item a[400], c[400];
+    int na, nc, i;
+    uint32_t t;
+
+    if (!fbb20_read_pair("tharrow_real_ok", "/build/x1r/Default_Theme_in.data", "/build/x1r/Default_Theme_in.data", &b, &r))
+        return;
+    ch_stage4b_test_theme_arrows(&b, NULL, NULL, NULL, &out);
+    if (out.len != b.len) {
+        fprintf(stderr, "tharrow_real_ok: the length changed\n");
+        return;
+    }
+    if (get32(out.p + 4) + get32(out.p + 12) != get32(b.p + 4) + get32(b.p + 12) + 592u) {
+        fprintf(stderr, "tharrow_real_ok: the fork did not grow by 592 bytes\n");
+        return;
+    }
+    na = ta_parse(b.p, b.len, a, 400);
+    nc = ta_parse(out.p, out.len, c, 400);
+    if (na != 368 || nc != 370) {
+        fprintf(stderr, "tharrow_real_ok: %d and %d resources\n", na, nc);
+        return;
+    }
+    for (i = 0; i < na; i++) {
+        const ta_item *x = ta_find(c, nc, a[i].type, a[i].id);
+        if (!x || x->attr != a[i].attr) {
+            fprintf(stderr, "tharrow_real_ok: a resource is gone or changed its attributes\n");
+            return;
+        }
+        if (a[i].type == 0x74646174u && a[i].id == 1) {
+            if (x->len != a[i].len + 32u || memcmp(x->p, a[i].p, a[i].len) != 0) {
+                fprintf(stderr, "tharrow_real_ok: 'tdat' 1 is not the old table plus 32 bytes\n");
+                return;
+            }
+            continue;
+        }
+        if (!(a[i].type == 0x6C61796Fu && (a[i].id == 0x100 || a[i].id == 0x101)) &&
+            (x->len != a[i].len || memcmp(x->p, a[i].p, a[i].len) != 0)) {
+            fprintf(stderr, "tharrow_real_ok: resource %.4s %d changed\n", (const char *)&a[i].type, a[i].id);
+            return;
+        }
+    }
+    for (t = 0x100; t <= 0x101; t++) {
+        const ta_item *x = ta_find(a, na, 0x6C61796Fu, (int)t), *y = ta_find(c, nc, 0x6C61796Fu, (int)t);
+        if (!ta_layo_proof(t == 0x100 ? "real layo 0x100" : "real layo 0x101", x->p, x->len, y->p, y->len))
+            return;
+    }
+    /* EVERY picture the two layouts refer to (old and new elements) must be listed by 'tdat' 0 or 'tdat' 1 */
+    if (!fbb20_read_pair("tharrow_real_ok", "/build/x1r/AppearanceBundle_rsrc.data", "/build/x1r/AppearanceBundle_rsrc.data",
+                         &ab, &r2))
+        return;
+    {
+        static ta_item abi[200];
+        int nab = ta_parse(ab.p, ab.len, abi, 200);
+        const ta_item *t0 = ta_find(abi, nab, 0x74646174u, 0);
+
+        if (!t0 || !ta_pictures_registered("tharrow_real_ok", out.p, out.len, t0->p, t0->len, 0))
+            return;
+    }
+    g_hook_returned = 1;
+}
+/* the same check on the first version of the op (no 'tdat' entries) must fail: this is the check that would have caught it */
+static void case_tharrow_v1_unregistered(void)
+{
+    ch_buf v1, r, ab, r2;
+    static ta_item abi[200];
+    int nab;
+    const ta_item *t0;
+
+    if (!fbb20_read_pair("tharrow_v1_unregistered", "/build/x1r/Default_Theme_arrows_v1.data",
+                         "/build/x1r/Default_Theme_arrows_v1.data", &v1, &r))
+        return;
+    if (!fbb20_read_pair("tharrow_v1_unregistered", "/build/x1r/AppearanceBundle_rsrc.data",
+                         "/build/x1r/AppearanceBundle_rsrc.data", &ab, &r2))
+        return;
+    nab = ta_parse(ab.p, ab.len, abi, 200);
+    t0 = ta_find(abi, nab, 0x74646174u, 0);
+    if (t0 && !ta_pictures_registered("tharrow_v1_unregistered (expected to fail)", v1.p, v1.len, t0->p, t0->len, 0))
+        g_hook_returned = 1; /* it found the unregistered pictures */
+}
 
 /* ------------------------------------------------------------------ systemprocess_one_finder (F-55). The real
  * fragment is a scratch copy that is not in the repository: those cases are registered only where it exists. */
@@ -11013,6 +12206,17 @@ static const tc_case g_cases[] = {
     { "soundbundle_wrong_ref", 1, "unexpected SoundBundle bytes at code+0x7368", case_soundbundle_wrong_ref },
     { "soundbundle_wrong_result", 1, "FBB-16 SoundBundle result is not the expected bytes", case_soundbundle_wrong_result },
     { "soundbundle_patch_ok", 0, NULL, case_soundbundle_patch_ok },
+    { "kct_wrong_hash", 1, "refusing the message timer patch", case_kct_wrong_hash },
+    { "kct_wrong_recv", 1, "unexpected KernelCore bytes at code+0x57644", case_kct_wrong_recv },
+    { "kct_wrong_send", 1, "unexpected KernelCore bytes at code+0x572e0", case_kct_wrong_send },
+    { "kct_wrong_stub_last", 1, "unexpected KernelCore bytes at code+0x4a14", case_kct_wrong_stub_last },
+    { "kct_wrong_stub_first", 1, "unexpected KernelCore bytes at code+0x4a14", case_kct_wrong_stub_first },
+    { "kct_wrong_result", 1, "result is not the expected bytes", case_kct_wrong_result },
+    { "kct_twice", 1, "unexpected KernelCore bytes at code+0x4a14", case_kct_twice },
+    { "kct_patch_ok", 0, NULL, case_kct_patch_ok },
+    { "kct_branch_words", 0, NULL, case_kct_branch_words },
+    { "kct_real_ok", 0, NULL, case_kct_real_ok },
+    { "kct_real_twice", 1, "refusing the message timer patch", case_kct_real_twice },
     { "menusshow_wrong_hash", 1, "refusing the FBB-17 ShowMenu patch", case_menusshow_wrong_hash },
     { "menusshow_wrong_bytes", 1, "unexpected Menus bytes at code+0xe7d4", case_menusshow_wrong_bytes },
     { "menusshow_wrong_last", 1, "unexpected Menus bytes at code+0xe800", case_menusshow_wrong_last },
@@ -11456,9 +12660,18 @@ static const tc_case g_cases[] = {
     { "plinst_clash", 1, "\"Text\" is already on the disk", case_plinst_clash },
     { "plinst_no_room", 1, "no room for the placeholder panels", case_plinst_no_room },
     { "smallinst_ok", 0, NULL, case_smallinst_ok },
+    { "oldpanel_ok", 0, NULL, case_oldpanel_ok },
+    { "oldpanel_twice", 0, NULL, case_oldpanel_twice },
+    { "oldpanel_changed", 0, NULL, case_oldpanel_changed },
+    { "oldpanel_no_ours", 1, "refusing to remove Apple's Monitors panel", case_oldpanel_no_ours },
     { "smallinst_twice", 1, "\"Extensions Manager\" is already on the disk", case_smallinst_twice },
     { "smallinst_wrong_pef", 1, "does not match its pinned hash", case_smallinst_wrong_pef },
     { "smallinst_no_room", 1, "no room for the control panels", case_smallinst_no_room },
+    { "amalias_ok", 0, NULL, case_amalias_ok },
+    { "amalias_again", 0, NULL, case_amalias_again },
+    { "amalias_user_folder", 0, NULL, case_amalias_user_folder },
+    { "amalias_no_room", 1, "no room for the \"Control Panels\" alias", case_amalias_no_room },
+    { "amalias_no_panels", 1, "no \"Control Panels\" folder", case_amalias_no_panels },
     { "shutinst_ok", 0, NULL, case_shutinst_ok },
     { "sleepinst_ok", 0, NULL, case_sleepinst_ok },
     { "sleepinst_twice", 1, "the sleep helper is already on the disk", case_sleepinst_twice },
@@ -11475,6 +12688,28 @@ static const tc_case g_cases[] = {
     { "fres_wrong_callee", 1, "unexpected Finder bytes at code+0x3fdcc", case_fres_wrong_callee },
     { "fres_wrong_result", 1, "not the expected bytes", case_fres_wrong_result },
     { "fres_twice", 1, "refusing the Resolve patch", case_fres_twice },
+    { "fsub_real_ok", 0, NULL, case_fsub_real_ok },
+    { "fsub_open_flow", 0, NULL, case_fsub_open_flow },
+    { "fsub_wrong_hash", 1, "refusing the folder alias submenu patch", case_fsub_wrong_hash },
+    { "fsub_wrong_word", 1, "unexpected Finder bytes at code+0x14c2dc", case_fsub_wrong_word },
+    { "fsub_wrong_callee", 1, "unexpected Finder bytes at code+0x176660", case_fsub_wrong_callee },
+    { "fsub_wrong_result", 1, "not the expected bytes", case_fsub_wrong_result },
+    { "fsub_twice", 1, "refusing the folder alias submenu patch", case_fsub_twice },
+    { "tharrow_wrong_hash", 1, "is not the known input; refusing the scroll arrow patch", case_tharrow_wrong_hash },
+    { "tharrow_wrong_layo", 1, "layo 0x101 is not the expected bytes", case_tharrow_wrong_layo },
+    { "tharrow_wrong_result", 1, "scroll arrow result is not the expected bytes", case_tharrow_wrong_result },
+    { "tharrow_compressed", 1, "theme resource is compressed", case_tharrow_compressed },
+    { "tharrow_id_clash", 1, "already has a 'pxm#' with the id of a scroll arrow", case_tharrow_id_clash },
+    { "tharrow_tail_data", 1, "has data after its resource map", case_tharrow_tail_data },
+    { "tharrow_has_arrow", 1, "already has an element for the scroll arrows", case_tharrow_has_arrow },
+    { "tharrow_no_clut", 1, "no entry for the colour table of the scroll arrows", case_tharrow_no_clut },
+    { "tharrow_tdat_clash", 1, "already has an entry for a scroll arrow picture", case_tharrow_tdat_clash },
+    { "tharrow_no_tdat", 1, "theme has no 'tdat' 1", case_tharrow_no_tdat },
+    { "tharrow_no_room", 1, "bytes more than the fork has room for", case_tharrow_no_room },
+    { "tharrow_twice", 1, "already has a 'pxm#' with the id of a scroll arrow", case_tharrow_twice },
+    { "tharrow_patch_ok", 0, NULL, case_tharrow_patch_ok },
+    { "tharrow_real_ok", 0, NULL, case_tharrow_real_ok },
+    { "tharrow_v1_unregistered", 0, NULL, case_tharrow_v1_unregistered },
     { "apmenu_ok", 0, NULL, case_apmenu_ok },
     { "apmenu_wrong_hash", 1, "refusing the Apple menu document patch", case_apmenu_wrong_hash },
     { "apmenu_wrong_context", 1, "unexpected Finder bytes at code+0x14c4e4", case_apmenu_wrong_context },

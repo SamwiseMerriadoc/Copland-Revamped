@@ -88,6 +88,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-68](failures/F-68_resource-id-rename-not-saved.md) | all current builds | A new resource ID given with SetResInfo is never saved (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
 | [F-69](failures/F-69_beige-g3-grand-central-user-access.md) | `pmg3dt` | Programs could reach Grand Central's registers through F-22's BAT (a B4 failure) | Cleared and promoted 2026-12-24 |
 | [F-70](failures/F-70_apple-menu-open-does-nothing.md) | all current builds | Apple menu items (control panels, folder aliases, documents) open nothing: list coercion, a stub `Resolve` in the Finder and a silent drop in the menu (a B4 failure) | Cleared and promoted 2026-12-24 |
+| [F-71](failures/F-71_stale-sync-timer-on-process-delete.md) | all current builds | A deleted process's task in a timed message wait leaves its sync timer queued; the kernel faults later in its timer path (a B4 failure) | Cleared and promoted 2026-12-24 |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |

@@ -21,6 +21,7 @@
 
 static int g_bad;
 static SICore g_core;
+static void *g_kept; /* the last buffer for a file */
 
 static struct {
     int live, handles, fail_alloc;
@@ -38,15 +39,26 @@ static struct {
     SPB *again;
     uint32_t interrupt_bytes;
     int16_t peak;
-    uint8_t file[1 << 14];
-    uint32_t file_bytes;
-    int32_t file_error;
+    uint8_t file[1 << 21];
+    uint32_t file_bytes; /* the file's mark: what is in it */
+    int32_t file_error;  /* every write fails with this */
+    /* the write under way */
+    const uint8_t *w_data;
+    uint32_t w_bytes, w_done;
+    int w_pending, w_delay, w_left, w_hold;
+    int not_own_task; /* a routine of the program's on the cooperative interrupt that is not ours */
+    int32_t begin_error;   /* starting a write fails with this */
+    uint32_t busy_slots;   /* slots whose parameter block is still under way, one bit each */
+    uint32_t alloc_limit;  /* 0: none; else no buffer larger than this */
+    uint32_t allocs, background_allocs;
+    uint32_t file_room;  /* 0: no limit; else the file takes no byte beyond this */
+    uint32_t mark, writes, short_writes, unaligned_writes, positions, waits;
     int idles, idle_feeds, idle_limit;
     uint32_t ticks;
     int clock_stands, stuck_busy;
 } g;
 
-enum { DO_NOTHING, DO_STOP, DO_CLOSE, DO_RECORD_AGAIN, DO_CLOSE_AND_RECORD };
+enum { DO_NOTHING, DO_STOP, DO_CLOSE, DO_RECORD_AGAIN, DO_CLOSE_AND_RECORD, DO_FILE_AGAIN };
 
 static void feed(int left, int right, uint32_t frames)
 {
@@ -65,10 +77,15 @@ static void feed(int left, int right, uint32_t frames)
 void *si_host_alloc(void *context, uint32_t bytes)
 {
     (void)context;
-    if (g.fail_alloc) {
+    if (g.fail_alloc || (g.alloc_limit != 0 && bytes > g.alloc_limit)) {
         return 0;
     }
     g.live++;
+    g.allocs++;
+    g.background_allocs += g_core.background != 0;
+    if (bytes >= SI_RING_MIN) {
+        return g_kept = malloc(bytes);
+    }
     return malloc(bytes);
 }
 
@@ -164,6 +181,11 @@ static void act(int what, SPB *spb)
     case DO_RECORD_AGAIN:
         CHECK(si_record(&g_core, g.again, 1) == noErr);
         break;
+    case DO_FILE_AGAIN: /* the next recording into the same file, from the completion */
+        if (g.completions == 1) {
+            CHECK(si_record_to_file(&g_core, 3, spb, 1) == noErr);
+        }
+        break;
     case DO_CLOSE_AND_RECORD: /* from the completion that a close calls: both must be refused */
         CHECK(si_close(&g_core, ref) == siBadRefNum);
         CHECK(si_record(&g_core, spb, 1) == siDeviceBusyErr);
@@ -195,17 +217,80 @@ void si_host_interrupt(void *context, SIInterruptUPP routine, SPB *spb, void *da
     act(g.on_interrupt, spb);
 }
 
-int32_t si_host_file_write(void *context, int16_t file, const void *data, uint32_t bytes)
+/* The file: a write is only started by si_host_write_begin and its bytes are taken when it ends, so a buffer
+ * that was written over meanwhile shows in the file. There is no synchronous write at all; asking for the
+ * mark is synchronous and must not happen on the cooperative interrupt. */
+int32_t si_host_write_begin(void *context, int slot, int16_t file, const void *data, uint32_t bytes)
 {
     (void)context;
-    CHECK(file == 3);
+    CHECK(file == 3 && slot >= 0 && slot < SI_MAX_REFS);
+    CHECK(!g.w_pending && bytes != 0 && bytes <= SI_WRITE_MAX);
+    if (g.begin_error != 0) {
+        return g.begin_error;
+    }
+    g.writes++;
+    g.short_writes += bytes < SI_WRITE_MIN;
+    g.unaligned_writes += ((g.mark + g.file_bytes + bytes) & 511u) != 0;
+    g.w_data = data;
+    g.w_bytes = bytes;
+    g.w_pending = 1;
+    g.w_left = g.w_delay;
+    return 0;
+}
+
+int si_host_write_busy(void *context, int slot)
+{
+    (void)context;
+    return (g.busy_slots >> slot & 1u) != 0;
+}
+
+int32_t si_host_write_state(void *context, int slot, uint32_t *written)
+{
+    uint32_t n;
+
+    (void)context;
+    (void)slot;
+    CHECK(g.w_pending);
+    if (g.w_hold || g.w_left > 0) {
+        g.w_left--;
+        return 1;
+    }
+    g.w_pending = 0;
+    n = g.w_bytes;
     if (g.file_error != 0) {
+        *written = 0;
         return g.file_error;
     }
-    CHECK(g.file_bytes + bytes <= sizeof g.file);
-    memcpy(g.file + g.file_bytes, data, bytes);
-    g.file_bytes += bytes;
-    return 0;
+    if (g.file_room != 0 && g.file_bytes + n > g.file_room) {
+        n = g.file_room - g.file_bytes;
+    }
+    CHECK(g.file_bytes + n <= sizeof g.file);
+    memcpy(g.file + g.file_bytes, g.w_data, n);
+    g.file_bytes += n;
+    *written = n;
+    return n == g.w_bytes ? 0 : -34;
+}
+
+void si_host_wait(void *context)
+{
+    (void)context;
+    CHECK(g_core.background == 0); /* the cooperative interrupt is never held up */
+    CHECK(++g.waits < 100000u);
+    g.ticks++;
+}
+
+int si_host_own_task(void *context)
+{
+    (void)context;
+    return !g.not_own_task;
+}
+
+uint32_t si_host_file_position(void *context, int16_t file)
+{
+    (void)context;
+    CHECK(file == 3 && g_core.background == 0);
+    g.positions++;
+    return g.file_bytes + g.mark;
 }
 
 int si_host_idle(void *context)
@@ -351,8 +436,6 @@ static void test_no_device(void)
     CHECK(si_set_info(&g_core, 257, siSampleRate, &v) == badUnitErr);
     CHECK(si_ms_to_bytes(&g_core, 257, &v) == badUnitErr);
     CHECK(si_bytes_to_ms(&g_core, 257, &v) == badUnitErr);
-    CHECK(si_snd_record(&g_core, 0) == SI_R1_SND_RECORD);
-    CHECK(si_snd_record(&g_core, 1) == SI_R1_SND_RECORD_TO_FILE);
     CHECK(v == 10 && g.completions == 0 && g.live == 0);
 }
 
@@ -864,6 +947,7 @@ static void test_to_file_and_errors(void)
     CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
     feed(1, 1, 10);
     si_pump(&g_core);
+    CHECK(si_stop(&g_core, ref) == noErr); /* the write is under way: it fails when it ends */
     CHECK(spb.error == -34 && spb.count == 0 && g.completions == 2 && !g.running);
     g.file_error = 0;
     make_spb(&spb, ref, buffer, sizeof buffer);
@@ -874,6 +958,359 @@ static void test_to_file_and_errors(void)
     CHECK(spb.error == siInputDeviceErr && g.completions == 3);
     g.read_error = 0;
     CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+/* ---- into a file, moved on by the cooperative interrupt only (a program that runs nothing but its event loop) -- */
+/* The i-th frame of the input, so that the file shows order, loss and repeats. */
+static void feed_counted(uint32_t *next, uint32_t frames)
+{
+    while (frames-- != 0) {
+        feed((int)(*next & 0x7FFFu), (int)((*next >> 15) & 0x7FFFu), 1);
+        (*next)++;
+    }
+}
+
+static int counted(uint32_t bytes)
+{
+    uint32_t i, n;
+
+    for (i = 0; 4u * i + 4u <= bytes; i++) {
+        n = ((uint32_t)g.file[4u * i] << 8 | g.file[4u * i + 1u]) |
+            ((uint32_t)g.file[4u * i + 2u] << 8 | g.file[4u * i + 3u]) << 15;
+        if (n != i) {
+            fprintf(stderr, "frame %u of the file is frame %u of the input\n", (unsigned)i, (unsigned)n);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The driver's ring empties into the library: room for more frames in the made-up input. */
+static void more(uint32_t *next, uint32_t frames)
+{
+    if (g.taken == g.queued) {
+        g.taken = g.queued = 0;
+    }
+    feed_counted(next, frames);
+}
+
+static int32_t to_file(SPB *spb, uint32_t count)
+{
+    int32_t ref;
+
+    fresh(1);
+    ref = stereo16();
+    make_spb(spb, ref, 0, 0);
+    spb->count = count;
+    spb->completionRoutine = (void *)&g;
+    return ref;
+}
+
+static void interrupts(uint32_t *next, int times)
+{
+    while (times-- != 0 && g.completions == 0) {
+        more(next, 1020);
+        si_pump_background(&g_core);
+        g.ticks++;
+    }
+}
+
+static void test_file_background(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0, stops;
+    int16_t status = 0;
+
+    /* ends by its count; each write takes a few looks */
+    ref = to_file(&spb, 300000);
+    g.mark = 54;
+    g.w_delay = 3;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr && g.positions == 1);
+    stops = (uint32_t)g.stops;
+    interrupts(&next, 1000);
+    CHECK(g.completions == 1 && spb.error == noErr && spb.count == 300000 && g.file_bytes == 300000);
+    CHECK(!g.w_pending && counted(g.file_bytes) && (uint32_t)g.stops == stops + 1u);
+    CHECK(g.writes < 300000u / SI_WRITE_MIN + 2u && g.short_writes <= 2 &&
+          g.unaligned_writes <= 1); /* short: at the end of the buffer and the last one */
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+
+    /* the count is reached while a write is under way: the completion comes after the last byte */
+    ref = to_file(&spb, 20000);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 40);
+    CHECK(g.completions == 0 && g.running && g_core.ref[0].state == SI_DRAINING);
+    CHECK(si_status(&g_core, ref, &status, 0, 0, 0, 0, 0) == noErr && status == 1); /* not all written yet */
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == siDeviceBusyErr);
+    spb.error = 1;
+    g.w_hold = 0;
+    g.read_error = 0;
+    next = 0;
+    interrupts(&next, 100);
+    CHECK(g.completions == 1 && spb.error == noErr && spb.count == 20000 && g.file_bytes == 20000);
+    CHECK(si_status(&g_core, ref, &status, 0, 0, 0, 0, 0) == noErr && status == noErr);
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+static void test_file_stop_and_close(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0;
+
+    /* Stop on the program's own task returns when every byte is there */
+    ref = to_file(&spb, 0);
+    g.w_delay = 2;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 3);
+    CHECK(g.file_bytes < 3u * 4080u);
+    CHECK(si_stop(&g_core, ref) == noErr);
+    CHECK(g.completions == 1 && spb.error == abortErr && !g.w_pending && !g.running);
+    CHECK(spb.count == 3u * 4080u && g.file_bytes == spb.count && counted(g.file_bytes));
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+
+    /* Stop from a routine on the cooperative interrupt: not waited for, the completion comes later */
+    next = 0;
+    ref = to_file(&spb, 0);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 3);
+    g_core.background++;
+    CHECK(si_stop(&g_core, ref) == noErr);
+    g_core.background--;
+    CHECK(g.completions == 0 && g.waits == 0 && g_core.ref[0].state == SI_DRAINING);
+    g.w_hold = 0;
+    interrupts(&next, 100);
+    CHECK(g.completions == 1 && spb.error == abortErr && g.file_bytes == spb.count && spb.count == 3u * 4080u);
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+
+    /* Close with bytes waiting, on the program's task and on the interrupt */
+    next = 0;
+    ref = to_file(&spb, 0);
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 2);
+    CHECK(si_close(&g_core, ref) == noErr && g.completions == 1 && g.file_bytes == spb.count && g.live == 0);
+    next = 0;
+    ref = to_file(&spb, 0);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 2);
+    g_core.background++;
+    CHECK(si_close(&g_core, ref) == noErr && g.opened && g.completions == 0);
+    CHECK(si_close(&g_core, ref) == siBadRefNum);
+    g_core.background--;
+    g.w_hold = 0;
+    interrupts(&next, 100);
+    CHECK(g.completions == 1 && !g.opened && g.live == 0 && g.file_bytes == spb.count);
+    CHECK(si_close(&g_core, ref) == siBadRefNum);
+}
+
+/* Stop from a routine of the program's that runs on the cooperative interrupt without our handler having
+ * been entered: nothing is waited for there either. */
+static void test_file_stop_elsewhere(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0;
+
+    ref = to_file(&spb, 0);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 3);
+    g.not_own_task = 1;
+    CHECK(si_stop(&g_core, ref) == noErr && g.waits == 0 && g.completions == 0);
+    g.not_own_task = 0;
+    g.w_hold = 0;
+    interrupts(&next, 100);
+    CHECK(g.completions == 1 && g.file_bytes == spb.count);
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+static void test_file_overflow_and_full(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0, count;
+
+    /* the disk takes nothing for longer than the buffer holds: an error, and what is counted is in the file */
+    ref = to_file(&spb, 0);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 200);
+    CHECK(g.completions == 0 && g_core.ref[0].state == SI_DRAINING && g.file_bytes == 0);
+    g.w_hold = 0;
+    next = 0;
+    interrupts(&next, 200);
+    count = spb.count;
+    CHECK(g.completions == 1 && spb.error == SI_OVERFLOW_ERR && count == g.file_bytes);
+    CHECK(count >= 3u * 88200u - 4080u && counted(count));
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+
+    /* the volume fills up */
+    next = 0;
+    ref = to_file(&spb, 0);
+    g.file_room = 10000;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 100);
+    CHECK(g.completions == 1 && spb.error == -34 && spb.count == 10000 && g.file_bytes == 10000 && !g.running);
+    {
+        uint32_t samples = 0, ms = 0;
+        int16_t status = 0;
+
+        /* the status call counts what is in the file too */
+        CHECK(si_status(&g_core, ref, &status, 0, 0, &samples, 0, &ms) == noErr);
+        CHECK(status == -34 && samples == 10000 && ms == spb.milliseconds);
+    }
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+
+    /* no memory for the buffer: nothing starts */
+    ref = to_file(&spb, 0);
+    g.fail_alloc = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == memFullErr && spb.error == memFullErr && g.starts == 0);
+    g.fail_alloc = 0;
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+/* The write cannot even be started. */
+static void test_file_begin_error(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0;
+
+    ref = to_file(&spb, 0);
+    g.begin_error = -51;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 100);
+    CHECK(g.completions == 1 && spb.error == -51 && spb.count == 0 && g.file_bytes == 0 && !g.running);
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+/* As interrupts(), on through a second recording. */
+static void both_recordings(uint32_t *next)
+{
+    int times;
+
+    for (times = 0; times < 200 && g.completions < 2; times++) {
+        if (g.taken == 0 && g.queued == 0) {
+            *next = 0; /* the driver starts again */
+        }
+        more(next, 1020);
+        si_pump_background(&g_core);
+        g.ticks++;
+    }
+}
+
+/* The next recording into the file, started by the completion routine on the cooperative interrupt: no
+ * synchronous call, no memory asked for, nothing waited for. */
+static void test_file_chained(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0;
+
+    ref = to_file(&spb, 20000);
+    g.mark = 54;
+    g.on_completion = DO_FILE_AGAIN;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    both_recordings(&next);
+    CHECK(g.completions == 2 && spb.error == noErr && spb.count == 20000 && g.file_bytes == 40000);
+    CHECK(g.positions == 1 && g.background_allocs == 0 && g.waits == 0 && !g.running);
+    CHECK(g.unaligned_writes <= 2); /* the mark was carried on: only the two last writes end elsewhere */
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+/* Stop from the program while a recording that has already ended is still draining: how it ended stays. */
+static void test_file_stop_while_draining(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0;
+
+    ref = to_file(&spb, 20000);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 40);
+    CHECK(g_core.ref[0].state == SI_DRAINING);
+    g.w_hold = 0;
+    CHECK(si_stop(&g_core, ref) == noErr);
+    CHECK(g.completions == 1 && spb.error == noErr && spb.count == 20000 && g.file_bytes == 20000);
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+
+    next = 0;
+    ref = to_file(&spb, 0);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 200);
+    CHECK(g_core.ref[0].state == SI_DRAINING);
+    g.w_hold = 0;
+    CHECK(si_close(&g_core, ref) == noErr);
+    CHECK(g.completions == 1 && spb.error == SI_OVERFLOW_ERR && g.file_bytes == spb.count && g.live == 0);
+}
+
+/* A program with little memory: 64 KB will do, also for the next recording from a completion routine. */
+static void test_file_little_memory(void)
+{
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0;
+
+    ref = to_file(&spb, 20000);
+    g.alloc_limit = SI_RING_MIN;
+    g.on_completion = DO_FILE_AGAIN;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr && g_core.ref[0].ring_size == SI_RING_MIN);
+    both_recordings(&next);
+    CHECK(g.completions == 2 && spb.error == noErr && g.file_bytes == 40000);
+    CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+/* A slot whose parameter block is still under way is not used again until it has ended. */
+static void test_file_busy_block(void)
+{
+    int32_t ref[SI_MAX_REFS], more = 0;
+    int i;
+
+    fresh(1);
+    g.busy_slots = 1u;
+    CHECK(si_open(&g_core, 0, siReadPermission, &ref[0]) == noErr && (ref[0] & 0xFF) == 2);
+    for (i = 1; i < SI_MAX_REFS - 1; i++) {
+        CHECK(si_open(&g_core, 0, siReadPermission, &ref[i]) == noErr);
+    }
+    CHECK(si_open(&g_core, 0, siReadPermission, &more) == siDeviceBusyErr);
+    g.busy_slots = 0;
+    CHECK(si_open(&g_core, 0, siReadPermission, &more) == noErr && (more & 0xFF) == 1);
+    for (i = 0; i < SI_MAX_REFS - 1; i++) {
+        CHECK(si_close(&g_core, ref[i]) == noErr);
+    }
+    CHECK(si_close(&g_core, more) == noErr && g.live == 0);
+}
+
+static void test_file_program_ends(void)
+{
+    SPB spb;
+    uint32_t next = 0, waited;
+
+    /* the program ends while a write is under way: it is waited for, nothing is called */
+    (void)to_file(&spb, 0);
+    g.w_delay = 5;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 2);
+    CHECK(g.w_pending);
+    si_close_all(&g_core);
+    CHECK(g.completions == 0 && !g.w_pending && g.live == 0 && !g.opened && g.writes == 1);
+
+    /* a write that never ends does not hold the end of the program, and keeps its bytes */
+    next = 0;
+    (void)to_file(&spb, 0);
+    g.w_hold = 1;
+    CHECK(si_record_to_file(&g_core, 3, &spb, 1) == noErr);
+    interrupts(&next, 2);
+    si_close_all(&g_core);
+    waited = g.waits;
+    CHECK(waited >= SI_WRITE_LIMIT_TICKS && waited <= SI_WRITE_LIMIT_TICKS + 1u);
+    CHECK(g.completions == 0 && g.live == 1 && !g.opened);
+    free(g_kept);
 }
 
 /* An input that delivers nothing ends a synchronous recording; it does not hang the program. */
@@ -1130,6 +1567,16 @@ int main(void)
     test_close_while_recording();
     test_calls_from_inside();
     test_to_file_and_errors();
+    test_file_background();
+    test_file_stop_and_close();
+    test_file_stop_elsewhere();
+    test_file_overflow_and_full();
+    test_file_program_ends();
+    test_file_begin_error();
+    test_file_chained();
+    test_file_stop_while_draining();
+    test_file_little_memory();
+    test_file_busy_block();
     test_stall();
     test_end_paths();
     test_close_all();

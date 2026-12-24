@@ -1,6 +1,6 @@
 /* ---------------------------------------------------------------------------------------------------
  * sm_extras.h: the decisions behind the later parts of "Sounds & Monitors", without any Toolbox call: the
- * row of page buttons, the monitors' numbers, the start-up screen, gamma tables, the recording level.
+ * row of page buttons, the monitors' numbers, gamma tables, the recording level.
  * Plain C99, shared with the host test (tests/unit/test_sm_extras_host.c).
  * --------------------------------------------------------------------------------------------------- */
 #ifndef COPLAND_SM_EXTRAS_H
@@ -50,31 +50,6 @@ SX_FN void sx_number(const uint32_t *ids, int n, int *order)
             order[j] = order[j - 1];
         order[j] = i;
     }
-}
-
-/* The start-up screen can be chosen only if every monitor's card says a different slot and resource. A key is
- * (slot << 8) | resource; 0 = unknown. */
-SX_FN int sx_startup_possible(const uint16_t *key, int n)
-{
-    int i, j;
-    for (i = 0; i < n; i++) {
-        if (!(key[i] >> 8))
-            return 0;
-        for (j = 0; j < i; j++)
-            if (key[i] == key[j])
-                return 0;
-    }
-    return n > 1;
-}
-
-/* Which monitor the stored start-up key names, or -1. */
-SX_FN int sx_startup_index(const uint16_t *key, int n, uint16_t stored)
-{
-    int i;
-    for (i = 0; i < n; i++)
-        if (key[i] == stored)
-            return i;
-    return -1;
 }
 
 /* The bytes of a gamma table: 12 of header (six words: version, type, formula size, channels, entries, bits

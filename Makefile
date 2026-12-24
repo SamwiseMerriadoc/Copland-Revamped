@@ -93,6 +93,8 @@ PEF_TARGETS  += $(PEF_DIR)/MousePanel.pef $(PEF_DIR)/GeneralControls.pef
 PEF_TARGETS  += $(PEF_DIR)/LauncherPanel.pef $(PEF_DIR)/ColorSyncPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/DateTimePanel.pef $(PEF_DIR)/KeyboardPanel.pef $(PEF_DIR)/MemoryPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/FileSyncPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/AppearancePanel.pef
+PEF_TARGETS  += $(PEF_DIR)/MapPanel.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
@@ -280,11 +282,13 @@ $(PEF_DIR)/ResourceDecompressLimits.bin: $(PEF_DIR)/resource_decompress_limits.p
 		-Wl,--build-id=none -Wl,--orphan-handling=error $(CURDIR)/$< -o $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf
 	$(PPC_CC:gcc=objcopy) -O binary $(CURDIR)/$(PEF_DIR)/resource_decompress_limits.elf $(CURDIR)/$@
 
-# SoundInput: the sound input library (Sound Input Manager) that SoundBundle's calls reach.
-SOUND_INPUT_OBJECTS := $(PEF_DIR)/sound_input_core.ppc.o $(PEF_DIR)/sound_input_copland.ppc.o
+# SoundInput: the sound input library (Sound Input Manager) that SoundBundle's calls reach, with the window of
+# SndRecord and SndRecordToFile.
+SOUND_INPUT_OBJECTS := $(PEF_DIR)/sound_input_core.ppc.o $(PEF_DIR)/sound_input_copland.ppc.o \
+	$(PEF_DIR)/sound_recorder.ppc.o $(PEF_DIR)/sound_recorder_mac.ppc.o
 $(SOUND_INPUT_OBJECTS): $(PEF_DIR)/%.ppc.o: source/copland/system/%.c include/copland/sound_input.h \
 		include/copland/sound_input_core.h include/copland/sound_input_driver.h \
-		include/copland/sound_family.h | $(PEF_DIR)
+		include/copland/sound_recorder.h include/copland/sound_family.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/sound_input.ppc.o: $(SOUND_INPUT_OBJECTS)
 	$(PPC_CC) -m32 -mbig-endian -nostdlib -r -o $(CURDIR)/$@ $(addprefix $(CURDIR)/,$^)
@@ -390,7 +394,9 @@ $(PEF_DIR)/GeneralControls.pef: $(PEF_DIR)/general_controls.ppc.o config/pef/gen
 	cd $(CURDIR) && $(ELF2PEF) config/pef/general_controls.json
 # Control Panels Startup reads both panels' preferences with their own parsers.
 $(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/mouse_panel_logic.h \
-    source/copland/system/general_controls_logic.h source/copland/system/small_panel_rules.h
+    source/copland/system/general_controls_logic.h source/copland/system/small_panel_rules.h \
+    source/copland/system/small_panel_names.h source/copland/system/appearance_theme.h \
+    source/copland/system/appearance_theme_files.h
 
 # Launcher and ColorSync: the two that list files.
 LS_HEADERS   = $(SP_HEADERS) source/copland/system/small_panel_names.h source/copland/system/small_panel_files.h
@@ -402,6 +408,19 @@ $(PEF_DIR)/colorsync_panel.ppc.o: source/copland/system/colorsync_panel.c source
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ColorSyncPanel.pef: $(PEF_DIR)/colorsync_panel.ppc.o config/pef/colorsync_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/colorsync_panel.json
+
+# Appearance: the themes in a list.
+AT_HEADERS   = source/copland/system/appearance_theme.h source/copland/system/appearance_theme_files.h
+$(PEF_DIR)/appearance_panel.ppc.o: source/copland/system/appearance_panel.c source/copland/system/appearance_panel_logic.h source/copland/system/appearance_panel_store.h $(AT_HEADERS) $(LS_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/AppearancePanel.pef: $(PEF_DIR)/appearance_panel.ppc.o config/pef/appearance_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/appearance_panel.json
+
+# Map: the coastlines (map_coast_data.h, made by tools/host/shp2coast) and the machine's location.
+$(PEF_DIR)/map_panel.ppc.o: source/copland/system/map_panel.c source/copland/system/map_panel_logic.h source/copland/system/map_coast_data.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/MapPanel.pef: $(PEF_DIR)/map_panel.ppc.o config/pef/map_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/map_panel.json
 
 # Date & Time, Keyboard and Memory, of the same family; Memory reads a folder.
 $(PEF_DIR)/date_time_panel.ppc.o: source/copland/system/date_time_panel.c source/copland/system/date_time_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)

@@ -6,6 +6,10 @@ disassembled; `FindAndOpenCardFile`, `FindExtension`, `FindCardMatch`, `LocalApp
 `ConfigureDialog`) and the message names in the D11E4 header `Devices.h`. The project has no document from
 Apple that describes the interface and no third-party card file.
 
+`MonitorsCP.ppc` itself is retired and comes off the images built from 2026-12-24 (`goldenpatch` operation
+`old_monitors_panel_remove`). To study it again, take it from Apple's `Copland D11E4` release:
+`Mac OS 8 D11E4 (Debug)/Mac OS 8 Applications/MonitorsCP.ppc` (data fork SHA-256 `62368b3e…`).
+
 ## The file
 
 | Item | Finding | Class |

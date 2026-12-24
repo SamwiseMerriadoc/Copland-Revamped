@@ -75,6 +75,13 @@ target_link_libraries(wssrsrc PRIVATE coplandhost)
 add_executable(qtmovies qtmovies/qtmovies.c)
 target_link_libraries(qtmovies PRIVATE coplandhost)
 
+# shp2coast (Map control panel, 2026-12-24): a coastline shapefile to source/copland/system/map_coast_data.h.
+# Standard C only, no library, so it needs its own MSVC define.
+add_executable(shp2coast shp2coast/shp2coast.c)
+if(MSVC)
+    target_compile_definitions(shp2coast PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 # ADR-0009 Phase 3 goldenpatch tool (golden-path build: all stages ported, stage 4b+
 # installs included 2026-12-15; --json-report still refused. Claude review 2026-12-14
 # 09:06). golden_prepatches.c

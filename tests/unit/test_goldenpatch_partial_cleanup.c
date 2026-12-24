@@ -177,9 +177,19 @@
  * not promoted.
  * 2026-12-24: small_panels_install, the nine control panels, and their ControlPanelsStartup.pef (one more op;
  * 128 OP lines): the value below; not promoted.
- * 2026-12-24: B4 batch 17 promoted (10:58). */
-#define PM7500_GOLDEN_SHA256 "252dffd09260cd896982fad542659ebc5331c77fdee9895576186302cd3def4c"
-#define PM7500_OPS 128
+ * 2026-12-24: B4 batch 17 promoted (10:58).
+ * 2026-12-24: kernelcore_msg_timer_cancel, failure F-71 (one more op; 129 OP lines).
+ * 2026-12-24: SoundInput.pef with the recording window of SndRecord and SndRecordToFile (no more ops).
+ * 2026-12-24: apple_menu_control_panels_alias, the "Control Panels" entry of the Apple menu (one more op; 130 OP lines).
+ * 2026-12-24: finder_apple_menu_folder_alias_submenu, a folder alias in Apple Menu Items is a submenu (one more op; 131 OP lines).
+ * 2026-12-24: SoundsMonitors.pef without the start-up screen pop-up (no more ops).
+ * 2026-12-24: themes_default_menu_scroll_arrows, the scroll arrow of a long menu in "Default Theme" (one more op; 132 OP lines).
+ * 2026-12-24: old_monitors_panel_remove, Apple's retired Monitors panel off the disk (one more op; 133 OP lines): the value
+ * of batch 18 then.
+ * 2026-12-24: SoundInput.pef writes a recording into a file with PBWriteAsync from a buffer (no more ops): the value
+ * below, the golden of B4 batch 18, promoted 2026-12-24 (18:06). */
+#define PM7500_GOLDEN_SHA256 "3ca09ba893b8179e0bfc1ea91c2d84cf7b911c564ecedd894a6c9d05f66873f4"
+#define PM7500_OPS 133
 
 static int file_exists(const char *path)
 {

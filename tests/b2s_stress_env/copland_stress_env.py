@@ -560,6 +560,88 @@ def frame_saturation(png_path: Path) -> float:
     return round(sum(max(p) - min(p) for p in px) / (255.0 * len(px)), 4)
 
 
+def _ramp_levels(row: list, band: int) -> tuple[int, str]:
+    """(distinct values, kind) of one band of the colour strip: kind "colour" (only channel `band` lit) or
+    "grey"; (0, "") if the row is not the panel's ramp, black at the left to full at the right, in one of the
+    two. Up to 16 columns may differ: the mouse pointer can lie over the strip."""
+    n = len(row)
+    fits = [p for x, p in enumerate(row) if abs(max(p) - x * 255 // (n - 1)) <= 40]
+    colour = [p for p in fits if all(p[c] <= 40 for c in range(3) if c != band)]
+    grey = [p for p in fits if max(p) - min(p) <= 8]
+    for good, kind in ((colour, "colour"), (grey, "grey")):
+        if len(good) >= n - 16:
+            return len(set(good)), kind
+    return 0, ""
+
+
+def colour_strip_levels(png_path: Path) -> list[int]:
+    """Distinct values in the red, green and blue ramps of the "Sounds & Monitors" colour strip (the panel's
+    content is at 104,60): 16 each at 256 colours, 32 at Thousands, more at Millions; in Grays the three are
+    grey ramps. A band that is not that ramp in its one channel gives 0, so that a coloured
+    picture behind does not count; fewer than 10 means that the panel is not on screen (or Black & White).
+    Positions from source/copland/system/sounds_monitors.c."""
+    from PIL import Image
+
+    im = Image.open(png_path).convert("RGB")
+    bands = [_ramp_levels([im.getpixel((143 + x, 60 + 162 + 1 + band * 5 + 2)) for x in range(140)], band)
+             for band in range(3)]
+    if len({kind for _, kind in bands}) != 1:
+        return [0, 0, 0]
+    return [levels for levels, _ in bands]
+
+
+def colour_strip_saturation(png_path: Path) -> float:
+    """Mean chroma (0..1) of the "Sounds & Monitors" colour strip alone, so that what lies behind the panel
+    does not count: ~0.0 in Grays, ~0.5 in Colors."""
+    from PIL import Image
+
+    px = list(Image.open(png_path).convert("RGB").crop((143, 223, 283, 238)).getdata())
+    return round(sum(max(p) - min(p) for p in px) / (255.0 * len(px)), 4)
+
+
+# The left part of the menu bar (File, Edit, View and the milestone menu); the Apple menu, where the pointer
+# rests, is left out.
+FINDER_MENU_BOX = (40, 1, 240, 18)
+# Places that are the Finder's when another program's window is in front: the strip of a Finder window left of a
+# centred window, then the desktop right of it.
+FINDER_CLICK_POINTS = ((14, 140), (632, 300), (14, 250))
+
+
+def finder_menu_difference(reference_png: Path, png_path: Path) -> float:
+    """Share of the menu bar's pixels that differ clearly from the reference picture's (the boot desktop of the
+    same run, so no menu name is written down here). The Finder's own bar gives ~0.0; the bars of GXSlidemaster
+    and of "Sounds & Monitors" give more than 0.1."""
+    from PIL import Image, ImageChops
+
+    a, b = (Image.open(p).convert("L").crop(FINDER_MENU_BOX) for p in (reference_png, png_path))
+    px = list(ImageChops.difference(a, b).getdata())
+    return sum(1 for v in px if v > 60) / len(px)
+
+
+def finder_in_front(reference_png: Path, png_path: Path) -> bool:
+    return finder_menu_difference(reference_png, png_path) < 0.02
+
+
+def about_window_filled(png_path: Path) -> bool:
+    """True when "About This Macintosh" is on screen with its memory figures: its title bar, and text below the
+    name and version block (the empty window has only its scroll bar there)."""
+    from PIL import Image
+
+    im = Image.open(png_path).convert("L")
+    title = sum(1 for v in im.crop((130, 60, 495, 75)).getdata() if v < 80)
+    text = sum(1 for v in im.crop((130, 130, 495, 222)).getdata() if v < 80)
+    return 400 <= title <= 800 and text >= 1500
+
+
+def sounds_monitors_depth_point(machine: str, depth: str) -> tuple[int, int]:
+    """Where to click for a depth in the panel's list: "Black & White", "4", "16" (Power Mac 7100 family only),
+    "256", "Thousands", "Millions"."""
+    rows = ["Black & White", "256", "Thousands", "Millions"]
+    if machine in ("pm6100", "pm7100", "pm8100"):
+        rows[1:1] = ["4", "16"]
+    return 104 + 140, 60 + 85 + 1 + rows.index(depth) * 12 + 6
+
+
 def psmotherboard_accepts_gossamer(img_path: Path) -> bool:
     """True if the image's PSMotherboard carries the G3 identity patch (option B, owner 2026-12-08:
     b2s_golden_patcher install_psmotherboard_gossamer_compatible), i.e. accepts the Beige G3's own root
@@ -927,6 +1009,8 @@ class CoplandStressSession:
         self._halt_captures = 0
         self._last_llnub_type: int | None = None
         self.events: list[dict[str, Any]] = []
+        self.finder_menu_ref: Path | None = None
+        self._finder_checks = 0
         self.snapshots: list[dict[str, Any]] = []
         self.fb_faults: list[dict[str, Any]] = []
         self.boot_t0: float = 0.0
@@ -963,6 +1047,18 @@ class CoplandStressSession:
                 shutil.copyfile(src, self.run_dir / f"{base}.bin")
 
     def start_and_boot_desktop(self) -> bool:
+        """Boot to the desktop. If anything raises, this session's emulator and Xvfb are shut down first: left
+        running they would keep the run's slot scope alive (tools/scripts/emu_slot.sh)."""
+        try:
+            return self._start_and_boot_desktop()
+        except BaseException:
+            try:
+                self.close()
+            except Exception as exc:   # never hide the boot error
+                print(f"[stress] shutdown after a failed boot also failed: {exc!r}", file=sys.stderr)
+            raise
+
+    def _start_and_boot_desktop(self) -> bool:
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         if not self.cfg.golden_img.exists():
             raise FileNotFoundError(f"Golden image missing: {self.cfg.golden_img}")
@@ -1459,12 +1555,41 @@ class CoplandStressSession:
         self.drain(wait, handle_llnub=True)
         return ok
 
+    def bring_finder_to_front(self) -> bool:
+        """Make sure the Finder is the front program, judged by its menu bar as on this run's first picture (the
+        boot desktop). Clicks up to three times on a place that is the Finder's; False if it still is not in
+        front. A click is held 1.5 s: GXSlidemaster's slideshow misses quick ones."""
+        for point in (*FINDER_CLICK_POINTS, None):
+            self._finder_checks += 1
+            shot = self.snapshot(f"finder_front_{self._finder_checks}")
+            if self.finder_menu_ref is not None and finder_in_front(self.finder_menu_ref, shot):
+                return True
+            if point is not None:
+                self.seek_click(*point, wait=3.0, press_sec=1.5)
+        print("[STRESS] the Finder is not the front program after three tries")
+        return False
+
     def open_by_name(self, text: str, wait: float) -> None:
         """Finder type-select + Cmd+O (keyboard-only; no pointer dependence)."""
         self.press_keys(text)
         self.drain(0.8, handle_llnub=True)
         self.cmd_key("o")
         self.drain(wait, handle_llnub=True)
+
+    def open_sounds_monitors(self, hd_window_open: bool, wait: float = 10.0) -> bool:
+        """Open the "Sounds & Monitors" control panel from the Finder by type-select: Copland HD (opened here
+        unless its window is already the front one) -> Mac OS Folder -> Control Panels -> the panel. True when
+        its colour strip is on screen. A disk from before the panel (the B2-S goldens) does not have it: pass
+        --golden-img with a current golden."""
+        if not hd_window_open:
+            self.open_by_name("copland", 4.0)
+        self.open_by_name("mac os f", 4.0)
+        self.open_by_name("control p", 4.0)
+        self.open_by_name("sounds", wait)
+        shown = min(colour_strip_levels(self.snapshot("sounds_monitors_open"))) >= 10
+        if not shown:
+            print('[STRESS] "Sounds & Monitors" is not on screen: does this disk have it? (--golden-img)')
+        return shown
 
     def menu_select(self, title_x: int, item_y: int, hold_sec: float = 0.8) -> bool:
         """Pull down the menu whose title is at (title_x, 10) and release on the item at item_y,
@@ -1554,6 +1679,8 @@ class CoplandStressSession:
                 }
             )
         self.snapshots.append(fb)
+        if self.finder_menu_ref is None:     # the first picture of a run is its boot desktop (the Finder's)
+            self.finder_menu_ref = out_png
         if fb["status"] != "DESKTOP_OK":
             self.fb_faults.append(
                 {

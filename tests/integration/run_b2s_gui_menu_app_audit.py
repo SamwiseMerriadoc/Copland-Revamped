@@ -31,6 +31,8 @@ from copland_a2_harness import (  # noqa: E402
 )
 sys.path.insert(0, str(ROOT / "artifacts/copland_emu/a4_stress"))
 from run_a4_side_by_side_stress import decode_044d_exception  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "b2s_stress_env"))
+from copland_stress_env import colour_strip_levels  # noqa: E402
 
 OUT_DIR = ROOT / "artifacts/copland_emu/b2s_gui_crash_audit"
 WORKDIR = ROOT / "artifacts/copland_emu/a2_harness/fixtures"
@@ -286,8 +288,8 @@ def run_menubar_sweep() -> list:
     # Interactive menu actions in isolated fresh-scratch boots
     actions = [
         ("Apple_About_This_Mac", "drag", (22, 10, 22, 30)),
-        ("Apple_AppleTalk_Setup", "drag", (22, 10, 22, 62)),
-        ("Apple_Chooser", "drag", (22, 10, 22, 82)),
+        ("Apple_AppleTalk_Setup", "drag", (22, 10, 22, 52)),
+        ("Apple_Chooser", "drag", (22, 10, 22, 70)),
         ("Edit_Show_Clipboard", "drag", (90, 10, 90, 134)),
         ("Help_Show_Balloons", "drag", (584, 10, 584, 30)),
         ("File_GetInfo_CoplandHD", "cmd", "i"),
@@ -334,7 +336,7 @@ def run_app_launches() -> list:
     # Copland HD is ALREADY selected on desktop boot, so step 0 is Cmd+O directly!
     apps = [
         ("GXSlidemaster", "Mac OS 8 Applications/GXSlidemaster", [None, "mac os 8", "gx"]),
-        ("MonitorsCP_ppc", "Mac OS 8 Applications/MonitorsCP.ppc", [None, "mac os 8", "mon"]),
+        ("SoundsAndMonitors", "Mac OS Folder/Control Panels/Sounds & Monitors", [None, "mac os f", "control p", "sounds"]),
         ("StartupOpenTptATBC", "Mac OS 8 Applications/StartupOpenTptATBC", [None, "mac os 8", "sta"]),
         ("Chooser", "Mac OS Folder/Apple Menu Items/Chooser", [None, "mac os f", "apple m", "cho"]),
         ("AppleTalk_Setup", "Mac OS Folder/Apple Menu Items/AppleTalk Setup", [None, "mac os f", "apple m", "app"]),
@@ -358,6 +360,9 @@ def run_app_launches() -> list:
             shot = s.snapshot(f"app_{name}_launched")
             new_evs = s.events[ev_before:]
             verdict, faults = classify_events(new_evs)
+            if (name == "SoundsAndMonitors" and verdict == "SURVIVED"
+                    and (not shot or min(colour_strip_levels(OUT_DIR / shot)) < 10)):
+                verdict = "PANEL_NOT_OPENED"  # no crash, but the panel's colour strip is not on screen
             results.append({
                 "category": "Native Application Launch",
                 "target": name,

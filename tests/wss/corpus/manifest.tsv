@@ -3,7 +3,7 @@
 # Local copies: MacBinary II files under assets/corpus/ (git-ignored); a "main" starting with ':' is an
 # HFS path on the golden image (programs bundled with D11E4). Check: wsscorpus check THIS_FILE --golden IMG
 # expect = what a correct system does at P0; known = open ledger entries that stop it today.
-# The bundled programs hash the same on all three goldens promoted 2026-12-24, B4 batch 17 (pm7500 252dffd0..., G3 6c10f842..., 7100 ea4a6636...).
+# The bundled programs hash the same on all three goldens promoted 2026-12-24, B4 batch 18 (pm7500 3ca09ba8..., G3 909633cb..., 7100 f645cfd9...).
 #
 # id	kind	source	name	version	main	data_sha256	rsrc_sha256	expect	known	evidence
 #
@@ -52,5 +52,5 @@ macbench5	68k	internet-archive	MacBench	5.0	macbench5/IA Testers/MacBench 5/MacB
 chooser	ppc	bundled	Chooser	8.0d11c6dbg	:Mac OS Folder:Apple Menu Items:Chooser	c38c198ce4dd2ec66bbaf1d8af3e0647c57ef3696543ebafa69321105ff821d2	36a50878b7192adfc3d7d939df2e009cc8153d5ef985866fff88af8fbf8dfc90	runs	-	ledger F-30; F-30 cleared (opens with its printer list without AppleTalk)
 appletalk-setup	ppc	bundled	AppleTalk Setup	8.0d11c4dbg	:Mac OS Folder:Apple Menu Items:AppleTalk Setup	f2676f3528557011116d2ecacd1577715f3d68d1072d91e9903c2b25d221080e	a86e564a99fa01470477ea77a2a50396aa2b31cedc29a5e9df56f48c7b26c023	unknown	-	not yet run as a corpus program
 gxslidemaster	ppc	bundled	GXSlidemaster	8d11c12	:Mac OS 8 Applications:GXSlidemaster	7b99fb800d89cc126c8b44bb1b9edf12068725ed0313b802c9f95aa66b98a083	e90f8dd847e5e89c2461be80b3f64bc45f6490e45d5408c3466dc65847b3eb5d	unknown	-	not yet run as a corpus program
-monitorscp-ppc	ppc	bundled	MonitorsCP.ppc	8d11c4	:Mac OS 8 Applications:MonitorsCP.ppc	62368b3e6ceb08910bd15c6dd829ffc8045d998e57307b5708a6afceac94ed3a	34fa6efadc4622a2329ffc9c7ca95964b6e63c0d2c0817503f5a824eb12c79c6	unknown	-	not yet run as a corpus program
+monitorscp-ppc	ppc	d11e4-original	MonitorsCP.ppc	8d11c4	monitorscp-ppc/MonitorsCP.ppc.bin	62368b3e6ceb08910bd15c6dd829ffc8045d998e57307b5708a6afceac94ed3a	34fa6efadc4622a2329ffc9c7ca95964b6e63c0d2c0817503f5a824eb12c79c6	unknown	-	not yet run as a corpus program
 startupopentptatbc	ppc	bundled	StartupOpenTptATBC	8.0d11c11dbg	:Mac OS 8 Applications:StartupOpenTptATBC	00c25776b6784ce3f8dda58caa7849b48ea0298b0df5ad12d373ffa36b466c78	3484fc504bd54e93a2e77684b6d77f38108a2a6f2cc4962e3e8f8ff0d32980d0	unknown	-	not yet run as a corpus program

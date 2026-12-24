@@ -31,8 +31,6 @@
  * What a bad reference number gets was measured on 7.5.5 with a device and is in sound_input_core.c. */
 #define SI_R1_VERSION            0x01048000u         /* measured, on a Mac WITH input; confirm on one without */
 #define SI_R1_OPEN_NO_DEVICE     siBadSoundInDevice  /* SPBOpenDevice */
-#define SI_R1_SND_RECORD         siNoSoundInHardware /* SndRecord */
-#define SI_R1_SND_RECORD_TO_FILE siNoSoundInHardware /* SndRecordToFile */
 #define SI_R1_DEFAULT_DEVICE     siBadSoundInDevice  /* SPBGetDefaultDevice, SPBSetDefaultDevice */
 #define SI_R1_GET_INDEXED        siBadSoundInDevice
 
@@ -48,8 +46,40 @@
 #define SI_STALL_TICKS 180u
 #define SI_STALL_LOOKS 3000u
 
+/* RECORDING INTO A FILE. Copland lets a program's cooperative interrupt task start an asynchronous file call but
+ * not a synchronous one (Devices: PBWriteSync asserts on any task but the program's own, PBWriteAsync also
+ * allows the cooperative interrupt task). So the samples are put into a buffer and written from it with one
+ * asynchronous write at a time, whoever is running. The buffer holds at least SI_RING_SECONDS of sound at the
+ * rate of the recording (SI_RING_LEAST_SECONDS if the program's memory is short), never less than
+ * SI_RING_MIN. Writes are at least SI_WRITE_MIN bytes and end on a 512-byte boundary of the file, but for the
+ * last one. */
+#define SI_RING_SECONDS 3u
+#define SI_RING_LEAST_SECONDS 2u
+#define SI_RING_MIN 65536u
+#define SI_WRITE_MIN 4096u
+#define SI_WRITE_MAX 32768u
+/* How long the end of the program waits for a write that is under way (ticks). After that the buffer stays. */
+#define SI_WRITE_LIMIT_TICKS 600u
+/* The buffer overflowed: the disk did not keep up, or nobody was there to start the next write. */
+#define SI_OVERFLOW_ERR (-36) /* ioErr (HYPOTHESIS: nothing on 7.5.5 to compare with) */
+
 #define SI_AIFF_HEADER_BYTES 54
 #define SI_SND_HEADER_MAX    84
+
+/* The File Manager's parameter block as far as a write needs it (68K layout: ioResult at 16, ioRefNum at 24,
+ * ioBuffer at 32, ioReqCount at 36, ioActCount at 40, ioPosMode at 44; no completion routine). */
+typedef struct {
+    uint8_t before_result[16];      /* 12: ioCompletion, 0: none */
+    volatile int16_t result;        /* more than 0: under way */
+    uint8_t before_refnum[6];
+    int16_t refnum;
+    uint8_t before_buffer[6];
+    const void *buffer;
+    int32_t request;
+    volatile int32_t actual;
+    int16_t pos_mode;               /* 0: at the mark */
+    uint8_t rest[34];
+} SIFileBlock;
 
 /* A program, by its process serial number. */
 typedef struct {
@@ -67,7 +97,19 @@ int32_t si_host_driver(void *context, int device, uint32_t selector, void *param
 void si_host_completion(void *context, SICompletionUPP routine, SPB *spb);
 void si_host_interrupt(void *context, SIInterruptUPP routine, SPB *spb, void *data, int16_t peak,
                        uint32_t bytes);
-int32_t si_host_file_write(void *context, int16_t file, const void *data, uint32_t bytes);
+/* Start an asynchronous write at the file's mark; 'slot' is the reference's number (0..SI_MAX_REFS-1), one write
+ * at a time for each. 0: under way, and the bytes must stay where they are until it has ended. */
+int32_t si_host_write_begin(void *context, int slot, int16_t file, const void *data, uint32_t bytes);
+/* 1: a write of this slot is still under way, also one that nobody waits for any more (its program is gone, or the
+ * end of the program gave up): the slot's parameter block is the File Manager's until then. */
+int si_host_write_busy(void *context, int slot);
+/* 1: still under way. 0: done, negative: failed; *written then says how much went to the file. */
+int32_t si_host_write_state(void *context, int slot, uint32_t *written);
+void si_host_wait(void *context); /* let others run while a write is waited for */
+/* Nonzero on the program's own task, the only one that may make a synchronous file call. */
+int si_host_own_task(void *context);
+/* The file's mark, or 0. A synchronous call: asked for on the program's own task only. */
+uint32_t si_host_file_position(void *context, int16_t file);
 int si_host_idle(void *context); /* inside a synchronous recording; nonzero = give it up */
 uint32_t si_host_ticks(void *context); /* a clock that runs by itself, 60 a second */
 int si_host_program(void *context, SIProgram *program);       /* the program that is calling; 0: not known */
@@ -84,7 +126,10 @@ typedef struct {
     int16_t thru;           /* play through: 0 off, 1..7 */
 } SIDevice;
 
-typedef enum { SI_IDLE, SI_RECORDING, SI_PAUSED } SIState;
+/* SI_DRAINING: a recording into a file whose end has come but whose bytes are not all written; the program sees it
+ * as still under way. The input runs on (what it delivers is thrown away), so that the driver's messages keep
+ * coming until the last write has ended. */
+typedef enum { SI_IDLE, SI_RECORDING, SI_PAUSED, SI_DRAINING } SIState;
 
 typedef struct {
     int used, device, write, closing, pumping, async, to_file;
@@ -101,6 +146,15 @@ typedef struct {
     int16_t last_error;
     uint8_t meter;
     uint8_t *stage;
+    /* into a file */
+    uint8_t *ring;
+    uint32_t ring_size, ring_in, ring_out, ring_used; /* ring_out is congruent to the file's mark modulo 512 */
+    uint32_t in_flight;     /* bytes of the write under way, 0: none */
+    uint32_t written;       /* bytes of this recording that are in the file */
+    uint32_t mark;          /* the file's mark when the recording began */
+    int16_t write_error;
+    int16_t end_error;      /* what a draining recording ends with */
+    int close_after;        /* SPBCloseDevice came while it was draining */
 } SIRef;
 
 typedef struct {
@@ -136,7 +190,6 @@ int16_t si_get_info(SICore *core, int32_t refnum, uint32_t selector, void *data)
 int16_t si_set_info(SICore *core, int32_t refnum, uint32_t selector, const void *data);
 int16_t si_ms_to_bytes(SICore *core, int32_t refnum, int32_t *value);
 int16_t si_bytes_to_ms(SICore *core, int32_t refnum, int32_t *value);
-int16_t si_snd_record(const SICore *core, int to_file);
 void si_pump(SICore *core);
 /* The same from the cooperative interrupt handler, whose requests may fail where the program's own do not: an
  * error there ends a recording only once nothing has come for SI_STALL_TICKS. */

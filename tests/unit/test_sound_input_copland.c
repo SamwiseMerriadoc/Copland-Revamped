@@ -14,6 +14,36 @@
 #include "../../source/copland/system/sound_input_copland.c"
 #include "awacs_record_message.h"
 
+/* The recording window is its own unit (test_sound_recorder.c); here only the way to it is looked at. */
+static struct {
+    void *filter, *handle;
+    uint32_t corner, quality;
+    int16_t file;
+    int calls, busy; /* calls of the library counted as inside when the window was entered */
+} g_window;
+
+int16_t sr_mac_record(void *filter, uint32_t corner, uint32_t quality, void ***sndHandle)
+{
+    g_window.filter = filter;
+    g_window.corner = corner;
+    g_window.quality = quality;
+    g_window.handle = sndHandle;
+    g_window.busy = s_busy;
+    g_window.calls++;
+    return -128;
+}
+
+int16_t sr_mac_record_to_file(void *filter, uint32_t corner, uint32_t quality, int16_t fRefNum)
+{
+    g_window.filter = filter;
+    g_window.corner = corner;
+    g_window.quality = quality;
+    g_window.file = fRefNum;
+    g_window.busy = s_busy;
+    g_window.calls++;
+    return -51;
+}
+
 #define CHECK(c)                                                             \
     do {                                                                     \
         if (!(c)) {                                                          \
@@ -39,8 +69,10 @@ static struct {
     uint32_t named; /* OneTimeNames */
     void (*handler)(void *, uint32_t);
     int interrupt_in_completion; /* post again from inside a completion routine */
-    uint8_t file[4096];
+    uint8_t file[1 << 17];
     uint32_t file_bytes;
+    SIFileBlock *write;          /* the asynchronous write under way */
+    uint32_t file_writes, completed_at; /* file_bytes when the completion routine ran */
     uint32_t program;            /* the serial number of the program that is running */
     uint32_t dead;               /* this one no longer runs */
     int die_on_read;             /* the program ends while the library waits for the driver */
@@ -53,6 +85,14 @@ static struct {
     int handler_cannot_send;     /* every request from the handler's task fails */
     int interrupt_in_read;       /* the message arrives while the program waits for the driver */
     int server_gone;             /* the family server stops answering at the first 'read' */
+    int16_t write_refused;       /* PBWriteAsync answers this */
+    int refused_looks_busy;      /* and has marked the block as under way before */
+    int16_t write_ends_with;     /* the server's result for a write, with write_takes bytes of it */
+    int32_t write_takes;
+    int write_held;              /* the server does nothing */
+    int not_own_task;            /* a routine of the program's that is not on its own task */
+    int interrupt_in_wait;       /* a message arrives while the library waits for a write */
+    uint32_t handler_requests;   /* requests to the driver sent from the handler's task */
 } g;
 
 #define PROGRAM_TASK 33u
@@ -66,7 +106,7 @@ void *NewPtrClear(int32_t bytes)
     return calloc(1, (size_t)bytes);
 }
 
-static void *g_system[16]; /* system heap blocks: they outlive the program */
+static void *g_system[64]; /* system heap blocks: they outlive the program */
 static uint32_t g_systems, g_system_disposed;
 
 void *NewPtrSysClear(int32_t bytes)
@@ -104,11 +144,60 @@ int32_t GetHandleSize(uint8_t **handle)
     return (int32_t)g_handle_bytes[handle - g_master];
 }
 
+/* A synchronous file call: on the program's own task only (Devices: PBWriteSync asserts on any other). */
 OSErr FSWrite(int16_t file, int32_t *count, const void *buffer)
 {
+    CHECK(g.task != HANDLER_TASK && g.write == 0);
     CHECK(file == 5 && g.file_bytes + (uint32_t)*count <= sizeof g.file);
     memcpy(g.file + g.file_bytes, buffer, (size_t)*count);
     g.file_bytes += (uint32_t)*count;
+    return 0;
+}
+
+/* The asynchronous write: allowed on both tasks; the File Manager's server does it later. */
+OSErr PBWriteAsync(void *block)
+{
+    SIFileBlock *b = block;
+
+    CHECK(g.write == 0 && b->refnum == 5 && b->pos_mode == 0 && b->request > 0);
+    if (g.write_refused != 0) {
+        if (g.refused_looks_busy) {
+            b->result = 1;
+        }
+        return g.write_refused;
+    }
+    b->result = 1;
+    g.write = b;
+    g.file_writes++;
+    return 0;
+}
+
+static void server(void)
+{
+    SIFileBlock *b = g.write;
+
+    if (b != 0 && !g.write_held) {
+        int32_t n = g.write_ends_with != 0 ? g.write_takes : b->request;
+
+        CHECK(g.file_bytes + (uint32_t)n <= sizeof g.file);
+        memcpy(g.file + g.file_bytes, b->buffer, (size_t)n);
+        g.file_bytes += (uint32_t)n;
+        b->actual = n;
+        b->result = g.write_ends_with;
+        g.write = 0;
+    }
+}
+
+uint8_t IsCurrentExecutionSafe(uint32_t levels)
+{
+    CHECK(levels == 8u);
+    return (uint8_t)(g.task != HANDLER_TASK && !g.not_own_task);
+}
+
+OSErr GetFPos(int16_t file, int32_t *position)
+{
+    CHECK(g.task != HANDLER_TASK && file == 5);
+    *position = (int32_t)g.file_bytes;
     return 0;
 }
 
@@ -136,6 +225,7 @@ int32_t CallUniversalProc(void *routine, uint32_t procInfo, ...)
         return 0;
     }
     CHECK(routine == (void *)&g && procInfo == SI_PROC_COMPLETION);
+    g.completed_at = g.file_bytes;
     g.completions++;
     if (g.interrupt_in_completion) {
         g.handler(s_message, 0); /* the library is busy or in its handler: it must not start over */
@@ -242,6 +332,17 @@ int32_t DelayFor(int32_t duration)
         s_servicing = 0;
     }
     g.ticks++;
+    if (g.interrupt_in_wait && g.write != 0 && g.handler != 0 && g.task == PROGRAM_TASK) {
+        uint32_t before = g.handler_requests;
+
+        /* the program is inside a call of the library: the handler leaves a note and stays out of the core */
+        g.interrupt_in_wait = 0;
+        g.task = HANDLER_TASK;
+        g.handler(s_message, 0);
+        g.task = PROGRAM_TASK;
+        CHECK(s_deferred == 1 && s_servicing == 0 && g.handler_requests == before);
+    }
+    server();
     g.ready += g.silent ? 0u : 1024u; /* frames the DMA has delivered meanwhile */
     return 0;
 }
@@ -310,6 +411,7 @@ int32_t SoundFamilyRecord(uint32_t request, const uint32_t *parameters, void *re
     int32_t err;
 
     g.requests++;
+    g.handler_requests += g.task == HANDLER_TASK;
     if (g.server_gone != 0 && (request == SOUND_RECORD_READ || g.server_gone == 2)) {
         g.server_gone = 2;
         return -2415; /* the wait ran out */
@@ -341,6 +443,7 @@ static void fresh(int32_t probe)
 {
     memset(&g, 0, sizeof g);
     memset(&s_core, 0, sizeof s_core);
+    memset(s_block, 0, sizeof s_block);
     s_ready = 0;
     s_registered = 0;
     s_busy = s_deferred = 0;
@@ -349,6 +452,7 @@ static void fresh(int32_t probe)
     s_message = 0;
     s_arrived = s_told = 0;
     s_program = 0;
+    s_reply = 0; /* a new program: what the last one had is not its */
     g.task = PROGRAM_TASK;
     g_saved = 0;
     g.probe = probe;
@@ -363,6 +467,155 @@ static void arrive(void)
     g.task = HANDLER_TASK;
     g.handler(s_message, 0);
     g.task = task;
+}
+
+/* SPBRecordToFile, asynchronous, and a program that then runs nothing but its event loop: only the driver's
+ * messages move the recording on. No synchronous file call may happen there, the file holds what was recorded,
+ * in order, and the completion routine comes after the last byte. */
+static void test_file_from_the_interrupt(void)
+{
+    SPB spb;
+    int32_t ref = 0;
+    uint32_t i, rounds;
+
+    fresh(0);
+    CHECK(SPBOpenDevice((const uint8_t *)"", siWritePermission, &ref) == noErr);
+    memset(&spb, 0, sizeof spb);
+    spb.inRefNum = ref;
+    spb.count = 40000;
+    spb.completionRoutine = (void *)&g;
+    CHECK(SPBRecordToFile(5, &spb, 1) == noErr);
+    for (rounds = 0; rounds < 500u && g.completions == 0; rounds++) {
+        g.ready += 512u;
+        arrive();
+        server();
+    }
+    CHECK(g.completions == 1 && spb.error == noErr && spb.count == 40000);
+    CHECK(g.file_bytes == 40000 && g.completed_at == 40000 && g.write == 0 && g.file_writes >= 2);
+    /* the made-up input counts its frames; 16-bit stereo comes out as it went in */
+    for (i = 0; i < 40000u / 4u; i++) {
+        if (g.file[4u * i + 1u] != (uint8_t)(i >> 8) || g.file[4u * i + 2u] != (uint8_t)i) {
+            break;
+        }
+    }
+    CHECK(i == 40000u / 4u);
+    CHECK(SPBCloseDevice(ref) == noErr);
+
+    /* Stop from the program returns with every byte written */
+    fresh(0);
+    CHECK(SPBOpenDevice((const uint8_t *)"", siWritePermission, &ref) == noErr);
+    spb.inRefNum = ref;
+    spb.count = 0;
+    CHECK(SPBRecordToFile(5, &spb, 1) == noErr);
+    g.ready += 512u;
+    arrive();
+    CHECK(SPBStopRecording(ref) == noErr);
+    CHECK(g.completions == 1 && spb.count != 0 && g.file_bytes == spb.count && g.write == 0);
+    CHECK(SPBCloseDevice(ref) == noErr);
+}
+
+static void record_to_file(SPB *spb, int32_t *ref, uint32_t count)
+{
+    fresh(0);
+    CHECK(SPBOpenDevice((const uint8_t *)"", siWritePermission, ref) == noErr);
+    memset(spb, 0, sizeof *spb);
+    spb->inRefNum = *ref;
+    spb->count = count;
+    spb->completionRoutine = (void *)&g;
+    CHECK(SPBRecordToFile(5, spb, 1) == noErr);
+}
+
+static void run_until_done(void)
+{
+    uint32_t rounds;
+
+    for (rounds = 0; rounds < 500u && g.completions == 0; rounds++) {
+        g.ready += 512u;
+        arrive();
+        server();
+    }
+}
+
+/* What the File Manager can answer, and the calls that must not wait. */
+static void test_file_answers(void)
+{
+    SPB spb;
+    int32_t ref = 0, other = 0;
+    uint32_t waits_from;
+
+    record_to_file(&spb, &ref, 0); /* the write is refused at once */
+    g.write_refused = -51;
+    run_until_done();
+    CHECK(g.completions == 1 && spb.error == -51 && spb.count == 0 && g.file_bytes == 0);
+    CHECK(SPBCloseDevice(ref) == noErr);
+
+    record_to_file(&spb, &ref, 0); /* it ends short, with an error */
+    g.write_ends_with = -34;
+    g.write_takes = 1000;
+    run_until_done();
+    CHECK(g.completions == 1 && spb.error == -34 && spb.count == 1000 && g.file_bytes == 1000);
+    CHECK(SPBCloseDevice(ref) == noErr);
+
+    record_to_file(&spb, &ref, 0); /* Stop from a routine that is not on the program's task: not waited for */
+    g.write_held = 1;
+    g.ready += 512u;
+    arrive();
+    g.ready += 1024u;
+    arrive();
+    CHECK(g.write != 0 && g.write->result == 1);
+    server();
+    CHECK(g.write != 0 && g.completions == 0); /* still under way */
+    g.not_own_task = 1;
+    waits_from = g.ticks;
+    CHECK(SPBStopRecording(ref) == noErr && g.completions == 0 && g.ticks == waits_from && g.write != 0);
+    g.not_own_task = 0;
+    g.write_held = 0;
+    run_until_done();
+    CHECK(g.completions == 1 && g.file_bytes == spb.count && g.write == 0);
+    CHECK(SPBCloseDevice(ref) == noErr);
+
+    record_to_file(&spb, &ref, 0); /* a message while the program waits for the disk inside Stop */
+    g.ready += 512u;
+    arrive();
+    g.ready += 1024u;
+    arrive();
+    CHECK(g.write != 0);
+    g.interrupt_in_wait = 1;
+    CHECK(SPBStopRecording(ref) == noErr);
+    CHECK(!g.interrupt_in_wait && s_deferred == 0 && s_busy == 0); /* the note was worked off on the way out */
+    CHECK(g.completions == 1 && g.file_bytes == spb.count && g.write == 0);
+    CHECK(SPBCloseDevice(ref) == noErr);
+
+    /* the program dies with a write under way: its block is left alone, and the next open takes another */
+    record_to_file(&spb, &ref, 0);
+    g.write_held = 1;
+    g.ready += 512u;
+    arrive();
+    g.ready += 1024u;
+    arrive();
+    CHECK(g.write == &s_block[0] && s_block[0].result == 1);
+    g.dead = g.program;
+    g.program++;
+    CHECK(SPBOpenDevice((const uint8_t *)"", siWritePermission, &other) == noErr);
+    CHECK((other & 0xFF) == 2 && s_block[0].result == 1 && s_block[0].request > 0);
+    CHECK(SPBCloseDevice(other) == noErr);
+    g.write_held = 0;
+    server();
+    CHECK(SPBOpenDevice((const uint8_t *)"", siWritePermission, &other) == noErr && (other & 0xFF) == 1);
+    CHECK(SPBCloseDevice(other) == noErr);
+
+    /* refused with the block left marked as under way: the slot is free again, and records */
+    record_to_file(&spb, &ref, 0);
+    g.write_refused = -51;
+    g.refused_looks_busy = 1;
+    run_until_done();
+    CHECK(g.completions == 1 && spb.error == -51 && g.write == 0 && s_block[0].result == -51);
+    CHECK(SPBCloseDevice(ref) == noErr);
+    record_to_file(&spb, &ref, 2000);
+    CHECK((ref & 0xFF) == 1);
+    run_until_done();
+    CHECK(g.completions == 1 && spb.error == noErr && g.file_bytes == 2000);
+    CHECK(SPBCloseDevice(ref) == noErr);
 }
 
 static void test_table(void)
@@ -798,9 +1051,27 @@ static void test_without_input(void)
     CHECK(g.requests == 1);
 }
 
+/* SndRecord and SndRecordToFile go to the window with what the program gave, and the library does not count the
+ * program as being inside one of its calls while the window is up. */
+static void test_window_calls(void)
+{
+    int filter, handle;
+
+    fresh(0);
+    memset(&g_window, 0, sizeof g_window);
+    CHECK(SndRecord(&filter, 0x00320032u, 0x62657374u, &handle) == -128);
+    CHECK(g_window.calls == 1 && g_window.filter == &filter && g_window.handle == &handle);
+    CHECK(g_window.corner == 0x00320032u && g_window.quality == 0x62657374u && g_window.busy == 0);
+    CHECK(SndRecordToFile(0, 0x00640046u, 0x63642020u, 7) == -51);
+    CHECK(g_window.calls == 2 && g_window.filter == 0 && g_window.file == 7 && g_window.busy == 0);
+    CHECK(g_window.corner == 0x00640046u && g_window.quality == 0x63642020u && s_busy == 0);
+}
+
 int main(void)
 {
+    test_window_calls();
     test_table();
+    test_file_from_the_interrupt();
     test_record();
     test_waiting_program();
     test_gone_program();
@@ -808,5 +1079,6 @@ int main(void)
     test_rectest_order();
     test_server_gone();
     test_without_input();
+    test_file_answers(); /* last: it leaves system heap blocks behind that the tests above count */
     return g_bad;
 }

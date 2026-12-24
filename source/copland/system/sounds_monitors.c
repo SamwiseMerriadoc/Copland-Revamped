@@ -1218,7 +1218,7 @@ static void show_page(void)
                {g_bar[kDepthListIndex], kPageMonitor}, {g_bar[kModeListIndex], kPageMonitor},
                {g_mute, kPageSound}, {g_rate_popup, kPageSound},
                {g_options, kPageMonitor}, {g_gamma, kPageMonitor}, {g_identify, kPageArrange},
-               {g_start, kPageArrange}, {g_source_popup, kPageSound}, {g_thru, kPageSound},
+               {g_source_popup, kPageSound}, {g_thru, kPageSound},
                {g_alert_mute, kPageAlerts}, {g_bar[kAlertListIndex], kPageAlerts}};
     SetPort(g_window);
     set_back(0xDD);
@@ -1240,7 +1240,6 @@ static void show_page(void)
         show_monitor();
     } else if (g_prefs.page == kPageArrange) {
         g_note = 0;
-        show_startup();
         redraw();
     } else {
         show_sound();
@@ -1627,9 +1626,6 @@ static void click(uint32_t global)
                 write_prefs();
                 show_monitor();
             }
-        } else if (c == g_start) {
-            if (TrackControl(c, where, (UniversalProcPtr)(intptr_t)-1))
-                choose_startup(GetControlValue(c) - 1);
         } else if (c == g_gamma) {
             int16_t was = GetControlValue(c);
             if (TrackControl(c, where, (UniversalProcPtr)(intptr_t)-1)) {
@@ -1777,13 +1773,9 @@ static void watch_displays(void)
         identify_off();
         if (g_identify)
             DisposeControl(g_identify);
-        if (g_start) {
-            DisposeControl(g_start);
-            drop_menu(kStartMenu, &g_start_menu);
-        }
         if (g_options)
             DisposeControl(g_options);
-        g_identify = g_start = g_options = 0;
+        g_identify = g_options = 0;
         make_monitor_controls();
         if (g_prefs.page == kPageArrange && g_monitors < 2)
             g_prefs.page = kPageMonitor;

@@ -1,6 +1,6 @@
 /* ---------------------------------------------------------------------------------------------------
  * sm_monitors.h: the parts of "Sounds & Monitors" about the monitors themselves: the "Arrange" page (shown
- * with two or more), "Identify the monitors", the start-up screen, and on the "Monitor" page the video card's
+ * with two or more), "Identify the monitors", and on the "Monitor" page the video card's
  * name, its gamma tables and a card maker's own options.
  *
  * Part of sounds_monitors.c (its types, globals and drawing). Display Manager, Device Manager and Resource
@@ -20,9 +20,6 @@ extern OSErr DMIsMirroringOn(Boolean *on);
 extern OSErr DMGetNameByAVID(uint32_t display, uint32_t flags, uint8_t *name);
 extern OSErr PBStatusSync(void *block);
 extern OSErr PBControlSync(void *block);
-extern uint8_t **GetDCtlEntry(int16_t refNum);
-extern void GetVideoDefault(uint8_t *slot_and_resource);
-extern void SetVideoDefault(const uint8_t *slot_and_resource);
 extern OSErr PBGetCatInfoSync(void *block);
 extern int16_t FSpOpenResFile(const FSSpec *spec, int8_t permission);
 extern void CloseResFile(int16_t refNum);
@@ -38,8 +35,8 @@ extern void DisposeMenu(MenuRef menu);
 extern void DisposeControl(ControlRef control);
 extern void SetMenuItemText(MenuRef menu, int16_t item, const uint8_t *text);
 
-enum { kStartMenu = 203, kGammaMenu = 204, kMaxGamma = 12, kPatCopy = 8, kPatXor = 10, kPlainBox = 2 };
-static const Rect kIdentifyBox = {243, 20, 261, 198}, kStartPopup = {243, 200, 263, 422};
+enum { kGammaMenu = 204, kMaxGamma = 12, kPatCopy = 8, kPatXor = 10, kPlainBox = 2 };
+static const Rect kIdentifyBox = {243, 20, 261, 198};
 static const Rect kGammaPopup = {236, 20, 256, 262}, kOptionsButton = {236, 300, 256, 410};
 static const MaRect kArrangeArea = {21, 92, 411, 218}; /* left, top, right, bottom */
 
@@ -48,11 +45,10 @@ static MaLayout g_layout; /* monitor k + 1 is entry k: numbered by display id */
 static uint32_t g_mon_id[kMaMost];
 static int g_monitors = 1, g_sel, g_mirrored;
 static const char *g_note; /* why the last change did not happen */
-static ControlRef g_identify, g_start, g_gamma, g_options;
+static ControlRef g_identify, g_gamma, g_options;
 static WindowRef g_id_window[kMaMost];
 static int g_identifying;
-static MenuRef g_start_menu, g_gamma_menu; /* DeleteMenu takes a menu off the list but does not free it */
-static uint16_t g_start_key[kMaMost];
+static MenuRef g_gamma_menu; /* DeleteMenu takes a menu off the list but does not free it */
 
 static GDHandle mon_device(int i)
 {
@@ -203,20 +199,9 @@ static void identify_on(void)
     }
 }
 
-/* D11E4's GetVideoDefault and SetVideoDefault (the library "Start") return without doing anything: a system
- * that keeps the choice fills in both bytes. */
-static int video_default_kept(void)
-{
-    uint8_t probe[2] = {0xA5, 0x5A};
-    GetVideoDefault(probe);
-    return probe[0] != 0xA5 || probe[1] != 0x5A;
-}
-
 static void draw_page_note(int v)
 {
     const char *why = g_mirrored ? "Mirroring is on: the monitors cannot be arranged." : g_note;
-    if (!why && !video_default_kept())
-        why = "Start-up screen: not yet, Copland does not keep the choice.";
     if (!why)
         return;
     small_font(1);
@@ -385,47 +370,6 @@ static void arrange_key(int key)
     ma_move(&want.r[g_sel], left - r->left, top - r->top);
     ma_settle(&want, g_sel);
     change_arrangement(&want);
-}
-
-/* ---- the start-up screen ---- */
-static uint16_t start_key(int i)
-{
-    GDHandle gd = mon_device(i);
-    uint8_t **dce = gd ? GetDCtlEntry((**gd).gdRefNum) : 0;
-    return dce && *dce ? (uint16_t)(((*dce)[40] << 8) | (*dce)[41]) : 0;
-}
-
-static int startup_known(void)
-{
-    for (int i = 0; i < g_layout.count; i++)
-        g_start_key[i] = start_key(i);
-    return video_default_kept() && sx_startup_possible(g_start_key, g_layout.count);
-}
-
-static void show_startup(void)
-{
-    uint8_t stored[2] = {0, 0};
-    int at;
-    if (!g_start)
-        return;
-    if (!startup_known()) {
-        HiliteControl(g_start, 255);
-        return;
-    }
-    GetVideoDefault(stored);
-    at = sx_startup_index(g_start_key, g_layout.count, (uint16_t)((stored[0] << 8) | stored[1]));
-    HiliteControl(g_start, 0);
-    SetControlValue(g_start, (int16_t)(at < 0 ? 1 : at + 1));
-}
-
-static void choose_startup(int i)
-{
-    uint8_t key[2];
-    if (i < 0 || i >= g_layout.count || !startup_known())
-        return;
-    key[0] = (uint8_t)(g_start_key[i] >> 8), key[1] = (uint8_t)g_start_key[i];
-    SetVideoDefault(key);
-    show_startup();
 }
 
 /* ---- the video card ---- */
@@ -809,19 +753,6 @@ static void make_monitor_controls(void)
         return;
     g_identify = NewControl(g_window, &kIdentifyBox, (const uint8_t *)"\x15" "Identify the monitors", 0, 0, 0, 1,
                             kCheckProc, 0);
-    MenuRef menu = NewMenu(kStartMenu, (const uint8_t *)"\x08" "Start-up");
-    for (int i = 0; i < g_monitors; i++) {
-        uint8_t item[16];
-        int len = sm_put((char *)item, 1, "Monitor ");
-        len = sm_put_dec((char *)item, len, (uint32_t)i + 1);
-        item[0] = (uint8_t)(len - 1);
-        AppendMenu(menu, (const uint8_t *)"\x01" "x");
-        SetMenuItemText(menu, (int16_t)(i + 1), item);
-    }
-    InsertMenu(menu, -1);
-    g_start_menu = menu;
-    g_start = NewControl(g_window, &kStartPopup, (const uint8_t *)"\x10" "Start-up screen:", 0, 0, kStartMenu, 108,
-                         kPopupProc, 0);
 }
 
 #endif

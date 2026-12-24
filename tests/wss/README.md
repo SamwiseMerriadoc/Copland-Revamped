@@ -23,7 +23,8 @@ Step 0 and step 1 (WS-R) are built. **WS-R does not pass on any build yet:** it 
 | PPC Testers §1, native programs | 13 | Mac OS 9.2.1 CD, Apple's 1993 RISC SDK, the owner's archive |
 | PPC Testers §4, installers | 6 | The owner's archive (as built into the 12-18 installer images) |
 | PPC Testers §5, Internet Archive | 7 | The owner-approved Internet Archive downloads (as built into the 12-18 images) |
-| Bundled with D11E4 | 5 | The golden image itself |
+| Bundled with D11E4 | 4 | The golden image itself |
+| Apple's Monitors panel, `MonitorsCP.ppc` | 1 | The original D11E4 files (below). The panel is retired: our "Sounds & Monitors" replaces it and it comes off the disks, so it is a local copy, no longer read from the golden |
 
 By kind: 9 68K, 18 PowerPC, 5 fat, 6 installers. By expected result: 25 run, 3 stop with their own alert, 6 are refused by the loader (a library D11E4 lacks), and 4 bundled programs are not established yet. Six carry an open ledger entry (or an unnumbered failure) in `known`.
 
@@ -35,7 +36,7 @@ One program per line, 11 tab-separated fields; `#` starts a comment. `wsscorpus 
 | --- | --- |
 | `id` | Unique; 1–40 characters of `a-z`, `0-9`, `-`, `.` |
 | `kind` | `68k` (68K `CODE`, no `cfrg`); `ppc` (`cfrg`; any 68K code is only a stub of a few KB); `fat` (`cfrg` and a full 68K `CODE` set); `installer` |
-| `source` | Where the copy came from: `cmp-ppc-reference`, `os921-cd`, `sdk-1993`, `owner-archive`, `internet-archive`, `bundled` |
+| `source` | Where the copy came from: `cmp-ppc-reference`, `os921-cd`, `sdk-1993`, `owner-archive`, `internet-archive`, `d11e4-original`, `bundled` |
 | `name`, `version` | The version is the short string of the program's `'vers'` 1 resource where it has one |
 | `main` | The program file: a MacBinary path under `assets/corpus/` (`<id>/…/<name>.bin`), or an HFS path on the golden image (`:Folder:File`) for a bundled program |
 | `data_sha256`, `rsrc_sha256` | SHA-256 of the data fork and of the resource fork (an empty fork hashes to `e3b0c442…`) |
@@ -50,6 +51,8 @@ One program per line, 11 tab-separated fields; `#` starts a comment. `wsscorpus 
 `assets/corpus/` is git-ignored. `assets/corpus/<id>/` stands for a Copland volume's root: each Mac file is a MacBinary II file `<name>.bin` (the form goldenpatch's `hcopy` port reads), and each folder keeps its Mac name, converted from MacRoman to UTF-8 with `/`, `%` and control characters written as `%XX`. The real Mac name of a file is the one inside its MacBinary header.
 
 The copies were made on 2026-12-20 with hfsutils (`hcopy -m`) from **read-only scratch copies** of the source images; no golden image was written. Three programs taken from the pm7500 Internet Archive image hash the same as the separately built G3 image's copies, so the runs on those images did not change them (`VERIFIED`).
+
+**`monitorscp-ppc`** comes from Apple's D11E4 release, not from a project disk: unpack `Copland D11E4.sit` with `unar`, take `Mac OS 8 D11E4 (Debug)/Mac OS 8 Applications/MonitorsCP.ppc` with its `.rsrc` sidecar (AppleDouble: resource fork and Finder info), and write both forks as MacBinary II (type `APPL`, creator `????`) to `assets/corpus/monitorscp-ppc/MonitorsCP.ppc.bin`. `wsscorpus check` confirms the fork hashes.
 
 ### Commands
 

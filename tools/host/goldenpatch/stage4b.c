@@ -51,6 +51,7 @@
  * Then small_panels_install, 2026-12-24: the nine working and partly working control panels.
  * Then hfsfs_gone_disk_unmount (plug and play, B4 2.10), 2026-12-23: a volume whose disk is gone can be put away.
  * Then inputdevices_removed_ends_plugin (B4 2.10), 2026-12-23: a removed input device's plug-in is ended and unloaded.
+ * Then old_monitors_panel_remove, 2026-12-24: Apple's retired Monitors panel leaves the disk.
  * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
@@ -6598,6 +6599,78 @@ static void apply_kernelcore_evnt_max(ch_buf *work, ch_hfs *v, const ch_stage4b_
                          "unexpected KernelCore bytes at code+0x%x", ps, 1);
 }
 
+/* op kernelcore_msg_timer_cancel (failure F-71; owner repair of the dead-timer
+ * defect): when a kernel process is deleted while one of its tasks is blocked in ReceiveMessageSync or
+ * SendMessageSync WITH a finite time limit, TerminationHandlerForMsgReceiveQueue (code+0x57564) and
+ * TerminationHandlerForMsgSendQueue (code+0x571E4) never cancel the task's sync timer, so the timer element
+ * stays queued after the task block is freed and reused. TerminateQueueBlocked (code+0xFDD8) is the
+ * reference: `H = 68(r1); if (H[12]) CancelSyncTimer(56(r1), 60(r1))`. Three same-size sites, all or none:
+ *   code+0x4A14  28 zero bytes of padding (0x4A00..0x4A33 lies between two exception-vector handlers; only
+ *                0x4A14..0x4A2F is used) become the stub
+ *                  lwz r5,68(r1); lbz r6,12(r5); cmpwi r6,0; beqlr; lwz r3,56(r1); lbz r4,60(r1);
+ *                  b CancelSyncTimer (code+0xE318)
+ *   code+0x57644 and code+0x572E0 (where each handler has won the atomic termination bit): `li r3,1;
+ *                clrlwi r3,r3,24` becomes `bl stub; li r3,1` (LR is dead there, r2 was just restored).
+ * Runs after kernelcore_evnt_max: the input is D11E4 + that op. Same size, no catalog edit.
+ * DEVIATION from D11E4. */
+#define KC_TIMER_IN_SHA256 "c254b84dc28ff712db4a90c0d926416f28c3cb0877a8b7897b799fce5694b6a0"  /* D11E4 + kernelcore_evnt_max */
+#define KC_TIMER_OUT_SHA256 "59ceddafb8debdfba34859f94eee524013e1d7be024066ab921667aa9ac29e19" /* the exact result */
+
+static const uint8_t kc_timer_stub_old[28] = { 0 };
+static const uint8_t kc_timer_stub_new[28] = {
+    0x80, 0xA1, 0x00, 0x44, 0x88, 0xC5, 0x00, 0x0C, 0x2C, 0x06, 0x00, 0x00, 0x4D, 0x82, 0x00, 0x20,
+    0x80, 0x61, 0x00, 0x38, 0x88, 0x81, 0x00, 0x3C, 0x48, 0x00, 0x98, 0xEC
+};
+static const uint8_t kc_timer_recv_old[8] = { 0x38, 0x60, 0x00, 0x01, 0x54, 0x63, 0x06, 0x3E };
+static const uint8_t kc_timer_recv_new[8] = { 0x4B, 0xFA, 0xD3, 0xD1, 0x38, 0x60, 0x00, 0x01 };
+static const uint8_t kc_timer_send_new[8] = { 0x4B, 0xFA, 0xD7, 0x35, 0x38, 0x60, 0x00, 0x01 };
+
+/* Patch the KernelCore data fork *fork in place; dies on any other bytes. The result hash is checked
+ * unless sha_out is NULL (never in production). */
+static void kernelcore_timer_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const ch_site_patch ps[3] = {
+        { 0x4A14u, kc_timer_stub_old, kc_timer_stub_new, 28 },
+        { 0x57644u, kc_timer_recv_old, kc_timer_recv_new, 8 },
+        { 0x572E0u, kc_timer_recv_old, kc_timer_send_new, 8 }
+    };
+    static const char *const sha_msg =
+        "KernelCore is not D11E4 + kernelcore_evnt_max; refusing the message timer patch";
+    char sha[65];
+
+    if (fork->len < 44)
+        ch_die("%s", sha_msg);
+    patch_sites_in_fork(fork, sha_in, sha_msg, "unexpected KernelCore bytes at code+0x%x", ps, 3);
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the KernelCore message timer result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_kcore_timer(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    kernelcore_timer_fork(fork, sha_in_override ? sha_in_override : KC_TIMER_IN_SHA256,
+                          sha_out_override ? sha_out_override : KC_TIMER_OUT_SHA256);
+}
+#endif
+
+static void apply_kernelcore_msg_timer_cancel(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, ":System Libraries:KernelCore");
+    ch_buf old;
+
+    (void)in;
+    (void)ct; /* same size: no catalog edit */
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    kernelcore_timer_fork(&old, KC_TIMER_IN_SHA256, KC_TIMER_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, ":System Libraries:KernelCore");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
 /* ------------------------------------------------------------------ early_pool_for_ceiling
  * (F-28, owner Option 1 + per-machine sizing, 2026-12-07; frozen install_early_pool_for_ceiling /
  * set_early_pool_layout / early_pool_layout / _mag_exports). The kernel-resident early pool's
@@ -8869,6 +8942,479 @@ static void apply_theme_bw_picture_lists(ch_buf *work, ch_hfs *v, const ch_stage
                   THEME_Z_LISTS, "Z Theme");
 }
 
+/* ------------------------------------------------------------------ themes_default_menu_scroll_arrows
+ * A menu that is taller than the screen scrolls, and Menus reserves a strip at the top or bottom for the scroll arrow
+ * (SetupMenuScrolling: 16 pixels, plus what is left over after whole rows are fitted, so 16 to 33 pixels). The arrow is
+ * drawn by AppearanceMenu::DrawScrollArrow: DrawLayout(layout 0x100 for the first-level menu, 0x101 for a submenu,
+ * the whole menu rect, part 1 = up, part 2 = down, flags 2). DrawLayout (AppearanceUtil) draws only the layout elements
+ * whose mask has the bit of the part (parts 1 and 2 are bits 1 and 2, so masks 0x2 and 0x4), whose required flags are
+ * all in the flags and none of whose excluded flags are in them. The 'layo' 0x100 and 0x101 of "Default Theme" have
+ * elements with the masks 0x100 and 0x300 only (border, background, tear-off), so the arrow call drew nothing and the
+ * strip stayed empty. ("Z Theme" 0x101 has two such elements, but with its own art, a pole and a flame, which does not
+ * fit; its 0x100 has none.)
+ * DEVIATION from D11E4: both layouts get seven more header entries and two more elements, appended at the end:
+ *   entries (1-based, after the old n): n+1 the middle between left and right (kind 2); n+2 and n+3 that middle minus 5
+ *   and plus 6 (the 11 pixel wide glyph); n+4 and n+5 the menu top plus 5 and plus 11; n+6 and n+7 the menu bottom minus
+ *   11 and minus 5. Element A: mask 0x2 (part 1, up), no required and no excluded flags, the rectangle top+5 to top+11
+ *   by middle-5 to middle+6, a 'pxm#' of the new id 7234. Element B: mask 0x4 (part 2, down), bottom-11 to bottom-5,
+ *   the 'pxm#' 7235. The old header entries keep their numbers, the old elements keep their bytes and their order; only
+ *   the counts (+6 of the resource, the u16 before the elements) change. So the parts that AppearanceMenu asks for
+ *   besides the arrows (8, 9 and 6) select exactly the same elements as before.
+ * The glyph is the 11 x 6 triangle that CoreMenu's own DrawScrollArrow draws, redrawn here from our own words as two
+ * 'pxm#' lists of one black picture each (depth 2, the colour table 7105 of Apple's own 9 x 5 triangle, which maps pixel
+ * value 0 to black), mask = bitmap = the triangle. No Apple picture data is copied.
+ * The rectangle given to DrawScrollArrow is the whole menu rect (Menus offsets it to 0,0), not the strip, so the strip's
+ * own height (which depends on the rows) is not known to a layout: the arrow sits in the 16 pixels at the menu edge that
+ * are the strip's guaranteed part, 5 pixels from the edge and from the strip's inner side there; at most 17 pixels of
+ * spare background lie behind it.
+ * GetThemeData (AppearanceMain) does not call GetResource: it searches two tables linearly, 'tdat' 0 (in AppearanceBundle:
+ * the standard ids) and 'tdat' 1 (in the theme: its own pictures), 16 byte entries counted from the resource size, and a
+ * picture that has no entry gives a null handle, which DrawPart skips without an error. So 'tdat' 1 gets two more entries
+ * ('pxm#' 7234 and 7235, physical id the same, flags 0 as in the neighbours); the table is not sorted and has no fixed size.
+ * The fork is rebuilt (resources keep their order; the two layouts move and grow by 192 bytes each, 'tdat' 1 grows by 32,
+ * two 76 byte resources and two 12 byte references are added; 592 bytes more in all) into the 1,125 zero bytes that follow the map
+ * of "Default Theme" in D11E4's image, so the fork keeps its length and no catalog entry changes. The unchanged parse
+ * must reproduce the old map byte for byte before anything is edited. */
+#define TARROW_ID_UP 7234
+#define TARROW_ID_DOWN 7235
+#define TARROW_CLUT 7105
+#define TARROW_N_ENT 7u
+#define TARROW_MAX_RES 4096u
+#define TARROW_MAX_TYPES 64u
+#define TARROW_PXM_LEN 72u
+#define TARROW_REL 0x4000 /* + i: the (1-based) header entry n+1+i */
+
+typedef struct {
+    uint32_t type;
+    uint16_t name;
+    int16_t id;
+    uint8_t attr;
+    uint32_t handle;
+    uint32_t off, len; /* in the data section: the 4 byte length is at off */
+    const uint8_t *data;
+    const uint8_t *new_data; /* NULL: unchanged */
+    uint32_t new_len;
+} tarrow_res;
+
+typedef struct {
+    uint32_t type, first, count;
+} tarrow_type;
+
+typedef struct {
+    const char *sha_in, *sha_out;
+    const char *sha_layo[2];      /* the old 'layo' 0x100 and 0x101 */
+    const char *sha_new_layo[2];  /* the new ones; NULL = not checked (test forks) */
+    const char *sha_pxm[2];       /* the new 'pxm#' lists up, down; NULL = not checked */
+    const char *sha_tdat[2];      /* the old and the new 'tdat' 1; NULL = not checked */
+} tarrow_pins;
+
+static const tarrow_pins tarrow_real = {
+    "78494636a9400594508ea30a67304db483c120872b56f901c0b8177ffc457408",
+    "bede30b6d81d601ba4b494d1cd3d70675821e114c8b046b814fd5612dc4bc951",
+    { "f5ef917ed9917b7c583d6006613a52e2507f332985119fa3e1c11c8ad5af7caf", "e4e644cc76b25b55d2aca8a86794214f43f1e098d5bd2091e9e60d524592ea21" },
+    { "b319ad573b16fc9f12424501a3d1f6b74d4f348c45ed347a430b034903e999f2",
+      "79c812950c216c3926a196c98567619dbe38998386979237b96319556b62d2ff" },
+    { "86f995d054f33fcc8b39d2891c39ca2717cf791b1f85cad3ecea437f77fc6d91",
+      "2b36597523ca1f593c25e3a601bfb36416d8b95d2d1dd89d4adc46df0229ddb5" },
+    { "11954843f771751c441f05e3b3465d99322e628d752f22ca740c7c7722214492", "5fb4befdd0568a7513d74ddcac03a05a49744866193ddec3b1496f65bb1cc078" },
+};
+
+/* entries: kind, offset, boundary a, snap type, snap amount, boundary b */
+static const int16_t tarrow_ent[TARROW_N_ENT][6] = {
+    { 2, 0, -2, 0, 0, -4 },                   /* middle of left and right */
+    { 0, -5, TARROW_REL + 0, 0, 0, 0 },       /* glyph left */
+    { 0, 6, TARROW_REL + 0, 0, 0, 0 },        /* glyph right */
+    { 0, 5, -1, 0, 0, 0 },                    /* top + 5 */
+    { 0, 11, -1, 0, 0, 0 },                   /* top + 11 */
+    { 0, -11, -3, 0, 0, 0 },                  /* bottom - 11 */
+    { 0, -5, -3, 0, 0, 0 },                   /* bottom - 5 */
+};
+/* elements: mask, top, left, bottom, right, picture id */
+static const int16_t tarrow_el[2][6] = {
+    { 2, TARROW_REL + 3, TARROW_REL + 1, TARROW_REL + 4, TARROW_REL + 2, TARROW_ID_UP },
+    { 4, TARROW_REL + 5, TARROW_REL + 1, TARROW_REL + 6, TARROW_REL + 2, TARROW_ID_DOWN },
+};
+static const uint16_t tarrow_tri[6] = { 0xFFE0u, 0x7FC0u, 0x3F80u, 0x1F00u, 0x0E00u, 0x0400u }; /* pointing down */
+
+static void tarrow_make_pxm(uint8_t *o, int up)
+{
+    unsigned y;
+
+    memset(o, 0, TARROW_PXM_LEN);
+    ch_wr16(o + 8, 6);                       /* rect 0, 0, 6, 11 */
+    ch_wr16(o + 10, 11);
+    ch_wr16(o + 12, 2);                      /* depth of the picture */
+    ch_wr16(o + 14, 1);                      /* colour pictures from depth 1 on */
+    ch_wr16(o + 20, (uint16_t)TARROW_CLUT);
+    ch_wr16(o + 22, 1);
+    for (y = 0; y < 6; y++) {
+        uint16_t row = tarrow_tri[up ? 5 - y : y];
+        ch_wr16(o + 24 + 2 * y, row);        /* mask */
+        ch_wr16(o + 36 + 2 * y, row);        /* black and white bitmap */
+    }                                        /* the 24 bytes of the picture stay 0 = black */
+}
+
+static int16_t tarrow_ref(int16_t v, unsigned n)
+{
+    return v >= TARROW_REL ? (int16_t)(n + 1u + (unsigned)(v - TARROW_REL)) : v;
+}
+
+/* the new 'layo': the old header entries, the 7 new ones, count + 2, the old elements, the 2 new ones */
+static void tarrow_new_layo(const uint8_t *old, uint32_t len, const char *what, ch_buf *out)
+{
+    uint32_t n, count, i, at;
+
+    if (len < 10)
+        ch_die("%s: 'layo' is too short", what);
+    n = ch_rd16(old + 6);
+    if (8u + 16u * n + 2u > len)
+        ch_die("%s: 'layo' header table runs past the resource", what);
+    count = ch_rd16(old + 8 + 16 * n);
+    if (len != 8u + 16u * n + 2u + 40u * count)
+        ch_die("%s: 'layo' is not %u header entries and %u elements long", what, n, count);
+    if (n + TARROW_N_ENT > 0x7FFEu || count + 2u > 0xFFFFu)
+        ch_die("%s: 'layo' is too large to grow", what);
+    for (i = 0; i < count; i++)
+        if ((ch_rd32(old + 8 + 16 * n + 2 + 40 * i + 8) & 6u) != 0)
+            ch_die("%s: 'layo' already has an element for the scroll arrows (parts 1 and 2)", what);
+    ch_buf_init(out);
+    ch_buf_put(out, old, 8u + 16u * n);
+    ch_wr16(out->p + 6, (uint16_t)(n + TARROW_N_ENT));
+    for (i = 0; i < TARROW_N_ENT; i++) {
+        unsigned k;
+        for (k = 0; k < 6; k++)
+            ch_buf_u16(out, (uint16_t)tarrow_ref(tarrow_ent[i][k], n));
+        ch_buf_u16(out, 0);
+        ch_buf_u16(out, 0);
+    }
+    ch_buf_u16(out, (uint16_t)(count + 2u));
+    ch_buf_put(out, old + 8 + 16 * n + 2, 40u * count);
+    at = (uint32_t)out->len;
+    for (i = 0; i < 2; i++) {
+        ch_buf_u32(out, 0);                  /* required flags */
+        ch_buf_u32(out, 0);                  /* excluded flags */
+        ch_buf_u32(out, (uint32_t)tarrow_el[i][0]);
+        ch_buf_u16(out, (uint16_t)tarrow_ref(tarrow_el[i][1], n));
+        ch_buf_u16(out, (uint16_t)tarrow_ref(tarrow_el[i][2], n));
+        ch_buf_u16(out, (uint16_t)tarrow_ref(tarrow_el[i][3], n));
+        ch_buf_u16(out, (uint16_t)tarrow_ref(tarrow_el[i][4], n));
+        ch_buf_u32(out, 0);
+        ch_buf_u32(out, 0x70786D23u);        /* 'pxm#' */
+        ch_buf_u16(out, (uint16_t)tarrow_el[i][5]);
+        ch_buf_u16(out, 1);                  /* draw state 1, as Apple's menu pieces */
+        ch_buf_u32(out, 0);
+        ch_buf_u32(out, 0);
+    }
+    if (out->len != at + 80u)
+        ch_die("%s: internal error, the new elements are not 80 bytes", what);
+}
+
+static void tarrow_check_sha(const uint8_t *p, size_t n, const char *want, const char *what)
+{
+    char sha[65];
+
+    if (want == NULL)
+        return;
+    ch_sha256_hex(p, n, sha);
+    if (strcmp(sha, want) != 0)
+        ch_die("%s is not the expected bytes (%s)", what, sha);
+}
+
+/* Writes the data section and the map of `items` (in map order; types[t] has counts[t] of them): the resources that have
+ * `data` keep their order by old offset, the ones without come last. The map header words 0..15 are the fork's header
+ * (the caller sets the sizes), 16..27 are copied from `map`; names are copied from map + nname. */
+static void tarrow_serialise(const uint8_t *map, uint32_t nname, uint32_t map_len, uint32_t nt, const tarrow_type *types,
+                             const uint32_t *counts, const tarrow_res *items, size_t n_items, ch_buf *data, ch_buf *mp)
+{
+    size_t *ord = (size_t *)malloc((n_items + 1u) * sizeof *ord);
+    uint32_t *newoff = (uint32_t *)calloc(n_items + 1u, sizeof *newoff);
+    size_t b, c, m = 0;
+    uint32_t t, refoff;
+
+    if (ord == NULL || newoff == NULL)
+        ch_die("out of memory");
+    ch_buf_init(data);
+    for (b = 0; b < n_items; b++)
+        if (items[b].data != NULL)
+            ord[m++] = b;
+    for (b = 1; b < m; b++) { /* insertion sort by old offset */
+        size_t cur = ord[b];
+        for (c = b; c > 0 && items[ord[c - 1]].off > items[cur].off; c--)
+            ord[c] = ord[c - 1];
+        ord[c] = cur;
+    }
+    for (b = 0; b < m; b++) {
+        const tarrow_res *r = &items[ord[b]];
+        newoff[ord[b]] = (uint32_t)data->len;
+        ch_buf_u32(data, r->new_data != NULL ? r->new_len : r->len);
+        ch_buf_put(data, r->new_data != NULL ? r->new_data : r->data, r->new_data != NULL ? r->new_len : r->len);
+    }
+    for (b = 0; b < n_items; b++)
+        if (items[b].data == NULL) {
+            newoff[b] = (uint32_t)data->len;
+            ch_buf_u32(data, items[b].new_len);
+            ch_buf_put(data, items[b].new_data, items[b].new_len);
+        }
+    ch_buf_init(mp);
+    ch_buf_zero(mp, 28);
+    memcpy(mp->p + 16, map + 16, 12);
+    ch_buf_u16(mp, (uint16_t)(nt - 1u));
+    refoff = 2u + 8u * nt;
+    for (t = 0; t < nt; t++) {
+        ch_buf_u32(mp, types[t].type);
+        ch_buf_u16(mp, (uint16_t)(counts[t] - 1u));
+        ch_buf_u16(mp, (uint16_t)refoff);
+        refoff += 12u * counts[t];
+    }
+    for (b = 0; b < n_items; b++) {
+        ch_buf_u16(mp, (uint16_t)items[b].id);
+        ch_buf_u16(mp, items[b].name);
+        ch_buf_u32(mp, ((uint32_t)items[b].attr << 24) | newoff[b]);
+        ch_buf_u32(mp, items[b].handle);
+    }
+    ch_wr16(mp->p + 26, (uint16_t)mp->len);
+    ch_buf_put(mp, map + nname, map_len - nname);
+    ch_wr32(mp->p + 8, (uint32_t)data->len);
+    ch_wr32(mp->p + 12, (uint32_t)mp->len);
+    ch_wr32(mp->p + 0, 256u);
+    ch_wr32(mp->p + 4, 256u + (uint32_t)data->len);
+    free(ord);
+    free(newoff);
+}
+
+
+/* 'tdat' 1: entries of 16 bytes (type, logical id, physical id, flags, 6 bytes of 0). Returns it plus the two arrows. */
+static int tarrow_tdat_has(const uint8_t *p, uint32_t len, uint32_t type, int id)
+{
+    uint32_t i;
+
+    for (i = 0; i + 16u <= len; i += 16u)
+        if (ch_rd32(p + i) == type && (int16_t)ch_rd16(p + i + 4) == id)
+            return 1;
+    return 0;
+}
+
+static void tarrow_tdat(const uint8_t *old, uint32_t len, const tarrow_pins *pins, ch_buf *out)
+{
+    unsigned a;
+
+    if (len % 16u != 0 || len == 0 || len / 16u > 0x7FF0u)
+        ch_die("'tdat' 1 is not a table of 16 byte entries");
+    tarrow_check_sha(old, len, pins->sha_tdat[0], "'tdat' 1");
+    if (!tarrow_tdat_has(old, len, 0x636C7574u, TARROW_CLUT))
+        ch_die("'tdat' 1 has no entry for the colour table of the scroll arrows");
+    for (a = 0; a < 2; a++)
+        if (tarrow_tdat_has(old, len, 0x70786D23u, a ? TARROW_ID_DOWN : TARROW_ID_UP))
+            ch_die("'tdat' 1 already has an entry for a scroll arrow picture");
+    ch_buf_init(out);
+    ch_buf_put(out, old, len);
+    for (a = 0; a < 2; a++) {
+        ch_buf_u32(out, 0x70786D23u);        /* 'pxm#' */
+        ch_buf_u16(out, (uint16_t)(a ? TARROW_ID_DOWN : TARROW_ID_UP));
+        ch_buf_u16(out, (uint16_t)(a ? TARROW_ID_DOWN : TARROW_ID_UP)); /* physical id = logical id */
+        ch_buf_u32(out, 0);                  /* flags 0 like the neighbours, pad */
+        ch_buf_u32(out, 0);                  /* handle slot */
+    }
+    tarrow_check_sha(out->p, out->len, pins->sha_tdat[1], "the new 'tdat' 1");
+}
+
+static void theme_arrows_fork(const ch_buf *old, const tarrow_pins *pins, ch_buf *out)
+{
+    const uint8_t *p = old->p;
+    size_t len = old->len, i, k, nres = 0;
+    uint32_t data_off, map_off, data_len, map_len, tl, nt, t, nname;
+    const uint8_t *map;
+    tarrow_res *res, *all;
+    tarrow_type types[TARROW_MAX_TYPES];
+    uint32_t counts[TARROW_MAX_TYPES], ncounts[TARROW_MAX_TYPES];
+    ch_buf newdata, newmap, chk_data, chk_map, lay[2];
+    uint8_t pxm[2][TARROW_PXM_LEN];
+    int found[2] = { -1, -1 };
+    int pxm_type = -1, tdat = -1;
+    ch_buf tdat_new;
+    size_t at = 0, a;
+    char sha[65];
+
+    ch_sha256_hex(p, len, sha);
+    if (strcmp(sha, pins->sha_in) != 0)
+        ch_die("Default Theme is not the known input; refusing the scroll arrow patch");
+    if (len < 256)
+        ch_die("theme resource fork is too short");
+    data_off = ch_rd32(p);
+    map_off = ch_rd32(p + 4);
+    data_len = ch_rd32(p + 8);
+    map_len = ch_rd32(p + 12);
+    if (data_off != 256u || map_off != data_off + data_len || map_len < 30u || map_off > len || map_len > len - map_off)
+        ch_die("theme resource header is not the known layout");
+    for (i = (size_t)map_off + map_len; i < len; i++)
+        if (p[i] != 0)
+            ch_die("theme fork has data after its resource map");
+    map = p + map_off;
+    tl = ch_rd16(map + 24);
+    nname = ch_rd16(map + 26);
+    if (tl != 28u || nname > map_len)
+        ch_die("theme resource map is not the known layout");
+    nt = (ch_rd16(map + tl) + 1u) & 0xFFFFu;
+    if (nt > TARROW_MAX_TYPES || tl + 2u + 8u * nt > map_len)
+        ch_die("theme resource type list is out of range");
+    res = (tarrow_res *)calloc(TARROW_MAX_RES + 2u, sizeof *res);
+    all = (tarrow_res *)calloc(TARROW_MAX_RES + 2u, sizeof *all);
+    if (res == NULL || all == NULL)
+        ch_die("out of memory");
+    for (t = 0; t < nt; t++) {
+        const uint8_t *te = map + tl + 2 + 8 * t;
+        uint32_t cnt = ch_rd16(te + 4) + 1u, refs = tl + ch_rd16(te + 6);
+
+        types[t].type = ch_rd32(te);
+        types[t].first = (uint32_t)nres;
+        types[t].count = cnt;
+        counts[t] = cnt;
+        if (types[t].type == 0x70786D23u)
+            pxm_type = (int)t;
+        if (refs + 12u * cnt > nname || nres + cnt > TARROW_MAX_RES)
+            ch_die("theme reference list is out of range");
+        for (k = 0; k < cnt; k++) {
+            const uint8_t *re = map + refs + 12 * k;
+            tarrow_res *r = &res[nres++];
+            uint32_t off24 = ch_rd32(re + 4) & 0xFFFFFFu;
+
+            r->type = types[t].type;
+            r->id = (int16_t)ch_rd16(re);
+            r->name = ch_rd16(re + 2);
+            r->attr = re[4];
+            r->handle = ch_rd32(re + 8);
+            r->off = off24;
+            if ((r->attr & 1u) != 0)
+                ch_die("theme resource is compressed");
+            if (off24 > data_len || data_len - off24 < 4u)
+                ch_die("theme resource is out of range");
+            r->len = ch_rd32(p + data_off + off24);
+            if (r->len > data_len - off24 - 4u)
+                ch_die("theme resource runs past the data section");
+            r->data = p + data_off + off24 + 4u;
+            if (r->type == 0x74646174u && r->id == 1) {
+                if (tdat >= 0)
+                    ch_die("theme has two 'tdat' 1");
+                tdat = (int)(nres - 1u);
+            }
+            if (r->type == 0x6C61796Fu && (r->id == 0x100 || r->id == 0x101)) {
+                if (found[r->id - 0x100] >= 0)
+                    ch_die("theme has two 'layo' with the same id");
+                found[r->id - 0x100] = (int)(nres - 1u);
+            }
+        }
+    }
+    if (pxm_type < 0 || found[0] < 0 || found[1] < 0)
+        ch_die("theme has no 'pxm#' type or no 'layo' 0x100 / 0x101");
+    if (tdat < 0)
+        ch_die("theme has no 'tdat' 1 (the table GetThemeData searches for the theme's own pictures)");
+    for (i = 0; i < nres; i++)
+        if (res[i].type == 0x70786D23u && (res[i].id == TARROW_ID_UP || res[i].id == TARROW_ID_DOWN))
+            ch_die("theme already has a 'pxm#' with the id of a scroll arrow");
+    /* the unchanged parse must give back the data section and the map byte for byte */
+    tarrow_serialise(map, nname, map_len, nt, types, counts, res, nres, &chk_data, &chk_map);
+    if (chk_data.len != data_len || memcmp(chk_data.p, p + data_off, data_len) != 0 || chk_map.len != map_len ||
+        memcmp(chk_map.p + 16, map + 16, map_len - 16u) != 0 || memcmp(chk_map.p, p, 16) != 0)
+        ch_die("theme resource fork is not in the layout the scroll arrow patch rebuilds");
+    ch_buf_free(&chk_data);
+    ch_buf_free(&chk_map);
+    /* the new resources */
+    for (i = 0; i < 2; i++) {
+        tarrow_res *r = &res[found[i]];
+
+        tarrow_check_sha(r->data, r->len, pins->sha_layo[i], i ? "layo 0x101" : "layo 0x100");
+        tarrow_new_layo(r->data, r->len, i ? "layo 0x101" : "layo 0x100", &lay[i]);
+        tarrow_check_sha(lay[i].p, lay[i].len, pins->sha_new_layo[i], i ? "the new layo 0x101" : "the new layo 0x100");
+        r->new_data = lay[i].p;
+        r->new_len = (uint32_t)lay[i].len;
+    }
+    /* GetThemeData finds a picture only through a 16 byte entry of a 'tdat' table (type, id, physical id, flags, pad,
+     * handle slot): 'tdat' 0 of AppearanceBundle for the standard ids, 'tdat' 1 of the theme for its own. The two new
+     * pictures need entries, and so does the colour table they use. */
+    tarrow_tdat(res[tdat].data, res[tdat].len, pins, &tdat_new);
+    res[tdat].new_data = tdat_new.p;
+    res[tdat].new_len = (uint32_t)tdat_new.len;
+    tarrow_make_pxm(pxm[0], 1);
+    tarrow_make_pxm(pxm[1], 0);
+    tarrow_check_sha(pxm[0], TARROW_PXM_LEN, pins->sha_pxm[0], "the new 'pxm#' 7234 (up)");
+    tarrow_check_sha(pxm[1], TARROW_PXM_LEN, pins->sha_pxm[1], "the new 'pxm#' 7235 (down)");
+    for (t = 0; t < nt; t++) {
+        ncounts[t] = counts[t] + ((int)t == pxm_type ? 2u : 0u);
+        for (a = 0; a < counts[t]; a++)
+            all[at++] = res[types[t].first + a];
+        if ((int)t == pxm_type)
+            for (a = 0; a < 2; a++) {
+                tarrow_res *r = &all[at++];
+                r->type = 0x70786D23u;
+                r->id = (int16_t)(a ? TARROW_ID_DOWN : TARROW_ID_UP);
+                r->name = 0xFFFFu;
+                r->attr = res[types[t].first].attr;
+                r->new_data = pxm[a];
+                r->new_len = TARROW_PXM_LEN;
+            }
+    }
+    tarrow_serialise(map, nname, map_len, nt, types, ncounts, all, at, &newdata, &newmap);
+    ch_buf_init(out);
+    ch_buf_put(out, p, 256);
+    ch_wr32(out->p + 4, 256u + (uint32_t)newdata.len);
+    ch_wr32(out->p + 8, (uint32_t)newdata.len);
+    ch_wr32(out->p + 12, (uint32_t)newmap.len);
+    ch_buf_put(out, newdata.p, newdata.len);
+    ch_buf_put(out, newmap.p, newmap.len);
+    if (out->len > len)
+        ch_die("the scroll arrow patch needs %lu bytes more than the fork has room for",
+               (unsigned long)(out->len - len));
+    ch_buf_zero(out, len - out->len);
+    ch_sha256_hex(out->p, out->len, sha);
+    if (pins->sha_out != NULL && strcmp(sha, pins->sha_out) != 0)
+        ch_die("the scroll arrow result is not the expected bytes (%s)", sha);
+    ch_buf_free(&newdata);
+    ch_buf_free(&newmap);
+    ch_buf_free(&lay[0]);
+    ch_buf_free(&lay[1]);
+    ch_buf_free(&tdat_new);
+    free(res);
+    free(all);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* pins == NULL: the real ones. Otherwise sha_in/sha_out and the four resource pins are those of a test fork. */
+void ch_stage4b_test_theme_arrows(const ch_buf *fork, const char *sha_in, const char *sha_out, const char *const *sha_layo,
+                                  ch_buf *out)
+{
+    tarrow_pins pins;
+
+    if (sha_in == NULL) {
+        theme_arrows_fork(fork, &tarrow_real, out);
+        return;
+    }
+    memset(&pins, 0, sizeof pins);
+    pins.sha_in = sha_in;
+    pins.sha_out = sha_out;
+    if (sha_layo != NULL) {
+        pins.sha_layo[0] = sha_layo[0];
+        pins.sha_layo[1] = sha_layo[1];
+    }
+    theme_arrows_fork(fork, &pins, out);
+}
+#endif
+
+static void apply_themes_default_menu_scroll_arrows(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                    const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, THEME_DEFAULT_PATH);
+    ch_buf old, new;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &old);
+    theme_arrows_fork(&old, &tarrow_real, &new);
+    ch_buf_free(&old);
+    pad_to_physical(&new, ent->r_py_len, "Default Theme"); /* the length stays; no catalog change */
+    ch_hfs_write_fork(v, work, ent->r_exts, new.p, new.len);
+    ch_buf_free(&new);
+}
+
 /* ------------------------------------------------------------------ appearancebundle_frame_rings (F-57).
  * In black and white (1 bit) pop-ups and push buttons had no frame. FrameLoop (AppearanceBundle) draws the
  * SECOND ring description of a 'frme' resource at depth 1, and that description has 0 rings in all 76 frames
@@ -9923,7 +10469,7 @@ static void apply_sound_output_install(ch_buf *work, ch_hfs *v, const ch_stage4b
  * answers as a Mac without input does (sound_input_core.h: values still to be measured). SetupSndHeader is
  * not a shell in D11E4 and stays. "Sound" grows; "SoundLib" moves up and 'cfrg' is rewritten. */
 #define SOUND_INPUT_LIB "SoundInput"
-#define SOUND_INPUT_PEF_SHA256 "99c07d6f1061e2cb30b982a324cccbd3533c57df7b3cf3985724205a8eb70be5"
+#define SOUND_INPUT_PEF_SHA256 "bae53f89a07ca338c9a873106c81772668f67c837ac9bed42c0cfc190d65bc3a"
 #define SOUND_INPUT_IN_SHA256 SOUND_RATE_OUT_SHA256
 #define SOUND_INPUT_OUT_SHA256 "40079f08fc205016437a227b4cba5760ed912a0e8f185ab2a6133126376ed301"
 #define SOUND_INPUT_RSRC_IN_SHA256 SOUND_RATE_RSRC_OUT_SHA256
@@ -10135,9 +10681,9 @@ typedef struct {
 
 static const ch_own_program panel_programs[2] = {
     { "Control Panels", PANEL_NAME, "APPL", "SoundsMonitors.pef",
-      "eb1caed63af3509ab8ae92d28d2de2aff1aadc77fc0712998f001bd3733a29ae", 512, 0x58E0u, "SMon" },
+      "ee7b3784904cbe093761ebc18bb3ac147b62c8352870c2c100b790da82527f87", 512, 0x58E0u, "SMon" },
     { "Extensions", PANEL_STARTUP_NAME, "appe", "ControlPanelsStartup.pef",
-      "28716e507f168c8f29a6af35e3fa501729264c32a7424ce254813ed778984cbe", 256, 0x1480u, "SMon" },
+      "5a022f1319ff48f88fa26cee345ee12468d333946d5b8c73ab06b065fdfcf0d5", 256, 0x1480u, "SMon" },
 };
 
 static const ch_own_program energy_program = {
@@ -10802,6 +11348,202 @@ static void apply_finder_apple_menu_doc_to_finder(ch_buf *work, ch_hfs *v, const
                          FINDER_APMENU_SHA_MSG, FINDER_APMENU_SITE_MSG, finder_apmenu_ps, 3);
 }
 
+/* ------------------------------------------------------------------ finder_apple_menu_folder_alias_submenu
+ * A real folder in Apple Menu Items already becomes a submenu: TsmItem::Constructor (code+0x14C230) sets item+0x15C
+ * (is a folder), +0x160 (the folder's dirID) and +0x50 (its volume) for a directory, and TAppleMenu::AddAppleMenuItems
+ * (+0x14AAA4) then attaches a child menu, which TAppleMenu::MenuSelectionChangedProc (+0x14AF7C) fills from a fresh
+ * TsmFolder on every hover. An ALIAS to a folder (the "Control Panels" entry, as System 7.5.5 keeps it) stayed a plain row.
+ * After the constructor's own work (hook: the word at code+0x14C2DC, `li r0,0`, becomes a branch to appended code
+ * that does that word and the next one first) the code looks at the file's Finder flags. If the item is a file
+ * with the alias bit (0x8000): it opens the alias file's resource fork read-only, loads 'alis' 0 and calls the Alias
+ * Manager's FollowFinderAlias with the alias file as from-file and logon false. In D11E4's Aliases library that call
+ * is MatchAlias with rules 0x500 (search, search relative first) and WITHOUT kARMMountVol, so no volume is mounted and
+ * no mount dialog can come up while the menu is built (read in Aliases code+0x2F2C; the Alias Manager's
+ * dialogs are all behind the mount path). The result is an FSSpec; the code asks the file system about it with
+ * PBGetCatInfo (index 0) and only when that call succeeds AND the target has the directory bit does it set +0x160 (the
+ * target's own dirID), +0x50 (its volume) and +0x15C (1). Every other outcome (no resource fork, no 'alis', alias not
+ * resolved, target a file, any error) leaves the row exactly as it is without the patch: the three fields are written
+ * after the last call. The alias file's own spec (item+0) is not touched, so aliases to documents and programs open as
+ * before. The current resource file is restored. If the alias file was already open (the Resources library then hands
+ * back the existing file's reference number and does NOT make it the current resource file, read in ResourcesLib
+ * ModernOpenResFileCommon), the code leaves that file alone (no CloseResFile of another client's file) and leaves
+ * the row as it is. It tells by two numbers: CurResFile after the open is not the number returned, or, when that
+ * file was already the current one, the number returned is the one that was current before the open. A file opened
+ * here cannot get that number, because the file current before the open still holds it.
+ * The code runs in a frame of its own (0xB0 bytes below the constructor's); every call is followed by the TOC reload
+ * `lwz r2,0x14(r1)` like the constructor's calls. It uses only volatile registers and the stack, r27-r31 are the
+ * constructor's and stay unchanged.
+ * General: every alias to a folder in Apple Menu Items becomes a submenu. To restrict it to one entry compare the name
+ * at item+0x58 (Pascal string) with "Control Panels" before the stwu (the only place that knows the name).
+ * One hook word plus 82 appended words (no padding). DEVIATION from D11E4: folder aliases in Apple Menu Items are submenus. */
+#define FINDER_FSUB_IN_SHA256 "26029b1951281b8120b632b54be937a0d11372d9ab8bbc48e4c50ffd3ac7e4ed"
+#define FINDER_FSUB_OUT_SHA256 "9a9ae86e7da0aadfa0db9946854eeba777dbacc4017845933f5af7468afa3937"
+#define FINDER_FSUB_HOOK 0x14C2DCu
+#define FINDER_FSUB_BACK 0x14C2E4u
+enum { FS_CLOSE, FS_NORES, FS_POP, FS_EXIT };
+
+static void finder_fsub_code(uint32_t base, ch_buf *out)
+{
+    ch_lasm a;
+    ch_buf raw;
+
+    la_init(&a, base);
+    la_w(&a, 0x38000000U); /* li r0,0 */
+    la_w(&a, 0x901F0158U); /* stw r0,344(r31) */
+    la_w(&a, 0x881E001EU); /* lbz r0,30(r30) */
+    la_w(&a, 0x70000010U); /* andi. r0,r0,16 */
+    la_br(&a, LA_BNE, FS_EXIT, 0);
+    la_w(&a, 0xA01E0028U); /* lhz r0,40(r30) */
+    la_w(&a, 0x70008000U); /* andi. r0,r0,32768 */
+    la_br(&a, LA_BEQ, FS_EXIT, 0);
+    la_w(&a, 0x9421FF50U); /* stwu r1,-176(r1) */
+    la_w(&a, 0x3800FFFFU); /* li r0,-1 */
+    la_w(&a, 0x9001008CU); /* stw r0,140(r1) */
+    la_br(&a, LA_BL, LA_ABS, 0x174110u); /* CUR */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_w(&a, 0xB0610038U); /* sth r3,56(r1) */
+    la_w(&a, 0x7FE3FB78U); /* mr r3,r31 */
+    la_w(&a, 0x38800001U); /* li r4,1 */
+    la_br(&a, LA_BL, LA_ABS, 0x176C00u); /* OPENRES */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_w(&a, 0xB061003AU); /* sth r3,58(r1) */
+    la_w(&a, 0x7C600735U); /* extsh. r0,r3 */
+    la_br(&a, LA_BEQ, FS_NORES, 0);
+    la_w(&a, 0x2C00FFFFU); /* cmpwi r0,-1 */
+    la_br(&a, LA_BEQ, FS_NORES, 0);
+    la_br(&a, LA_BL, LA_ABS, 0x174110u); /* CUR */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_w(&a, 0x7C630734U); /* extsh r3,r3 */
+    la_w(&a, 0xA801003AU); /* lha r0,58(r1) */
+    la_w(&a, 0x7C030000U); /* cmpw r3,r0 */
+    la_br(&a, LA_BNE, FS_NORES, 0);
+    la_w(&a, 0xA8610038U); /* lha r3,56(r1) */
+    la_w(&a, 0x7C030000U); /* cmpw r3,r0 */
+    la_br(&a, LA_BEQ, FS_NORES, 0); /* current before the open: open, and current, before us */
+    la_w(&a, 0x3C60616CU); /* lis r3,24940 */
+    la_w(&a, 0x60636973U); /* ori r3,r3,26995 */
+    la_w(&a, 0x38800000U); /* li r4,0 */
+    la_br(&a, LA_BL, LA_ABS, 0x1752B0u); /* GET1 */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_w(&a, 0x9061003CU); /* stw r3,60(r1) */
+    la_w(&a, 0x2C030000U); /* cmpwi r3,0 */
+    la_br(&a, LA_BEQ, FS_CLOSE, 0);
+    la_w(&a, 0x7FE3FB78U); /* mr r3,r31 */
+    la_w(&a, 0x8081003CU); /* lwz r4,60(r1) */
+    la_w(&a, 0x38A00000U); /* li r5,0 */
+    la_w(&a, 0x38C10044U); /* addi r6,r1,68 */
+    la_w(&a, 0x38E10040U); /* addi r7,r1,64 */
+    la_br(&a, LA_BL, LA_ABS, 0x176660u); /* FOLLOW */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_w(&a, 0x7C630734U); /* extsh r3,r3 */
+    la_w(&a, 0x9061008CU); /* stw r3,140(r1) */
+    la_label(&a, FS_CLOSE);
+    la_w(&a, 0xA861003AU); /* lha r3,58(r1) */
+    la_br(&a, LA_BL, LA_ABS, 0x176348u); /* CLOSERES */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_label(&a, FS_NORES);
+    la_w(&a, 0xA8610038U); /* lha r3,56(r1) */
+    la_br(&a, LA_BL, LA_ABS, 0x174230u); /* USERES */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_w(&a, 0x8001008CU); /* lwz r0,140(r1) */
+    la_w(&a, 0x2C000000U); /* cmpwi r0,0 */
+    la_br(&a, LA_BNE, FS_POP, 0);
+    la_w(&a, 0xA8010044U); /* lha r0,68(r1) */
+    la_w(&a, 0xB01E0016U); /* sth r0,22(r30) */
+    la_w(&a, 0x80010046U); /* lwz r0,70(r1) */
+    la_w(&a, 0x901E0030U); /* stw r0,48(r30) */
+    la_w(&a, 0x3801004AU); /* addi r0,r1,74 */
+    la_w(&a, 0x901E0012U); /* stw r0,18(r30) */
+    la_w(&a, 0x38000000U); /* li r0,0 */
+    la_w(&a, 0xB01E001CU); /* sth r0,28(r30) */
+    la_w(&a, 0x7FC3F378U); /* mr r3,r30 */
+    la_br(&a, LA_BL, LA_ABS, 0x1761F8u); /* GETCAT */
+    la_w(&a, 0x80410014U); /* lwz r2,20(r1) */
+    la_w(&a, 0x7C600735U); /* extsh. r0,r3 */
+    la_br(&a, LA_BNE, FS_POP, 0);
+    la_w(&a, 0x881E001EU); /* lbz r0,30(r30) */
+    la_w(&a, 0x70000010U); /* andi. r0,r0,16 */
+    la_br(&a, LA_BEQ, FS_POP, 0);
+    la_w(&a, 0x801E0030U); /* lwz r0,48(r30) */
+    la_w(&a, 0x901F0160U); /* stw r0,352(r31) */
+    la_w(&a, 0xA8010044U); /* lha r0,68(r1) */
+    la_w(&a, 0xB01F0050U); /* sth r0,80(r31) */
+    la_w(&a, 0x38000001U); /* li r0,1 */
+    la_w(&a, 0x981F015CU); /* stb r0,348(r31) */
+    la_label(&a, FS_POP);
+    la_w(&a, 0x382100B0U); /* addi r1,r1,176 */
+    la_label(&a, FS_EXIT);
+    la_br(&a, LA_B, LA_ABS, 0x14C2E4u); /* back to the constructor */
+    la_emit(&a, &raw);
+    ch_buf_init(out);
+    ch_buf_put(out, raw.p, raw.len);
+    ch_buf_free(&raw);
+}
+
+static void finder_fsub_fork(const ch_buf *old, const char *sha_in, const char *sha_out, ch_buf *out)
+{
+    static const struct {
+        uint32_t off, w;
+    } want[] = {
+        { 0x14C230u, 0x7C0802A6u }, { 0x14C26Cu, 0x48029F8Du }, { 0x14C274u, 0x881E001Eu },
+        { FINDER_FSUB_HOOK, 0x38000000u }, { FINDER_FSUB_HOOK + 4u, 0x901F0158u },
+        { FINDER_FSUB_BACK, 0x800100C8u },
+        { 0x174110u, 0x818289B4u }, { 0x174230u, 0x81828960u }, { 0x176348u, 0x81828984u },
+        { 0x176C00u, 0x818289ACu }, { 0x1752B0u, 0x81828958u }, { 0x176660u, 0x81828010u },
+        { 0x1761F8u, 0x81828324u }, /* glue: CurResFile, UseResFile, CloseResFile, FSpOpenResFile, Get1Resource,
+                                       FollowFinderAlias, PBGetCatInfoSync */
+    };
+    size_t code_off, code_len, k;
+    ch_buf body;
+    uint32_t at;
+    uint8_t *code;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("Finder is not the known input; refusing the folder alias submenu patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > old->len || code_len < 0x176C00u + 4u)
+        ch_die("unexpected Finder layout; refusing the folder alias submenu patch");
+    for (k = 0; k < N_WORDS(want); k++)
+        if (ch_rd32(old->p + code_off + want[k].off) != want[k].w)
+            ch_die("unexpected Finder bytes at code+0x%x (folder alias submenu)", (unsigned)want[k].off);
+    finder_fsub_code((uint32_t)code_len, &body);
+    ch_pef_grow_code_section(old->p, old->len, body.p, body.len, out, &at);
+    ch_buf_free(&body);
+    if (at != (uint32_t)code_len)
+        ch_die("unexpected Finder code growth");
+    code = out->p + ch_rd32(out->p + 40 + 20);
+    ch_wr32(code + FINDER_FSUB_HOOK, ch_ppc_branch(FINDER_FSUB_HOOK, at, 0));
+    ch_sha256_hex(out->p, out->len, sha);
+    if (sha_out != NULL && sha_out[0] != 0 && strcmp(sha, sha_out) != 0)
+        ch_die("the Finder folder alias submenu result is not the expected bytes (%s)", sha);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_finder_fsub(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                 ch_buf *out)
+{
+    finder_fsub_fork(fork, sha_in_override ? sha_in_override : FINDER_FSUB_IN_SHA256,
+                     sha_out_override ? sha_out_override : FINDER_FSUB_OUT_SHA256, out);
+}
+#endif
+
+static void apply_finder_apple_menu_folder_alias_submenu(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FINDER_PATH_SUFFIX);
+    ch_buf old, new;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    finder_fsub_fork(&old, FINDER_FSUB_IN_SHA256, FINDER_FSUB_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "Finder", &new, ct);
+    ch_buf_free(&new);
+}
+
 /* ------------------------------------------------------------------ systemprocess_one_finder (F-55).
  * A program that ends before the Finder has installed itself makes the program list ask SystemProcess for a
  * Finder ('sys ' 'fndr'); LaunchFinderApp (code+0xF8) started a second one without looking. It now keeps the
@@ -11168,7 +11910,7 @@ static void disk_apple_rsrc(const ch_buf *orig, ch_buf *out)
 }
 
 /* SHA-256 of one fork equals want. */
-static int fork_is(const ch_buf *work, ch_hfs *v, const uint16_t exts[6], uint32_t len, const char *want)
+static int panel_fork_is(const ch_buf *work, ch_hfs *v, const uint16_t exts[6], uint32_t len, const char *want)
 {
     ch_buf b;
     char sha[65];
@@ -11184,8 +11926,8 @@ static void apply_disk_rest(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in
 {
     const ch_hfs_file *disk = ch_hfs_find(files, n_files, BSSCSIDISK_PATH);
     const ch_hfs_file *server = ch_hfs_find(files, n_files, POWERSERVER_PATH);
-    int upgrade = fork_is(work, v, server->d_exts, server->d_lg_len, POWERSERVER_B12_SHA256);
-    int server_new = fork_is(work, v, server->d_exts, server->d_lg_len, POWERSERVER_OWN_SHA256);
+    int upgrade = panel_fork_is(work, v, server->d_exts, server->d_lg_len, POWERSERVER_B12_SHA256);
+    int server_new = panel_fork_is(work, v, server->d_exts, server->d_lg_len, POWERSERVER_OWN_SHA256);
     size_t rec = (size_t)disk->leaf_node * 512 + disk->data_off, now_n;
     ch_hfs_file *now_files = NULL;
     ch_buf data, rsrc, moved, plugin, new_server, now;
@@ -11195,16 +11937,16 @@ static void apply_disk_rest(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in
     read_own_pef(in, DISK_REST_PEF, DISK_REST_PEF_SHA256, &plugin);
     if (has_file(files, n_files, DISK_APPLE_PATH)) {
         const ch_hfs_file *apple = ch_hfs_find(files, n_files, DISK_APPLE_PATH);
-        if (!server_new || !fork_is(work, v, disk->d_exts, disk->d_lg_len, DISK_REST_PEF_SHA256) ||
-            !fork_is(work, v, disk->r_exts, disk->r_lg_len, BSSCSIDISK_RSRC_SHA256) ||
-            !fork_is(work, v, apple->d_exts, apple->d_lg_len, BSSCSIDISK_DATA_SHA256) ||
-            !fork_is(work, v, apple->r_exts, apple->r_lg_len, DISK_APPLE_RSRC_SHA256))
+        if (!server_new || !panel_fork_is(work, v, disk->d_exts, disk->d_lg_len, DISK_REST_PEF_SHA256) ||
+            !panel_fork_is(work, v, disk->r_exts, disk->r_lg_len, BSSCSIDISK_RSRC_SHA256) ||
+            !panel_fork_is(work, v, apple->d_exts, apple->d_lg_len, BSSCSIDISK_DATA_SHA256) ||
+            !panel_fork_is(work, v, apple->r_exts, apple->r_lg_len, DISK_APPLE_RSRC_SHA256))
             ch_die("the disk has only part of the disk rest plug-in, or another one; refusing");
         ch_buf_free(&plugin);
         return;
     }
-    if (!fork_is(work, v, disk->d_exts, disk->d_lg_len, BSSCSIDISK_DATA_SHA256) ||
-        !fork_is(work, v, disk->r_exts, disk->r_lg_len, BSSCSIDISK_RSRC_SHA256))
+    if (!panel_fork_is(work, v, disk->d_exts, disk->d_lg_len, BSSCSIDISK_DATA_SHA256) ||
+        !panel_fork_is(work, v, disk->r_exts, disk->r_lg_len, BSSCSIDISK_RSRC_SHA256))
         ch_die("BSSCSIDisk is not the D11E4 plug-in; refusing the disk rest install");
     if (!upgrade && !server_new)
         ch_die("PowerServer is not the project's server; power_family_install goes first");
@@ -12276,10 +13018,11 @@ static void apply_placeholder_panels_install(ch_buf *work, ch_hfs *v, const ch_s
 }
 
 /* ------------------------------------------------------------------ small_panels_install.
- * Nine control panels that work, in whole or in part (owner approval 2026-12-23), each its own program in "Control
- * Panels" beside the 23 placeholders, none of which has one of these names. What "Control Panels Startup" sets
+ * Eleven control panels that work, in whole or in part (owner approval 2026-12-23; "Appearance" and "Map"
+ * 2026-12-24), each its own program in "Control Panels" beside the 23 placeholders, none of which has one of
+ * these names. What "Control Panels Startup" sets
  * again for them is in that program, which sounds_monitors_install has already put in "Extensions". */
-#define SMALL_PANEL_COUNT 9
+#define SMALL_PANEL_COUNT 11
 
 static const ch_own_program small_panel_programs[SMALL_PANEL_COUNT] = {
     { "Control Panels", "Extensions Manager", "APPL", "ExtensionsManager.pef",
@@ -12300,6 +13043,10 @@ static const ch_own_program small_panel_programs[SMALL_PANEL_COUNT] = {
       "e87b54aa87328db8cb488a6d184c32810d6c74f85fe7ec97db15c52e967e551c", 384, 0x58E0u, "CpMm" },
     { "Control Panels", "File Synchronization", "APPL", "FileSyncPanel.pef",
       "45c71992e5233d8f16b3a3b00362ed6c1912e6f3f475b845fcdb818897c8bfe1", 384, 0x58E0u, "CpSy" },
+    { "Control Panels", "Appearance", "APPL", "AppearancePanel.pef",
+      "c2d5e0b58d6a7f6e3ef8c9eb8889fb2cfa3fffed4130cc712ede7bd8a35eb0b5", 384, 0x58E0u, "CpAp" },
+    { "Control Panels", "Map", "APPL", "MapPanel.pef",
+      "85bea7cdce3289e48f3f4392ad7ed94a33449a4a92d2ca1bef3e8c0e3af2ce15", 384, 0x58E0u, "CpMp" },
 };
 
 static void apply_small_panels_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
@@ -12335,6 +13082,119 @@ static void apply_small_panels_install(ch_buf *work, ch_hfs *v, const ch_stage4b
     if (need > free_blocks || ct->len < 512 || ch_rd32(ct->p + 40) < (uint32_t)SMALL_PANEL_COUNT + ch_rd16(ct->p + 14))
         ch_die("the disk has no room for the control panels (%u allocation blocks)", (unsigned)need);
     install_own_programs(work, v, in, ct, small_panel_programs, SMALL_PANEL_COUNT);
+}
+
+/* ------------------------------------------------------------- apple_menu_control_panels_alias (B4, the panels).
+ * The Apple menu gets a "Control Panels" entry: an alias to the Control Panels folder in Apple Menu Items, a
+ * file of type 'drop', creator 'MACS', with one 'alis' resource (record version 2), laid out as the alias the
+ * Copland Finder made for that folder. Names, IDs and dates come from the image being patched. An item of that
+ * name already in Apple Menu Items stays as it is. */
+
+#define AM_ALIAS_NAME "Control Panels"
+#define AM_FINDER_FLAGS 0x8100u /* isAlias, hasBeenInited */
+#define AM_RECORD_MAX 320
+
+static size_t am_tag(uint8_t *p, uint16_t tag, const void *data, size_t len)
+{
+    ch_wr16(p, tag);
+    ch_wr16(p + 2, (uint16_t)len);
+    if (len != 0)
+        memcpy(p + 4, data, len);
+    return 4 + len + (len & 1);
+}
+
+/* The alias record for the folder target_id (named AM_ALIAS_NAME, created target_date) in the folder parent_id,
+ * named parent, of the volume whose name and creation date the MDB m holds. Returns the record's length; rec
+ * holds AM_RECORD_MAX zero bytes. */
+static size_t am_alias_record(uint8_t *rec, const uint8_t *m, const char *parent, uint32_t parent_id,
+                              uint32_t target_id, uint32_t target_date)
+{
+    uint8_t id[4];
+    char path[96];
+    size_t vlen = m[36], flen = strlen(AM_ALIAS_NAME), plen = strlen(parent), n, len;
+
+    if (vlen == 0 || vlen > 27 || plen > 31)
+        ch_die("the disk has no usable volume name");
+    ch_wr16(rec + 6, 2); /* version */
+    ch_wr16(rec + 8, 1); /* the target is a folder */
+    memcpy(rec + 10, m + 36, 1 + vlen);
+    memcpy(rec + 38, m + 2, 4); /* drCrDate */
+    ch_wr16(rec + 42, 0x4244);  /* HFS */
+    ch_wr32(rec + 46, parent_id);
+    rec[50] = (uint8_t)flen;
+    memcpy(rec + 51, AM_ALIAS_NAME, flen);
+    ch_wr32(rec + 114, target_id);
+    ch_wr32(rec + 118, target_date);
+    ch_wr16(rec + 130, 1); /* nlvlFrom */
+    ch_wr16(rec + 132, 1); /* nlvlTo */
+    len = 150;
+    len += am_tag(rec + len, 0, parent, plen);
+    ch_wr32(id, parent_id);
+    len += am_tag(rec + len, 1, id, sizeof id);
+    memcpy(path, m + 37, vlen);
+    n = vlen + (size_t)snprintf(path + vlen, sizeof path - vlen, ":%s:%s", parent, AM_ALIAS_NAME);
+    len += am_tag(rec + len, 2, path, n);
+    len += am_tag(rec + len, 0xFFFFu, NULL, 0);
+    ch_wr16(rec + 4, (uint16_t)len);
+    return len;
+}
+
+static void apply_apple_menu_control_panels_alias(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                  const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    uint32_t system, panels, menu, block, free_blocks, md_dat;
+    uint8_t record[AM_RECORD_MAX];
+    ch_resource res;
+    ch_buf rsrc;
+    ch_hcopy_file f;
+    size_t rec;
+
+    (void)in;
+    (void)files;
+    (void)n_files;
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    menu = system != 0 ? ch_hcopy_child_folder(ct, system, "Apple Menu Items") : 0;
+    if (menu == 0)
+        ch_die("the disk has no \"Apple Menu Items\" folder");
+    if (ch_hcopy_has_child(ct, menu, AM_ALIAS_NAME))
+        return;
+    panels = ch_hcopy_child_folder(ct, system, "Control Panels");
+    if (panels == 0)
+        ch_die("the disk has no \"Control Panels\" folder");
+
+    memset(record, 0, sizeof record);
+    rec = ch_hcopy_folder_record(ct, panels);
+    memcpy(res.type, "alis", 4);
+    res.id = 0;
+    res.data = record;
+    res.len = am_alias_record(record, work->p + v->hfs_base + 1024, "Mac OS Folder", system, panels,
+                              ch_rd32(ct->p + rec + 10));
+    ch_buf_init(&rsrc);
+    ch_rsrc_build(&res, 1, &rsrc);
+
+    block = ch_rd32(work->p + v->hfs_base + 1024 + 20);
+    free_blocks = ch_rd16(work->p + v->hfs_base + 1024 + 34);
+    if (block == 0)
+        ch_die("bad volume allocation block size");
+    if ((rsrc.len + block - 1) / block > free_blocks || ct->len < 512 || ch_rd32(ct->p + 40) < 1u + ch_rd16(ct->p + 14))
+        ch_die("the disk has no room for the \"Control Panels\" alias");
+
+    rec = ch_hcopy_folder_record(ct, system);
+    md_dat = ch_rd32(ct->p + rec + 14);
+    memset(&f, 0, sizeof f);
+    f.folder_id = menu;
+    f.name = AM_ALIAS_NAME;
+    f.type = (const uint8_t *)"drop";
+    f.creator = (const uint8_t *)"MACS";
+    f.data = record; /* data_len 0: an alias has no data fork */
+    f.rsrc = rsrc.p;
+    f.rsrc_len = rsrc.len;
+    f.cr_dat = md_dat;
+    f.md_dat = md_dat;
+    f.finder_flags = AM_FINDER_FLAGS;
+    f.label = AM_ALIAS_NAME;
+    ch_hcopy_add_file(work, v, &f);
+    ch_buf_free(&rsrc);
 }
 
 /* ------------------------------------------------------------------ hfsfs_gone_disk_unmount (B4 2.10).
@@ -12973,6 +13833,60 @@ static void apply_inputdevices_removed_ends_plugin(ch_buf *work, ch_hfs *v, cons
     ch_buf_free(&fork);
 }
 
+/* ------------------------------------------------------------------ old_monitors_panel_remove.
+ * Apple's Monitors panel ("MonitorsCP.ppc" in "Mac OS 8 Applications") is retired: "Sounds & Monitors" does what it
+ * did (owner, 2026-12-23 and 12-24; the start-up screen choice is left out). No file of the image names or opens it
+ * (searched 2026-12-24). It is removed only when both forks are exactly D11E4's; anything else is left, and said. */
+#define OLD_PANEL_NAME "MonitorsCP.ppc"
+#define OLD_PANEL_FOLDER "Mac OS 8 Applications"
+#define OLD_PANEL_DATA_SHA256 "62368b3e6ceb08910bd15c6dd829ffc8045d998e57307b5708a6afceac94ed3a"
+#define OLD_PANEL_RSRC_SHA256 "34fa6efadc4622a2329ffc9c7ca95964b6e63c0d2c0817503f5a824eb12c79c6"
+
+/* 1 if the fork (three extents, len bytes) has this SHA-256. A fork that its extents do not hold has not. */
+static int old_panel_fork_is(const ch_buf *work, const ch_hfs *v, const uint16_t ext[6], uint32_t len, uint32_t held_len,
+                   const char *sha)
+{
+    uint64_t held = (uint64_t)ext[1] + ext[3] + ext[5];
+    ch_buf fork;
+    char got[65];
+
+    if (len > held_len || held * v->dr_al_blk_siz != held_len)
+        return 0;
+    ch_buf_init(&fork);
+    ch_hfs_read_fork_buf(v, work, ext, len, &fork);
+    ch_sha256_hex(fork.p, fork.len, got);
+    ch_buf_free(&fork);
+    return strcmp(got, sha) == 0;
+}
+
+static void apply_old_monitors_panel_remove(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                            const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    uint32_t system, panels, folder;
+    size_t i;
+
+    (void)in;
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    panels = system != 0 ? ch_hcopy_child_folder(ct, system, "Control Panels") : 0;
+    if (panels == 0 || !ch_hcopy_has_child(ct, panels, PANEL_NAME))
+        ch_die("\"%s\" is not on the disk; refusing to remove Apple's Monitors panel", PANEL_NAME);
+    folder = ch_hcopy_child_folder(ct, 2, OLD_PANEL_FOLDER);
+    for (i = 0; folder != 0 && i < n_files; i++) {
+        const ch_hfs_file *f = &files[i];
+
+        if (f->par_id != folder || strcmp(f->name, OLD_PANEL_NAME) != 0)
+            continue;
+        if (!old_panel_fork_is(work, v, f->d_exts, f->d_lg_len, f->d_py_len, OLD_PANEL_DATA_SHA256) ||
+            !old_panel_fork_is(work, v, f->r_exts, f->r_lg_len, f->r_py_len, OLD_PANEL_RSRC_SHA256)) {
+            fprintf(stderr, "note: \"%s\" is not the known file; it is left on the disk\n", OLD_PANEL_NAME);
+            return;
+        }
+        ch_hcopy_delete_file(work, v, ct, f);
+        return;
+    }
+    fprintf(stderr, "note: \"%s\" is not on the disk; nothing to remove\n", OLD_PANEL_NAME);
+}
+
 /* Reference order: golden_ops_ref_pm7500.txt ops 16-50; the gossamer list is the same with
  * gossamer_identity inserted after the b2s ops (golden_ops_ref_gossamer.txt ops 28-63). */
 static const ch_stage4b_op ch_stage4b_ops[] = {
@@ -13058,6 +13972,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
      *   { "system_menus_add", 0, apply_system_menus_add },
      * between coremenu_nilport_wmgr and kernelcore_evnt_max. */
     { "kernelcore_evnt_max", 0, apply_kernelcore_evnt_max },
+    { "kernelcore_msg_timer_cancel", 0, apply_kernelcore_msg_timer_cancel },
     { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
     { "gestalt_hardware_hook", 0, apply_gestalt_hardware_hook },
     { "block_storage_server", 0, apply_block_storage_server },
@@ -13089,13 +14004,17 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "psmotherboard_gc_bat_supervisor", 1, apply_psmotherboard_gc_bat_supervisor },
     { "placeholder_panels_install", 0, apply_placeholder_panels_install },
     { "small_panels_install", 0, apply_small_panels_install },
+    { "apple_menu_control_panels_alias", 0, apply_apple_menu_control_panels_alias },
     { "aedatamodel_list_coercion", 0, apply_aedatamodel_list_coercion },
     { "finder_resolve_alias_tokens", 0, apply_finder_resolve_alias_tokens },
     { "finder_apple_menu_doc_to_finder", 0, apply_finder_apple_menu_doc_to_finder },
+    { "finder_apple_menu_folder_alias_submenu", 0, apply_finder_apple_menu_folder_alias_submenu },
     { "hfsfs_gone_disk_unmount", 0, apply_hfsfs_gone_disk_unmount },
     { "inputdevices_removed_ends_plugin", 0, apply_inputdevices_removed_ends_plugin },
     { "fscommon_failed_read_releases", 0, apply_fscommon_failed_read_releases },
     { "hfsfs_gone_disk_close", 0, apply_hfsfs_gone_disk_close },
+    { "themes_default_menu_scroll_arrows", 0, apply_themes_default_menu_scroll_arrows },
+    { "old_monitors_panel_remove", 0, apply_old_monitors_panel_remove },
 };
 static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b_ops[0];
 
@@ -13230,6 +14149,10 @@ const char *const ch_stage4b_test_added_files[] = {
     ":Mac OS Folder:Control Panels:Keyboard",
     ":Mac OS Folder:Control Panels:Memory",
     ":Mac OS Folder:Control Panels:File Synchronization",
+    ":Mac OS Folder:Control Panels:Appearance",
+    ":Mac OS Folder:Control Panels:Map",
+    /* apple_menu_control_panels_alias */
+    ":Mac OS Folder:Apple Menu Items:Control Panels",
 };
 const size_t ch_stage4b_test_n_added_files =
     sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];

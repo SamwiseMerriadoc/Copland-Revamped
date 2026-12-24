@@ -3,7 +3,7 @@
 run_b2s_phase2_stress.py — Phase 2 Adversarial Subsystem Stress Suite for Copland D11E4.
 
 Targets 4 previously untested subsystems on top of the F-01/F-02-patched Beta B2-S golden image:
-  STRESS-07: Display Color-Depth & Mode Switching Torture (MonitorsCP + GXSlidemaster)
+  STRESS-07: Display Color-Depth & Mode Switching Torture (Sounds & Monitors + GXSlidemaster)
   STRESS-08: QuickDraw GX Printing (PDDMaker GX) & Print/Page-Setup Dialog Storm
   STRESS-09: Finder File Lifecycle (New Folder, Alias Cmd+M, Live Find Cmd+F, Trash/Empty Trash)
   STRESS-10: Open Transport / AppleTalk & Multi-Control-Panel Concurrency Torture
@@ -20,16 +20,18 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from copland_stress_env import (  # noqa: E402
+    colour_strip_levels,
+    colour_strip_saturation,
+    sounds_monitors_depth_point,
     DEFAULT_ENV_ROOT,
     CoplandStressSession,
     StressEnvConfig,
     add_common_stress_args,
     apply_common_stress_args,
-    frame_saturation,
     hfs_catalog_summary,
     xdo,
 )
-from run_b2s_standardized_stress import format_fault_summary  # noqa: E402
+from run_b2s_standardized_stress import format_fault_summary, panel_step_verdict, target_verdict  # noqa: E402
 
 
 def _click_at(s: CoplandStressSession, x: int, y: int, wait: float = 1.2) -> None:
@@ -45,72 +47,83 @@ def _dblclick_at(s: CoplandStressSession, x: int, y: int, wait: float = 2.5) -> 
 
 
 def run_stress_07_display_depth_torture() -> dict[str, Any]:
-    """STRESS-07: Rapid color-depth switching (256/Thousands/Millions/Grays) + Options while GXSlidemaster runs.
+    """STRESS-07: Rapid color-depth switching (256/Thousands/Millions/Grays) while GXSlidemaster runs.
 
     2026-11-30 fix: the original "returned to the Finder" by clicking (610, 260), which lands on
-    GXSlidemaster's own window, so "monitors" + Cmd+O went to GX and Monitors CP never opened.
-    Now: keyboard-only launches; a closed-loop 1.5 s press on the visible left strip of the
-    Finder's Mac OS 8 Applications window (GX's animation loop misses quick clicks) brings the
-    Finder forward; Monitors CP controls are hit with closed-loop clicks. Target evidence: frame
-    saturation must fall to ~0 in Grays and recover in Colors (target_exercised).
+    GXSlidemaster's own window, so the Cmd+O went to GX and the monitor panel never opened.
+    Now: keyboard-only launches; bring_finder_to_front (a closed-loop 1.5 s press, since GX's
+    animation loop misses quick clicks, checked on the menu bar) brings the Finder forward; panel controls are hit with closed-loop clicks. Since 2026-12-24 the panel is
+    "Sounds & Monitors" (Apple's Monitors panel is retired; it needs a golden that has ours, see
+    --golden-img), which has no Options button. Target evidence: the saturation of the panel's colour strip
+    (not of the whole screen: the slide behind may be black) must fall to ~0 in Grays and recover in Colors, and the panel's colour strip must show different numbers of levels
+    at 256 and Thousands (target_exercised).
     """
     cfg = StressEnvConfig(run_name="STRESS_07_display_depth_torture", ram_mb=128, cpu="601")
     s = CoplandStressSession(cfg)
     steps_log = []
     evidence: dict[str, Any] = {}
+    finder = True
     try:
         if not s.start_and_boot_desktop():
             return {"id": "STRESS-07", "name": "Display Depth & Mode Switching Torture", "verdict": "BOOT_FAILED", "faults": []}
         s.snapshot("00_desktop")
 
-        # 1. Copland HD -> Mac OS 8 Applications -> GXSlidemaster, then Finder -> Monitors CP
+        # 1. Copland HD -> Mac OS 8 Applications -> GXSlidemaster, then Finder -> Sounds & Monitors
         ev_i, fb_i = len(s.events), len(s.fb_faults)
         s.open_by_name("copland", 4.0)
         s.open_by_name("mac os 8", 4.0)
         s.open_by_name("gx", 12.0)
         s.snapshot("01_gx_active")
-        evidence["finder_strip_hit"] = s.seek_click(14, 140, wait=3.0, press_sec=1.5)
-        s.snapshot("02a_finder_front")
-        s.open_by_name("mon", 10.0)
+        finder = evidence["finder_in_front"] = s.bring_finder_to_front()
+        evidence["panel_opened"] = False
+        if finder:
+            s.cmd_key("w")  # close "Mac OS 8 Applications": Copland HD's window is the front one again
+            s.drain(1.5, handle_llnub=True)
+            evidence["panel_opened"] = s.open_sounds_monitors(hd_window_open=True)
         s.snapshot("02_monitors_open")
         v, flt = s.verdict(ev_i, fb_i)
-        steps_log.append({"step": "Launch_GX_and_MonitorsCP", "verdict": v, "faults": format_fault_summary(flt)})
+        v = panel_step_verdict(v, evidence["panel_opened"], finder)
+        steps_log.append({"step": "Launch_GX_and_SoundsMonitors", "verdict": v, "faults": format_fault_summary(flt)})
 
-        # 2. Depth storm in Monitors CP (640x480 layout): Grays radio (116, 128), Colors radio
-        #    (116, 145); list rows 256 (190, 127), Thousands (190, 140), Millions (190, 152);
-        #    Options... button (294, 138)
-        if s.verdict()[0] == "SURVIVED":
+        # 2. Depth storm: Grays radio (156, 153), Colors radio (156, 174), depths in the panel's list
+        if s.verdict()[0] == "SURVIVED" and evidence["panel_opened"]:
             ev_i, fb_i = len(s.events), len(s.fb_faults)
-            s.seek_click(116, 128, wait=3.0)                      # Grays
+            s.seek_click(156, 153, wait=3.0)                      # Grays
             g = s.snapshot("03_grays")
-            s.seek_click(116, 145, wait=3.0)                      # Colors
+            s.seek_click(156, 174, wait=3.0)                      # Colors
             c = s.snapshot("04_colors")
-            evidence.update({"saturation_grays": frame_saturation(g), "saturation_colors": frame_saturation(c)})
-            for (x, y, w) in [
-                (190, 127, 2.0),  # 256
-                (190, 140, 2.0),  # Thousands
-                (190, 152, 2.0),  # Millions
-                (116, 128, 2.0),  # Grays
-                (116, 145, 2.0),  # Colors
-                (190, 127, 1.5),  # 256
-                (190, 152, 2.0),  # Millions
-            ]:
-                s.seek_click(x, y, wait=w)
+            evidence.update({"saturation_grays": colour_strip_saturation(g), "saturation_colors": colour_strip_saturation(c),
+                             "strip_levels_grays": colour_strip_levels(g)})
+            for i, (depth, w) in enumerate([
+                ("256", 2.0),
+                ("Thousands", 2.0),
+                ("Millions", 2.0),
+                ("Grays", 2.0),
+                ("Colors", 2.0),
+                ("256", 1.5),
+                ("Millions", 2.0),
+            ]):
+                if depth in ("Grays", "Colors"):
+                    s.seek_click(156, 153 if depth == "Grays" else 174, wait=w)
+                else:
+                    s.seek_click(*sounds_monitors_depth_point(s.cfg.machine, depth), wait=w)
+                    levels = colour_strip_levels(s.snapshot(f"05_depth_{i}_{depth}"))
+                    evidence.setdefault(f"strip_levels_{depth}", levels)
                 if s.verdict(ev_i, fb_i)[0] != "SURVIVED":
                     break
-            s.seek_click(294, 138, wait=3.0)                      # Options...
-            s.snapshot("05_options")
-            xdo(cfg.display, "key", "Escape")
-            s.drain(1.5, handle_llnub=True)
             s.snapshot("06_after_depth_storm")
             v, flt = s.verdict(ev_i, fb_i)
-            steps_log.append({"step": "ColorDepth_And_Options_Storm", "verdict": v, "faults": format_fault_summary(flt)})
+            steps_log.append({"step": "ColorDepth_Storm", "verdict": v, "faults": format_fault_summary(flt)})
 
         evidence["target_exercised"] = bool(
-            evidence.get("saturation_grays", 1.0) < 0.02 and evidence.get("saturation_colors", 0.0) > 0.05
+            evidence.get("saturation_grays", 1.0) < 0.02 and evidence.get("saturation_colors", 0.0) > 0.2
+            and min(evidence.get("strip_levels_grays") or [0]) >= 10      # the strip is there, not a black place
+            and evidence.get("strip_levels_256") != evidence.get("strip_levels_Thousands")
         )
         verdict, all_faults = s.verdict()
-        report = s.save_report({"id": "STRESS-07", "steps": steps_log, "evidence": evidence})
+        verdict = target_verdict(panel_step_verdict(verdict, evidence["panel_opened"], finder),
+                                 evidence["target_exercised"])
+        report = s.save_report({"id": "STRESS-07", "steps": steps_log, "evidence": evidence, "verdict": verdict})
         return {
             "id": "STRESS-07",
             "name": "Display Color-Depth & Resolution Switching Torture (128 MB, 601)",
@@ -144,6 +157,7 @@ def run_stress_08_gx_print_pddmaker() -> dict[str, Any]:
     dialogs: list[dict[str, Any]] = []
     evidence: dict[str, Any] = {}
     pdd_name = "stress08pdd"
+    finder = True
     try:
         if not s.start_and_boot_desktop():
             return {"id": "STRESS-08", "name": "QuickDraw GX Print & PDDMaker Storm", "verdict": "BOOT_FAILED", "faults": []}
@@ -163,15 +177,18 @@ def run_stress_08_gx_print_pddmaker() -> dict[str, Any]:
         # 2. Launch GXSlidemaster (Copland HD -> Mac OS 8 Applications -> GXSlidemaster)
         if s.verdict()[0] == "SURVIVED":
             ev_i, fb_i = len(s.events), len(s.fb_faults)
-            s.open_by_name("copland", 4.0)
-            s.open_by_name("mac os 8", 4.0)
-            s.open_by_name("gx", 12.0)
+            finder = s.bring_finder_to_front()
+            if finder:
+                s.open_by_name("copland", 4.0)
+                s.open_by_name("mac os 8", 4.0)
+                s.open_by_name("gx", 12.0)
             s.snapshot("02_gx_ready_for_print")
             v, flt = s.verdict(ev_i, fb_i)
+            v = panel_step_verdict(v, True, finder)
             steps_log.append({"step": "Launch_GXSlidemaster", "verdict": v, "faults": format_fault_summary(flt)})
 
         # 3. Dialog storm: Cmd+P x3 and File -> Page Setup x2, each cancelled with Escape
-        if s.verdict()[0] == "SURVIVED":
+        if s.verdict()[0] == "SURVIVED" and finder:
             ev_i, fb_i = len(s.events), len(s.fb_faults)
             plan = [("print", 0), ("page_setup", 0), ("print", 1), ("page_setup", 1), ("print", 2)]
             for kind, n in plan:
@@ -196,7 +213,7 @@ def run_stress_08_gx_print_pddmaker() -> dict[str, Any]:
             steps_log.append({"step": "GX_Print_PageSetup_Dialog_Storm", "verdict": v, "faults": format_fault_summary(flt)})
 
         # 4. One real print to PDDMaker GX: Cmd+P -> Return -> name the PDD -> Return
-        if s.verdict()[0] == "SURVIVED":
+        if s.verdict()[0] == "SURVIVED" and finder:
             ev_i, fb_i = len(s.events), len(s.fb_faults)
             s.cmd_key("p")
             s.drain(6.0, handle_llnub=True)
@@ -233,7 +250,8 @@ def run_stress_08_gx_print_pddmaker() -> dict[str, Any]:
         if s.scratch_img.exists():
             s.scratch_img.unlink()
     evidence["target_exercised"] = bool(evidence["dialogs_opened"] == 5 and evidence["pdd_paths"])
-    report = s.save_report({"id": "STRESS-08", "steps": steps_log, "evidence": evidence})
+    verdict = target_verdict(panel_step_verdict(verdict, True, finder), evidence["target_exercised"])
+    report = s.save_report({"id": "STRESS-08", "steps": steps_log, "evidence": evidence, "verdict": verdict})
     return {
         "id": "STRESS-08",
         "name": "QuickDraw GX Printing (PDDMaker GX) & Print Dialog Storm (128 MB, 601)",
@@ -254,6 +272,7 @@ def run_stress_09_finder_lifecycle_trash() -> dict[str, Any]:
     cfg = StressEnvConfig(run_name="STRESS_09_finder_lifecycle_trash", ram_mb=128, cpu="601")
     s = CoplandStressSession(cfg)
     steps_log = []
+    finder = True
     try:
         if not s.start_and_boot_desktop():
             return {"id": "STRESS-09", "name": "Finder Lifecycle, Alias, Find & Trash Torture", "verdict": "BOOT_FAILED", "faults": []}
@@ -294,23 +313,27 @@ def run_stress_09_finder_lifecycle_trash() -> dict[str, Any]:
             ev_i, fb_i = len(s.events), len(s.fb_faults)
             s.cmd_key("w")
             s.drain(1.5, handle_llnub=True)
-            s.press_keys("z2")
-            s.drain(0.8, handle_llnub=True)
-            xdo(cfg.display, "keydown", "Alt_L")
-            xdo(cfg.display, "key", "BackSpace")
-            xdo(cfg.display, "keyup", "Alt_L")
-            s.drain(2.5, handle_llnub=True)
-            # Outer Banks (Special) menu at x=190, y=10 -> Empty Trash around y=48
-            s.drag_menu(190, 10, 190, 48, hold_sec=0.5)
-            s.drain(4.0, handle_llnub=True)
-            xdo(cfg.display, "key", "Return")
-            s.drain(4.0, handle_llnub=True)
-            s.snapshot("03_after_trash_empty")
+            finder = s.bring_finder_to_front()  # Find may have kept the front
+            if finder:
+                s.press_keys("z2")
+                s.drain(0.8, handle_llnub=True)
+                xdo(cfg.display, "keydown", "Alt_L")
+                xdo(cfg.display, "key", "BackSpace")
+                xdo(cfg.display, "keyup", "Alt_L")
+                s.drain(2.5, handle_llnub=True)
+                # Outer Banks (Special) menu at x=190, y=10 -> Empty Trash around y=48
+                s.drag_menu(190, 10, 190, 48, hold_sec=0.5)
+                s.drain(4.0, handle_llnub=True)
+                xdo(cfg.display, "key", "Return")
+                s.drain(4.0, handle_llnub=True)
+                s.snapshot("03_after_trash_empty")
             v, flt = s.verdict(ev_i, fb_i)
+            v = panel_step_verdict(v, True, finder)
             steps_log.append({"step": "Move_To_Trash_And_Empty", "verdict": v, "faults": format_fault_summary(flt)})
 
         verdict, all_faults = s.verdict()
-        report = s.save_report({"id": "STRESS-09", "steps": steps_log})
+        verdict = panel_step_verdict(verdict, True, finder)
+        report = s.save_report({"id": "STRESS-09", "steps": steps_log, "verdict": verdict})
         return {
             "id": "STRESS-09",
             "name": "Finder File Lifecycle, Alias, Live Find & Trash Torture (128 MB, 601)",
@@ -328,16 +351,18 @@ def run_stress_09_finder_lifecycle_trash() -> dict[str, Any]:
 
 
 def run_stress_10_ot_control_panels_storm() -> dict[str, Any]:
-    """STRESS-10: Launch StartupOpenTptATBC + AppleTalk Setup + MonitorsCP + Chooser + About concurrently."""
+    """STRESS-10: Launch StartupOpenTptATBC + AppleTalk Setup + Sounds & Monitors + Chooser + About concurrently."""
     cfg = StressEnvConfig(run_name="STRESS_10_ot_control_panels_storm", ram_mb=128, cpu="601")
     s = CoplandStressSession(cfg)
     steps_log = []
+    opened = True  # only a panel that was tried and did not show fails the step
+    finder = True
     try:
         if not s.start_and_boot_desktop():
             return {"id": "STRESS-10", "name": "Open Transport & Multi-Control-Panel Storm", "verdict": "BOOT_FAILED", "faults": []}
         s.snapshot("00_desktop")
 
-        # 1. Open Copland HD -> Mac OS 8 Applications -> Launch StartupOpenTptATBC & MonitorsCP.ppc
+        # 1. Open Copland HD -> Mac OS 8 Applications -> Launch StartupOpenTptATBC
         ev_i, fb_i = len(s.events), len(s.fb_faults)
         s.cmd_key("o")
         s.drain(3.5, handle_llnub=True)
@@ -353,24 +378,27 @@ def run_stress_10_ot_control_panels_storm() -> dict[str, Any]:
         v, flt = s.verdict(ev_i, fb_i)
         steps_log.append({"step": "Launch_StartupOpenTptATBC", "verdict": v, "faults": format_fault_summary(flt)})
 
-        # 2. Launch MonitorsCP.ppc + AppleTalk Setup + Chooser + About This Macintosh rapidly
+        # 2. Launch Sounds & Monitors + AppleTalk Setup + Chooser + About This Macintosh rapidly
         if s.verdict()[0] == "SURVIVED":
             ev_i, fb_i = len(s.events), len(s.fb_faults)
-            s.press_keys("monitors")
-            s.drain(0.8, handle_llnub=True)
-            s.cmd_key("o")
-            s.drain(8.0, handle_llnub=True)
+            finder = s.bring_finder_to_front()  # StartupOpenTptATBC may have taken the front
+            opened = False
+            if finder:
+                s.cmd_key("w")  # close "Mac OS 8 Applications": Copland HD's window is the front one again
+                s.drain(1.5, handle_llnub=True)
+                opened = s.open_sounds_monitors(hd_window_open=True, wait=8.0)
             # Apple Menu -> AppleTalk Setup
-            s.drag_menu(22, 10, 22, 116, hold_sec=0.6)
+            s.drag_menu(22, 10, 22, 52, hold_sec=0.6)
             s.drain(8.0, handle_llnub=True)
             s.snapshot("02_after_appletalk_monitors")
             v, flt = s.verdict(ev_i, fb_i)
-            steps_log.append({"step": "Concurrent_Monitors_AppleTalk", "verdict": v, "faults": format_fault_summary(flt)})
+            v = panel_step_verdict(v, opened, finder)
+            steps_log.append({"step": "Concurrent_Monitors_AppleTalk", "panel_opened": opened, "verdict": v, "faults": format_fault_summary(flt)})
 
         if s.verdict()[0] == "SURVIVED":
             ev_i, fb_i = len(s.events), len(s.fb_faults)
             # Apple Menu -> Chooser
-            s.drag_menu(22, 10, 22, 134, hold_sec=0.6)
+            s.drag_menu(22, 10, 22, 70, hold_sec=0.6)
             s.drain(8.0, handle_llnub=True)
             # Apple Menu -> About This Macintosh
             s.drag_menu(22, 10, 22, 28, hold_sec=0.6)
@@ -380,7 +408,8 @@ def run_stress_10_ot_control_panels_storm() -> dict[str, Any]:
             steps_log.append({"step": "Concurrent_Chooser_About", "verdict": v, "faults": format_fault_summary(flt)})
 
         verdict, all_faults = s.verdict()
-        report = s.save_report({"id": "STRESS-10", "steps": steps_log})
+        verdict = panel_step_verdict(verdict, opened, finder)
+        report = s.save_report({"id": "STRESS-10", "steps": steps_log, "verdict": verdict})
         return {
             "id": "STRESS-10",
             "name": "Open Transport / AppleTalk & Multi-Control-Panel Concurrency Torture (128 MB, 601)",

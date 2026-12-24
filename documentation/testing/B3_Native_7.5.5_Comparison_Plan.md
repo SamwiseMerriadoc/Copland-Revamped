@@ -126,7 +126,7 @@ Every scenario is run on all three machines from the same starting images. Scree
 3. **Timing** is never pass/fail for games or animations. The 68K reference runs about 1.45× a real Quadra 800 on simple loops (`tools/qemu-m68k/README.md`). DingusPPC timing is not calibrated.
 4. **Environment alignment (approved 2026-12-01):** all three machines run at 256 colours for 68K comparisons.
    * **PPC reference:** switched with Monitors & Sound. Saved as `s755_reference_256c_v1.img` (`f2c9baf2…`) plus `nvram_256c_v1.bin` / `pram_256c_v1.bin` (DingusPPC keeps the depth in its NVRAM/PRAM files). This is now the starting state for comparison runs.
-   * **Copland:** the B3 golden images are not modified (Rule 15). Each 68K comparison run first sets 256 colours in the Monitors control panel, using the STRESS-07 Monitors-CP automation, before the scenario starts. (To be built with the comparison runner.)
+   * **Copland:** the B3 golden images are not modified (Rule 15). Each 68K comparison run first sets 256 colours in the Monitors control panel, using the STRESS-07 Monitors-CP automation (since 2026-12-24: "Sounds & Monitors"; Apple's panel is retired), before the scenario starts. (To be built with the comparison runner.)
 
    The original options were: either set both references and Copland to 256 colours, or record each at its own depth. Changing the PPC reference's depth is a settings change and needs the owner's approval.
 
