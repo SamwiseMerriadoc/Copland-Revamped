@@ -110,7 +110,7 @@ help:
 	@echo "  make test-integration  Syntax-check integration harness scripts (py_compile)"
 	@echo "  make test-regression   Verify Alpha/Beta regression suite prerequisites"
 	@echo "  make format            Check formatting tool availability (clang-format)"
-	@echo "  make lint              Python syntax check (py_compile); no C static analysis yet"
+	@echo "  make lint              Python syntax check (py_compile); MSVC C4310 casts in C (check_msvc_casts.sh)"
 	@echo "  make toolchain-eq      ADR-0009 gate: C99 elf2pef/mkcfmapp/pefdump vs the Python, identical"
 	@echo "  make check             Run configure, build, test-unit, lint, check68k, cst-guest, m68k-rt, toolchain-eq, docs"
 	@echo "  make check-min         Reduced gate for non-reference hosts: build, test-unit, lint, check68k, docs"
@@ -649,6 +649,8 @@ lint:
 	cd $(CURDIR) && $(PYTHON) -m py_compile tools/*/*.py tests/unit/*.py tests/integration/*.py tests/regression/*.py \
 		tests/b2s_stress_env/*.py tests/b3_stress_suite/*.py
 	@echo "Python syntax lint PASS."
+	cd $(CURDIR) && sh tools/scripts/check_msvc_casts.sh --self-test
+	cd $(CURDIR) && sh tools/scripts/check_msvc_casts.sh include source tests/unit tools/host
 
 # B3 CST in-guest runner (C99/PPC -> PEF -> CFM app). Needs a PowerPC cross GCC; skipped otherwise.
 cst-guest:

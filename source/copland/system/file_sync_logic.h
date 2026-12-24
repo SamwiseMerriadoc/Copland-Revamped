@@ -198,7 +198,7 @@ static inline void fs_date_text(char out[32], uint32_t seconds)
     uint32_t days = seconds / 86400u, rest = seconds % 86400u;
     int year = 1904, month = 0, at = 0;
     if (!seconds) {
-        out[0] = (char)0xD1;
+        out[0] = '\xD1';
         out[1] = 0;
         return;
     }

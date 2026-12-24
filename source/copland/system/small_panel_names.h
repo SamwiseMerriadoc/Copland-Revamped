@@ -77,7 +77,7 @@ static inline void sp_fit(char *out, const uint8_t *name, int width)
         out[i] = (char)name[1 + i];
     out[n] = 0;
     while (n > 1 && sp_width(out) > width) {
-        out[n - 1] = (char)0xC9; /* MacRoman */
+        out[n - 1] = '\xC9'; /* MacRoman */
         out[n] = 0;
         if (sp_width(out) <= width)
             break;

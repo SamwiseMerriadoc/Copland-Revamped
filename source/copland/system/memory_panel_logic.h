@@ -59,7 +59,7 @@ static inline void mm_format(char out[16], uint64_t bytes, int known)
 {
     int at = 0;
     if (!known) {
-        out[at++] = (char)0xD1; /* MacRoman */
+        out[at++] = '\xD1'; /* MacRoman */
     } else if (bytes < 1048576u) {
         at = sm_put(out, at, "<1 MB");
     } else {
