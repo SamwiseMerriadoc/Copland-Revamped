@@ -310,6 +310,5 @@ int main(int argc, char **argv)
         return list_folder(from, out);
     if (strcmp(argv[1], "install") == 0 && from && to && list && !out)
         return install(list, from, to, pad);
-    usage();
-    return 2;
+    usage(); /* does not return */
 }

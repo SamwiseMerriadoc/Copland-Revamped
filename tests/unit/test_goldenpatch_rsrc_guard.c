@@ -7873,9 +7873,11 @@ static uint32_t hg_exec(hg_world *w, const ch_buf *f, uint32_t pc, uint32_t stop
     int eq = 0;
     unsigned steps, k;
 
-    for (steps = 0; steps < 200u; steps++) {
+    for (steps = 0;; steps++) {
         uint32_t i, op, rd, ra, simm, next = pc + 4u;
 
+        if (steps == 200u)
+            hg_fail("no end", pc);
         if (pc == stop || pc == stop2)
             return pc;
         if (HG_CODE_OFF + pc + 4u > f->len)
@@ -7946,11 +7948,6 @@ static uint32_t hg_exec(hg_world *w, const ch_buf *f, uint32_t pc, uint32_t stop
         }
         pc = next;
     }
-    hg_fail("no end", pc);
-#ifdef _MSC_VER
-#pragma warning(suppress : 4702) /* needed where hg_fail is not inlined, unreachable where it is */
-#endif
-    return 0;
 }
 
 static unsigned hg_slots_holding(const hg_world *w, uint32_t vol)

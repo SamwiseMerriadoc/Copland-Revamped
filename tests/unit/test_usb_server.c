@@ -384,7 +384,7 @@ static void test_list_and_info(void)
 {
     Dev *hub;
     USBDeviceID ids[64], disk, keys, hub_id;
-    USBDeviceInfo info, above;
+    USBDeviceInfo info = { 0 }, above = { 0 }; /* CHECK goes on after a failed call */
     uint32_t count = 0u, actual = 0u;
     USBHandle handle = 0u;
 
