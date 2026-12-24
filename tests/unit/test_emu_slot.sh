@@ -7,7 +7,7 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-TOOL=$ROOT/tools/scripts/emu_slot.sh
+TOOL=${EMU_SLOT_TEST_TOOL:-$ROOT/tools/scripts/emu_slot.sh}
 T=$ROOT/build/emu_slot_test.$$
 PIDS=
 FAILS=0
@@ -16,6 +16,7 @@ PASSES=0
 mkdir -p "$T" || exit 1
 cleanup() {
     for p in $PIDS; do kill -9 "$p" 2>/dev/null; done
+    [ ! -p "$T/xvfb.fifo" ] || echo end 1<>"$T/xvfb.fifo"    # ends the stand-in Xvfb of section 8 if left over
     rm -rf "$T"
 }
 trap cleanup EXIT INT TERM
@@ -241,6 +242,259 @@ ln -s "$T/elsewhere" "$T/tmpd2/copland-emu-slots-$uid"
 (unset EMU_SLOT_DIR XDG_RUNTIME_DIR; TMPDIR=$T/tmpd2 sh "$TOOL" -- true >/dev/null 2>&1)
 check "symlinked fallback directory is refused (exit 6)" 6 $?
 
+# 6d. the scope of an ended run is still loaded: lock free, unit name taken. Stub systemctl and a systemd-run
+# that refuses a loaded unit name, as the real one does. A unit's state is the file units/<unit>: "LOAD ACTIVE";
+# no file, or "not-found inactive", means gone.
+cat >"$T/fake-systemctl" <<'EOF'
+#!/bin/sh
+U=${FAKE_UNITS:?}
+[ "$1" = --user ] && shift
+verb=$1
+shift
+case $verb in
+show)
+    first=1
+    while [ $# -gt 0 ]; do
+        case $1 in
+        -p) shift 2; continue ;;
+        esac
+        load=not-found active=inactive
+        [ -f "$U/$1" ] && read -r load active <"$U/$1"
+        [ "$first" -eq 1 ] || echo
+        first=0
+        printf 'Id=%s\nLoadState=%s\nActiveState=%s\n' "$1" "$load" "$active"
+        shift
+    done
+    ;;
+reset-failed)
+    echo "$*" >>"$U/reset.log"
+    for u in "$@"; do
+        [ -e "$U/stuck.$u" ] || echo 'not-found inactive' >"$U/$u"
+    done
+    ;;
+esac
+EOF
+cat >"$T/fake-systemd-run-units" <<'EOF'
+#!/bin/sh
+unit=
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+    case $1 in --unit=*) unit=${1#--unit=} ;; esac
+    shift
+done
+shift
+f=${FAKE_UNITS:?}/$unit.scope
+if [ -n "$unit" ] && [ -f "$f" ] && ! grep -q '^not-found' "$f"; then
+    echo "Failed to start transient scope unit: Unit $unit.scope was already loaded or has a fragment file." >&2
+    exit 1
+fi
+exec "$@"
+EOF
+chmod +x "$T/fake-systemctl" "$T/fake-systemd-run-units"
+mkdir -p "$T/units" "$T/proc_ending"
+(
+    export FAKE_UNITS=$T/units EMU_SLOT_SYSTEMCTL=$T/fake-systemctl EMU_SLOT_SYSTEMD_RUN=$T/fake-systemd-run-units
+    export EMU_SLOT_DIR=$T/slots_ending EMU_SLOT_PROC=$T/proc_ending
+    P=copland-emu-slot
+    SAY='echo $COPLAND_EMU_SLOT'
+    unit() { echo "$2 $3" >"$T/units/$P$1.scope"; }
+    gone() { unit "$1" not-found inactive; }
+    proc() { # proc PID CGROUPTEXT: a fake dingusppc
+        mkdir -p "$T/proc_ending/$1"
+        echo dingusppc >"$T/proc_ending/$1/comm"
+        echo "$2" >"$T/proc_ending/$1/cgroup"
+    }
+
+    # (a) lock free + scope active: another slot is taken
+    unit 1 loaded active
+    got=$(sh "$TOOL" -- sh -c "$SAY" 2>/dev/null)
+    check "ending scope: the next slot is taken" "0 2" "$? $got"
+    unit 1 loaded deactivating
+    got=$(sh "$TOOL" -- sh -c "$SAY" 2>/dev/null)
+    check "deactivating scope: the next slot is taken" 2 "$got"
+    unit 1 loaded inactive
+    got=$(sh "$TOOL" -- sh -c "$SAY" 2>/dev/null)
+    check "inactive but still loaded scope: the next slot is taken" 2 "$got"
+    unit 1 loaded active
+    sh "$TOOL" --status >"$T/st3.txt" 2>&1
+    check "--status shows the ending slot as ENDING" 1 "$(grep -c '^slot 1 .*ENDING' "$T/st3.txt")"
+
+    # counted once: as a held slot, not also as unmanaged
+    proc 4500 "0::/user.slice/app.slice/${P}1.scope"
+    sh "$TOOL" --slots 2 -- true >/dev/null 2>&1
+    check "ending scope with its emulator counts once: --slots 2 admits one more" 0 $?
+    proc 4501 "0::/user.slice/x.scope"
+    sh "$TOOL" --slots 2 -- true >/dev/null 2>&1
+    check "ending scope counts against --slots: with one unmanaged, --slots 2 is refused" 3 $?
+    echo bash >"$T/proc_ending/4500/comm"
+    echo bash >"$T/proc_ending/4501/comm"
+    meminfo 1500 100000
+    sh "$TOOL" --mem-mb 1000 -- true >/dev/null 2>&1
+    check "memory gate counts the ending scope (exit 4)" 4 $?
+    meminfo 100000 100000
+
+    # (c) no --wait and nothing else free: exit 3, the command does not run
+    sh "$TOOL" --slots 1 -- touch "$T/ran_c" >"$T/c.out" 2>&1
+    check "only slot is ending, no --wait: exit 3" 3 $?
+    grep -q 'no free slot' "$T/c.out" && [ ! -e "$T/ran_c" ] && pass "usual 'no free slot' message, command not run" ||
+        fail "ending slot, no --wait" "$(cat "$T/c.out")"
+
+    # (b) all others held: --wait goes on waiting, then runs when the scope is gone
+    sh "$TOOL" --slots 2 -- sh -c "$HOLD" sh "$T/e1" >/dev/null 2>&1 &
+    HP=$!
+    wait_for "$T/e1" 5 || fail "ending: filler holder did not start"
+    sh "$TOOL" --slots 2 --wait 20 -- sh -c "$SAY" >"$T/e.out" 2>/dev/null &
+    WP=$!
+    sleep 2
+    kill -0 "$WP" 2>/dev/null && pass "--wait: keeps waiting while the only other slot is ending" || fail "--wait: did not wait for the ending scope"
+    gone 1
+    wait "$WP"
+    wrc=$?
+    check "--wait: runs in slot 1 once its scope is gone" "0 1" "$wrc $(cat "$T/e.out")"
+    kill -9 "$HP" 2>/dev/null
+
+    # (d) failed unit: cleared with reset-failed for that unit only
+    sleep 0.5
+    unit 1 loaded failed
+    got=$(sh "$TOOL" -- sh -c "$SAY" 2>/dev/null)
+    check "failed unit: cleared and the slot used" 1 "$got"
+    check "reset-failed names our own unit only" "${P}1.scope" "$(cat "$T/units/reset.log" 2>/dev/null)"
+    unit 1 loaded failed
+    : >"$T/units/stuck.${P}1.scope"
+    got=$(sh "$TOOL" -- sh -c "$SAY" 2>/dev/null)
+    check "failed unit that cannot be cleared: the next slot is taken" 2 "$got"
+    echo "$PASSES $FAILS" >"$T/count"
+)
+read -r PASSES FAILS <"$T/count"
+
+# 6e. left-over Xvfb: the run died, only its Xvfb keeps the scope. Stub systemctl with a cgroup per unit.
+cat >"$T/fake-systemctl2" <<'EOF'
+#!/bin/sh
+U=${FAKE_UNITS:?}
+noblock=
+while :; do
+    case $1 in --user) ;; --no-block) noblock=1 ;; *) break ;; esac
+    shift
+done
+verb=$1
+shift
+case $verb in
+show)
+    props=
+    while [ "$1" = -p ]; do props="$props $2"; shift 2; done
+    first=1
+    for u in "$@"; do
+        load=not-found active=inactive inv=
+        [ -f "$U/$u" ] && read -r load active inv <"$U/$u"
+        [ "$first" -eq 1 ] || echo
+        first=0
+        for p in $props; do
+            case $p in
+            Id) echo "Id=$u" ;;
+            LoadState) echo "LoadState=$load" ;;
+            ActiveState) echo "ActiveState=$active" ;;
+            InvocationID) echo "InvocationID=$inv" ;;
+            ControlGroup) [ "$load" = not-found ] && echo "ControlGroup=" || echo "ControlGroup=/test/$u" ;;
+            esac
+        done
+    done
+    ;;
+stop)
+    echo "$noblock $*" >>"$U/stop.log"
+    for u in "$@"; do echo 'not-found inactive' >"$U/$u"; done
+    ;;
+esac
+EOF
+chmod +x "$T/fake-systemctl2"
+mkdir -p "$T/units2" "$T/proc_x"
+(
+    export FAKE_UNITS=$T/units2 EMU_SLOT_SYSTEMCTL=$T/fake-systemctl2 EMU_SLOT_SYSTEMD_RUN=$T/fake-systemd-run-units
+    export EMU_SLOT_DIR=$T/slots_x EMU_SLOT_PROC=$T/proc_x EMU_SLOT_CGROOT=$T/cg EMU_SLOT_CGPROC=$T/cgproc
+    P=copland-emu-slot
+    SAY='echo $COPLAND_EMU_SLOT'
+    N=0
+    scope() { # scope SLOT ACTIVESTATE INVOCATION [PID:COMM...]
+        k=$1
+        echo "loaded $2 $3" >"$T/units2/$P$k.scope"
+        shift 3
+        mkdir -p "$T/cg/test/$P$k.scope"
+        : >"$T/cg/test/$P$k.scope/cgroup.procs"
+        for e in "$@"; do
+            echo "${e%%:*}" >>"$T/cg/test/$P$k.scope/cgroup.procs"
+            mkdir -p "$T/cgproc/${e%%:*}"
+            echo "${e#*:}" >"$T/cgproc/${e%%:*}/comm"
+        done
+    }
+    run() { got=$(sh "$TOOL" "$@" -- sh -c "$SAY" 2>"$T/x.err"); rc=$?; }
+    stops() { if [ -f "$T/units2/stop.log" ]; then grep -c . "$T/units2/stop.log"; else echo 0; fi; }
+
+    # default grace (20 s): a normal ending is not disturbed
+    scope 1 active aaa 700:Xvfb
+    run
+    check "left-over Xvfb, first sight: slot skipped, nothing stopped" "0 2 0" "$rc $got $(stops)"
+    sleep 3
+    run
+    check "left-over Xvfb, 3 s later (default 20 s): nothing stopped" "2 0" "$got $(stops)"
+
+    export EMU_SLOT_XVFB_GRACE=2
+    run
+    check "left-over Xvfb past the grace time: stopped, slot 1 used" "0 1 1" "$rc $got $(stops)"
+    check "the stop names our own unit only, without blocking" "1 ${P}1.scope" "$(cat "$T/units2/stop.log" 2>/dev/null)"
+    check "one line reports the stop" 1 "$(grep -c "stopped ${P}1.scope: .*700:Xvfb" "$T/x.err")"
+
+    # anything else in the scope: never touched, and --status names it
+    scope 1 active bbb 701:Xvfb 702:python3
+    run
+    sleep 3
+    run
+    check "Xvfb + python3: not stopped, stays ENDING" "2 1" "$got $(stops)"
+    sh "$TOOL" --status >"$T/x.status" 2>&1
+    check "--status names the processes of an ENDING slot" 1 \
+        "$(grep -c '^slot 1 .*ENDING.*processes: 701:Xvfb 702:python3' "$T/x.status")"
+    scope 1 active ccc 703:dingusppc
+    run; sleep 3; run
+    check "emulator alone: not stopped" "2 1" "$got $(stops)"
+    scope 1 active ddd
+    run; sleep 3; run
+    check "empty cgroup: not stopped" "2 1" "$got $(stops)"
+    scope 1 deactivating eee 704:Xvfb
+    run; sleep 3; run
+    check "deactivating scope: not stopped again" "2 1" "$got $(stops)"
+
+    # the grace time starts again after another process was seen, and for another scope of the same name
+    scope 1 active fff 705:Xvfb
+    run; sleep 3
+    scope 1 active fff 705:Xvfb 706:python3
+    run
+    scope 1 active fff 705:Xvfb
+    run
+    check "other process seen in between: the grace time starts again" "2 1" "$got $(stops)"
+    sleep 3
+    scope 1 active ggg 707:Xvfb
+    run
+    check "new scope of the same name: the grace time starts again" "2 1" "$got $(stops)"
+
+    # an idle scope above the slot that is taken is cleared too
+    echo 'not-found inactive' >"$T/units2/${P}1.scope"
+    scope 3 active hhh 708:Xvfb
+    run; sleep 3; run
+    check "idle scope in a higher slot is stopped while slot 1 is taken" "1 2" "$got $(stops)"
+
+    # a slot whose run is alive (lock held) is never looked at
+    sh "$TOOL" --slots 1 -- sh -c "$HOLD" sh "$T/x1" >/dev/null 2>&1 &
+    HP=$!
+    wait_for "$T/x1" 5 || fail "left-over Xvfb: holder did not start"
+    scope 1 active iii 709:Xvfb
+    run --slots 1; sleep 3; run --slots 1
+    check "held slot with only Xvfb in its scope: not stopped" "3 2" "$rc $(stops)"
+    kill -9 "$HP" 2>/dev/null
+    sleep 0.5
+
+    run --slots 1 --wait 15
+    check "--wait: gets the slot once the left-over Xvfb is stopped" "0 1 3" "$rc $got $(stops)"
+    echo "$PASSES $FAILS" >"$T/count"
+)
+read -r PASSES FAILS <"$T/count"
+
 # 7. systemd-run missing is refused, never run uncapped
 EMU_SLOT_SYSTEMD_RUN=/nonexistent/systemd-run sh "$TOOL" -- touch "$T/uncapped" >/dev/null 2>&1
 check "missing systemd-run is refused with exit 5" 5 $?
@@ -253,6 +507,20 @@ if command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q -- tr
     export EMU_SLOT_UNIT_PREFIX=copland-emu-test$$-
     got=$(sh "$TOOL" --mem-mb 512 -- sh -c 'cg=$(sed "s/^0:://" /proc/self/cgroup); echo "$(cat /sys/fs/cgroup$cg/memory.max) $(cat /sys/fs/cgroup$cg/memory.swap.max) $COPLAND_EMU_DISPLAY"' 2>/dev/null)
     check "real systemd-run scope: MemoryMax 512 MB, no swap, display :51" "536870912 0 :51" "$got"
+    # a run that leaves a process behind (without the slot's descriptor) keeps the scope loaded: slot 1 is ENDING
+    sh "$TOOL" --mem-mb 512 -- sh -c 'sleep 8 9>&- >/dev/null 2>&1 &' >/dev/null 2>&1
+    got=$(sh "$TOOL" --mem-mb 512 -- sh -c 'echo $COPLAND_EMU_SLOT' 2>/dev/null)
+    check "real scope still ending: the next run takes slot 2" "0 2" "$? $got"
+    got=$(sh "$TOOL" --slots 1 --wait 30 --mem-mb 512 -- sh -c 'echo $COPLAND_EMU_SLOT' 2>/dev/null)
+    check "real scope: --wait gets slot 1 once the scope is gone" "0 1" "$? $got"
+    # a left-over "Xvfb" (a shell of that name waiting on a fifo): stopped after the grace time
+    printf '#!/bin/sh\nread -r x <"$1"\n' >"$T/Xvfb"
+    chmod +x "$T/Xvfb"
+    mkfifo "$T/xvfb.fifo"
+    sh "$TOOL" --mem-mb 512 -- sh -c '"$1" "$2" 9>&- >/dev/null 2>&1 & sleep 1' sh "$T/Xvfb" "$T/xvfb.fifo" >/dev/null 2>&1
+    got=$(EMU_SLOT_XVFB_GRACE=3 sh "$TOOL" --slots 1 --wait 30 --mem-mb 512 -- sh -c 'echo $COPLAND_EMU_SLOT' 2>"$T/real.err")
+    check "real scope with only Xvfb left: stopped, slot 1 used" "0 1" "$? $got"
+    check "real stop is reported once" 1 "$(grep -c "stopped ${EMU_SLOT_UNIT_PREFIX}1.scope: .*:Xvfb" "$T/real.err")"
 else
     echo "SKIP: systemd-run --user --scope is not usable on this host; the real MemoryMax scope was NOT tested"
 fi

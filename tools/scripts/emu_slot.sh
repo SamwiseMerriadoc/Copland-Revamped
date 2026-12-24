@@ -26,6 +26,19 @@
 # the life of the command and a crashed or killed run frees it automatically. The file's text (pid, cap, time,
 # command) is only for --status: the lock, not the text, is the truth.
 #
+# A slot is free only when its lock is free AND its scope unit <prefix><K>.scope is gone. The lock is released
+# when the run ends, but the scope stays loaded while its last processes end (or while a process that closed
+# fd 9 lives on), and systemd-run refuses a unit name that is still loaded. Such a slot is "ENDING": not taken,
+# --wait waits for it or takes another; while it has processes it counts once, as a held slot, against --slots
+# and the memory gate (its processes are inside the slot's cgroup, so they are never "unmanaged" as well).
+# A unit of ours left in state "failed" is cleared with `systemctl --user reset-failed <that unit>`, else the
+# slot would be lost for good. If systemctl cannot be asked, the lock alone decides.
+# Left-over Xvfb: a run that dies before its shutdown code leaves its Xvfb in the scope, which then never ends.
+# When an attempt finds a slot's lock free, its scope active and nothing but Xvfb processes in its cgroup, it
+# notes the time in <slot directory>/slot<K>.idle; an attempt at least 20 s later that finds the same scope
+# (same InvocationID) still like that stops that one unit, holding the slot lock, and says so. Anything else
+# in the scope (emulator, python, unreadable, nothing) is never touched; --status names it.
+#
 # Memory gate (rule that cannot over-commit). The project rule is: available RAM >= 3072 MB and free swap >=
 # 1024 MB before an emulator boots, each emulator capped at 3 GB. With several emulators the available figure
 # alone is not enough: a running emulator may still grow up to its cap. So, under the short lock
@@ -59,7 +72,11 @@
 # EMU_SLOT_PROC (directory scanned for unmanaged emulators, default /proc; <dir>/<pid>/comm and /cgroup),
 # EMU_SLOT_MEMINFO (a file in /proc/meminfo format), EMU_SLOT_RESERVE_MB (default 1536), EMU_SLOT_MIN_SWAP_MB
 # (default 1024), EMU_SLOT_SYSTEMD_RUN (command used instead of systemd-run; the cgroup headroom reading is
-# then skipped), EMU_SLOT_UNIT_PREFIX (default copland-emu-slot; the scope unit is <prefix><K>.scope).
+# then skipped), EMU_SLOT_UNIT_PREFIX (default copland-emu-slot; the scope unit is <prefix><K>.scope),
+# EMU_SLOT_SYSTEMCTL (command used instead of systemctl for the scope state; with EMU_SLOT_SYSTEMD_RUN set
+# and this unset the scope state is not asked at all), EMU_SLOT_CGROOT (default /sys/fs/cgroup),
+# EMU_SLOT_CGPROC (where the comm of a scope's processes is read, default /proc), EMU_SLOT_XVFB_GRACE
+# (seconds a scope must have held only Xvfb before it is stopped, default 20).
 
 set -u
 
@@ -70,6 +87,11 @@ RESERVE=${EMU_SLOT_RESERVE_MB:-1536}
 MINSWAP=${EMU_SLOT_MIN_SWAP_MB:-1024}
 SYSTEMD_RUN=${EMU_SLOT_SYSTEMD_RUN:-systemd-run}
 UNIT_PREFIX=${EMU_SLOT_UNIT_PREFIX:-copland-emu-slot}
+SYSTEMCTL=${EMU_SLOT_SYSTEMCTL:-}
+[ -n "$SYSTEMCTL" ] || [ -n "${EMU_SLOT_SYSTEMD_RUN:-}" ] || SYSTEMCTL=systemctl
+CGROOT=${EMU_SLOT_CGROOT:-/sys/fs/cgroup}
+CGPROC=${EMU_SLOT_CGPROC:-/proc}
+XVFB_GRACE=${EMU_SLOT_XVFB_GRACE:-20}
 DISPLAY_BASE=50
 
 SLOTS=6
@@ -111,6 +133,7 @@ done
 is_uint "$SLOTS" && [ "$SLOTS" -ge 1 ] && [ "$SLOTS" -le 9 ] || { echo "$PROG: --slots must be 1..9" >&2; exit 2; }
 is_uint "$WAIT" || { echo "$PROG: --wait must be a whole number of seconds" >&2; exit 2; }
 is_uint "$CAP" && [ "$CAP" -ge 256 ] || { echo "$PROG: --mem-mb must be a number >= 256" >&2; exit 2; }
+is_uint "$XVFB_GRACE" || die 2 "EMU_SLOT_XVFB_GRACE must be a number"
 is_uint "$RESERVE" && is_uint "$MINSWAP" || die 2 "EMU_SLOT_RESERVE_MB / EMU_SLOT_MIN_SWAP_MB must be numbers"
 if [ "$STATUS" -eq 0 ] && [ $# -eq 0 ]; then
     usage
@@ -160,6 +183,121 @@ slot_used_mb() {
     awk '$1 == "anon" || $1 == "shmem" { s += $2 } END { if (NR) printf "%d", s / 1048576 }' "/sys/fs/cgroup$cg/memory.stat"
 }
 
+# State of the scope units (see the header), one systemctl call for all of them. Sets three lists of slot
+# numbers, each " 1 4 " style: U_TAKEN (unit name not usable yet), U_LIVE (may still have processes),
+# U_ACTIVE (state exactly "active") and U_FAILED. All empty when systemctl cannot be asked.
+U_TAKEN=' '
+U_LIVE=' '
+U_FAILED=' '
+U_ACTIVE=' '
+scan_units() {
+    U_TAKEN=' '
+    U_LIVE=' '
+    U_FAILED=' '
+    U_ACTIVE=' '
+    [ -n "$SYSTEMCTL" ] || return 0
+    units=
+    for n in $(all_slot_numbers); do units="$units $UNIT_PREFIX$n.scope"; done
+    # $units is split on purpose. Output: one block of Key=Value lines per unit, blocks separated by a blank line.
+    # shellcheck disable=SC2086
+    lists=$("$SYSTEMCTL" --user show -p Id -p LoadState -p ActiveState $units 2>/dev/null | awk -v pre="$UNIT_PREFIX" '
+        function end_block(    n) {
+            if (index(id, pre) == 1) {
+                n = substr(id, length(pre) + 1)
+                sub(/\.scope$/, "", n)
+                if (active == "failed") { taken = taken n " "; failed = failed n " " }
+                else if (active != "" && active != "inactive") {
+                    taken = taken n " "; live = live n " "
+                    if (active == "active") act = act n " "
+                }
+                else if (load != "" && load != "not-found") taken = taken n " "
+            }
+            id = load = active = ""
+        }
+        /^Id=/ { id = substr($0, 4) }
+        /^LoadState=/ { load = substr($0, 11) }
+        /^ActiveState=/ { active = substr($0, 13) }
+        /^$/ { end_block() }
+        END { end_block(); printf "%s|%s|%s|%s", taken, live, act, failed }')
+    [ -n "$lists" ] || return 0
+    U_TAKEN=" ${lists%%|*}"
+    lists=${lists#*|}
+    U_LIVE=" ${lists%%|*}"
+    lists=${lists#*|}
+    U_ACTIVE=" ${lists%%|*}"
+    U_FAILED=" ${lists#*|}"
+}
+
+# Processes of slot $1's scope (see the header). Sets SC_LIST ("123:Xvfb 124:python3", "?" for an unreadable
+# name), SC_INV (InvocationID) and SC_XVFB_ONLY (1 when there is at least one process and all are Xvfb).
+scope_procs() {
+    SC_LIST=
+    SC_INV=
+    SC_XVFB_ONLY=0
+    info=$("$SYSTEMCTL" --user show -p ControlGroup -p InvocationID "$UNIT_PREFIX$1.scope" 2>/dev/null)
+    SC_INV=$(printf '%s\n' "$info" | sed -n 's/^InvocationID=//p')
+    cg=$(printf '%s\n' "$info" | sed -n 's/^ControlGroup=//p')
+    case $cg in */"$UNIT_PREFIX$1.scope") ;; *) return 0 ;; esac
+    [ -d "$CGROOT$cg" ] || return 0
+    only=1
+    for p in $(find "$CGROOT$cg" -name cgroup.procs -exec cat {} + 2>/dev/null); do
+        name=
+        { IFS= read -r name || [ -n "$name" ]; } 2>/dev/null <"$CGPROC/$p/comm" || name='?'
+        [ "$name" = Xvfb ] || only=0
+        SC_LIST="${SC_LIST:+$SC_LIST }$p:$(printf '%s' "$name" | tr ' ' '_')"
+    done
+    [ -z "$SC_LIST" ] || SC_XVFB_ONLY=$only
+}
+
+# Stop slot $1's scope if only Xvfb has been in it for XVFB_GRACE seconds. The caller holds the gate lock and
+# slot $1's lock. Returns 0 when a stop was issued.
+reap_scope() {
+    idle=$DIR/slot$1.idle
+    scope_procs "$1"
+    if [ "$SC_XVFB_ONLY" -ne 1 ]; then
+        [ ! -e "$idle" ] || : >"$idle"
+        return 1
+    fi
+    was_inv=
+    was=
+    { read -r was_inv was; } 2>/dev/null <"$idle"
+    now=$(date +%s)
+    if [ "$was_inv" != "${SC_INV:-none}" ] || ! is_uint "$was"; then
+        echo "${SC_INV:-none} $now" >"$idle"
+        was=$now
+    fi
+    [ $((now - was)) -ge "$XVFB_GRACE" ] || return 1
+    # --no-block: the gate lock is held; the name stays ENDING until systemd has finished
+    "$SYSTEMCTL" --user --no-block stop "$UNIT_PREFIX$1.scope" >/dev/null 2>&1 || return 1
+    echo "$PROG: stopped $UNIT_PREFIX$1.scope: its run had ended and only Xvfb was left for $((now - was)) s ($SC_LIST)" >&2
+    : >"$idle"
+    return 0
+}
+
+reap_idle_scopes() { # every active scope whose slot lock is free, under that lock; rescans after a stop
+    stopped=0
+    for r in $(all_slot_numbers); do
+        in_list "$r" "$U_ACTIVE" || continue
+        if (flock -n 9 && reap_scope "$r") 9>>"$(slot_file "$r")"; then stopped=1; fi
+    done
+    [ "$stopped" -eq 0 ] || scan_units
+}
+
+in_list() { # in_list K LIST
+    case $2 in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# True when slot $1's unit name can be given to systemd-run. A failed unit of this slot is cleared first.
+# Uses the result of scan_units.
+scope_gone() {
+    if in_list "$1" "$U_FAILED"; then
+        "$SYSTEMCTL" --user reset-failed "$UNIT_PREFIX$1.scope" >/dev/null 2>&1
+        scan_units
+    fi
+    ! in_list "$1" "$U_TAKEN"
+}
+
 # Unmanaged emulators (see the header). Sets UNM_COUNT, UNM_PIDS ("123 456") and UNM_LIST ("123:dingusppc ...").
 # One pass over the numeric entries of $PROC, two reads each at most; a process that vanishes mid-scan is skipped.
 UNM_COUNT=0
@@ -205,8 +343,13 @@ all_slot_numbers() { # every slot number that has a lock file, plus 1..SLOTS, as
 
 if [ "$STATUS" -eq 1 ]; then
     echo "emulator slots (locks in $DIR):"
+    scan_units
     for k in $(all_slot_numbers); do
-        if slot_is_free "$k"; then
+        if slot_is_free "$k" && in_list "$k" "$U_TAKEN"; then
+            scope_procs "$k"
+            printf 'slot %s  %s  ENDING  scope %s still loaded; processes: %s\n' "$k" ":$((DISPLAY_BASE + k))" \
+                "$UNIT_PREFIX$k.scope" "${SC_LIST:-none seen}"
+        elif slot_is_free "$k"; then
             printf 'slot %s  %s  free\n' "$k" ":$((DISPLAY_BASE + k))"
         else
             pid=$(slot_field pid "$k")
@@ -252,10 +395,19 @@ attempt() {
     exec 8>>"$DIR/gate.lock"
     flock -w 60 8 || { MSG="timed out waiting for $DIR/gate.lock"; exec 8>&-; return 6; }
     SLOT=
+    scanned=0
+    # a free lock is what makes the scope states worth asking; waiters with all slots held stay cheap
+    for k in $(all_slot_numbers); do
+        if slot_is_free "$k"; then scan_units; reap_idle_scopes; scanned=1; break; fi
+    done
     k=1
     while [ "$k" -le "$SLOTS" ]; do
         exec 9>>"$(slot_file "$k")"
-        if flock -n 9; then SLOT=$k; break; fi
+        if flock -n 9; then
+            # a lock can be freed between the look above and here
+            [ "$scanned" -eq 1 ] || { scan_units; scanned=1; }
+            if scope_gone "$k"; then SLOT=$k; break; fi
+        fi
         exec 9>&-
         k=$((k + 1))
     done
@@ -280,7 +432,7 @@ attempt() {
     held=1
     for j in $(all_slot_numbers); do
         [ "$j" = "$SLOT" ] && continue
-        slot_is_free "$j" && continue
+        slot_is_free "$j" && ! in_list "$j" "$U_LIVE" && continue
         held=$((held + 1))
         hcap=$(slot_field cap_mb "$j")
         is_uint "$hcap" || hcap=$CAP
