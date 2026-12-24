@@ -1063,7 +1063,7 @@ def add_keepsake_file(image: Path, pict: bytes) -> dict:
 
 
 CANONICAL_68K_VECTORS_PEF = REPO_ROOT / "config/pef/canonical/68kExceptionVectors.pef"
-CANONICAL_68K_VECTORS_SHA256 = "56a4289b192ca850f8a76f732df50f6be035244f2e4fdc8fff1bbf0b82f8c1ee"   # tracked build input
+CANONICAL_68K_VECTORS_SHA256 = "46e56501af4dd71d1d887951e07a6483ef31b167abe51bee7172439ce8616b1e"   # tracked build input
 CANONICAL_GESTALT_HW_PEF = REPO_ROOT / "config/pef/canonical/GestaltHardware.pef"
 CANONICAL_GESTALT_HW_SHA256 = "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"   # tracked build input
 
@@ -2820,7 +2820,7 @@ def install_gestalt_hardware_hook(img: bytearray) -> dict:
 BLOCK_STORAGE_SERVER_PATH = ":Hardware Support:BlockStorageServer"
 BLOCK_STORAGE_SERVER_D11E4_SHA256 = "2fceaa2201d1f366c66fe924fca52f52f5cf6ce2404e774463919d931dc46248"   # D11E4 original
 CANONICAL_BSS_PEF = REPO_ROOT / "config/pef/canonical/BlockStorageServer.pef"
-CANONICAL_BSS_SHA256 = "6432923d6dec8ae44ee3430b4d6ff2bd2b0a1af33ce2ca2fdd5ceaf31ae88bc6"   # tracked build input
+CANONICAL_BSS_SHA256 = "bf25a6c1bf7c1b7c2d7e32f674e2fe2f634efbb8fde3a83a78bd3434753ca022"   # tracked build input
 
 
 def block_storage_server_replacement(old: bytes, new: bytes) -> bytes:

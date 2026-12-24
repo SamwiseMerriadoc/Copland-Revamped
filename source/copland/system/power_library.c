@@ -39,10 +39,12 @@ static void pm_clear(PMAPIMessage *m, uint32_t selector)
     m->object = m->refCon = m->notifyFlags = m->reserved = 0;
 }
 
+/* Room for the server's word is always given, wanted or not: without it a request whose answer carries
+ * data (PM_SELECTOR_HAS_DATA) never returns (F-65). */
 static PMStatus pm_send(const PMAPIMessage *m, uint32_t *reply)
 {
-    uint32_t size = 4;
-    return SendMessageSync(gPMServer, kPMTypeAPI, m, sizeof *m, reply, reply ? &size : 0, 0, 0x7FFFFFFF);
+    uint32_t unused, size = 4;
+    return SendMessageSync(gPMServer, kPMTypeAPI, m, sizeof *m, reply ? reply : &unused, &size, 0, 0x7FFFFFFF);
 }
 
 static PMStatus pm_values(uint32_t selector, uint32_t value0, uint32_t value1, uint32_t *reply)
@@ -67,7 +69,7 @@ static PMStatus pm_device(uint32_t selector, const PMRegRef *device, uint32_t ob
     m.notifyFlags = flags;
     if (newRef)
         *newRef = 0;
-    err = pm_send(&m, newRef ? &reply : 0);
+    err = pm_send(&m, &reply);
     if (newRef && err == 0)
         *newRef = (void *)(uintptr_t)reply;
     return err;

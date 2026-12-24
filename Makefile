@@ -56,6 +56,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/LocalDiagnostics.pef \
 	$(PEF_DIR)/B2S_Drivers.pef \
 	$(PEF_DIR)/BSUSBMassStorage.pef \
+	$(PEF_DIR)/BSDiskRest.pef \
 	$(PEF_DIR)/NameRegistryServer.pef \
 	$(PEF_DIR)/HFSFileSystem.pef \
 	$(PEF_DIR)/CodeFragmentServer.pef \
@@ -68,8 +69,10 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/Power.pef \
 	$(PEF_DIR)/PowerServer.pef \
 	$(PEF_DIR)/SoundsMonitors.pef \
-	$(PEF_DIR)/SoundsMonitorsStartup.pef \
+	$(PEF_DIR)/Energy.pef \
+	$(PEF_DIR)/ControlPanelsStartup.pef \
 	$(PEF_DIR)/ShutdownHelper.pef \
+	$(PEF_DIR)/SleepHelper.pef \
 	$(PEF_DIR)/CarbonLib.pef \
 	$(PEF_DIR)/CarbonNetworking.pef \
 	$(PEF_DIR)/templates/ExamplePanel.pef \
@@ -233,15 +236,25 @@ $(PEF_DIR)/PowerDebugger.pef: $(PEF_DIR)/power_debugger.ppc.o config/pef/power_d
 
 # SoundsMonitors: the "Sounds & Monitors" control panel. No automatic inlining or block copying, for size
 # (-Os would call register save routines); it provides no memcpy and needs no jump table.
-$(PEF_DIR)/sounds_monitors.ppc.o: source/copland/system/sounds_monitors.c source/copland/system/display_bw.h | $(PEF_DIR)
-	$(PPC_CC) $(PPC_CFLAGS) -fno-inline-functions -fno-inline-small-functions -fno-reorder-blocks -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
+PANEL_CFLAGS = -fno-inline-functions -fno-inline-small-functions -fno-reorder-blocks -fno-jump-tables -fno-tree-loop-distribute-patterns
+SM_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/sounds_monitors_shared.h
+EN_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/energy_settings.h
+$(PEF_DIR)/sounds_monitors.ppc.o: source/copland/system/sounds_monitors.c $(SM_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/SoundsMonitors.pef: $(PEF_DIR)/sounds_monitors.ppc.o config/pef/sounds_monitors.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/sounds_monitors.json
-# Its start-up program (type 'appe'): sets Black & White again where the display has no 1-bit mode.
-$(PEF_DIR)/sounds_monitors_startup.ppc.o: source/copland/system/sounds_monitors_startup.c source/copland/system/display_bw.h | $(PEF_DIR)
-	$(PPC_CC) $(PPC_CFLAGS) -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
-$(PEF_DIR)/SoundsMonitorsStartup.pef: $(PEF_DIR)/sounds_monitors_startup.ppc.o config/pef/sounds_monitors_startup.json $(ELF2PEF)
-	cd $(CURDIR) && $(ELF2PEF) config/pef/sounds_monitors_startup.json
+
+# Energy: the "Energy" control panel (sleep, display and hard disk times), of the same family.
+$(PEF_DIR)/energy.ppc.o: source/copland/system/energy.c $(EN_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/Energy.pef: $(PEF_DIR)/energy.ppc.o config/pef/energy.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/energy.json
+
+# Control Panels Startup (type 'appe'): sets again what the two panels keep over a restart.
+$(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/control_panels_startup.c $(SM_HEADERS) $(EN_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ControlPanelsStartup.pef: $(PEF_DIR)/control_panels_startup.ppc.o config/pef/control_panels_startup.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/control_panels_startup.json
 
 # Shut Down Helper (F-58): one program, installed as "Shut Down Helper" and as "Restart Helper"; the patched Finder
 # starts it, and it asks every open program to quit.
@@ -249,6 +262,13 @@ $(PEF_DIR)/shutdown_helper.ppc.o: source/copland/system/shutdown_helper.c | $(PE
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ShutdownHelper.pef: $(PEF_DIR)/shutdown_helper.ppc.o config/pef/shutdown_helper.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/shutdown_helper.json
+
+# Sleep Helper: started by the patched Finder's "Sleep" item; puts the Mac into light sleep and ends. Its one call
+# leaves the program, so it must not be a tail branch: the TOC register would not be restored.
+$(PEF_DIR)/sleep_helper.ppc.o: source/copland/system/sleep_helper.c include/copland/power_management.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-optimize-sibling-calls -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/SleepHelper.pef: $(PEF_DIR)/sleep_helper.ppc.o config/pef/sleep_helper.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/sleep_helper.json
 
 # CarbonLib: Carbon proof of concept (owner decision 2026-12-18: long-term item, PoC now). Most Carbon
 # names are re-exports of D11E4 libraries ("reexports", a C99-only elf2pef key).
@@ -324,6 +344,11 @@ $(PEF_DIR)/bs_usb_mass_storage.ppc.o: source/copland/drivers/bs_usb_mass_storage
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/BSUSBMassStorage.pef: $(PEF_DIR)/bs_usb_mass_storage.ppc.o config/pef/bs_usb_mass_storage.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_usb_mass_storage.json
+
+$(PEF_DIR)/bs_disk_rest.ppc.o: source/copland/drivers/bs_disk_rest.c include/copland/block_storage_server_d11e4.h include/copland/power_management.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BSDiskRest.pef: $(PEF_DIR)/bs_disk_rest.ppc.o config/pef/bs_disk_rest.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_disk_rest.json
 
 # Built but not shipped (review item B7 / A1-06, owner decision 2026-12-19): reconstructed skeletons of
 # three D11E4 System Libraries. They are compiled with the same flags and manifests as the others, but

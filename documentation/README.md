@@ -71,12 +71,21 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-51](failures/F-51_beige-g3-settings-memory.md) | `pmg3dt` | Saving a setting hangs the program (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [F-52](failures/F-52_background-file-call-memory.md) | all current builds | Background file calls never give back their records (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [F-53](failures/F-53_saved-display-settings.md) | all current builds | Saved display settings are not used at the next start (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
+| [F-54](failures/F-54_unclean-mark-at-shut-down.md) | all current builds | The start-up disk is not marked as cleanly closed at Shut Down and Restart (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
 | [F-55](failures/F-55_second-finder-at-start.md) | all current builds | A background program that ends at once during the start makes a second Finder start and crash (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [F-56](failures/F-56_text-below-256-colours.md) | all current builds | Text is garbled at 4 and 16 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [F-57](failures/F-57_controls-below-256-colours.md) | all current builds | Buttons and frames are missing below 256 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 12) |
 | [F-58](failures/F-58_shut-down-asks-to-save.md) | all current builds | Shut Down and Restart do not ask programs to save (a B4 failure) | Cleared, promoted 2026-12-23 (batch 13) |
 | [F-59](failures/F-59_clipped-picture-row-end.md) | all current builds | White bars beside desktop icons below 256 colours (a B4 failure) | Cleared, promoted 2026-12-23 (batch 13) |
 | [F-60](failures/F-60_lost-cuda-interrupt.md) | emulator, all machines | Keyboard and mouse stop, or the Mac does not switch off (a B4 failure) | Cleared, promoted 2026-12-23 (batch 13) |
+| [F-61](failures/F-61_picture-through-a-gap.md) | all current builds | A 16-bit picture drawn into 32 bits through a mask changes the dots the mask leaves out (a B4 failure) | Cleared, promoted 2026-12-23 (batch 13); checked again in batches 14 and 15 |
+| [F-62](failures/F-62_shared-sound-output.md) | all current builds | A program crashes on its sound after another program with sound has quit (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
+| [F-63](failures/F-63_component-connection-list.md) | all current builds | A program that quit stays on a component's list and the next program calls its code (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
+| [F-64](failures/F-64_allocate-no-space.md) | all current builds | `Allocate` reports "disk full" although the space was given; BBEdit cannot save (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
+| [F-65](failures/F-65_user-activity-never-returns.md) | all current builds | A call of our own power library, `UpdateSystemActivity`, never returns (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
+| [F-66](failures/F-66_resources-map-changed.md) | all current builds | ResEdit saves without asking: the Resource Manager never sets `mapChanged` (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
+| [F-67](failures/F-67_create-new-resource-empty-file.md) | all current builds | ResEdit's Create New Resource does nothing in an empty file (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
+| [F-68](failures/F-68_resource-id-rename-not-saved.md) | all current builds | A new resource ID given with SetResInfo is never saved (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
@@ -100,6 +109,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [FBB-21](failures/FBB-21_simpletext-not-handled-sign.md) | 68K runtime | SimpleText opens no window and answers nothing: "not handled" loses its sign, so its events are thrown away (a B4 failure) | Cleared, promoted 2026-12-22 (batch 9) |
 | [FBB-22](failures/FBB-22_osdispatch-selectors.md) | 68K runtime | Four `_OSDispatch` calls that System 7.5.5 answers end in a fatal error (a B4 failure) | Cleared, promoted 2026-12-22 (batch 10) |
 | [FBB-23](failures/FBB-23_ostrap-call-spellings.md) | 68K runtime | Trap addresses asked for with an unusual but valid form of the call end in a fatal error (a B4 failure) | Cleared, promoted 2026-12-22 (batch 10) |
+| [FBB-24](failures/FBB-24_struct-results-68k.md) | 68K runtime | 68K calls that return a structure (`LLastClick`, `TEGetPoint`, `FindScriptRun`) write the result to the wrong place (a B4 failure) | Cleared and promoted 2026-12-23 21:10 (B4 batches 14 and 15) |
 
 ## Testing
 

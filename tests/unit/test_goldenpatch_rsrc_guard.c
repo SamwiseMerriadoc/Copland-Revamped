@@ -50,6 +50,7 @@
 # define fd_fileno(f) fileno(f)
 #endif
 
+#include "coplandhost/rsrc.h"
 #include "coplandhost/sha256.h"
 #include "../../tools/host/goldenpatch/stage4b_test.h"
 #include "lo_pef_fixture.h"
@@ -4392,7 +4393,7 @@ static void case_cliprow_real_ok(void)
     g_hook_returned = 1;
 }
 
-/* ------------------------------------------------------------------ quickdraw_16to32_left_out_dots */
+/* ------------------------------------------------------------------ quickdraw_16to32_left_out_dots (F-61) */
 static const uint32_t qd1632_at[] = { 0x00056630u };
 static const uint32_t qd1632_before[] = { 0x7C632378u };
 static const uint32_t qd1632_after[] = { 0x7C832378u };
@@ -4530,6 +4531,3022 @@ static void case_asyncrec_real_ok(void)
     if (!fbb20_read_pair("asyncrec_real_ok", "/build/b12ops/Files.data", "/build/b12ops/Files.data", &b, &r))
         return;
     ch_stage4b_test_files_async_record_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ files_allocate_count (F-64, Allocate slack count) */
+static const uint32_t alcnt_at[] = {
+    0x000140F0u, 0x000140F4u, 0x000140FCu, 0x00014104u, 0x00014108u, 0x00014168u, 0x0001416Cu,
+};
+static const uint32_t alcnt_before[] = {
+    0x2C040000u, 0x41820008u, 0x80A1003Cu, 0x80E1003Cu, 0x81070008u, 0x39010088u, 0x80E80004u,
+};
+static const uint32_t alcnt_after[] = {
+    0x2C040000u, 0x41820008u, 0x80A1003Cu, 0x9081008Cu, 0x81050008u, 0x39010088u, 0x80E80004u,
+};
+static const b11_op b11_alcnt = { alcnt_at, alcnt_before, alcnt_after, sizeof alcnt_at / sizeof alcnt_at[0],
+    ch_stage4b_test_files_allocate_count_patch };
+
+/* For an op that takes its own result: a refused input is a wrong hash (real pins), one wrong old word, or an
+ * unexpected result. Not b11_case, which pins the same hash for input and result. */
+#define NO_SHA "0000000000000000000000000000000000000000000000000000000000000000"
+
+static void once_refused(const b11_op *o, int corrupt, int real_sha_in)
+{
+    ch_buf b;
+    char sha[65];
+
+    b11_fork(o, &b, corrupt, 0);
+    ch_sha256_hex(b.p, b.len, sha);
+    o->hook(&b, real_sha_in ? NULL : sha, real_sha_in ? NULL : NO_SHA);
+    g_hook_returned = 1;
+}
+
+/* a second run leaves the patched fork byte for byte */
+static void once_twice(const b11_op *o)
+{
+    ch_buf b, want;
+    char sha_in[65], sha_out[65];
+
+    b11_hashes(o, sha_in, sha_out);
+    b11_fork(o, &b, 0, 0);
+    b11_fork(o, &want, 0, 1);
+    o->hook(&b, sha_in, sha_out);
+    o->hook(&b, sha_in, sha_out);
+    if (b.len != want.len || memcmp(b.p, want.p, b.len) != 0) {
+        fprintf(stderr, "batch 14: the second run changed the library\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+static void case_alcnt_wrong_hash(void) { once_refused(&b11_alcnt, 0, 1); }
+static void case_alcnt_wrong_context(void) { once_refused(&b11_alcnt, 1, 0); }
+static void case_alcnt_wrong_first(void) { once_refused(&b11_alcnt, 4, 0); }
+static void case_alcnt_wrong_last(void) { once_refused(&b11_alcnt, (int)(sizeof alcnt_at / sizeof alcnt_at[0]), 0); }
+static void case_alcnt_wrong_result(void) { once_refused(&b11_alcnt, 0, 0); }
+static void case_alcnt_twice(void) { once_twice(&b11_alcnt); }
+static void case_alcnt_patch_ok(void) { b11_patch_ok(&b11_alcnt); }
+
+static void case_alcnt_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("alcnt_real_ok", "/build/b12ops/Files_alloc_in.data", "/build/b12ops/Files_alloc_out.data", &b, &r))
+        return;
+    ch_stage4b_test_files_allocate_count_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "alcnt_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    ch_stage4b_test_files_allocate_count_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "alcnt_real_ok: the second run changed the library\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ lists_missing_cell_length (F-67) */
+static const uint32_t celllen_at[] = { 0x000022F4u, 0x00002360u, 0x00002364u, 0x00002368u, 0x0000236Cu };
+static const uint32_t celllen_before[] = { 0x4800006Cu, 0x8061006Cu, 0x38800000u, 0xB0830000u, 0x38210050u };
+static const uint32_t celllen_after[] = { 0x4800006Cu, 0x8061006Cu, 0x38800000u, 0x60000000u, 0x38210050u };
+static const b11_op b11_celllen = { celllen_at, celllen_before, celllen_after,
+    sizeof celllen_at / sizeof celllen_at[0], ch_stage4b_test_lists_cell_length_patch };
+
+static void case_celllen_wrong_hash(void) { once_refused(&b11_celllen, 0, 1); }
+static void case_celllen_wrong_context(void) { once_refused(&b11_celllen, 1, 0); }
+static void case_celllen_wrong_store(void) { once_refused(&b11_celllen, 4, 0); }
+static void case_celllen_wrong_result(void) { once_refused(&b11_celllen, 0, 0); }
+static void case_celllen_twice(void) { once_twice(&b11_celllen); }
+static void case_celllen_patch_ok(void) { b11_patch_ok(&b11_celllen); }
+
+static void case_celllen_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("celllen_real_ok", "/build/b12ops/ListsF67_in.data", "/build/b12ops/ListsF67_out.data", &b, &r))
+        return;
+    ch_stage4b_test_lists_cell_length_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "celllen_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    ch_stage4b_test_lists_cell_length_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "celllen_real_ok: the second run changed the library\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ FBB-24, 68K calls with structure results:
+ * lists_last_click_glue and intermediatelibs_struct_results */
+static const uint32_t lastclick_at[] = { 0x00007B4Cu, 0x00007B68u, 0x00007B6Cu, 0x00007B70u };
+static const uint32_t lastclick_before[] = { 0x90810040u, 0x90C10048u, 0x80610048u, 0x38210050u };
+static const uint32_t lastclick_after[] = { 0x90810040u, 0x90C10048u, 0x80610040u, 0x38210050u };
+static const b11_op b11_lastclick = { lastclick_at, lastclick_before, lastclick_after,
+    sizeof lastclick_at / sizeof lastclick_at[0], ch_stage4b_test_lists_last_click_patch };
+
+static void case_lastclick_wrong_hash(void) { once_refused(&b11_lastclick, 0, 1); }
+static void case_lastclick_wrong_context(void) { once_refused(&b11_lastclick, 1, 0); }
+static void case_lastclick_wrong_word(void) { once_refused(&b11_lastclick, 3, 0); }
+static void case_lastclick_wrong_result(void) { once_refused(&b11_lastclick, 0, 0); }
+static void case_lastclick_twice(void) { once_twice(&b11_lastclick); }
+static void case_lastclick_patch_ok(void) { b11_patch_ok(&b11_lastclick); }
+
+static void case_lastclick_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("lastclick_real_ok", "/build/b12ops/ListsLastClick_in.data",
+                         "/build/b12ops/ListsLastClick_out.data", &b, &r))
+        return;
+    ch_stage4b_test_lists_last_click_patch(&b, NULL, NULL);
+    ch_stage4b_test_lists_last_click_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "lastclick_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* LLastClick_TrapTableGlue (Lists code 0x7B28..0x7B7C), run word by word; the call to the native routine
+ * stores the Cell at the address in r3. */
+#define SRES_STACK 0x20000000u
+#define SRES_STACK_LEN 0x400u
+#define SRES_CELL 0x00050003u /* v = 5, h = 3 */
+
+static void sres_fail(const char *what)
+{
+    fprintf(stderr, "structure results: %s\n", what);
+    exit(2);
+}
+
+static void sres_lastclick_call(ppc_cpu *c, uint32_t target)
+{
+    (void)target;
+    if (c->r[4] != 0x1234u)
+        sres_fail("the ListHandle did not reach the native routine");
+    ppc_store(c, c->r[3], SRES_CELL);
+}
+
+static uint32_t sres_run_lastclick(uint32_t load_word)
+{
+    uint32_t code[21] = {
+        0x7C0802A6u, 0x90010008u, 0x9421FFB0u, 0x90610068u, 0x38610038u, 0x80810068u, 0x48002E2Du, 0x80410014u,
+        0x80810038u, 0x90810040u, 0x38A10040u, 0xA8C50002u, 0x54C6801Eu, 0xA8E10040u, 0x60E7FFFFu, 0x7CE63378u,
+        0x90C10048u, 0x80610048u, 0x38210050u, 0x80010008u, 0x7C0803A6u
+    };
+    uint32_t words[22];
+    uint8_t stack[SRES_STACK_LEN];
+    ppc_cpu c;
+
+    memcpy(words, code, sizeof code);
+    words[17] = load_word;
+    words[21] = 0x4E800020u;
+    memset(&c, 0, sizeof c);
+    memset(stack, 0, sizeof stack);
+    c.r[1] = SRES_STACK + 0x200u;
+    c.r[3] = 0x1234u;
+    c.lr = 0x40000000u;
+    c.reg[0].base = SRES_STACK;
+    c.reg[0].len = sizeof stack;
+    c.reg[0].p = stack;
+    c.n_reg = 1;
+    c.code = words;
+    c.code_at = 0x7B28u;
+    c.n_code = 22;
+    c.local_lo = 0x7B28u;
+    c.local_hi = 0x7B80u;
+    c.call = sres_lastclick_call;
+    if (ppc_run(&c, c.code_at) != 0x40000000u || c.fault || c.r[1] != SRES_STACK + 0x200u)
+        sres_fail("the LLastClick glue did not return to its caller");
+    return c.r[3];
+}
+
+static void case_lastclick_glue(void)
+{
+    if (sres_run_lastclick(0x80610048u) == SRES_CELL)
+        sres_fail("the D11E4 glue unexpectedly returns the Cell");
+    if (sres_run_lastclick(lastclick_after[2]) != SRES_CELL)
+        sres_fail("the patched glue does not return the Cell");
+    g_hook_returned = 1;
+}
+
+/* A two-section DIL as in IntermediateLibsBundle: zero data (packed), then the loader section with one import
+ * library, one relocation per slot and the exported ProcPtrData. slot_sym[i] is the import that slot i takes. */
+static void sres_dil(ch_buf *out, const char *lib, const char *const *syms, uint32_t n, const uint8_t *slot_sym)
+{
+    const uint32_t data_len = 4u * n, hdr = 40u + 2u * 28u, pidata_off = hdr;
+    uint8_t pidata[3];
+    ch_buf ld, str;
+    uint32_t i, packed, relo, strs, hash, at;
+    size_t start = out->len;
+
+    ch_buf_init(&ld);
+    ch_buf_init(&str);
+    ch_buf_put(&str, lib, strlen(lib) + 1u);
+    relo = 56u + 24u + 4u * n + 12u;
+    strs = relo + 2u * (n + 1u);
+    ch_buf_u32(&ld, 0xFFFFFFFFu);
+    ch_buf_u32(&ld, 0);
+    ch_buf_u32(&ld, 0xFFFFFFFFu);
+    ch_buf_u32(&ld, 0);
+    ch_buf_u32(&ld, 0xFFFFFFFFu);
+    ch_buf_u32(&ld, 0);
+    ch_buf_u32(&ld, 1);
+    ch_buf_u32(&ld, n);
+    ch_buf_u32(&ld, 1);
+    ch_buf_u32(&ld, relo);
+    ch_buf_u32(&ld, strs);
+    ch_buf_u32(&ld, 0); /* hash offset, set below */
+    ch_buf_u32(&ld, 0);
+    ch_buf_u32(&ld, 1);
+    ch_buf_u32(&ld, 0); /* library: name, versions, count, first */
+    ch_buf_u32(&ld, 0);
+    ch_buf_u32(&ld, 0);
+    ch_buf_u32(&ld, n);
+    ch_buf_u32(&ld, 0);
+    ch_buf_u32(&ld, 0);
+    for (i = 0; i < n; i++) {
+        ch_buf_u32(&ld, 0x02000000u | (uint32_t)str.len);
+        ch_buf_put(&str, syms[i], strlen(syms[i]) + 1u);
+    }
+    ch_buf_u16(&ld, 0);
+    ch_buf_u16(&ld, 0);
+    ch_buf_u32(&ld, n + 1u);
+    ch_buf_u32(&ld, 0);
+    ch_buf_u16(&ld, 0x6400u);
+    for (i = 0; i < n; i++)
+        ch_buf_u16(&ld, (uint16_t)(0x6000u + slot_sym[i]));
+    at = (uint32_t)str.len;
+    ch_buf_put(&str, "ProcPtrData", 12);
+    ch_buf_put(&ld, str.p, str.len);
+    ch_buf_align(&ld, 4);
+    hash = (uint32_t)ld.len;
+    ch_wr32(ld.p + 44, hash);
+    ch_buf_u32(&ld, 0x00040000u);             /* hash slot: one export from index 0 */
+    ch_buf_u32(&ld, 0x000BE40Cu);             /* key: length 11 and hash */
+    ch_buf_u32(&ld, 0x01000000u | at);        /* class data, name */
+    ch_buf_u32(&ld, 0);                       /* value */
+    ch_buf_u16(&ld, 0);                       /* section 0 */
+
+    packed = 0;
+    pidata[packed++] = 0x00; /* opcode "zero", count in the following bytes */
+    if (data_len >= 128u)
+        pidata[packed++] = (uint8_t)(0x80u | (data_len >> 7));
+    pidata[packed++] = (uint8_t)(data_len & 0x7Fu);
+    ch_buf_put(out, "Joy!peffpwpc", 12);
+    ch_buf_u32(out, 1);
+    ch_buf_zero(out, 16);
+    ch_buf_u16(out, 2);
+    ch_buf_u16(out, 1);
+    ch_buf_u32(out, 0);
+    ch_buf_u32(out, 0xFFFFFFFFu);
+    ch_buf_u32(out, 0);
+    ch_buf_u32(out, data_len);
+    ch_buf_u32(out, data_len);
+    ch_buf_u32(out, packed);
+    ch_buf_u32(out, pidata_off);
+    ch_buf_u32(out, 0x02010300u);
+    ch_buf_u32(out, 0xFFFFFFFFu);
+    ch_buf_u32(out, 0);
+    ch_buf_u32(out, 0);
+    ch_buf_u32(out, 0);
+    ch_buf_u32(out, (uint32_t)ld.len);
+    ch_buf_u32(out, 0x80u);
+    ch_buf_u32(out, 0x04010000u);
+    ch_buf_put(out, pidata, packed);
+    ch_buf_zero(out, 0x80u - (out->len - start));
+    ch_buf_put(out, ld.p, ld.len);
+    ch_buf_free(&ld);
+    ch_buf_free(&str);
+}
+
+#define SRES_DILS 4u
+static const char *const sres_members[SRES_DILS] = { "KeepDIL", "ListsDIL", "TextEditDIL", "TextUtilsDIL" };
+static const char *const sres_libs[SRES_DILS] = { "Keep", "Lists", "TextEdit", "TextUtils" };
+#define SRES_UTIL_SYMS 40u
+
+typedef struct {
+    ch_buf data, rsrc;
+    uint32_t off[SRES_DILS], len[SRES_DILS], member[SRES_DILS]; /* member: offset in the resource fork */
+} sres_bundle;
+
+/* fault: 1 ListsDIL does not import LLastClick, 2 slot 3 of TextUtilsDIL takes another import */
+static void sres_build(sres_bundle *b, int fault)
+{
+    static const char *const keep[2] = { "A", "B" };
+    static const char *const lists[3] = { "LUpdate", "LLastClick", "LNew" };
+    static const char *const other[3] = { "LUpdate", "LRect", "LNew" };
+    static const char *const edit[3] = { "TEGetPoint", "TENew", "TECut" };
+    static char util_names[SRES_UTIL_SYMS][8];
+    const char *util[SRES_UTIL_SYMS];
+    static const uint8_t identity[SRES_UTIL_SYMS] = { 0, 1, 2 };
+    uint8_t slots[SRES_UTIL_SYMS];
+    uint32_t i, at;
+    uint8_t *r;
+
+    for (i = 0; i < SRES_UTIL_SYMS; i++) {
+        snprintf(util_names[i], sizeof util_names[i], "S%u", (unsigned)i);
+        util[i] = util_names[i];
+        slots[i] = (uint8_t)i;
+    }
+    util[24] = "FindScriptRun";
+    slots[3] = 24;
+    slots[24] = 3;
+    if (fault == 2) {
+        slots[3] = 3;
+        slots[24] = 24;
+    }
+    ch_buf_init(&b->data);
+    for (i = 0; i < SRES_DILS; i++) {
+        ch_buf_align(&b->data, 16);
+        b->off[i] = (uint32_t)b->data.len;
+        if (i == 0)
+            sres_dil(&b->data, sres_libs[i], keep, 2, identity);
+        else if (i == 1)
+            sres_dil(&b->data, sres_libs[i], fault == 1 ? other : lists, 3, identity);
+        else if (i == 2)
+            sres_dil(&b->data, sres_libs[i], edit, 3, identity);
+        else
+            sres_dil(&b->data, sres_libs[i], util, SRES_UTIL_SYMS, slots);
+        b->len[i] = (uint32_t)b->data.len - b->off[i];
+    }
+
+    /* resource fork: data at 0x100 (the cfrg), then a map with that one type */
+    ch_buf_init(&b->rsrc);
+    ch_buf_zero(&b->rsrc, 0x400);
+    r = b->rsrc.p;
+    put32(r, 0x100);
+    put32(r + 4, 0x300);
+    at = 0x104;
+    put32(r + at + 28, SRES_DILS);
+    at += 32;
+    for (i = 0; i < SRES_DILS; i++) {
+        const uint32_t n = (uint32_t)strlen(sres_members[i]), size = (43u + n + 3u) & ~3u;
+        b->member[i] = at;
+        memcpy(r + at, "pwpc", 4);
+        put32(r + at + 24, b->off[i]);
+        put32(r + at + 28, b->len[i]);
+        put16(r + at + 40, size);
+        r[at + 42] = (uint8_t)n;
+        memcpy(r + at + 43, sres_members[i], n);
+        at += size;
+    }
+    put32(r + 0x100, at - 0x104);
+    put16(r + 0x300 + 24, 28);                /* type list */
+    put16(r + 0x300 + 28, 0);                 /* one type */
+    memcpy(r + 0x300 + 30, "cfrg", 4);
+    put16(r + 0x300 + 34, 0);                 /* one resource */
+    put16(r + 0x300 + 36, 10);                /* its reference list, from the type list */
+    put32(r + 0x300 + 38 + 4, 0);             /* attributes and data offset */
+}
+
+static void sres_hashes(const sres_bundle *b, char d[65], char r[65])
+{
+    ch_sha256_hex(b->data.p, b->data.len, d);
+    ch_sha256_hex(b->rsrc.p, b->rsrc.len, r);
+}
+
+/* bad: -1 none, 0 data input, 1 data result, 2 resource input, 3 resource result pinned to a hash nothing has */
+static void sres_run(int fault, int bad)
+{
+    sres_bundle b;
+    char in[65], rin[65];
+
+    sres_build(&b, fault);
+    sres_hashes(&b, in, rin);
+    ch_stage4b_test_struct_results_patch(&b.data, &b.rsrc, bad == 0 ? NO_SHA : in, bad == 1 ? NO_SHA : "",
+                                         bad == 2 ? NO_SHA : rin, bad == 3 ? NO_SHA : "");
+    g_hook_returned = 1;
+}
+
+static void case_structres_wrong_hash(void) { sres_run(0, 0); }
+static void case_structres_wrong_rsrc_hash(void) { sres_run(0, 2); }
+static void case_structres_wrong_result(void) { sres_run(0, 1); }
+static void case_structres_wrong_import(void) { sres_run(1, -1); }
+static void case_structres_wrong_reloc(void) { sres_run(2, -1); }
+
+/* one fork patched and the other not is refused */
+static void case_structres_half(void)
+{
+    sres_bundle b, o;
+    char in[65], rin[65], out[65], rout[65];
+
+    sres_build(&o, 0);
+    sres_build(&b, 0);
+    sres_hashes(&o, in, rin);
+    ch_stage4b_test_struct_results_patch(&b.data, &b.rsrc, in, "", rin, "");
+    sres_hashes(&b, out, rout);
+    ch_stage4b_test_struct_results_patch(&b.data, &o.rsrc, in, out, rin, rout);
+    g_hook_returned = 1;
+}
+
+typedef struct {
+    uint32_t sec_off[3], sec_len[3], n_sec;
+    const uint8_t *ld;
+    uint32_t nsym, str, relo, nrel, hash;
+} sres_pef;
+
+static void sres_open(const uint8_t *c, size_t len, sres_pef *p)
+{
+    uint32_t i;
+
+    memset(p, 0, sizeof *p);
+    p->n_sec = ch_rd16(c + 32);
+    if (memcmp(c, "Joy!peffpwpc", 12) != 0 || p->n_sec < 2 || p->n_sec > 3)
+        sres_fail("not a container");
+    for (i = 0; i < p->n_sec; i++) {
+        p->sec_len[i] = get32(c + 40 + 28 * i + 16);
+        p->sec_off[i] = get32(c + 40 + 28 * i + 20);
+        if ((size_t)p->sec_off[i] + p->sec_len[i] > len)
+            sres_fail("a section runs past the container");
+    }
+    p->ld = c + p->sec_off[p->n_sec - 1];
+    p->nsym = get32(p->ld + 28);
+    p->relo = get32(p->ld + 36);
+    p->str = get32(p->ld + 40);
+    p->hash = get32(p->ld + 44);
+    p->nrel = get32(p->ld + 56 + 24 + 4 * p->nsym + 4);
+}
+
+static const char *sres_symbol(const sres_pef *p, uint32_t i)
+{
+    return (const char *)p->ld + p->str + (get32(p->ld + 80 + 4 * i) & 0x00FFFFFFu);
+}
+
+/* a container renamed: the sections before the loader, every import but one, the relocations and the export
+ * are as before */
+static void sres_check_renamed(const uint8_t *old, size_t old_len, const uint8_t *now, size_t now_len,
+                             const char *name, const char *new_name)
+{
+    sres_pef a, b;
+    uint32_t i, hits = 0;
+
+    sres_open(old, old_len, &a);
+    sres_open(now, now_len, &b);
+    if (b.n_sec != 2 || a.sec_off[1] != b.sec_off[1] || b.sec_off[1] + b.sec_len[1] != now_len ||
+        memcmp(old, now, 40 + 28 + 16) != 0 || memcmp(old + 40 + 28 + 20, now + 40 + 28 + 20, a.sec_off[1] - 88) != 0)
+        sres_fail("renamed container: header or data changed");
+    for (i = 0; i < a.nsym; i++) {
+        if (strcmp(sres_symbol(&a, i), name) == 0) {
+            if (strcmp(sres_symbol(&b, i), new_name) != 0 || b.ld[80 + 4 * i] != a.ld[80 + 4 * i])
+                sres_fail("renamed container: the new name is missing");
+            hits++;
+        } else if (strcmp(sres_symbol(&a, i), sres_symbol(&b, i)) != 0) {
+            sres_fail("renamed container: another import changed");
+        }
+    }
+    if (hits != 1 || a.relo != b.relo || a.nrel != b.nrel || memcmp(a.ld + a.relo, b.ld + b.relo, 2 * a.nrel) != 0)
+        sres_fail("renamed container: relocations changed");
+    if (a.sec_len[1] - a.hash != b.sec_len[1] - b.hash || memcmp(a.ld + a.hash, b.ld + b.hash, a.sec_len[1] - a.hash) != 0)
+        sres_fail("renamed container: the export tables changed");
+}
+
+/* the glue's call of FindScriptRun: the result address first, the three arguments after it */
+static void sres_script_call(ppc_cpu *c, uint32_t target)
+{
+    if (target != 0x60000000u || c->r[2] != 0x61000000u || c->r[4] != 0x1111u || c->r[5] != 0x2222u ||
+        c->r[6] != 0x3333u)
+        sres_fail("FindScriptRun was not called as it expects");
+    ppc_store_n(c, c->r[3], 0x0701u, 2); /* script 7, variant 1 */
+    c->r[3] = 0xDEADBEEFu;
+}
+
+#define SRES_CODE 0x10000000u
+#define SRES_DATA 0x30000000u
+#define SRES_TVECT 0x50000000u
+
+/* TextUtilsDIL: relocate it as CFM would, then call slot 3's transition vector as Mixed Mode would */
+static void sres_check_glue(const uint8_t *now, size_t now_len)
+{
+    sres_pef p;
+    uint8_t data[4 * SRES_UTIL_SYMS + 12], stack[SRES_STACK_LEN], tvect[8];
+    uint32_t words[32], sect_c = 0, sect_d = 0, pos = 0, i, k, base[2], n_words, code_at, toc;
+    ppc_cpu c;
+
+    sres_open(now, now_len, &p);
+    base[0] = SRES_CODE;
+    base[1] = SRES_DATA;
+    if (p.n_sec != 3 || ch_rd16(now + 34) != 2 || now[40 + 24] != 0 || now[40 + 28 + 24] != 1 ||
+        now[40 + 56 + 24] != 4 || p.sec_len[1] != sizeof data || p.sec_len[0] > sizeof words ||
+        p.sec_off[0] % 16 != 0 || p.sec_off[1] % 8 != 0 || p.sec_off[2] + p.sec_len[2] != now_len)
+        sres_fail("TextUtilsDIL: unexpected sections");
+    memcpy(data, now + p.sec_off[1], sizeof data);
+    if (ch_rd16(p.ld + 56 + 24 + 4 * p.nsym) != 1)
+        sres_fail("TextUtilsDIL: the relocations are not for the data section");
+    sect_c = base[0];
+    sect_d = base[1];
+    for (i = 0; i < p.nrel; i++) {
+        const uint32_t op = ch_rd16(p.ld + p.relo + 2 * i);
+        if ((op & 0xFE00u) == 0x6400u) { /* SmSetSectD */
+            sect_d = base[op & 0x1FFu];
+        } else if ((op & 0xFE00u) == 0x6000u) { /* SmByImport: the slot holds "import n" */
+            put32(data + pos, 0x70000000u + (op & 0x1FFu));
+            pos += 4;
+        } else if (op == 0x4200u) { /* BySectD, one word */
+            put32(data + pos, get32(data + pos) + sect_d);
+            pos += 4;
+        } else if (op == 0x4600u) { /* TVector8, one vector */
+            put32(data + pos, get32(data + pos) + sect_c);
+            put32(data + pos + 4, get32(data + pos + 4) + sect_d);
+            pos += 8;
+        } else {
+            sres_fail("TextUtilsDIL: an unexpected relocation");
+        }
+    }
+    if (pos != sizeof data)
+        sres_fail("TextUtilsDIL: the relocations do not cover the data");
+    for (k = 0; k < SRES_UTIL_SYMS; k++) {
+        const uint32_t want = k == 3 ? SRES_DATA + 4 * SRES_UTIL_SYMS + 4 : 0;
+        if (k == 3 ? get32(data + 4 * k) != want : get32(data + 4 * k) < 0x70000000u)
+            sres_fail("TextUtilsDIL: a slot is wrong");
+    }
+    if (strcmp(sres_symbol(&p, get32(data + 4 * SRES_UTIL_SYMS) - 0x70000000u), "FindScriptRun") != 0)
+        sres_fail("TextUtilsDIL: word 40 is not FindScriptRun");
+    code_at = get32(data + 4 * SRES_UTIL_SYMS + 4);
+    toc = get32(data + 4 * SRES_UTIL_SYMS + 8);
+    if (code_at != SRES_CODE || toc != SRES_DATA)
+        sres_fail("TextUtilsDIL: bad transition vector");
+
+    /* the imported vector: code and TOC of TextUtils */
+    put32(data + 4 * SRES_UTIL_SYMS, SRES_TVECT);
+    put32(tvect, 0x60000000u);
+    put32(tvect + 4, 0x61000000u);
+    n_words = p.sec_len[0] / 4;
+    for (k = 0; k < n_words; k++)
+        words[k] = get32(now + p.sec_off[0] + 4 * k);
+    memset(&c, 0, sizeof c);
+    memset(stack, 0, sizeof stack);
+    c.r[1] = SRES_STACK + 0x200u;
+    c.r[2] = toc;
+    c.r[3] = 0x1111u;
+    c.r[4] = 0x2222u;
+    c.r[5] = 0x3333u;
+    c.lr = 0x40000000u;
+    c.reg[0].base = SRES_STACK;
+    c.reg[0].len = sizeof stack;
+    c.reg[0].p = stack;
+    c.reg[1].base = SRES_DATA;
+    c.reg[1].len = sizeof data;
+    c.reg[1].p = data;
+    c.reg[2].base = SRES_TVECT;
+    c.reg[2].len = sizeof tvect;
+    c.reg[2].p = tvect;
+    c.n_reg = 3;
+    c.code = words;
+    c.code_at = SRES_CODE;
+    c.n_code = n_words;
+    c.local_lo = SRES_CODE;
+    c.local_hi = SRES_CODE + 4 * n_words;
+    c.call = sres_script_call;
+    if (ppc_run(&c, SRES_CODE) != 0x40000000u || c.fault || c.r[1] != SRES_STACK + 0x200u || c.r[2] != toc)
+        sres_fail("the FindScriptRun glue did not return to its caller");
+    if (c.r[3] != 0x0701u)
+        sres_fail("the FindScriptRun glue does not return script and variant in the low half of r3");
+}
+
+static void case_structres_patch_ok(void)
+{
+    sres_bundle o, b;
+    char in[65], rin[65], out[65], rout[65];
+    ch_buf d, r;
+    uint32_t i, off[SRES_DILS], len[SRES_DILS];
+
+    sres_build(&o, 0);
+    sres_build(&b, 0);
+    sres_hashes(&o, in, rin);
+    ch_stage4b_test_struct_results_patch(&b.data, &b.rsrc, in, "", rin, "");
+    if (b.data.len <= o.data.len || memcmp(b.data.p, o.data.p, o.data.len) != 0)
+        sres_fail("the old containers moved or changed");
+    for (i = 0; i < SRES_DILS; i++) {
+        off[i] = get32(b.rsrc.p + b.member[i] + 24);
+        len[i] = get32(b.rsrc.p + b.member[i] + 28);
+        if (i == 0 ? off[i] != o.off[i] || len[i] != o.len[i]
+                   : off[i] < o.data.len || off[i] % 16 != 0 || (size_t)off[i] + len[i] > b.data.len)
+            sres_fail("a cfrg member is wrong");
+        /* apart from offset and length the resource fork is as before */
+        memcpy(b.rsrc.p + b.member[i] + 24, o.rsrc.p + o.member[i] + 24, 8);
+    }
+    if (b.rsrc.len != o.rsrc.len || memcmp(b.rsrc.p, o.rsrc.p, b.rsrc.len) != 0)
+        sres_fail("the resource fork changed beyond the two fields");
+    sres_check_renamed(o.data.p + o.off[1], o.len[1], b.data.p + off[1], len[1], "LLastClick",
+                     "LLastClick_TrapTableGlue");
+    sres_check_renamed(o.data.p + o.off[2], o.len[2], b.data.p + off[2], len[2], "TEGetPoint",
+                     "TEGetPoint_TrapTableGlue");
+    sres_check_glue(b.data.p + off[3], len[3]);
+
+    /* a second run leaves both forks as they are */
+    sres_build(&b, 0);
+    ch_stage4b_test_struct_results_patch(&b.data, &b.rsrc, in, "", rin, "");
+    sres_hashes(&b, out, rout);
+    ch_buf_init(&d);
+    ch_buf_init(&r);
+    ch_buf_put(&d, b.data.p, b.data.len);
+    ch_buf_put(&r, b.rsrc.p, b.rsrc.len);
+    ch_stage4b_test_struct_results_patch(&b.data, &b.rsrc, in, out, rin, rout);
+    if (b.data.len != d.len || memcmp(b.data.p, d.p, d.len) != 0 || memcmp(b.rsrc.p, r.p, r.len) != 0)
+        sres_fail("the second run changed the forks");
+    g_hook_returned = 1;
+}
+
+static void case_structres_real_ok(void)
+{
+    ch_buf d, dref, r, rref;
+
+    if (!fbb20_read_pair("structres_real_ok", "/build/b12ops/StructLibs_in.data",
+                         "/build/b12ops/StructLibs_out.data", &d, &dref) ||
+        !fbb20_read_pair("structres_real_ok", "/build/b12ops/StructLibs_in.rsrc",
+                         "/build/b12ops/StructLibs_out.rsrc", &r, &rref))
+        return;
+    ch_stage4b_test_struct_results_patch(&d, &r, NULL, NULL, NULL, NULL);
+    ch_stage4b_test_struct_results_patch(&d, &r, NULL, NULL, NULL, NULL);
+    if (d.len != dref.len || memcmp(d.p, dref.p, d.len) != 0 || r.len != rref.len || memcmp(r.p, rref.p, r.len) != 0)
+        sres_fail("not the bytes of the reference");
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ components_connection_list (F-63) */
+static const uint32_t complist_at[] = {
+    0x0000232Cu, 0x00002330u, 0x00002334u, 0x00002338u, 0x0000233Cu, 0x00002340u,
+    0x00002344u, 0x00002348u, 0x0000234Cu, 0x00002350u, 0x00002354u, 0x00002358u,
+};
+static const uint32_t complist_before[] = {
+    0x81410068u, 0x816A0050u, 0x2C8B0000u, 0x41860014u, 0x80610040u, 0x80810038u,
+    0x90640010u, 0x48000010u, 0x80A10040u, 0x81810068u, 0x90AC0050u, 0x80610040u,
+};
+static const uint32_t complist_after[] = {
+    0x81410068u, 0x816A0050u, 0x2C8B0000u, 0x80610040u, 0x41860014u, 0x80810038u,
+    0x90640010u, 0x90830014u, 0x4800000Cu, 0x906A0050u, 0x60000000u, 0x80610040u,
+};
+static const b11_op b11_complist = { complist_at, complist_before, complist_after,
+    sizeof complist_at / sizeof complist_at[0], ch_stage4b_test_component_list_patch };
+
+static void case_complist_wrong_hash(void) { once_refused(&b11_complist, 0, 1); }
+static void case_complist_wrong_context(void) { once_refused(&b11_complist, 1, 0); }
+static void case_complist_wrong_first(void) { once_refused(&b11_complist, 4, 0); }
+static void case_complist_wrong_last(void) { once_refused(&b11_complist, 12, 0); }
+static void case_complist_wrong_result(void) { once_refused(&b11_complist, 0, 0); }
+static void case_complist_twice(void) { once_twice(&b11_complist); }
+static void case_complist_patch_ok(void) { b11_patch_ok(&b11_complist); }
+
+static void case_complist_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("complist_real_ok", "/build/b12ops/Components_in.data", "/build/b12ops/Components_out.data",
+                         &b, &r))
+        return;
+    ch_stage4b_test_component_list_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "complist_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    ch_stage4b_test_component_list_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "complist_real_ok: the second run changed the library\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ sound_shared_output (F-62)
+ * A synthetic SoundBundle: a PEF of code, data and loader section (one export, SndAppDead) and a resource fork
+ * with one 'nift' -16561. */
+#define SSH_CODE_OFF 0x80u
+#define SSH_CODE_LEN 0xF300u
+#define SSH_DATA_LEN 0x900u
+#define SSH_DATA_OFF (SSH_CODE_OFF + SSH_CODE_LEN)
+#define SSH_LDR_OFF (SSH_DATA_OFF + SSH_DATA_LEN)
+#define SSH_LDR_LEN (56u + 12u + 4u + 4u + 10u)
+#define SSH_MIXER_LEN 28912u
+#define SSH_RDATA_OFF 16u
+#define SSH_MAP_OFF (SSH_RDATA_OFF + 4u + SSH_MIXER_LEN)
+#define SSH_MAP_LEN (28u + 2u + 8u + 12u)
+
+static const uint32_t ssh_code[][3] = { /* offset, old, new */
+    { 0x05ECCu, 0x48016EE5u, 0x60000000u }, { 0x05ED0u, 0x80410014u, 0x60000000u },
+    { 0x06304u, 0x4801665Du, 0x60000000u }, { 0x06308u, 0x80410014u, 0x60000000u },
+    { 0x0634Cu, 0x48016615u, 0x60000000u }, { 0x06350u, 0x80410014u, 0x60000000u },
+    { 0x0C180u, 0x7C0802A6u, 0x38600000u }, { 0x0C184u, 0x90010008u, 0x4E800020u },
+    { 0x0C188u, 0x9421FFB0u, 0x7C0802A6u }, { 0x0C18Cu, 0xB061006Au, 0x90010008u },
+    { 0x0C190u, 0x38600000u, 0x9421FFA0u }, { 0x0C194u, 0x90610038u, 0x38000000u },
+    { 0x0C198u, 0x9861003Cu, 0x9001003Cu }, { 0x0C19Cu, 0x38810040u, 0x90010040u },
+    { 0x0C1A0u, 0x38606D76u, 0x90010044u }, { 0x0C1A4u, 0x3C63726Fu, 0x90010048u },
+    { 0x0C1A8u, 0x48011179u, 0x3C607369u }, { 0x0C1ACu, 0x80410014u, 0x60636674u },
+    { 0x0C1B0u, 0xB0610044u, 0x90610038u }, { 0x0C1B4u, 0xA8810044u, 0x38600000u },
+    { 0x0C1B8u, 0x2C040000u, 0x9061004Cu }, { 0x0C1BCu, 0x41820018u, 0x8061004Cu },
+    { 0x0C1C0u, 0x8062FF10u, 0x38810038u }, { 0x0C1C4u, 0x306326F8u, 0x480106C5u },
+    { 0x0C1C8u, 0x48010F79u, 0x80410014u }, { 0x0C1CCu, 0x80410014u, 0x9061004Cu },
+    { 0x0C1D0u, 0x48000064u, 0x2C030000u }, { 0x0C1D4u, 0x80610040u, 0x41820010u },
+    { 0x0C1D8u, 0x2C030075u, 0x48010FE1u }, { 0x0C1DCu, 0x41820014u, 0x80410014u },
+    { 0x0C1E0u, 0x80810040u, 0x4BFFFFDCu }, { 0x0C1E4u, 0x2C840276u, 0x80610038u },
+    { 0x0C1E8u, 0x41860018u, 0x3C807364u }, { 0x0C1ECu, 0x48000024u, 0x60846563u },
+    { 0x0C1F0u, 0x38A011DCu, 0x90810038u }, { 0x0C1F4u, 0x3CA50040u, 0x7C032000u },
+    { 0x0C1F8u, 0x90A10038u, 0x4082FFBCu }, { 0x0C1FCu, 0x48000014u, 0x38000000u },
+    { 0x0C200u, 0x38C029B4u, 0x90010050u }, { 0x0C204u, 0x3CC60040u, 0x38610050u },
+    { 0x0C208u, 0x90C10038u, 0x38800005u }, { 0x0C20Cu, 0x48000004u, 0x38A00000u },
+    { 0x0C210u, 0x80E10038u, 0x38C00000u }, { 0x0C214u, 0x2B070000u, 0x4BFF7A99u },
+    { 0x0C218u, 0x419A001Cu, 0x60000000u }, { 0x0C21Cu, 0xA861006Au, 0x38210060u },
+    { 0x0C220u, 0x81810038u, 0x80010008u }, { 0x0C224u, 0x4801118Du, 0x7C0803A6u },
+    { 0x0C228u, 0x80410014u, 0x4E800020u }, { 0x0F0A0u, 0x40820100u, 0x408201C0u },
+    { 0x0F0A4u, 0x38810050u, 0x38810050u }, { 0x0F220u, 0x7D050734u, 0x38A00001u },
+    { 0x0F258u, 0x4BFF9665u, 0x4BFF9665u }, { 0x0F25Cu, 0x60000000u, 0x4BFFCF2Du },
+    { 0x0F260u, 0x38600000u, 0x38600000u },
+    /* part 5: the seven calls, then the routine in place of SetStatusRegister */
+    { 0x0365Cu, 0x48018FEDu, 0x48008D4Du }, { 0x07CC0u, 0x48014989u, 0x480046E9u },
+    { 0x0B4B0u, 0x48011199u, 0x48000EF9u }, { 0x0B684u, 0x48010FC5u, 0x48000D25u },
+    { 0x0B6B0u, 0x48010F99u, 0x48000CF9u }, { 0x0B7A8u, 0x48010EA1u, 0x48000C01u },
+    { 0x0B7D4u, 0x48010E75u, 0x48000BD5u }, { 0x0C3A8u, 0x7C0802A6u, 0x7C0802A6u },
+    { 0x0C3ACu, 0x90010008u, 0x90010008u }, { 0x0C3B0u, 0x9421FFC0u, 0x90410014u },
+    { 0x0C3B4u, 0xB061005Au, 0x9421FF70u }, { 0x0C3B8u, 0x8062FF48u, 0x90610038u },
+    { 0x0C3BCu, 0x38810038u, 0x9081003Cu }, { 0x0C3C0u, 0x80A30000u, 0x90A10040u },
+    { 0x0C3C4u, 0x90A40000u, 0x90C10044u }, { 0x0C3C8u, 0xA0A30004u, 0x3860FFFFu },
+    { 0x0C3CCu, 0xB0A40004u, 0x38810048u }, { 0x0C3D0u, 0x7C832378u, 0x48010F99u },
+    { 0x0C3D4u, 0xA8A1005Au, 0x80410014u }, { 0x0C3D8u, 0x38801002u, 0x80610038u },
+    { 0x0C3DCu, 0x4801026Du, 0x8081003Cu }, { 0x0C3E0u, 0x80410014u, 0x80A10040u },
+    { 0x0C3E4u, 0x38210040u, 0x80C10044u }, { 0x0C3E8u, 0x80010008u, 0x48010261u },
+    { 0x0C3ECu, 0x7C0803A6u, 0x80410014u }, { 0x0C3F0u, 0x4E800020u, 0x9061008Cu },
+    { 0x0C3F4u, 0x00000000u, 0x3860FFFFu }, { 0x0C3F8u, 0x00002041u, 0x38810048u },
+    { 0x0C3FCu, 0x80000001u, 0x48010F3Du }, { 0x0C400u, 0x0000004Cu, 0x80410014u },
+    { 0x0C404u, 0x00115365u, 0x8061008Cu }, { 0x0C408u, 0x74537461u, 0x38210090u },
+    { 0x0C40Cu, 0x74757352u, 0x80010008u }, { 0x0C410u, 0x65676973u, 0x7C0803A6u },
+    { 0x0C414u, 0x74657200u, 0x4E800020u },
+};
+static const uint32_t ssh_mixer[][3] = {
+    { 0x2314u, 0x80830670u, 0x80830694u }, { 0x2320u, 0x48003309u, 0x38600000u },
+    { 0x2324u, 0x80410014u, 0x48000204u }, { 0x237Cu, 0xA8680676u, 0x38600013u },
+    { 0x2460u, 0xA9070676u, 0x39000013u },
+};
+
+enum { SSH_GOOD, SSH_CODE_WORD, SSH_MIXER_WORD, SSH_EXPORT_MOVED, SSH_HAS_TERM, SSH_SITE_FIRST, SSH_SITE_LAST,
+       SSH_ROOM_LAST };
+
+static void ssh_forks(ch_buf *d, ch_buf *r, int fault, int after)
+{
+    uint8_t *p, *l, *m;
+    size_t k;
+
+    ch_buf_init(d);
+    ch_buf_zero(d, SSH_LDR_OFF + SSH_LDR_LEN);
+    p = d->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 3);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, SSH_CODE_LEN, SSH_CODE_LEN, SSH_CODE_LEN, SSH_CODE_OFF, 0);
+    ae_sechdr(p + 68, SSH_DATA_LEN, SSH_DATA_LEN, SSH_DATA_LEN, SSH_DATA_OFF, 1);
+    ae_sechdr(p + 96, 0, 0, SSH_LDR_LEN, SSH_LDR_OFF, 4);
+    for (k = 0; k < sizeof ssh_code / sizeof ssh_code[0]; k++)
+        put32(p + SSH_CODE_OFF + ssh_code[k][0], ssh_code[k][after ? 2 : 1]);
+    put32(p + SSH_DATA_OFF + 0x8D0u, 0x4C30u);
+    l = p + SSH_LDR_OFF;
+    put32(l + 0, 0xFFFFFFFFu);
+    put32(l + 8, 0xFFFFFFFFu);
+    put32(l + 16, after || fault == SSH_HAS_TERM ? 1u : 0xFFFFFFFFu);
+    put32(l + 20, after ? 0x8D0u : 0u);
+    put32(l + 40, 56);  /* string table */
+    put32(l + 44, 68);  /* export hash table */
+    put32(l + 48, 0);
+    put32(l + 52, 1);
+    memcpy(l + 56, "SndAppDead", 10);
+    put32(l + 72, 10u << 16);       /* key: the name length */
+    put32(l + 76, 2u << 24);        /* class TVector, name at 0 */
+    put32(l + 80, fault == SSH_EXPORT_MOVED ? 0x8D8u : 0x8D0u);
+    put16(l + 84, 1);
+    if (fault == SSH_CODE_WORD)
+        p[SSH_CODE_OFF + 0x0C214u + 3] ^= 0x01;
+    if (fault == SSH_SITE_FIRST)
+        p[SSH_CODE_OFF + 0x0365Cu + 3] ^= 0x01;
+    if (fault == SSH_SITE_LAST)
+        p[SSH_CODE_OFF + 0x0B7D4u + 3] ^= 0x01;
+    if (fault == SSH_ROOM_LAST)
+        p[SSH_CODE_OFF + 0x0C414u + 3] ^= 0x01;
+
+    ch_buf_init(r);
+    ch_buf_zero(r, SSH_MAP_OFF + SSH_MAP_LEN);
+    p = r->p;
+    put32(p + 0, SSH_RDATA_OFF);
+    put32(p + 4, SSH_MAP_OFF);
+    put32(p + 8, 4u + SSH_MIXER_LEN);
+    put32(p + 12, SSH_MAP_LEN);
+    put32(p + SSH_RDATA_OFF, SSH_MIXER_LEN);
+    for (k = 0; k < sizeof ssh_mixer / sizeof ssh_mixer[0]; k++)
+        put32(p + SSH_RDATA_OFF + 4 + ssh_mixer[k][0], ssh_mixer[k][after ? 2 : 1]);
+    if (fault == SSH_MIXER_WORD)
+        p[SSH_RDATA_OFF + 4 + 0x2460u + 3] ^= 0x01;
+    m = p + SSH_MAP_OFF;
+    put16(m + 24, 28);              /* type list */
+    put16(m + 28, 0);               /* one type */
+    memcpy(m + 30, "nift", 4);
+    put16(m + 34, 0);               /* one resource */
+    put16(m + 36, 10);              /* its reference list, from the type list */
+    put16(m + 38, 0xBF4Fu);          /* -16561 */
+}
+
+/* bad_hash: 0 data input, 1 data result, 2 resource input, 3 resource result pinned to a hash nothing has */
+static void ssh_run(int fault, int bad_hash, int runs)
+{
+    ch_buf d, r, wd, wr;
+    char in[65], out[65], rin[65], rout[65];
+    int i;
+
+    ssh_forks(&wd, &wr, SSH_GOOD, 1);
+    ssh_forks(&d, &r, fault, 0);
+    ch_sha256_hex(d.p, d.len, in);
+    ch_sha256_hex(r.p, r.len, rin);
+    ch_sha256_hex(wd.p, wd.len, out);
+    ch_sha256_hex(wr.p, wr.len, rout);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_sound_shared_patch(&d, &r, bad_hash == 0 ? NO_SHA : in, bad_hash == 1 ? NO_SHA : out,
+                                           bad_hash == 2 ? NO_SHA : rin, bad_hash == 3 ? NO_SHA : rout);
+    if (d.len != wd.len || memcmp(d.p, wd.p, d.len) != 0 || r.len != wr.len || memcmp(r.p, wr.p, r.len) != 0) {
+        fprintf(stderr, "sound shared output: not the expected forks\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+static void case_sndshared_patch_ok(void) { ssh_run(SSH_GOOD, -1, 1); }
+static void case_sndshared_twice(void) { ssh_run(SSH_GOOD, -1, 2); }
+static void case_sndshared_wrong_hash(void) { ssh_run(SSH_GOOD, 0, 1); }
+static void case_sndshared_wrong_rsrc_hash(void) { ssh_run(SSH_GOOD, 2, 1); }
+static void case_sndshared_wrong_result(void) { ssh_run(SSH_GOOD, 1, 1); }
+static void case_sndshared_wrong_rsrc_result(void) { ssh_run(SSH_GOOD, 3, 1); }
+static void case_sndshared_wrong_word(void) { ssh_run(SSH_CODE_WORD, -1, 1); }
+static void case_sndshared_wrong_mixer(void) { ssh_run(SSH_MIXER_WORD, -1, 1); }
+static void case_sndshared_export_moved(void) { ssh_run(SSH_EXPORT_MOVED, -1, 1); }
+static void case_sndshared_has_term(void) { ssh_run(SSH_HAS_TERM, -1, 1); }
+static void case_sndshared_wrong_first_site(void) { ssh_run(SSH_SITE_FIRST, -1, 1); }
+static void case_sndshared_wrong_last_site(void) { ssh_run(SSH_SITE_LAST, -1, 1); }
+static void case_sndshared_wrong_room(void) { ssh_run(SSH_ROOM_LAST, -1, 1); }
+
+/* one fork patched and the other not is refused */
+static void case_sndshared_half(void)
+{
+    ch_buf d, r, od, orr;
+    char in[65], out[65], rin[65], rout[65];
+
+    ssh_forks(&od, &orr, SSH_GOOD, 0);
+    ssh_forks(&d, &r, SSH_GOOD, 1);
+    ch_sha256_hex(od.p, od.len, in);
+    ch_sha256_hex(orr.p, orr.len, rin);
+    ch_sha256_hex(d.p, d.len, out);
+    ch_sha256_hex(r.p, r.len, rout);
+    ch_stage4b_test_sound_shared_patch(&d, &orr, in, out, rin, rout);
+    g_hook_returned = 1;
+}
+
+/* The routines at 0xC180 and 0xC188, run word by word from the patched code with stubs for the three calls. Only
+ * the instructions they use are known here; any other word fails the case. */
+#define SSH_R_FIND 0x1C888u /* FindNextComponent(last, &description) */
+#define SSH_R_OPEN 0x1D1B8u /* OpenComponent(component) */
+#define SSH_R_CHAN 0x3CACu  /* SndNewChannel(&chan, synth, init, userRoutine) */
+#define SSH_R_EXIT 0xFFFFFFF0u
+#define SSH_R_SP 0x300u
+#define SSH_R_GET 0x1D368u   /* GetEmulatorRegisterMultiple(mask, buffer) */
+#define SSH_R_SET 0x1D338u   /* SetEmulatorRegisterMultiple(mask, buffer) */
+#define SSH_R_CUP 0x1C648u   /* CallUniversalProc(procedure, procInfo, ...) */
+#define SSH_R_SAVE 0xC3A8u   /* the routine a program's callbacks are called through */
+#define SSH_R_TOC 0x70C00000u
+#define SSH_R_SIFT 0x73696674u
+#define SSH_R_SDEC 0x73646563u
+
+typedef struct {
+    unsigned n_sift, n_sdec, fail_open; /* what there is; the component whose OpenComponent answers 0 */
+    unsigned n_opened, n_chan;
+    uint32_t opened[16];
+    uint32_t reg68k[17];                /* D0-D7, A0-A7, CCR: the context of the calling instance */
+    uint32_t args[4];                   /* what CallUniversalProc must be given */
+    unsigned n_get, n_cup, n_set;
+    uint32_t end_toc, caller_slot, end_sp_frame; /* r2 on return and the caller's 20(r1) */
+} ssh_world;
+
+static void ssh_fail(const char *what, uint32_t at)
+{
+    fprintf(stderr, "sound shared routine: %s at 0x%x\n", what, (unsigned)at);
+    exit(2);
+}
+
+static uint32_t ssh_word(uint32_t at)
+{
+    size_t k;
+
+    for (k = 0; k < sizeof ssh_code / sizeof ssh_code[0]; k++)
+        if (ssh_code[k][0] == at)
+            return ssh_code[k][2];
+    ssh_fail("ran out of the routine", at);
+    return 0;
+}
+
+static uint32_t ssh_load(const uint8_t *mem, uint32_t at)
+{
+    if (at > 0x3FCu || (at & 3u) != 0)
+        ssh_fail("bad stack access", at);
+    return ch_rd32(mem + at);
+}
+
+static void ssh_store(uint8_t *mem, uint32_t at, uint32_t v)
+{
+    if (at > 0x3FCu || (at & 3u) != 0)
+        ssh_fail("bad stack access", at);
+    ch_wr32(mem + at, v);
+}
+
+static void ssh_call(ssh_world *w, uint32_t target, uint32_t *r, uint8_t *mem)
+{
+    uint32_t a3 = r[3], a4 = r[4], a5 = r[5], a6 = r[6], res = 0;
+    unsigned k;
+
+    if (target == SSH_R_FIND) {
+        uint32_t type = ssh_load(mem, a4), base = type == SSH_R_SIFT ? 0x100u : 0x200u;
+        unsigned have = type == SSH_R_SIFT ? w->n_sift : w->n_sdec;
+        if ((type != SSH_R_SIFT && type != SSH_R_SDEC) || ssh_load(mem, a4 + 4) != 0 || ssh_load(mem, a4 + 8) != 0
+            || ssh_load(mem, a4 + 12) != 0 || ssh_load(mem, a4 + 16) != 0)
+            ssh_fail("unexpected component description", target);
+        if (a3 == 0)
+            res = have ? base + 1 : 0;
+        else if (a3 > base && a3 < base + have)
+            res = a3 + 1;
+        else if (a3 != base + have)
+            ssh_fail("unexpected last component", target);
+    } else if (target == SSH_R_OPEN) {
+        if (w->n_opened >= 16)
+            ssh_fail("too many components opened", target);
+        w->opened[w->n_opened++] = a3;
+        res = a3 == w->fail_open ? 0 : 0x5000u + a3;
+    } else if (target == SSH_R_GET || target == SSH_R_SET) {
+        /* all 17 words, into a buffer inside the routine's own frame, above the parameter area */
+        if (a3 != 0xFFFFFFFFu || a4 < r[1] + 56u || a4 + 68u > r[1] + 144u)
+            ssh_fail("unexpected register mask or buffer", target);
+        for (k = 0; k < 17; k++) {
+            if (target == SSH_R_GET)
+                ssh_store(mem, a4 + 4u * k, w->reg68k[k]);
+            else
+                w->reg68k[k] = ssh_load(mem, a4 + 4u * k);
+        }
+        if (target == SSH_R_GET)
+            w->n_get++;
+        else
+            w->n_set++;
+    } else if (target == SSH_R_CUP) {
+        if (w->n_get != 1 || w->n_set != 0 || a3 != w->args[0] || a4 != w->args[1] || a5 != w->args[2]
+            || a6 != w->args[3])
+            ssh_fail("unexpected CallUniversalProc", target);
+        for (k = 0; k < 17; k++) /* the program's 68K code runs on the same context */
+            w->reg68k[k] = 0x0BAD0000u + k;
+        for (k = 0; k < 8; k++) /* a variadic callee may write its arguments into the caller's parameter area */
+            ssh_store(mem, r[1] + 24u + 4u * k, 0xDEADBEEFu);
+        w->n_cup++;
+        res = 0x52455355u;
+    } else if (target == SSH_R_CHAN) {
+        if (ssh_load(mem, a3) != 0 || a4 != 5 || a5 != 0 || a6 != 0)
+            ssh_fail("unexpected SndNewChannel arguments", target);
+        w->n_chan++;
+    } else {
+        ssh_fail("unknown call", target);
+    }
+    if (target == SSH_R_GET || target == SSH_R_SET || target == SSH_R_CUP) {
+        ssh_store(mem, r[1] + 20u, r[2]); /* the import glue */
+        r[2] = 0x0BAD0002u;
+    }
+    /* what a call may change */
+    for (k = 3; k <= 12; k++)
+        r[k] = 0xDEAD0000u + k;
+    r[0] = 0xDEAD0000u;
+    r[3] = res;
+}
+
+static uint32_t ssh_exec(ssh_world *w, uint32_t pc)
+{
+    uint8_t mem[0x400];
+    uint32_t r[32], lr = SSH_R_EXIT;
+    unsigned steps, k;
+    int eq = 0;
+
+    memset(mem, 0xA5, sizeof mem);
+    for (k = 0; k < 32; k++)
+        r[k] = 0xBEEF0000u + k;
+    r[1] = SSH_R_SP;
+    r[2] = SSH_R_TOC;
+    if (pc == SSH_R_SAVE)
+        for (k = 0; k < 4; k++)
+            r[3 + k] = w->args[k];
+    for (steps = 0; steps < 2000 && pc != SSH_R_EXIT; steps++) {
+        uint32_t i = ssh_word(pc), op = i >> 26, rd = (i >> 21) & 31u, ra = (i >> 16) & 31u;
+        uint32_t simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : (i & 0xFFFFu), next = pc + 4;
+
+        if (i == 0x7C0802A6u) {
+            r[0] = lr;
+        } else if (i == 0x7C0803A6u) {
+            lr = r[0];
+        } else if (i == 0x4E800020u) {
+            next = lr;
+        } else if (op == 14) {
+            r[rd] = (ra ? r[ra] : 0) + simm;
+        } else if (op == 15) {
+            r[rd] = (ra ? r[ra] : 0) + (i << 16);
+        } else if (op == 24) {
+            r[ra] = r[rd] | (i & 0xFFFFu);
+        } else if (op == 32) {
+            r[rd] = ssh_load(mem, r[ra] + simm);
+        } else if (op == 36) {
+            ssh_store(mem, r[ra] + simm, r[rd]);
+        } else if (op == 37) {
+            ssh_store(mem, r[ra] + simm, r[rd]);
+            r[ra] += simm;
+        } else if (op == 11 && rd == 0) {
+            eq = r[ra] == simm;
+        } else if (op == 31 && rd == 0 && ((i >> 1) & 0x3FFu) == 0) {
+            eq = r[ra] == r[(i >> 11) & 31u];
+        } else if (op == 16 && (i >> 16) == 0x4182u) {
+            if (eq)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4082u) {
+            if (!eq)
+                next = pc + simm;
+        } else if (op == 18) {
+            uint32_t d = i & 0x03FFFFFCu;
+            uint32_t to = pc + ((d & 0x02000000u) ? (d | 0xFC000000u) : d);
+            if (i & 1u)
+                ssh_call(w, to, r, mem);
+            else
+                next = to;
+        } else {
+            ssh_fail("unknown instruction", pc);
+        }
+        pc = next;
+    }
+    if (pc != SSH_R_EXIT || r[1] != SSH_R_SP)
+        ssh_fail("did not return with its stack", pc);
+    for (k = 13; k < 32; k++)
+        if (r[k] != 0xBEEF0000u + k)
+            ssh_fail("changed a nonvolatile register", SSH_R_EXIT);
+    w->end_toc = r[2];
+    w->caller_slot = ssh_load(mem, SSH_R_SP + 20u);
+    return r[3];
+}
+
+static void ssh_preload(unsigned n_sift, unsigned n_sdec, unsigned fail_open)
+{
+    ssh_world w;
+    unsigned k;
+
+    memset(&w, 0, sizeof w);
+    w.n_sift = n_sift;
+    w.n_sdec = n_sdec;
+    w.fail_open = fail_open;
+    ssh_exec(&w, 0xC188u);
+    if (w.n_opened != n_sift + n_sdec || w.n_chan != 1)
+        ssh_fail("wrong number of opens or channels", 0xC188u);
+    for (k = 0; k < w.n_opened; k++)
+        if (w.opened[k] != (k < n_sift ? 0x101u + k : 0x201u + k - n_sift))
+            ssh_fail("wrong component opened", 0xC188u);
+}
+
+/* A program's callback through the routine: the fake one changes every 68K register, and they all come back; the
+ * arguments and the result pass; the caller's r2 is where its "lwz r2,20(r1)" looks. */
+static void case_sndshared_callback(void)
+{
+    static const uint32_t sites[7] = { 0x365Cu, 0x7CC0u, 0xB4B0u, 0xB684u, 0xB6B0u, 0xB7A8u, 0xB7D4u };
+    ssh_world w;
+    unsigned k;
+
+    for (k = 0; k < 7; k++) { /* each call now goes to the routine, with link */
+        uint32_t i = ssh_word(sites[k]);
+        if ((i >> 26) != 18 || (i & 3u) != 1u || sites[k] + (i & 0x01FFFFFCu) - (i & 0x02000000u) != SSH_R_SAVE)
+            ssh_fail("the site does not call the routine", sites[k]);
+    }
+    memset(&w, 0, sizeof w);
+    for (k = 0; k < 17; k++)
+        w.reg68k[k] = 0x68000000u + 0x01010101u * k;
+    for (k = 0; k < 4; k++)
+        w.args[k] = 0xA5000000u + k;
+    if (ssh_exec(&w, SSH_R_SAVE) != 0x52455355u || w.n_get != 1 || w.n_cup != 1 || w.n_set != 1)
+        ssh_fail("wrong result or calls", SSH_R_SAVE);
+    for (k = 0; k < 17; k++)
+        if (w.reg68k[k] != 0x68000000u + 0x01010101u * k)
+            ssh_fail("a 68K register did not come back", SSH_R_SAVE);
+    if (w.caller_slot != SSH_R_TOC || w.end_toc != SSH_R_TOC)
+        ssh_fail("r2 is not kept", SSH_R_SAVE);
+    g_hook_returned = 1;
+}
+
+static void case_sndshared_routine(void)
+{
+    ssh_world w;
+
+    memset(&w, 0, sizeof w);
+    if (ssh_exec(&w, 0xC180u) != 0 || w.n_opened != 0 || w.n_chan != 0)
+        ssh_fail("TryRomBeep must return 0 and do nothing", 0xC180u);
+    ssh_preload(3, 2, 0);
+    ssh_preload(0, 0, 0);
+    ssh_preload(3, 2, 0x102u);
+    ssh_preload(3, 2, 0x201u);
+    g_hook_returned = 1;
+}
+
+static void case_sndshared_real_ok(void)
+{
+    ch_buf d, r, wd, wr;
+
+    if (!fbb20_read_pair("sndshared_real_ok", "/build/b12ops/SoundShared_in.data",
+                         "/build/b12ops/SoundShared_out.data", &d, &wd)
+        || !fbb20_read_pair("sndshared_real_ok", "/build/b12ops/SoundShared_in.rsrc",
+                            "/build/b12ops/SoundShared_out.rsrc", &r, &wr))
+        return;
+    ch_stage4b_test_sound_shared_patch(&d, &r, NULL, NULL, NULL, NULL);
+    ch_stage4b_test_sound_shared_patch(&d, &r, NULL, NULL, NULL, NULL);
+    if (d.len != wd.len || memcmp(d.p, wd.p, d.len) != 0 || r.len != wr.len || memcmp(r.p, wr.p, r.len) != 0) {
+        fprintf(stderr, "sndshared_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ sound_output_rate
+ * A synthetic SoundBundle: "Sound" (a PEF whose code section ends it) with "SoundLib" behind, and the two cfrg
+ * records that name the boundary. */
+#define SRT_CODE_OFF 0x80u
+#define SRT_CODE_LEN 0x1D470u
+#define SRT_OLD_LEN (SRT_CODE_OFF + SRT_CODE_LEN)
+#define SRT_NEW_LEN ((SRT_OLD_LEN + 33u * 4u + 15u) & ~15u)
+#define SRT_LIB_LEN 0x930u
+
+static const uint32_t srt_added[33] = {
+    0x3C606372u, 0x60636174u, 0x80810074u, 0x4BFFFFD9u, 0x80410014u, 0x2C030000u,
+    0x4082002Cu, 0x80810074u, 0x81810068u, 0x908C003Cu, 0x908C0020u, 0x806C000Cu,
+    0x2C030000u, 0x41820008u, 0x4BFF12ACu, 0x90610038u, 0x4BFF12C4u, 0x80810074u,
+    0x3CA0AC44u, 0x7C042800u, 0x4182000Cu, 0x81610074u, 0x4BFF10F4u, 0x3860FF1Fu,
+    0x90610038u, 0x4BFF12BCu,
+    /* the guard at 0x1D4D8: source 0 gets -205 at 0xE76C, any other goes on at 0xE754 */
+    0x8061006Cu, 0x2C030000u, 0x4182000Cu, 0x81810068u, 0x4BFF126Cu, 0x3860FF33u,
+    0x4BFF127Cu,
+};
+
+/* OpenOutputDevice from 0x8C14 as D11E4 has it (from the listing): the search (30 words), the look-up (15). */
+static const uint32_t srt_open[45] = {
+    0x38800000u, 0x90810040u, 0x80A10038u, 0x80C50000u, 0x90C10044u, 0x80E10044u,
+    0x2C070000u, 0x41820050u, 0x81010044u, 0x81280004u, 0x91210048u, 0x81410048u,
+    0x816A0004u, 0x81810068u, 0x7C8B6040u, 0x40860014u, 0x80610048u, 0x80830000u,
+    0x90810040u, 0x48000020u, 0x80A10044u, 0x80C50000u, 0x90C10044u, 0x80E10044u,
+    0x2F070000u, 0x419A0008u, 0x4BFFFFB8u, 0x81010040u, 0x2B880000u, 0x409E011Cu,
+    0x81210068u, 0x28090000u, 0x40820034u, 0x38610068u, 0x48013A3Du, 0x80410014u,
+    0xB061004Cu, 0xA881004Cu, 0x2C040000u, 0x41820018u, 0x8062FF10u, 0x30630778u,
+    0x48014485u, 0x80410014u, 0x48000150u,
+};
+
+/* Every branch of the patched routine that leaves its block, and where it must land. */
+static const uint32_t srt_targets[6][2] = {
+    { 0x8C1Cu, 0x8C50u }, /* a device was named: search */
+    { 0x8C24u, 0x1C6D8u }, /* bl: the default look-up */
+    { 0x8C38u, 0x8C50u }, /* looked up: search */
+    { 0x8C44u, 0x1D140u }, /* bl: DebugStr */
+    { 0x8C4Cu, 0x8E14u }, /* look-up failed: leave */
+    { 0x8CC4u, 0x8DA4u }, /* found in the list: use it */
+};
+
+/* The patched words, derived from D11E4's: the blocks change places and the branches above are aimed again. */
+static uint32_t srt_open_after(uint32_t k)
+{
+    uint32_t w = k < 15u ? srt_open[30u + k] : srt_open[k - 15u], at = 0x8C14u + 4u * k, j;
+
+    for (j = 0; j < 6u; j++)
+        if (srt_targets[j][0] == at)
+            w = (w >> 26) == 16u ? ((w & 0xFFFF0003u) | ((srt_targets[j][1] - at) & 0xFFFCu))
+                                 : ((w & 0xFC000003u) | ((srt_targets[j][1] - at) & 0x03FFFFFCu));
+    return w;
+}
+
+enum { SRT_GOOD, SRT_SITE, SRT_GLUE, SRT_CFRG, SRT_OPEN, SRT_UNKNOWN };
+
+static void srt_forks(ch_buf *d, ch_buf *r, int fault, int after)
+{
+    uint32_t len = after ? SRT_NEW_LEN : SRT_OLD_LEN, code_len = SRT_CODE_LEN + (after ? 33u * 4u : 0u), k;
+    uint8_t *p;
+
+    ch_buf_init(d);
+    ch_buf_zero(d, len + SRT_LIB_LEN);
+    p = d->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 1);
+    put16(p + 34, 1);
+    ae_sechdr(p + 40, code_len, code_len, code_len, SRT_CODE_OFF, 0);
+    put32(p + SRT_CODE_OFF + 0xE5B8u, after ? 0x4800EEB8u : 0x81610074u);
+    put32(p + SRT_CODE_OFF + 0x1D454u, fault == SRT_GLUE ? 0x3D820002u : 0x3D820001u);
+    if (fault == SRT_SITE)
+        p[SRT_CODE_OFF + 0xE5B8u + 3] ^= 0x01;
+    put32(p + SRT_CODE_OFF + 0xE750u, after ? 0x4800ED88u : 0x81810068u);
+    if (fault == SRT_UNKNOWN)
+        p[SRT_CODE_OFF + 0xE750u + 3] ^= 0x01;
+    for (k = 0; k < 45u; k++)
+        put32(p + SRT_CODE_OFF + 0x8C14u + 4u * k, after ? srt_open_after(k) : srt_open[k]);
+    if (fault == SRT_OPEN)
+        p[SRT_CODE_OFF + 0x8CC4u + 3] ^= 0x01; /* the last of the 45 */
+    for (k = 0; after && k < 33u; k++)
+        put32(p + SRT_OLD_LEN + 4u * k, srt_added[k]);
+    memset(p + len, 0x5A, SRT_LIB_LEN);
+
+    ch_buf_init(r);
+    ch_buf_zero(r, 64);
+    put32(r->p + 8, 0);
+    put32(r->p + 12, len);
+    put32(r->p + 36, 0xFFFFFFFFu); /* so that (0, length) stands only at 8 */
+    put32(r->p + 40, len);
+    put32(r->p + 44, fault == SRT_CFRG ? SRT_LIB_LEN + 1u : SRT_LIB_LEN);
+}
+
+/* bad_hash: 0 data input, 1 data result, 2 resource input, 3 resource result pinned to a hash nothing has */
+static void srt_run(int fault, int bad_hash, int runs)
+{
+    ch_buf d, r, wd, wr;
+    char in[65], out[65], rin[65], rout[65];
+    int i;
+
+    srt_forks(&wd, &wr, SRT_GOOD, 1);
+    srt_forks(&d, &r, fault, 0);
+    ch_sha256_hex(d.p, d.len, in);
+    ch_sha256_hex(r.p, r.len, rin);
+    ch_sha256_hex(wd.p, wd.len, out);
+    ch_sha256_hex(wr.p, wr.len, rout);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_sound_rate_patch(&d, &r, bad_hash == 0 ? NO_SHA : in, bad_hash == 1 ? NO_SHA : out,
+                                         bad_hash == 2 ? NO_SHA : rin, bad_hash == 3 ? NO_SHA : rout);
+    if (d.len != wd.len || memcmp(d.p, wd.p, d.len) != 0 || r.len != wr.len || memcmp(r.p, wr.p, r.len) != 0) {
+        fprintf(stderr, "sound output rate: not the expected forks\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+static void case_sndrate_patch_ok(void) { srt_run(SRT_GOOD, -1, 1); }
+static void case_sndrate_twice(void) { srt_run(SRT_GOOD, -1, 2); }
+static void case_sndrate_wrong_hash(void) { srt_run(SRT_GOOD, 0, 1); }
+static void case_sndrate_wrong_rsrc_hash(void) { srt_run(SRT_GOOD, 2, 1); }
+static void case_sndrate_wrong_result(void) { srt_run(SRT_GOOD, 1, 1); }
+static void case_sndrate_wrong_rsrc_result(void) { srt_run(SRT_GOOD, 3, 1); }
+static void case_sndrate_wrong_site(void) { srt_run(SRT_SITE, -1, 1); }
+static void case_sndrate_wrong_glue(void) { srt_run(SRT_GLUE, -1, 1); }
+static void case_sndrate_wrong_cfrg(void) { srt_run(SRT_CFRG, -1, 1); }
+
+static void case_sndrate_wrong_open(void) { srt_run(SRT_OPEN, -1, 1); }
+static void case_sndrate_wrong_default(void) { srt_run(SRT_UNKNOWN, -1, 1); }
+
+/* The patched OpenOutputDevice from 0x8C14, run word by word until it opens a new instance (0x8CC8), takes one of
+ * the list (0x8DA4) or gives up (0x8E14). Stubs: the default look-up and DebugStr. */
+typedef struct {
+    uint32_t named, deflt; /* the device asked for (0 = the default); what the look-up answers (0 = it fails) */
+    uint32_t noted[2];     /* the components of the open outputs, 0 = no more */
+    int after;
+} srt_world;
+
+static uint32_t srt_route(const srt_world *w, uint32_t *instance)
+{
+    /* memory: 0x100.. the stack frame, 0x200 ExpandMem's list head, two records of 16 words: link, note; a note:
+     * instance, component */
+    uint32_t mem[0x200] = { 0 }, r[32] = { 0 }, pc = 0x8C14u, steps, k, lt = 0, eq = 0;
+    uint32_t cr_eq[8] = { 0 };
+
+    r[1] = 0x400u;
+    r[2] = 0x700u;
+    mem[(0x400u + 56u) / 4] = 0x200u;
+    mem[(0x400u + 104u) / 4] = w->named;
+    for (k = 0; k < 2u && w->noted[k] != 0; k++) {
+        uint32_t rec = 0x240u + 0x40u * k, note = 0x2C0u + 0x10u * k;
+        mem[(k == 0 ? 0x200u : 0x240u) / 4] = rec;
+        mem[(rec + 4) / 4] = note;
+        mem[note / 4] = 0x9000u + k;
+        mem[(note + 4) / 4] = w->noted[k];
+    }
+    for (steps = 0; steps < 400u; steps++) {
+        uint32_t i, op, rd, ra, simm, next, at;
+        if (pc == 0x8CC8u || pc == 0x8DA4u || pc == 0x8E14u) {
+            *instance = mem[(0x400u + 64u) / 4];
+            return pc;
+        }
+        if (pc < 0x8C14u || pc >= 0x8CC8u)
+            break;
+        k = (pc - 0x8C14u) / 4u;
+        i = w->after ? srt_open_after(k) : srt_open[k];
+        op = i >> 26;
+        rd = (i >> 21) & 31u;
+        ra = (i >> 16) & 31u;
+        simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : (i & 0xFFFFu);
+        next = pc + 4u;
+        at = ((ra ? r[ra] : 0) + simm) & 0x7FFu;
+        if (op == 14 || op == 12) {
+            r[rd] = (ra || op == 12 ? r[ra] : 0) + simm;
+        } else if (op == 32) {
+            r[rd] = mem[at / 4];
+        } else if (op == 36) {
+            mem[at / 4] = r[rd];
+        } else if (op == 44) {
+            mem[at / 4] = r[rd] << 16;
+        } else if (op == 42) {
+            r[rd] = (uint32_t)(int32_t)(int16_t)(mem[at / 4] >> 16);
+        } else if ((op == 11 || op == 10) && (rd & 3u) == 0) {
+            cr_eq[rd >> 2] = r[ra] == (op == 10 ? (i & 0xFFFFu) : simm);
+        } else if (op == 31 && ((i >> 1) & 0x3FFu) == 32 && (rd & 3u) == 0) {
+            cr_eq[rd >> 2] = r[ra] == r[(i >> 11) & 31u];
+        } else if (op == 16 && (rd == 12u || rd == 4u) && (ra & 3u) == 2u) { /* beq, bne */
+            eq = cr_eq[ra >> 2];
+            lt = rd == 12u ? eq : (uint32_t)!eq;
+            if (lt)
+                next = pc + (simm & ~3u);
+        } else if (op == 18) {
+            uint32_t d = i & 0x03FFFFFCu, to = pc + ((d & 0x02000000u) ? (d | 0xFC000000u) : d);
+            if ((i & 1u) == 0) {
+                next = to;
+            } else {
+                if (to == 0x1C6D8u) {
+                    if (mem[(0x400u + 104u) / 4] != 0 || r[3] != 0x400u + 104u)
+                        break;
+                    mem[(0x400u + 104u) / 4] = w->deflt;
+                    r[3] = w->deflt ? 0 : 0xFFFFF82Cu;
+                } else if (to != 0x1D140u) {
+                    break;
+                }
+                for (k = 4; k <= 12u; k++)
+                    r[k] = 0xDEAD0000u + k;
+                if (to == 0x1D140u)
+                    r[3] = 0xDEAD0003u;
+            }
+        } else {
+            break;
+        }
+        pc = next;
+    }
+    fprintf(stderr, "sound output route: lost at 0x%x\n", (unsigned)pc);
+    exit(2);
+}
+
+static void srt_expect(int after, uint32_t named, uint32_t deflt, uint32_t first, uint32_t second, uint32_t end,
+                       uint32_t instance)
+{
+    srt_world w;
+    uint32_t got = 0xFFFFFFFFu, pc;
+
+    w.after = after;
+    w.named = named;
+    w.deflt = deflt;
+    w.noted[0] = first;
+    w.noted[1] = second;
+    pc = srt_route(&w, &got);
+    if (pc != end || (end == 0x8DA4u && got != instance)) {
+        fprintf(stderr, "sound output route: ended at 0x%x with 0x%x\n", (unsigned)pc, (unsigned)got);
+        exit(2);
+    }
+}
+
+static void case_sndrate_route(void)
+{
+    srt_expect(1, 0x22u, 0, 0x11u, 0x22u, 0x8DA4u, 0x9001u); /* named, open */
+    srt_expect(1, 0x33u, 0, 0x11u, 0x22u, 0x8CC8u, 0);       /* named, not open */
+    srt_expect(1, 0, 0x22u, 0x11u, 0x22u, 0x8DA4u, 0x9001u); /* default, open: the shared one */
+    srt_expect(1, 0, 0x11u, 0x11u, 0, 0x8DA4u, 0x9000u);
+    srt_expect(1, 0, 0x33u, 0x11u, 0x22u, 0x8CC8u, 0);       /* default, not open */
+    srt_expect(1, 0, 0x33u, 0, 0, 0x8CC8u, 0);               /* nothing open */
+    srt_expect(1, 0, 0, 0x11u, 0, 0x8E14u, 0);               /* the look-up fails */
+    srt_expect(0, 0x22u, 0, 0x11u, 0x22u, 0x8DA4u, 0x9001u); /* D11E4: the same when named */
+    srt_expect(0, 0, 0x22u, 0x11u, 0x22u, 0x8CC8u, 0);       /* D11E4: "default" never finds the open one */
+    g_hook_returned = 1;
+}
+
+static void case_sndrate_real_ok(void)
+{
+    ch_buf d, r, wd, wr;
+
+    if (!fbb20_read_pair("sndrate_real_ok", "/build/b12ops/SoundRate_in.data", "/build/b12ops/SoundRate_out.data",
+                         &d, &wd)
+        || !fbb20_read_pair("sndrate_real_ok", "/build/b12ops/SoundRate_in.rsrc",
+                            "/build/b12ops/SoundRate_out.rsrc", &r, &wr))
+        return;
+    ch_stage4b_test_sound_rate_patch(&d, &r, NULL, NULL, NULL, NULL);
+    ch_stage4b_test_sound_rate_patch(&d, &r, NULL, NULL, NULL, NULL);
+    if (d.len != wd.len || memcmp(d.p, wd.p, d.len) != 0 || r.len != wr.len || memcmp(r.p, wr.p, r.len) != 0) {
+        fprintf(stderr, "sndrate_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ resources_map_changed (F-66)
+ * A synthetic Resources: the ten words the operation replaces. The code the operation appends is then run word
+ * by word against a small file record and resource directory, with stubs for the calls it makes. */
+#define RM_CODE_OFF 0x80u
+#define RM_CODE_LEN 0x11BC4u
+#define RM_DATA_OFF (RM_CODE_OFF + RM_CODE_LEN + 12u)
+#define RM_NSITES 10u
+#define RM_SP 0x2000u
+#define RM_REC 0x3000u
+#define RM_DIR 0x3100u
+#define RM_TYPE1 0x3200u
+#define RM_TYPE2 0x3240u
+#define RM_ENT(k) (0x3300u + 0x40u * (k))
+#define RM_R2 0x22220000u
+#define RM_LR 0x5A5A5A5Cu
+/* the patched synthetic fork; its hash is that of the bytes the behaviour cases below run */
+#define RM_SYN_OUT_SHA256 "2e8f93c6fd38759f75ac2f3a8319e83391bd02e7815c540b84c2c9c6a2fa3c88"
+
+static const uint32_t rm_at[RM_NSITES] = { 0x1E30u, 0x1490u, 0x1F08u, 0x1D64u, 0x1FF0u,
+                                          0xA410u, 0xA434u, 0xA78Cu, 0x292Cu, 0x99B8u };
+static const uint32_t rm_old[RM_NSITES] = { 0x80610040u, 0x80610038u, 0xB0610040u, 0x80610068u, 0x90610038u,
+                                           0x48007069u, 0xB0610038u, 0x80610058u, 0x4800EB35u, 0x480009DDu };
+enum { RM_CHANGED, RM_ATTRS, RM_INFO, RM_ADD, RM_REMOVE, RM_SETATTR, RM_UPDATED, RM_NEWFILE, RM_CLOSE, RM_TERM };
+
+static void rm_fork(ch_buf *f, int bad_site)
+{
+    unsigned k;
+    uint8_t *p;
+
+    ch_buf_init(f);
+    ch_buf_zero(f, RM_DATA_OFF + 0x40u);
+    p = f->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, RM_CODE_LEN, RM_CODE_LEN, RM_CODE_LEN, RM_CODE_OFF, 0);
+    ae_sechdr(p + 68, 0x40u, 0x40u, 0x40u, RM_DATA_OFF, 1);
+    for (k = 0; k < RM_NSITES; k++)
+        put32(p + RM_CODE_OFF + rm_at[k], rm_old[k] ^ (bad_site == (int)k ? 4u : 0u));
+}
+
+static void rm_patch(ch_buf *f, int bad_site, int bad_hash, int runs)
+{
+    char in[65];
+    int i;
+
+    rm_fork(f, bad_site);
+    ch_sha256_hex(f->p, f->len, in);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_map_changed(f, bad_hash == 0 ? NO_SHA : in, bad_hash == 1 ? NO_SHA : RM_SYN_OUT_SHA256);
+    g_hook_returned = 1;
+}
+
+static void rm_run_patch(int bad_site, int bad_hash, int runs)
+{
+    ch_buf f;
+
+    rm_patch(&f, bad_site, bad_hash, runs);
+}
+
+static void rm_fail(const char *what, uint32_t at)
+{
+    fprintf(stderr, "map changed: %s at 0x%x\n", what, (unsigned)at);
+    exit(2);
+}
+
+/* where the branch at a site leads */
+static uint32_t rm_stub(const ch_buf *f, unsigned site)
+{
+    uint32_t i = ch_rd32(f->p + RM_CODE_OFF + rm_at[site]), d = i & 0x03FFFFFCu;
+
+    if ((i >> 26) != 18u || (i & 3u) != 1u)
+        rm_fail("the site is not a bl", rm_at[site]);
+    return rm_at[site] + ((d & 0x02000000u) ? (d | 0xFC000000u) : d);
+}
+
+static void case_rsrcmap_patch_ok(void)
+{
+    ch_buf f;
+    unsigned k;
+
+    rm_patch(&f, -1, -1, 1);
+    if (ch_rd32(f.p + 40 + 16) != RM_CODE_LEN + 480u || rm_stub(&f, RM_CHANGED) != RM_CODE_LEN)
+        rm_fail("unexpected code section", ch_rd32(f.p + 40 + 16));
+    for (k = 1; k < RM_NSITES; k++)
+        if (rm_stub(&f, k) <= rm_stub(&f, k - 1u) || rm_stub(&f, k) >= RM_CODE_LEN + 480u)
+            rm_fail("a stub out of place", rm_at[k]);
+}
+static void case_rsrcmap_twice(void) { rm_run_patch(-1, -1, 2); }
+static void case_rsrcmap_wrong_hash(void) { rm_run_patch(-1, 0, 1); }
+static void case_rsrcmap_wrong_result(void) { rm_run_patch(-1, 1, 1); }
+static void case_rsrcmap_wrong_changed(void) { rm_run_patch(RM_CHANGED, -1, 1); }
+static void case_rsrcmap_wrong_attrs(void) { rm_run_patch(RM_ATTRS, -1, 1); }
+static void case_rsrcmap_wrong_info(void) { rm_run_patch(RM_INFO, -1, 1); }
+static void case_rsrcmap_wrong_add(void) { rm_run_patch(RM_ADD, -1, 1); }
+static void case_rsrcmap_wrong_remove(void) { rm_run_patch(RM_REMOVE, -1, 1); }
+static void case_rsrcmap_wrong_setattr(void) { rm_run_patch(RM_SETATTR, -1, 1); }
+static void case_rsrcmap_wrong_updated(void) { rm_run_patch(RM_UPDATED, -1, 1); }
+static void case_rsrcmap_wrong_newfile(void) { rm_run_patch(RM_NEWFILE, -1, 1); }
+static void case_rsrcmap_wrong_close(void) { rm_run_patch(RM_CLOSE, -1, 1); }
+static void case_rsrcmap_wrong_term(void) { rm_run_patch(RM_TERM, -1, 1); }
+
+typedef struct {
+    uint8_t mem[0x4000];
+    uint32_t r[32], lr;
+    uint32_t written[8]; /* entries given to WriteResourceToContain, in order */
+    unsigned n_written, n_update;
+    struct { uint32_t type; uint16_t id; uint8_t indexed; uint8_t tag; } rec[16]; /* the container's records (F-68) */
+    unsigned n_rec, n_setinfo, fail_setinfo; /* fail_setinfo: which SetResourceInfo call fails */
+} rm_world;
+
+/* the container's index: one record per (type, ID), as CoreResources' binary tree keeps it */
+static int rm_record(const rm_world *w, uint32_t type, uint16_t id)
+{
+    unsigned k;
+
+    for (k = 0; k < w->n_rec; k++)
+        if (w->rec[k].indexed && w->rec[k].type == type && w->rec[k].id == id)
+            return (int)k;
+    return -1;
+}
+
+static uint32_t rm_get(const rm_world *w, uint32_t at, unsigned n)
+{
+    uint32_t v = 0;
+    unsigned k;
+
+    if (at > sizeof w->mem - 4u)
+        rm_fail("bad load", at);
+    for (k = 0; k < n; k++)
+        v = (v << 8) | w->mem[at + k];
+    return v;
+}
+
+static void rm_set(rm_world *w, uint32_t at, uint32_t v, unsigned n)
+{
+    unsigned k;
+
+    if (at > sizeof w->mem - 4u)
+        rm_fail("bad store", at);
+    for (k = 0; k < n; k++)
+        w->mem[at + k] = (uint8_t)(v >> (8u * (n - 1u - k)));
+}
+
+/* Run from `pc` until the code returns (RM_LR) or leaves for another function of the library; answers that
+ * address. */
+static uint32_t rm_exec(rm_world *w, const ch_buf *f, uint32_t pc)
+{
+    uint32_t *r = w->r;
+    int eq = 0, lt = 0, gt = 0;
+    unsigned steps, k;
+
+    for (steps = 0; steps < 100000u; steps++) {
+        uint32_t i, op, rd, ra, rb, simm, uimm, xo, next = pc + 4u;
+
+        if (pc == RM_LR || pc == 0x11460u || pc == 0x11478u || pc == 0xA394u || pc == 0x8DA0u || pc == 0x4D04u)
+            return pc;
+        if (pc < RM_CODE_LEN || RM_CODE_OFF + pc + 4u > f->len)
+            rm_fail("left the appended code", pc);
+        i = ch_rd32(f->p + RM_CODE_OFF + pc);
+        op = i >> 26;
+        rd = (i >> 21) & 31u;
+        ra = (i >> 16) & 31u;
+        rb = (i >> 11) & 31u;
+        xo = (i >> 1) & 0x3FFu;
+        uimm = i & 0xFFFFu;
+        simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : uimm;
+        if (i == 0x7C0802A6u) {
+            r[0] = w->lr;
+        } else if (i == 0x7C0803A6u) {
+            w->lr = r[0];
+        } else if (i == 0x4E800020u) {
+            next = w->lr;
+        } else if (i == 0x4C820020u) {
+            if (!eq)
+                next = w->lr;
+        } else if (i == 0x4D820020u) {
+            if (eq)
+                next = w->lr;
+        } else if (op == 14) {
+            r[rd] = (ra ? r[ra] : 0) + simm;
+        } else if (op == 24) {
+            r[ra] = r[rd] | uimm;
+        } else if (op == 28) {
+            r[ra] = r[rd] & uimm;
+            eq = r[ra] == 0;
+        } else if (op == 32) {
+            r[rd] = rm_get(w, r[ra] + simm, 4);
+        } else if (op == 34) {
+            r[rd] = rm_get(w, r[ra] + simm, 1);
+        } else if (op == 36) {
+            rm_set(w, r[ra] + simm, r[rd], 4);
+        } else if (op == 37) {
+            rm_set(w, r[ra] + simm, r[rd], 4);
+            r[ra] += simm;
+        } else if (op == 38) {
+            rm_set(w, r[ra] + simm, r[rd], 1);
+        } else if (op == 42) {
+            uint32_t v = rm_get(w, r[ra] + simm, 2);
+            r[rd] = (v & 0x8000u) ? (v | 0xFFFF0000u) : v;
+        } else if (op == 44) {
+            rm_set(w, r[ra] + simm, r[rd], 2);
+        } else if (op == 20 || op == 21) { /* rlwimi, rlwinm */
+            uint32_t sh = rb, mb = (i >> 6) & 31u, me = (i >> 1) & 31u;
+            uint32_t rot = sh ? (r[rd] << sh) | (r[rd] >> (32u - sh)) : r[rd];
+            uint32_t from = 0xFFFFFFFFu >> mb, to = 0xFFFFFFFFu << (31u - me);
+            uint32_t m = mb <= me ? (from & to) : (from | to);
+            r[ra] = (rot & m) | (op == 20 ? (r[ra] & ~m) : 0u);
+        } else if (op == 31 && xo == 444) {
+            r[ra] = r[rd] | r[rb];
+        } else if (op == 31 && xo == 922) {
+            r[ra] = (r[rd] & 0x8000u) ? (r[rd] | 0xFFFF0000u) : (r[rd] & 0xFFFFu);
+            if (i & 1u)
+                eq = r[ra] == 0;
+        } else if (op == 31 && rd == 0 && (xo == 0 || xo == 32)) { /* cmpw, cmplw */
+            uint32_t flip = xo == 0 ? 0x80000000u : 0u;
+
+            eq = r[ra] == r[rb];
+            lt = (r[ra] ^ flip) < (r[rb] ^ flip);
+            gt = (r[ra] ^ flip) > (r[rb] ^ flip);
+        } else if ((op == 10 || op == 11) && rd == 0) { /* cmplwi, cmpwi */
+            uint32_t flip = op == 11 ? 0x80000000u : 0u, v = op == 11 ? simm : uimm;
+
+            eq = r[ra] == v;
+            lt = (r[ra] ^ flip) < (v ^ flip);
+            gt = (r[ra] ^ flip) > (v ^ flip);
+        } else if (op == 16 && (i >> 16) == 0x4180u) {
+            if (lt)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4181u) {
+            if (gt)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4182u) {
+            if (eq)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4082u) {
+            if (!eq)
+                next = pc + simm;
+        } else if (op == 18) {
+            uint32_t d = i & 0x03FFFFFCu, to = pc + ((d & 0x02000000u) ? (d | 0xFC000000u) : d), res = 0;
+
+            if ((i & 1u) == 0) {
+                next = to;
+            } else if (to >= RM_CODE_LEN) { /* a routine of the appended code */
+                w->lr = pc + 4u;
+                next = to;
+            } else {
+                if (to == 0xA610u) { /* RsrcFile_IsReadOnly */
+                    if (r[3] != RM_REC)
+                        rm_fail("unexpected record", pc);
+                    res = (rm_get(w, r[3] + 24u, 1) & 0x80u) != 0 || rm_get(w, r[3], 4) == 100u;
+                } else if (to == 0x8834u) { /* WriteResourceToContain: takes the committed data */
+                    if (r[3] != RM_DIR || w->n_written >= 8u || (rm_get(w, r[4] + 6u, 2) & 2u) != 0
+                        || rm_get(w, r[4] + 20u, 4) == 0)
+                        rm_fail("unexpected WriteResourceToContain arguments", pc);
+                    w->written[w->n_written++] = r[4];
+                    rm_set(w, r[4] + 20u, 0, 4);
+                } else if (to == 0x11310u) { /* RMCUpdateResFile glue: the caller's r2 to 20(r1) */
+                    if (r[3] != 0xC0DEu)
+                        rm_fail("unexpected RMCUpdateResFile argument", pc);
+                    rm_set(w, r[1] + 20u, r[2], 4);
+                    r[2] = 0xDEAD0002u;
+                    w->n_update++;
+                } else if (to == 0x112E0u) { /* RMCFindResourceByID glue */
+                    int n = rm_record(w, r[4], (uint16_t)r[5]);
+
+                    if (r[3] != 0xC0DEu)
+                        rm_fail("unexpected RMCFindResourceByID container", pc);
+                    if (n >= 0)
+                        rm_set(w, r[6], 0x1000u + (uint32_t)n, 4);
+                    res = n >= 0 ? 0u : 0x0000FF40u; /* -192, as the low half */
+                    rm_set(w, r[1] + 20u, r[2], 4);
+                    r[2] = 0xDEAD0002u;
+                } else if (to == 0x11748u) { /* RMCSetResourceInfo glue: a second record of a key is dropped */
+                    unsigned n = r[4] - 0x1000u;
+
+                    if (r[3] != 0xC0DEu || n >= w->n_rec || r[6] != 0)
+                        rm_fail("unexpected RMCSetResourceInfo arguments", pc);
+                    if (++w->n_setinfo == w->fail_setinfo) {
+                        res = 0xFFFFFF3Au;
+                    } else if (w->rec[n].id != (uint16_t)r[5]) {
+                        w->rec[n].indexed = rm_record(w, w->rec[n].type, (uint16_t)r[5]) < 0;
+                        w->rec[n].id = (uint16_t)r[5];
+                    }
+                    rm_set(w, r[1] + 20u, r[2], 4);
+                    r[2] = 0xDEAD0002u;
+                } else {
+                    rm_fail("unknown call", pc);
+                }
+                w->lr = pc + 4u;
+                rm_set(w, r[1] + 8u, 0xDEAD0008u, 4); /* a callee's frame may write here */
+                for (k = 4; k <= 12u; k++)
+                    r[k] = 0xDEAD0000u + k;
+                r[0] = 0xDEAD0000u;
+                r[3] = res;
+            }
+        } else {
+            rm_fail("unknown instruction", pc);
+        }
+        pc = next;
+    }
+    rm_fail("no end", pc);
+    return 0;
+}
+
+static void rm_reset(rm_world *w, uint8_t attrs)
+{
+    unsigned k;
+
+    memset(w, 0, sizeof *w);
+    for (k = 0; k < 32u; k++)
+        w->r[k] = 0xBAD00000u + k;
+    w->r[1] = RM_SP;
+    w->r[2] = RM_R2;
+    w->lr = RM_LR;
+    rm_set(w, RM_REC, 3, 4);
+    rm_set(w, RM_REC + 4u, 0xC0DEu, 4);
+    rm_set(w, RM_REC + 20u, RM_DIR, 4);
+    rm_set(w, RM_REC + 24u, attrs, 1);
+}
+
+static uint8_t rm_attrs(const rm_world *w) { return w->mem[RM_REC + 24u]; }
+
+/* one marking stub: where the record and the result are, and the bits it sets */
+static void rm_mark(const ch_buf *f, unsigned site, uint32_t rec_at, uint32_t err_at, uint8_t bits)
+{
+    static rm_world w;
+    uint32_t err;
+
+    for (err = 0; err < 2u; err++) {
+        uint32_t code = err ? 0xFFFFFF3Au : 0u; /* -198 */
+
+        rm_reset(&w, 0x80u);
+        rm_set(&w, RM_SP + rec_at, RM_REC, 4);
+        if (site == RM_INFO || site == RM_REMOVE)
+            w.r[3] = code;
+        else if (site != RM_ADD)
+            rm_set(&w, RM_SP + err_at, code, 4);
+        else
+            rm_set(&w, RM_SP + 104u, 0x4321u, 4);
+        if (rm_exec(&w, f, rm_stub(f, site)) != RM_LR || w.r[1] != RM_SP || w.r[2] != RM_R2)
+            rm_fail("a marking stub must return", rm_at[site]);
+        if (rm_attrs(&w) != ((err && site != RM_ADD) ? 0x80u : (0x80u | bits)))
+            rm_fail("the wrong attributes", rm_at[site]);
+        if (site == RM_ADD ? w.r[3] != 0x4321u : (site != RM_INFO && w.r[3] != code))
+            rm_fail("r3 must be as the replaced instruction leaves it", rm_at[site]);
+        if (site == RM_INFO && rm_get(&w, RM_SP + 64u, 2) != (code & 0xFFFFu))
+            rm_fail("the result must be stored", rm_at[site]);
+        if (site == RM_REMOVE && rm_get(&w, RM_SP + 56u, 4) != code)
+            rm_fail("the result must be stored", rm_at[site]);
+    }
+}
+
+static void rm_entry(rm_world *w, unsigned k, unsigned next, uint16_t attrs, uint32_t committed, int removed,
+                     int added)
+{
+    uint32_t e = RM_ENT(k);
+
+    rm_set(w, e + 6u, attrs, 2);
+    rm_set(w, e + 20u, committed, 4);
+    rm_set(w, e + 29u, (uint32_t)removed, 1);
+    rm_set(w, e + 30u, (uint32_t)added, 1);
+    rm_set(w, e + 32u, next, 4);
+}
+
+/* two types: written (clean), changed only, removed, added; then written but changed again */
+static void rm_directory(rm_world *w)
+{
+    rm_set(w, RM_DIR + 4u, RM_TYPE1, 4);
+    rm_set(w, RM_TYPE1 + 4u, RM_ENT(0), 4);
+    rm_set(w, RM_TYPE1 + 12u, RM_TYPE2, 4);
+    rm_set(w, RM_TYPE2 + 4u, RM_ENT(4), 4);
+    rm_entry(w, 0, RM_ENT(1), 0x20u, 0xAAAAu, 0, 0);
+    rm_entry(w, 1, RM_ENT(2), 0x02u, 0, 0, 0);
+    rm_entry(w, 2, RM_ENT(3), 0, 0xAAAAu, 1, 0);
+    rm_entry(w, 3, 0, 0, 0xAAAAu, 0, 1);
+    rm_entry(w, 4, 0, 0x22u, 0xAAAAu, 0, 0);
+}
+
+static void rm_flush_case(const ch_buf *f, unsigned site, uint8_t attrs, uint32_t word0, int empty)
+{
+    static rm_world w;
+    const int ro = (attrs & 0x80u) != 0 || word0 == 100u;
+    unsigned k;
+
+    rm_reset(&w, attrs);
+    rm_set(&w, RM_REC, word0, 4);
+    if (!empty)
+        rm_directory(&w);
+    if (site == RM_CLOSE)
+        rm_set(&w, RM_SP + 56u, RM_REC, 4);
+    else
+        w.r[3] = RM_REC;
+    if (rm_exec(&w, f, rm_stub(f, site)) != RM_LR || w.r[1] != RM_SP || w.r[2] != RM_R2)
+        rm_fail("the flush must return with r1 and r2 as before", rm_at[site]);
+    for (k = 28; k <= 31u; k++)
+        if (w.r[k] != 0xBAD00000u + k)
+            rm_fail("a saved register was lost", k);
+    if (site == RM_CLOSE && rm_get(&w, RM_SP + 20u, 4) != RM_R2)
+        rm_fail("CloseResFile reloads r2 from 20(r1)", rm_at[site]);
+    if (rm_attrs(&w) != attrs || w.n_update != (ro ? 0u : 1u) || w.n_written != ((ro || empty) ? 0u : 2u))
+        rm_fail("the wrong calls", rm_at[site]);
+    if (w.n_written == 2u && (w.written[0] != RM_ENT(0) || w.written[1] != RM_ENT(4)
+                              || rm_get(&w, RM_ENT(0) + 6u, 2) != 0x20u || rm_get(&w, RM_ENT(4) + 6u, 2) != 0x22u))
+        rm_fail("the wrong entries or entry attributes", rm_at[site]);
+}
+
+static void case_rsrcmap_rules(void)
+{
+    static rm_world w;
+    static const unsigned flush_site[2] = { RM_CLOSE, RM_TERM };
+    ch_buf f;
+    unsigned k;
+
+    rm_patch(&f, -1, -1, 1);
+    rm_mark(&f, RM_CHANGED, 56u, 64u, 0x20u);
+    rm_mark(&f, RM_ATTRS, 60u, 56u, 0x20u);
+    rm_mark(&f, RM_INFO, 56u, 64u, 0x20u);
+    rm_mark(&f, RM_ADD, 60u, 56u, 0x60u);
+    rm_mark(&f, RM_REMOVE, 60u, 56u, 0x60u);
+
+    rm_reset(&w, 0);
+    w.r[4] = 0xE0u;
+    if (rm_exec(&w, &f, rm_stub(&f, RM_SETATTR)) != 0x11478u || w.r[4] != 0x80u || w.lr != RM_LR)
+        rm_fail("the container must not get 0x60", 0x11478u);
+    for (k = 0; k < 2u; k++) {
+        rm_reset(&w, 0xE0u);
+        rm_set(&w, RM_SP + 88u, RM_REC, 4);
+        w.r[3] = k ? 0xFFFFFFC2u : 0u; /* -62 */
+        if (rm_exec(&w, &f, rm_stub(&f, RM_UPDATED)) != RM_LR || rm_attrs(&w) != (k ? 0xE0u : 0x80u)
+            || rm_get(&w, RM_SP + 56u, 2) != (k ? 0xFFC2u : 0u))
+            rm_fail("changed is cleared after a good update only", k);
+    }
+    rm_reset(&w, 0xE4u);
+    rm_set(&w, RM_SP + 56u, RM_REC, 4);
+    rm_set(&w, RM_SP + 88u, 0x4321u, 4);
+    if (rm_exec(&w, &f, rm_stub(&f, RM_NEWFILE)) != RM_LR || rm_attrs(&w) != 0x84u || w.r[3] != 0x4321u)
+        rm_fail("NewFile must mask what it loads", 0);
+
+    /* changed: exactly as before */
+    rm_reset(&w, 0x20u);
+    rm_set(&w, RM_SP + 56u, RM_REC, 4);
+    w.r[3] = 7;
+    if (rm_exec(&w, &f, rm_stub(&f, RM_CLOSE)) != 0x11460u || w.r[3] != 7 || w.r[1] != RM_SP || w.lr != RM_LR
+        || w.n_update != 0)
+        rm_fail("CloseResFile of a changed file must call UpdateResFile", 0x11460u);
+    rm_reset(&w, 0xA0u);
+    w.r[3] = RM_REC;
+    if (rm_exec(&w, &f, rm_stub(&f, RM_TERM)) != 0xA394u || w.r[3] != RM_REC || w.r[1] != RM_SP || w.lr != RM_LR)
+        rm_fail("the end of a program must update a changed file", 0xA394u);
+
+    for (k = 0; k < 2u; k++) {
+        rm_flush_case(&f, flush_site[k], 0x00u, 3, 0);
+        rm_flush_case(&f, flush_site[k], 0x40u, 3, 0);
+        rm_flush_case(&f, flush_site[k], 0x00u, 3, 1);
+        rm_flush_case(&f, flush_site[k], 0x80u, 3, 0);
+        rm_flush_case(&f, flush_site[k], 0x00u, 100, 0);
+    }
+    g_hook_returned = 1;
+}
+
+static void case_rsrcmap_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("rsrcmap_real_ok", "/build/b12ops/MapF66_in.data", "/build/b12ops/MapF66_out.data", &b, &r))
+        return;
+    ch_stage4b_test_map_changed(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "rsrcmap_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ resources_renamed_lookup (F-68)
+ * The same synthetic library (and interpreter) with the seventeen words this operation replaces (the last lookup is the information pass's new ID). */
+#define RN_NSITES 17u
+static const uint32_t rn_at[RN_NSITES] = { 0x7858u, 0x7A80u, 0x78DCu, 0x4FBCu, 0x4CE0u, 0xA3FCu,
+    0x50ECu, 0x5334u, 0x56C8u, 0x57FCu, 0x5934u, 0x5BD8u, 0x5F14u, 0x886Cu, 0x8CB4u, 0x8FC0u, 0x9020u };
+static const uint32_t rn_old[RN_NSITES] = { 0x38C00024u, 0x38C00024u, 0x90CB000Cu, 0xB0A60004u,
+    0x480040C1u, 0x60000000u, 0xA8A80004u, 0xA8A70004u, 0xA8A80004u, 0xA8A70004u, 0xA8A80004u, 0xA8A90004u,
+    0xA8A60004u, 0xA8A60004u, 0xA8A90004u, 0xA8A60004u,
+    0xA8A60004u };
+enum { RN_SIZE, RN_DISPOSE, RN_INIT, RN_SETINFO, RN_MOVE, RN_ERR, RN_LOOK };
+#define RN_SYN_OUT_SHA256 "b2bc061a5338b45053bf3c93a72696b1c55b0d6ae495507a3d00fabc7740c77d"
+#define RN_TYPE_A 0x54455354u
+#define RN_TYPE_B 0x54455854u
+
+static void rn_fork(ch_buf *f, int bad_site)
+{
+    unsigned k;
+    uint8_t *p;
+
+    ch_buf_init(f);
+    ch_buf_zero(f, RM_DATA_OFF + 0x40u);
+    p = f->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, RM_CODE_LEN, RM_CODE_LEN, RM_CODE_LEN, RM_CODE_OFF, 0);
+    ae_sechdr(p + 68, 0x40u, 0x40u, 0x40u, RM_DATA_OFF, 1);
+    for (k = 0; k < RN_NSITES; k++)
+        put32(p + RM_CODE_OFF + rn_at[k], rn_old[k] ^ (bad_site == (int)k ? 4u : 0u));
+}
+
+static void rn_patch_syn(ch_buf *f, int bad_site, int bad_hash, int runs)
+{
+    char in[65];
+    int i;
+
+    rn_fork(f, bad_site);
+    ch_sha256_hex(f->p, f->len, in);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_renamed_lookup(f, bad_hash == 0 ? NO_SHA : in, bad_hash == 1 ? NO_SHA : RN_SYN_OUT_SHA256);
+    g_hook_returned = 1;
+}
+
+static void rn_run_patch(int bad_site, int bad_hash, int runs)
+{
+    ch_buf f;
+
+    rn_patch_syn(&f, bad_site, bad_hash, runs);
+}
+
+static uint32_t rn_stub(const ch_buf *f, unsigned site)
+{
+    uint32_t i = ch_rd32(f->p + RM_CODE_OFF + rn_at[site]), d = i & 0x03FFFFFCu;
+
+    if ((i >> 26) != 18u || (i & 3u) != 1u)
+        rm_fail("the site is not a bl", rn_at[site]);
+    return rn_at[site] + ((d & 0x02000000u) ? (d | 0xFC000000u) : d);
+}
+
+static void case_rsrcren_patch_ok(void)
+{
+    ch_buf f;
+    unsigned k;
+
+    rn_patch_syn(&f, -1, -1, 1);
+    if (ch_rd32(f.p + 40 + 16) <= RM_CODE_LEN || ch_rd32(f.p + RM_CODE_OFF + rn_at[RN_SIZE]) != 0x38C0002Cu
+        || ch_rd32(f.p + RM_CODE_OFF + rn_at[RN_DISPOSE]) != 0x38C0002Cu)
+        rm_fail("the entry must be 44 bytes for both", rn_at[RN_SIZE]);
+    for (k = RN_INIT; k < RN_NSITES; k++)
+        if (rn_stub(&f, k) < RM_CODE_LEN || rn_stub(&f, k) >= ch_rd32(f.p + 40 + 16))
+            rm_fail("a stub out of place", rn_at[k]);
+}
+static void case_rsrcren_twice(void) { rn_run_patch(-1, -1, 2); }
+static void case_rsrcren_wrong_hash(void) { rn_run_patch(-1, 0, 1); }
+static void case_rsrcren_wrong_result(void) { rn_run_patch(-1, 1, 1); }
+static void case_rsrcren_wrong_size(void) { rn_run_patch(RN_SIZE, -1, 1); }
+static void case_rsrcren_wrong_dispose(void) { rn_run_patch(RN_DISPOSE, -1, 1); }
+static void case_rsrcren_wrong_init(void) { rn_run_patch(RN_INIT, -1, 1); }
+static void case_rsrcren_wrong_setinfo(void) { rn_run_patch(RN_SETINFO, -1, 1); }
+static void case_rsrcren_wrong_move(void) { rn_run_patch(RN_MOVE, -1, 1); }
+static void case_rsrcren_wrong_err(void) { rn_run_patch(RN_ERR, -1, 1); }
+static void case_rsrcren_wrong_first(void) { rn_run_patch(RN_LOOK, -1, 1); }
+static void case_rsrcren_wrong_last(void) { rn_run_patch((int)RN_NSITES - 1, -1, 1); }
+
+static void rn_reset(rm_world *w)
+{
+    rm_reset(w, 0x20u);
+    rm_set(w, RM_DIR, 0xC0DEu, 4);
+}
+
+/* run a stub that is called and returns, with r1 and r2 as before */
+static void rn_call(rm_world *w, const ch_buf *f, unsigned site)
+{
+    w->lr = RM_LR;
+    if (rm_exec(w, f, rn_stub(f, site)) != RM_LR || w->r[1] != RM_SP || w->r[2] != RM_R2)
+        rm_fail("a stub must return", rn_at[site]);
+}
+
+static void rn_set_info(rm_world *w, const ch_buf *f, uint16_t id)
+{
+    w->r[6] = RM_ENT(0);
+    w->r[5] = (id & 0x8000u) ? (0xFFFF0000u | id) : id;
+    rn_call(w, f, RN_SETINFO);
+}
+
+static void rn_check_entry(const rm_world *w, unsigned k, uint16_t id, uint16_t cid, uint8_t flag)
+{
+    uint32_t e = RM_ENT(k);
+
+    if (rm_get(w, e + 4u, 2) != id || rm_get(w, e + 38u, 1) != flag || (flag && rm_get(w, e + 36u, 2) != cid))
+        rm_fail("unexpected entry", k);
+}
+
+/* a resource of a directory: its type, the ID the program sees, the ID the container has, its flags, and the
+ * byte its data is filled with (0 ends a list) */
+typedef struct {
+    uint8_t type; /* 0 = 'TEST', 1 = 'TEXT' */
+    uint16_t id, cid;
+    uint8_t renamed, removed, added, tag;
+    uint16_t want;    /* the container's ID afterwards; 0 = some free ID from 16384 */
+    uint8_t want_flag;
+} rn_res;
+
+#define RN_MAXRES 6u
+static const uint32_t rn_types[2] = { RN_TYPE_A, RN_TYPE_B };
+
+/* the directory and the container's records of `res`; rec_of[k] = record of resource k, or -1 */
+static void rn_build(rm_world *w, const rn_res *res, int rec_of[RN_MAXRES])
+{
+    uint32_t head[2] = { 0, 0 };
+    unsigned k, t;
+
+    rn_reset(w);
+    for (k = RN_MAXRES; k-- > 0;) {
+        uint32_t e = RM_ENT(k);
+
+        rec_of[k] = -1;
+        if (!res[k].tag)
+            continue;
+        t = res[k].type;
+        rm_set(w, e, rn_types[t], 4);
+        rm_set(w, e + 4u, res[k].id, 2);
+        rm_set(w, e + 29u, res[k].removed, 1);
+        rm_set(w, e + 30u, res[k].added, 1);
+        rm_set(w, e + 32u, head[t], 4);
+        rm_set(w, e + 36u, res[k].cid, 2);
+        rm_set(w, e + 38u, res[k].renamed, 1);
+        head[t] = e;
+    }
+    for (k = 0; k < RN_MAXRES; k++)
+        if (res[k].tag && !res[k].removed && !res[k].added) {
+            rec_of[k] = (int)w->n_rec;
+            w->rec[w->n_rec].type = rn_types[res[k].type];
+            w->rec[w->n_rec].id = res[k].renamed ? res[k].cid : res[k].id;
+            w->rec[w->n_rec].tag = res[k].tag;
+            w->rec[w->n_rec].indexed = 1;
+            w->n_rec++;
+        }
+    rm_set(w, RM_DIR + 4u, RM_TYPE1, 4);
+    rm_set(w, RM_TYPE1 + 4u, head[0], 4);
+    rm_set(w, RM_TYPE1 + 12u, RM_TYPE2, 4);
+    rm_set(w, RM_TYPE2 + 4u, head[1], 4);
+    w->r[3] = RM_DIR;
+}
+
+/* run the move; 0 = it went on to AddMarkedResourcesToContainer, else the error it ended the update with */
+static uint32_t rn_move(rm_world *w, const ch_buf *f)
+{
+    uint32_t end;
+    unsigned k;
+
+    w->r[3] = RM_DIR;
+    w->lr = RM_LR;
+    end = rm_exec(w, f, rn_stub(f, RN_MOVE));
+    if (w->r[1] != RM_SP || w->r[2] != RM_R2 || (end != 0x8DA0u && end != 0x4D04u)
+        || (end == 0x8DA0u && (w->r[3] != RM_DIR || w->lr != RM_LR)))
+        rm_fail("the move's exit", end);
+    for (k = 25; k <= 31u; k++)
+        if (w->r[k] != 0xBAD00000u + k)
+            rm_fail("a saved register was lost", k);
+    return end == 0x8DA0u ? 0u : w->r[3];
+}
+
+/* the move, then what the update does with its result: added entries get records, and every resource's data
+ * must be in the tree under the expected ID, where the lookups find it */
+static void rn_check(rm_world *w, const ch_buf *f, const rn_res *res, int rec_of[RN_MAXRES], uint32_t id_at)
+{
+    unsigned k;
+
+    if (rn_move(w, f) != 0)
+        rm_fail("the move failed", id_at);
+    for (k = 0; k < RN_MAXRES; k++)
+        if (res[k].tag && res[k].added && rec_of[k] < 0) { /* AddMarked: the program's ID */
+            uint32_t type = rn_types[res[k].type];
+
+            if (rm_record(w, type, (uint16_t)rm_get(w, RM_ENT(k) + 4u, 2)) >= 0)
+                rm_fail("an added resource would be lost", id_at + k);
+            rec_of[k] = (int)w->n_rec;
+            w->rec[w->n_rec].type = type;
+            w->rec[w->n_rec].id = res[k].id;
+            w->rec[w->n_rec].tag = res[k].tag;
+            w->rec[w->n_rec].indexed = 1;
+            w->n_rec++;
+        }
+    for (k = 0; k < RN_MAXRES; k++) {
+        uint32_t e = RM_ENT(k);
+        uint16_t cid;
+        int n;
+
+        if (!res[k].tag || res[k].removed)
+            continue;
+        if (rm_get(w, e + 4u, 2) != res[k].id)
+            rm_fail("the program's ID must stay", id_at + k);
+        if (rm_get(w, e + 38u, 1) != res[k].want_flag)
+            rm_fail("the renamed flag", id_at + k);
+        w->r[6] = e;
+        rn_call(w, f, RN_LOOK + 10u); /* the information pass's ID */
+        cid = (uint16_t)w->r[5];
+        n = rec_of[k];
+        if (res[k].want ? cid != res[k].want : (cid < 0x4000u || cid > 0x7FFEu))
+            rm_fail("the container's ID", id_at + k);
+        if (!w->rec[n].indexed || w->rec[n].id != cid || w->rec[n].tag != res[k].tag
+            || rm_record(w, rn_types[res[k].type], cid) != n)
+            rm_fail("the data is not there under that ID", id_at + k);
+    }
+}
+
+typedef struct { rn_res res[RN_MAXRES]; } rn_scene;
+
+/* id, cid, renamed, removed, added, tag, want, want_flag */
+static const rn_scene rn_scenes[] = {
+    /* 0: two swap */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 129, 0 }, { 0, 128, 129, 1, 0, 0, 0x22, 128, 0 } } },
+    /* 1: onto an ID that stays: refused */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 128, 1 }, { 0, 129, 0, 0, 0, 0, 0x22, 129, 0 } } },
+    /* 2: a chain whose end stays: all refused */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 128, 1 }, { 0, 130, 129, 1, 0, 0, 0x22, 129, 1 },
+        { 0, 130, 0, 0, 0, 0, 0x33, 130, 0 } } },
+    /* 3: a free chain */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 129, 0 }, { 0, 130, 129, 1, 0, 0, 0x22, 130, 0 } } },
+    /* 4: two want one ID: the first gets it */
+    { { { 0, 200, 128, 1, 0, 0, 0x11, 200, 0 }, { 0, 200, 129, 1, 0, 0, 0x22, 129, 1 } } },
+    /* 5: refused, and a new resource has the old ID: it waits at a free one */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 0, 1 }, { 0, 129, 0, 0, 0, 0, 0x22, 129, 0 },
+        { 0, 128, 0, 0, 0, 1, 0x33, 128, 0 } } },
+    /* 6: a new resource has the new ID: refused */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 128, 1 }, { 0, 129, 0, 0, 0, 1, 0x22, 129, 0 } } },
+    /* 7: the old ID goes to a new resource after a rename that is possible */
+    { { { 0, 230, 128, 1, 0, 0, 0x11, 230, 0 }, { 0, 128, 0, 0, 0, 1, 0x22, 128, 0 } } },
+    /* 8: the target was removed; the same IDs of another type do not count; a removed renamed entry */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 129, 0 }, { 0, 129, 0, 0, 1, 0, 0x22, 0, 0 },
+        { 1, 129, 0, 0, 0, 0, 0x33, 129, 0 }, { 1, 300, 200, 1, 1, 0, 0x44, 0, 0 },
+        { 1, 601, 500, 1, 0, 0, 0x55, 601, 0 } } },
+    /* 9: a swap with a third resource refused onto one of them */
+    { { { 0, 129, 128, 1, 0, 0, 0x11, 129, 0 }, { 0, 128, 129, 1, 0, 0, 0x22, 128, 0 },
+        { 0, 128, 130, 1, 0, 0, 0x33, 130, 1 } } },
+    /* 10: refused onto the old ID of a refused one */
+    { { { 0, 129, 130, 1, 0, 0, 0x11, 130, 1 }, { 0, 200, 129, 1, 0, 0, 0x22, 129, 1 },
+        { 0, 200, 0, 0, 0, 0, 0x33, 200, 0 } } },
+};
+
+static void case_rsrcren_rules(void)
+{
+    static rm_world w;
+    static const uint32_t look_site[4] = { RN_LOOK + 6u, RN_LOOK + 1u, RN_LOOK + 0u, RN_LOOK + 5u };
+    int rec_of[RN_MAXRES];
+    rn_scene sc;
+    ch_buf f;
+    unsigned k, n, calls;
+
+    rn_patch_syn(&f, -1, -1, 1);
+    if (rn_stub(&f, RN_LOOK + 10u) != rn_stub(&f, RN_LOOK + 6u))
+        rm_fail("the information pass's ID comes from the r6 lookup", rn_at[RN_LOOK + 10u]);
+
+    rn_reset(&w); /* a new entry's fields are cleared */
+    memset(w.mem + RM_ENT(0), 0xAA, 44);
+    w.r[11] = RM_ENT(0);
+    w.r[6] = 0;
+    rn_call(&w, &f, RN_INIT);
+    if (rm_get(&w, RM_ENT(0) + 12u, 4) != 0 || rm_get(&w, RM_ENT(0) + 36u, 4) != 0
+        || rm_get(&w, RM_ENT(0) + 40u, 4) != 0)
+        rm_fail("the new fields must be zero", 0);
+
+    rn_reset(&w); /* SetInfo: the first ID is kept, and a rename back forgets it */
+    rm_set(&w, RM_ENT(0) + 4u, 130, 2);
+    rn_set_info(&w, &f, 130);
+    rn_check_entry(&w, 0, 130, 0, 0);
+    rn_set_info(&w, &f, 230);
+    rn_check_entry(&w, 0, 230, 130, 1);
+    rn_set_info(&w, &f, 0xFFF0u);
+    rn_check_entry(&w, 0, 0xFFF0u, 130, 1);
+    rn_set_info(&w, &f, 130);
+    rn_check_entry(&w, 0, 130, 130, 0);
+    rm_set(&w, RM_ENT(0) + 30u, 1, 1); /* added: the container does not have it */
+    rn_set_info(&w, &f, 230);
+    rn_check_entry(&w, 0, 230, 0, 0);
+
+    for (k = 0; k < 4u; k++) { /* the lookups, one for each register r6..r9 */
+        rn_reset(&w);
+        rm_set(&w, RM_ENT(0) + 4u, 0xFF00u, 2);
+        rm_set(&w, RM_ENT(0) + 36u, 130, 2);
+        w.r[6 + k] = RM_ENT(0);
+        rn_call(&w, &f, look_site[k]);
+        if (w.r[5] != 0xFFFFFF00u)
+            rm_fail("an unrenamed entry is looked up by its ID", k);
+        rm_set(&w, RM_ENT(0) + 38u, 1, 1);
+        w.r[6 + k] = RM_ENT(0);
+        rn_call(&w, &f, look_site[k]);
+        if (w.r[5] != 130u)
+            rm_fail("a renamed entry is looked up by the container's ID", k);
+    }
+
+    for (k = 0; k < 2u; k++) {
+        rn_reset(&w);
+        w.r[3] = k ? 0xFFFFFF3Au : 0u;
+        rn_call(&w, &f, RN_ERR);
+        if (rm_get(&w, RM_SP + 56u, 2) != (k ? 0xFF3Au : 0u))
+            rm_fail("RsrcFile_Update's result", k);
+    }
+
+    for (n = 0; n < sizeof rn_scenes / sizeof rn_scenes[0]; n++) {
+        sc = rn_scenes[n];
+        rn_build(&w, sc.res, rec_of);
+        rn_check(&w, &f, sc.res, rec_of, 0x100u * n);
+        /* a second update with nothing new changes nothing */
+        rn_check(&w, &f, sc.res, rec_of, 0x100u * n + 0x80u);
+    }
+
+    for (n = 1; n <= 5u; n += 4u) { /* the holder goes: the next update saves the refused rename */
+        sc = rn_scenes[n];
+        rn_build(&w, sc.res, rec_of);
+        rn_check(&w, &f, sc.res, rec_of, 0x1000u);
+        rm_set(&w, RM_ENT(1) + 29u, 1, 1);
+        w.rec[rec_of[1]].indexed = 0; /* RemoveMarked */
+        sc.res[1].removed = 1;
+        sc.res[0].want = 129;
+        sc.res[0].want_flag = 0;
+        rn_check(&w, &f, sc.res, rec_of, 0x1100u);
+    }
+
+    for (n = 0; n < sizeof rn_scenes / sizeof rn_scenes[0]; n++) { /* each step may fail: nothing moves */
+        rn_build(&w, rn_scenes[n].res, rec_of);
+        if (rn_move(&w, &f) != 0)
+            rm_fail("the move failed", n);
+        calls = w.n_setinfo;
+        for (k = 1; k <= calls; k++) {
+            unsigned m;
+
+            rn_build(&w, rn_scenes[n].res, rec_of);
+            w.fail_setinfo = k;
+            if (rn_move(&w, &f) != 0xFFFFFF3Au)
+                rm_fail("a failed step must end the update with its error", 0x100u * n + k);
+            for (m = 0; m < RN_MAXRES; m++) {
+                const rn_res *x = &rn_scenes[n].res[m];
+                int rec = rec_of[m];
+
+                if (rec < 0)
+                    continue;
+                if (!w.rec[rec].indexed || w.rec[rec].id != (x->renamed ? x->cid : x->id)
+                    || w.rec[rec].tag != x->tag || rm_get(&w, RM_ENT(m) + 4u, 2) != x->id
+                    || rm_get(&w, RM_ENT(m) + 38u, 1) != x->renamed
+                    || (x->renamed && rm_get(&w, RM_ENT(m) + 36u, 2) != x->cid))
+                    rm_fail("a failed update must leave every ID where it was", 0x100u * n + k);
+            }
+        }
+    }
+    g_hook_returned = 1;
+}
+
+static void case_rsrcren_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("rsrcren_real_ok", "/build/b12ops/RenameF68_in.data", "/build/b12ops/RenameF68_out.data",
+                         &b, &r))
+        return;
+    ch_stage4b_test_renamed_lookup(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "rsrcren_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ coreresources_tree_links (F-68)
+ * The patch on a synthetic fork; the real TBinaryTree code, from the reference copy of D11E4's CoreResources
+ * (never tracked), run by a small interpreter before and after it. */
+#define TL_CODE_OFF 0x80u
+#define TL_CODE_LEN 0x13600u
+#define TL_NSITES 5u
+#define TL_SYN_OUT_SHA256 "e4bab94d3409e9b73e78a3ae473256582bfa78fb7cf854af0c06d81bd32e8e86"
+static const uint32_t tl_at[TL_NSITES] = { 0x12AA4u, 0x12B84u, 0x12C88u, 0x12C8Cu, 0x12C90u };
+static const uint32_t tl_old[TL_NSITES] = { 0x480001E8u, 0x48000108u, 0x90610048u, 0x80610048u, 0x48000004u };
+
+static void tl_patch_syn(int bad_site, int bad_hash, int runs)
+{
+    ch_buf f;
+    char in[65];
+    unsigned k;
+    int i;
+
+    ch_buf_init(&f);
+    ch_buf_zero(&f, TL_CODE_OFF + TL_CODE_LEN);
+    memcpy(f.p, "Joy!peffpwpc", 12);
+    put16(f.p + 32, 1);
+    put16(f.p + 34, 1);
+    ae_sechdr(f.p + 40, TL_CODE_LEN, TL_CODE_LEN, TL_CODE_LEN, TL_CODE_OFF, 0);
+    for (k = 0; k < TL_NSITES; k++)
+        put32(f.p + TL_CODE_OFF + tl_at[k], tl_old[k] ^ (bad_site == (int)k ? 4u : 0u));
+    ch_sha256_hex(f.p, f.len, in);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_tree_links(&f, bad_hash == 0 ? NO_SHA : in, bad_hash == 1 ? NO_SHA : TL_SYN_OUT_SHA256);
+    g_hook_returned = 1;
+}
+static void case_treelinks_patch_ok(void) { tl_patch_syn(-1, -1, 1); }
+static void case_treelinks_twice(void) { tl_patch_syn(-1, -1, 2); }
+static void case_treelinks_wrong_hash(void) { tl_patch_syn(-1, 0, 1); }
+static void case_treelinks_wrong_result(void) { tl_patch_syn(-1, 1, 1); }
+static void case_treelinks_wrong_first(void) { tl_patch_syn(0, -1, 1); }
+static void case_treelinks_wrong_last(void) { tl_patch_syn(4, -1, 1); }
+
+#define TL_TREE 0x100u
+#define TL_NODE(k) (0x1000u + 0x20u * (k))
+#define TL_VT_TREE 0x200u
+#define TL_VT_NODE 0x300u
+#define TL_LR 0x5A5A5A5Cu
+#define TL_EQ 0xE0000001u   /* the virtual calls, answered here */
+#define TL_LT 0xE0000002u
+#define TL_FIND 0xE0000003u
+enum { TL_DELETE = 0x129B0, TL_INSERT = 0x12CE8, TL_FINDFN = 0x12894, TL_GETFIRST = 0x12818,
+       TL_GETNEXT = 0x126D4 };
+
+typedef struct {
+    const ch_buf *f;
+    uint8_t mem[0x8000];
+    uint32_t r[32];
+    int stuck; /* the code ran past its step limit: a loop in the tree */
+} tl_world;
+
+static uint32_t tl_get(const tl_world *w, uint32_t at)
+{
+    if (at > sizeof w->mem - 4u) {
+        fprintf(stderr, "tree links: bad load at 0x%x\n", (unsigned)at);
+        exit(2);
+    }
+    return ch_rd32(w->mem + at);
+}
+
+static void tl_put(tl_world *w, uint32_t at, uint32_t v)
+{
+    if (at > sizeof w->mem - 4u) {
+        fprintf(stderr, "tree links: bad store at 0x%x\n", (unsigned)at);
+        exit(2);
+    }
+    ch_wr32(w->mem + at, v);
+}
+
+/* call the function at code+pc with two arguments; its r3 */
+static uint32_t tl_call(tl_world *w, uint32_t pc, uint32_t a3, uint32_t a4)
+{
+    uint32_t *r = w->r, lr = TL_LR, code = ch_rd32(w->f->p + 40 + 20);
+    uint8_t cr[8] = { 0 }; /* 8 = less, 4 = greater, 2 = equal */
+    unsigned steps, k;
+
+    r[1] = 0x7F00u;
+    r[2] = 0x400u;
+    r[3] = a3;
+    r[4] = a4;
+    for (steps = 0; steps < 20000u; steps++) {
+        uint32_t i, op, d, a, b, xo, simm, next = pc + 4u;
+
+        if (pc == TL_LR)
+            return r[3];
+        if (pc >= TL_CODE_LEN)
+            break;
+        i = ch_rd32(w->f->p + code + pc);
+        op = i >> 26;
+        d = (i >> 21) & 31u;
+        a = (i >> 16) & 31u;
+        b = (i >> 11) & 31u;
+        xo = (i >> 1) & 0x3FFu;
+        simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : (i & 0xFFFFu);
+        if (i == 0x7C0802A6u) {
+            r[0] = lr;
+        } else if (i == 0x7C0803A6u) {
+            lr = r[0];
+        } else if (i == 0x4E800020u) {
+            next = lr;
+        } else if (op == 14 || op == 12) { /* addi, addic */
+            r[d] = ((a || op == 12) ? r[a] : 0u) + simm;
+        } else if (op == 31 && xo == 10) { /* addc */
+            r[d] = r[a] + r[b];
+        } else if (op == 32) {
+            r[d] = tl_get(w, r[a] + simm);
+        } else if (op == 36) {
+            tl_put(w, r[a] + simm, r[d]);
+        } else if (op == 37) {
+            tl_put(w, r[a] + simm, r[d]);
+            r[a] += simm;
+        } else if (op == 46 || op == 47) { /* lmw, stmw */
+            for (k = d; k < 32u; k++) {
+                uint32_t at = r[a] + simm + 4u * (k - d);
+
+                if (op == 46)
+                    r[k] = tl_get(w, at);
+                else
+                    tl_put(w, at, r[k]);
+            }
+        } else if (op == 10 || op == 11 || (op == 31 && (xo == 0 || xo == 32))) { /* the compares */
+            uint32_t flip = (op == 11 || (op == 31 && xo == 0)) ? 0x80000000u : 0u;
+            uint32_t x = r[a], y = op == 31 ? r[b] : (op == 11 ? simm : (i & 0xFFFFu));
+
+            cr[d >> 2] = (uint8_t)(x == y ? 2u : ((x ^ flip) < (y ^ flip) ? 8u : 4u));
+        } else if (op == 16 && (d & 0x14u) == 4u) { /* bc on a condition bit */
+            int set = (cr[a >> 2] & (8u >> (a & 3u))) != 0;
+
+            if (set == ((d & 8u) != 0))
+                next = pc + (simm & ~3u);
+        } else if (op == 18) {
+            uint32_t disp = i & 0x03FFFFFCu, to = pc + ((disp & 0x02000000u) ? (disp | 0xFC000000u) : disp);
+
+            if (!(i & 1u)) {
+                next = to;
+            } else if (to == 0x1E3Cu) { /* cross-fragment glue: r11 names the method */
+                if (r[11] == TL_FIND) {
+                    lr = pc + 4u;
+                    next = TL_FINDFN;
+                } else {
+                    uint32_t x = tl_get(w, r[3] + 16u), y = tl_get(w, r[4] + 16u);
+
+                    r[3] = r[11] == TL_EQ ? x == y : x < y;
+                }
+            } else {
+                lr = pc + 4u;
+                next = to;
+            }
+        } else {
+            fprintf(stderr, "tree links: instruction 0x%08x at code+0x%x\n", (unsigned)i, (unsigned)pc);
+            exit(2);
+        }
+        pc = next;
+    }
+    w->stuck = 1;
+    return 0;
+}
+
+static void tl_reset(tl_world *w, const ch_buf *f)
+{
+    memset(w, 0, sizeof *w);
+    w->f = f;
+    tl_put(w, TL_TREE, TL_VT_TREE);
+    tl_put(w, TL_VT_TREE + 32u, TL_FIND);
+    tl_put(w, TL_VT_NODE + 8u, TL_EQ);
+    tl_put(w, TL_VT_NODE + 16u, TL_LT);
+}
+
+static void tl_add(tl_world *w, unsigned n, int id)
+{
+    tl_put(w, TL_NODE(n), TL_VT_NODE);
+    tl_put(w, TL_NODE(n) + 16u, (uint32_t)(id + 32768));
+    tl_call(w, TL_INSERT, TL_TREE, TL_NODE(n));
+}
+
+static void tl_remove(tl_world *w, unsigned n)
+{
+    tl_call(w, TL_DELETE, TL_TREE, TL_NODE(n));
+}
+
+/* 1 if a walk gives exactly the `count` IDs of `want`, in order, and ends */
+static int tl_walk(tl_world *w, const int *want, unsigned count)
+{
+    uint32_t node = tl_call(w, TL_GETFIRST, TL_TREE, 0);
+    unsigned k;
+
+    for (k = 0; k < count; k++) {
+        if (w->stuck || node == 0 || tl_get(w, node + 16u) != (uint32_t)(want[k] + 32768))
+            return 0;
+        node = tl_call(w, TL_GETNEXT, TL_TREE, node);
+    }
+    return !w->stuck && node == 0;
+}
+
+/* a tree of `n` IDs, then ID `from` moved to `to` as SetResourceInfo does it; 1 = the walk is right */
+static int tl_move(tl_world *w, const ch_buf *f, const int *ids, unsigned n, int from, int to)
+{
+    int want[16];
+    unsigned k, m, at = 0;
+
+    tl_reset(w, f);
+    for (k = 0; k < n; k++) {
+        tl_add(w, k, ids[k]);
+        if (ids[k] == from)
+            at = k;
+    }
+    for (k = 0; k < n; k++) { /* sorted insertion */
+        int v = k == at ? to : ids[k];
+
+        for (m = k; m > 0 && want[m - 1u] > v; m--)
+            want[m] = want[m - 1u];
+        want[m] = v;
+    }
+    tl_remove(w, at);
+    tl_put(w, TL_NODE(at) + 16u, (uint32_t)(to + 32768));
+    tl_call(w, TL_INSERT, TL_TREE, TL_NODE(at));
+    return tl_walk(w, want, n);
+}
+
+/* the probe's steps: 128..132, add 200, remove 129, 130 to a free ID and then to 230 */
+static int tl_probe(tl_world *w, const ch_buf *f)
+{
+    static const int want[5] = { 128, 131, 132, 200, 230 };
+    unsigned k;
+
+    tl_reset(w, f);
+    for (k = 0; k < 5u; k++)
+        tl_add(w, k, 128 + (int)k);
+    tl_add(w, 5, 200);
+    tl_remove(w, 1);
+    for (k = 0; k < 2u; k++) {
+        tl_remove(w, 2);
+        tl_put(w, TL_NODE(2) + 16u, (uint32_t)((k ? 230 : 16384) + 32768));
+        tl_call(w, TL_INSERT, TL_TREE, TL_NODE(2));
+    }
+    return tl_walk(w, want, 5);
+}
+
+static void case_treelinks_tree(void)
+{
+    /* the three shapes Delete knows: no right child; a right child without a left one; a successor deeper */
+    static const int noright[5] = { 50, 30, 70, 20, 80 };
+    static const int nearright[5] = { 50, 30, 70, 20, 80 };
+    static const int deep[6] = { 50, 30, 70, 60, 80, 65 };
+    static tl_world w;
+    ch_buf in, ref;
+    unsigned k, round;
+    uint32_t seed = 1;
+
+    if (!fbb20_read_pair("treelinks_tree", "/build/b12ops/TreeLinks_in.data", "/build/b12ops/TreeLinks_out.data",
+                         &in, &ref))
+        return;
+    if (tl_probe(&w, &in)) {
+        fprintf(stderr, "tree links: D11E4's own code must fail on the probe's steps\n");
+        exit(2);
+    }
+    ch_stage4b_test_tree_links(&in, NULL, NULL);
+    if (in.len != ref.len || memcmp(in.p, ref.p, in.len) != 0 || !tl_probe(&w, &in)
+        || !tl_move(&w, &in, noright, 5, 30, 90) || !tl_move(&w, &in, nearright, 5, 50, 10)
+        || !tl_move(&w, &in, deep, 6, 50, 90) || !tl_move(&w, &in, deep, 6, 50, 55)) {
+        fprintf(stderr, "tree links: a walk is wrong after the patch\n");
+        exit(2);
+    }
+    for (round = 0; round < 400u; round++) { /* random trees, random moves */
+        int ids[12];
+        unsigned n, m;
+
+        seed = seed * 1103515245u + 12345u;
+        n = 2u + (seed >> 16) % 11u;
+        for (k = 0; k < n; k++) {
+            int again = 1;
+
+            while (again) {
+                seed = seed * 1103515245u + 12345u;
+                ids[k] = (int)((seed >> 16) % 1000u);
+                for (again = 0, m = 0; m < k; m++)
+                    again |= ids[m] == ids[k];
+            }
+        }
+        seed = seed * 1103515245u + 12345u;
+        if (!tl_move(&w, &in, ids, n, ids[(seed >> 16) % n], 2000 - (int)(round % 3u) * 1500)) {
+            fprintf(stderr, "tree links: random tree %u is wrong\n", round);
+            exit(2);
+        }
+    }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ enlarging a data fork (with F-66)
+ * A synthetic volume: 64 allocation blocks of 512 bytes, bitmap in sector 3, one catalog record. The file has
+ * blocks 10..11. */
+typedef struct {
+    ch_buf work, ct;
+    ch_hfs v;
+    ch_hfs_file ent;
+} gd_world;
+
+static void gd_reset(gd_world *w, uint16_t freebks)
+{
+    memset(w, 0, sizeof *w);
+    ch_buf_init(&w->work);
+    ch_buf_zero(&w->work, 4096);
+    ch_buf_init(&w->ct);
+    ch_buf_zero(&w->ct, 512);
+    w->v.dr_vbm_st = 3;
+    w->v.dr_nm_al_blks = 64;
+    w->v.dr_al_blk_siz = 512;
+    put16(w->work.p + 1024 + 16, 40); /* drAllocPtr */
+    put16(w->work.p + 1024 + 34, freebks);
+    w->work.p[1536 + 1] = 0x30u; /* blocks 10 and 11 */
+    w->ent.data_off = 100;
+    w->ent.d_py_len = 1024;
+    w->ent.d_exts[0] = 10;
+    w->ent.d_exts[1] = 2;
+}
+
+static int gd_bit(const gd_world *w, unsigned b) { return (w->work.p[1536 + b / 8] >> (7 - b % 8)) & 1; }
+
+static void case_growfork_ok(void)
+{
+    gd_world w;
+
+    gd_reset(&w, 50);
+    ch_stage4b_test_grow_data_fork(&w.work, &w.v, &w.ent, 1024, &w.ct); /* fits */
+    if (w.ent.d_py_len != 1024 || ch_rd16(w.work.p + 1024 + 34) != 50 || ch_rd32(w.ct.p + 130) != 0)
+        rm_fail("a fork that fits must be left alone", 0);
+    ch_stage4b_test_grow_data_fork(&w.work, &w.v, &w.ent, 1025, &w.ct); /* in place */
+    if (w.ent.d_py_len != 1536 || w.ent.d_exts[1] != 3 || w.ent.d_exts[3] != 0 || !gd_bit(&w, 12) || gd_bit(&w, 13)
+        || ch_rd16(w.work.p + 1024 + 34) != 49 || ch_rd32(w.ct.p + 130) != 1536 || ch_rd16(w.ct.p + 174) != 10
+        || ch_rd16(w.ct.p + 176) != 3)
+        rm_fail("the last extent must be extended", 1);
+    w.work.p[1536 + 1] |= 0x04u; /* block 13 taken: a further extent */
+    ch_stage4b_test_grow_data_fork(&w.work, &w.v, &w.ent, 2048, &w.ct);
+    if (w.ent.d_py_len != 2048 || w.ent.d_exts[1] != 3 || w.ent.d_exts[2] != 40 || w.ent.d_exts[3] != 1
+        || !gd_bit(&w, 40) || gd_bit(&w, 41) || ch_rd16(w.work.p + 1024 + 34) != 48 || ch_rd16(w.ct.p + 178) != 40
+        || ch_rd16(w.ct.p + 180) != 1)
+        rm_fail("a further extent must start at the allocation pointer", 2);
+    g_hook_returned = 1;
+}
+
+static void case_growfork_no_room(void)
+{
+    gd_world w;
+
+    gd_reset(&w, 1);
+    ch_stage4b_test_grow_data_fork(&w.work, &w.v, &w.ent, 2048, &w.ct);
+    g_hook_returned = 1;
+}
+
+static void case_growfork_no_extent(void)
+{
+    gd_world w;
+
+    gd_reset(&w, 40);
+    w.ent.d_exts[1] = 1;
+    w.ent.d_exts[2] = 20;
+    w.ent.d_exts[3] = 1;
+    w.ent.d_exts[4] = 30;
+    w.ent.d_exts[5] = 1;
+    w.ent.d_py_len = 1536;
+    w.work.p[1536 + 3] = 0x01u; /* block 31 taken */
+    ch_stage4b_test_grow_data_fork(&w.work, &w.v, &w.ent, 2048, &w.ct);
+    g_hook_returned = 1;
+}
+
+static void case_growfork_bad_layout(void)
+{
+    gd_world w;
+
+    gd_reset(&w, 40);
+    w.ent.d_py_len = 2048; /* the extents say two blocks */
+    ch_stage4b_test_grow_data_fork(&w.work, &w.v, &w.ent, 4096, &w.ct);
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ hfsfs_busy_unmount_mark (F-54)
+ * A synthetic HFSFileSystem: the three words the operation replaces, and data words for its table. The code the
+ * operation appends is then run word by word against a small volume, with stubs for the five calls. */
+#define UM_CODE_OFF 0x80u
+#define UM_CODE_LEN 0x2248Cu
+#define UM_DATA_OFF (UM_CODE_OFF + UM_CODE_LEN + 4u)
+#define UM_DATA_LEN 0x40u
+#define UM_R2 0x100u
+#define UM_SLOTS (UM_R2 + 0x3948u - 0x270u)
+#define UM_SP 0x2000u
+#define UM_VOL 0x2800u
+#define UM_VCB 0x2900u
+#define UM_LR 0x5A5A5A5Cu
+#define UM_CONN 0x77u
+
+enum { UM_GOOD, UM_BUSY, UM_PROC, UM_ASYNC };
+
+static void um_fork(ch_buf *f, int fault)
+{
+    static const uint32_t at[3] = { 0xDAB8u, 0x1C48Cu, 0x1C5A0u };
+    static const uint32_t word[3] = { 0x48000218u, 0x7C0802A6u, 0x7C0802A6u };
+    unsigned k;
+    uint8_t *p;
+
+    ch_buf_init(f);
+    ch_buf_zero(f, UM_DATA_OFF + UM_DATA_LEN);
+    p = f->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, UM_CODE_LEN, UM_CODE_LEN, UM_CODE_LEN, UM_CODE_OFF, 0);
+    ae_sechdr(p + 68, 0x3948u, UM_DATA_LEN, UM_DATA_LEN, UM_DATA_OFF, 1);
+    for (k = 0; k < 3u; k++) {
+        put32(p + UM_CODE_OFF + at[k], word[k]);
+        if (fault == (int)k + 1)
+            p[UM_CODE_OFF + at[k] + 3] ^= 0x04;
+    }
+}
+
+/* the patched synthetic fork; its hash is that of the bytes the behaviour cases below run */
+#define UM_SYN_OUT_SHA256 "4ddf57b0d54b6b7d134b6d71486d7d65e09295afee4855d2d841bc23724e3cf7"
+
+static void um_patch(ch_buf *f, int fault, int bad_hash, int runs)
+{
+    char in[65];
+    int i;
+
+    um_fork(f, fault);
+    ch_sha256_hex(f->p, f->len, in);
+    for (i = 0; i < runs; i++)
+        ch_stage4b_test_hfs_unmount_mark(f, bad_hash == 0 ? NO_SHA : in, bad_hash == 1 ? NO_SHA : UM_SYN_OUT_SHA256);
+    g_hook_returned = 1;
+}
+
+static void um_run_patch(int fault, int bad_hash, int runs)
+{
+    ch_buf f;
+
+    um_patch(&f, fault, bad_hash, runs);
+}
+
+static void case_hfsum_patch_ok(void) { um_run_patch(UM_GOOD, -1, 1); }
+static void case_hfsum_twice(void) { um_run_patch(UM_GOOD, -1, 2); }
+static void case_hfsum_wrong_hash(void) { um_run_patch(UM_GOOD, 0, 1); }
+static void case_hfsum_wrong_result(void) { um_run_patch(UM_GOOD, 1, 1); }
+static void case_hfsum_wrong_busy(void) { um_run_patch(UM_BUSY, -1, 1); }
+static void case_hfsum_wrong_proc(void) { um_run_patch(UM_PROC, -1, 1); }
+static void case_hfsum_wrong_async(void) { um_run_patch(UM_ASYNC, -1, 1); }
+
+typedef struct {
+    uint8_t mem[0x4000], disk[512];
+    int err_cb, err_flush_cache, err_read, err_write, err_conn_flush; /* what the stubs answer */
+    unsigned n_cb, n_flush_cache, n_read, n_write, n_conn_flush;
+} um_world;
+
+static void um_fail(const char *what, uint32_t at)
+{
+    fprintf(stderr, "unmount mark: %s at 0x%x\n", what, (unsigned)at);
+    exit(2);
+}
+
+static uint32_t um_get(const um_world *w, uint32_t at)
+{
+    if (at > sizeof w->mem - 4u)
+        um_fail("bad load", at);
+    return ch_rd32(w->mem + at);
+}
+
+static void um_set(um_world *w, uint32_t at, uint32_t v)
+{
+    if (at > sizeof w->mem - 4u)
+        um_fail("bad store", at);
+    ch_wr32(w->mem + at, v);
+}
+
+/* Run from `pc` until the code leaves for one of D11E4's addresses; r[] as that code would find it. */
+static uint32_t um_exec(um_world *w, const ch_buf *f, uint32_t pc, uint32_t *r, uint32_t *lr_io)
+{
+    uint32_t lr = *lr_io, ctr = 0;
+    int eq = 0;
+    unsigned steps, k;
+
+    for (steps = 0; steps < 4000u; steps++) {
+        uint32_t i, op, rd, ra, rb, simm, uimm, next = pc + 4u;
+
+        if (pc == 0xDCD0u || pc == 0x1C490u || pc == 0x1C5A4u) {
+            *lr_io = lr;
+            return pc;
+        }
+        if (pc < UM_CODE_LEN || UM_CODE_OFF + pc + 4u > f->len) {
+            /* the three replaced words are the only way in */
+            if (pc != 0xDAB8u && pc != 0x1C48Cu && pc != 0x1C5A0u)
+                um_fail("left the appended code", pc);
+        }
+        i = ch_rd32(f->p + UM_CODE_OFF + pc);
+        op = i >> 26;
+        rd = (i >> 21) & 31u;
+        ra = (i >> 16) & 31u;
+        rb = (i >> 11) & 31u;
+        uimm = i & 0xFFFFu;
+        simm = (i & 0x8000u) ? (i | 0xFFFF0000u) : uimm;
+        if (i == 0x7C0802A6u) {
+            r[0] = lr;
+        } else if (i == 0x7C0803A6u) {
+            lr = r[0];
+        } else if (i == 0x7C0903A6u) {
+            ctr = r[0];
+        } else if (i == 0x4E800020u) {
+            next = lr;
+        } else if (op == 14) {
+            r[rd] = (ra ? r[ra] : 0) + simm;
+        } else if (op == 24) {
+            r[ra] = r[rd] | uimm;
+        } else if (op == 28) {
+            r[ra] = r[rd] & uimm;
+            eq = r[ra] == 0;
+        } else if (op == 29) {
+            r[ra] = r[rd] & (uimm << 16);
+            eq = r[ra] == 0;
+        } else if (op == 32) {
+            r[rd] = um_get(w, r[ra] + simm);
+        } else if (op == 36) {
+            um_set(w, r[ra] + simm, r[rd]);
+        } else if (op == 37) {
+            um_set(w, r[ra] + simm, r[rd]);
+            r[ra] += simm;
+        } else if (op == 40) {
+            r[rd] = um_get(w, r[ra] + simm) >> 16;
+        } else if (op == 44) {
+            uint32_t at = r[ra] + simm;
+            um_set(w, at, (um_get(w, at) & 0xFFFFu) | (r[rd] << 16));
+        } else if (i == 0x54A5083Cu) {
+            r[5] <<= 1;
+        } else if (i == 0x5400062Cu) {
+            r[0] &= 0xFFFFFEFFu;
+        } else if (op == 31 && ((i >> 1) & 0x3FFu) == 444) {
+            r[ra] = r[rd] | r[rb];
+        } else if (op == 11 && rd == 0) {
+            eq = r[ra] == simm;
+        } else if (op == 31 && rd == 0 && ((i >> 1) & 0x3FFu) == 32) {
+            eq = r[ra] == r[rb];
+        } else if (op == 16 && (i >> 16) == 0x4182u) {
+            if (eq)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4082u) {
+            if (!eq)
+                next = pc + simm;
+        } else if (op == 16 && (i >> 16) == 0x4200u) {
+            if (--ctr != 0)
+                next = pc + (simm & ~3u);
+        } else if (op == 18) {
+            uint32_t d = i & 0x03FFFFFCu, to = pc + ((d & 0x02000000u) ? (d | 0xFC000000u) : d), res = 0;
+
+            if ((i & 1u) == 0) {
+                next = to;
+            } else if (to >= UM_CODE_LEN) {
+                lr = pc + 4u;
+                next = to;
+            } else {
+                if (to == 0x1E448u) {
+                    w->n_cb++;
+                    res = (uint32_t)w->err_cb;
+                } else if (to == 0x1E79Cu) {
+                    w->n_flush_cache++;
+                    res = (uint32_t)w->err_flush_cache;
+                } else if (to == 0xD4A4u) {
+                    w->n_read++;
+                    res = (uint32_t)w->err_read;
+                    if (r[3] != UM_VOL || r[4] > sizeof w->mem - 512u)
+                        um_fail("unexpected ReadMDBRaw arguments", pc);
+                    if (res == 0)
+                        memcpy(w->mem + r[4], w->disk, 512);
+                } else if (to == 0x21BFCu) {
+                    w->n_write++;
+                    res = (uint32_t)w->err_write;
+                    if (r[3] != UM_CONN || r[4] != 0 || r[5] != 1024u || r[6] != 512u || r[7] > sizeof w->mem - 512u)
+                        um_fail("unexpected BSStoreConnWrite arguments", pc);
+                    if (res == 0)
+                        memcpy(w->disk, w->mem + r[7], 512);
+                } else if (to == 0x220ACu) {
+                    w->n_conn_flush++;
+                    res = (uint32_t)w->err_conn_flush;
+                    if (r[3] != UM_CONN)
+                        um_fail("unexpected BSStoreConnFlush argument", pc);
+                } else {
+                    um_fail("unknown call", pc);
+                }
+                lr = pc + 4u;
+                /* what a call may change; glue leaves the caller's r2 at 20(r1) */
+                um_set(w, r[1] + 20u, r[2]);
+                um_set(w, r[1] + 8u, 0xDEAD0008u);
+                for (k = 3; k <= 12u; k++)
+                    r[k] = 0xDEAD0000u + k;
+                if (to == 0x21BFCu || to == 0x220ACu)
+                    r[2] = 0xDEAD0002u;
+                r[0] = 0xDEAD0000u;
+                r[3] = res;
+            }
+        } else {
+            um_fail("unknown instruction", pc);
+        }
+        pc = next;
+    }
+    um_fail("no end", pc);
+    return 0;
+}
+
+static void um_reset(um_world *w)
+{
+    memset(w, 0, sizeof *w);
+    ch_wr32(w->mem + UM_VOL + 40, UM_VCB);
+    ch_wr32(w->mem + UM_VOL + 104, 512);
+    ch_wr32(w->mem + UM_VOL + 116, UM_CONN);
+    put16(w->disk, 0x4244);
+    put16(w->disk + 10, 0x0001);
+}
+
+static unsigned um_slots_holding(const um_world *w, uint32_t vol)
+{
+    unsigned k, n = 0;
+
+    for (k = 0; k < 8u; k++)
+        n += um_get(w, UM_SLOTS + 4u * k) == vol;
+    return n;
+}
+
+/* VolumeUnmount's busy exit, with its frame as D11E4 leaves it */
+static void um_busy_exit(um_world *w, const ch_buf *f, uint32_t flags, uint16_t atrb, uint32_t vol44)
+{
+    uint32_t r[32] = { 0 }, lr = UM_LR;
+
+    r[1] = UM_SP;
+    r[2] = UM_R2;
+    um_set(w, UM_SP + 56, flags);
+    um_set(w, UM_SP + 68, UM_VOL);
+    um_set(w, UM_SP + 76, UM_VCB);
+    um_set(w, UM_SP + 80, 0xF5000903u);
+    put16(w->mem + UM_VCB + 142, atrb);
+    um_set(w, UM_VOL + 44, vol44);
+    if (um_exec(w, f, 0xDAB8u, r, &lr) != 0xDCD0u || r[1] != UM_SP || r[2] != UM_R2
+        || um_get(w, UM_SP + 80) != 0xF5000903u || ch_rd16(w->mem + UM_VCB + 142) != atrb)
+        um_fail("the busy exit must go on as before, vcb+142 untouched", 0xDAB8u);
+}
+
+/* one of the write procs, entered as the cache enters it */
+static void um_write_proc(um_world *w, const ch_buf *f, uint32_t proc)
+{
+    uint32_t r[32] = { 0 }, lr = UM_LR, k;
+
+    r[1] = UM_SP;
+    r[2] = UM_R2;
+    r[3] = UM_VOL;
+    for (k = 4; k <= 6u; k++)
+        r[k] = 0x1000u + k;
+    if (um_exec(w, f, proc, r, &lr) != proc + 4u || r[0] != UM_LR || lr != UM_LR || r[1] != UM_SP || r[2] != UM_R2
+        || r[3] != UM_VOL || r[4] != 0x1004u || r[5] != 0x1005u || r[6] != 0x1006u)
+        um_fail("the write proc must go on with its arguments and return address", proc);
+}
+
+#define UM_ORDINARY 0x10000000u /* IsMaxwellVolume: no "No Copland Mount" marker */
+
+static void um_no_mark(um_world *w, const ch_buf *f, uint32_t flags, uint16_t atrb, uint32_t vol44, unsigned rule)
+{
+    um_busy_exit(w, f, flags, atrb, vol44);
+    if (ch_rd16(w->disk + 10) != 0x0001 || w->n_write != 0 || um_slots_holding(w, UM_VOL) != 0)
+        um_fail("a mark that rule forbids", rule);
+}
+
+static void case_hfsum_rules(void)
+{
+    static um_world w;
+    ch_buf f;
+    unsigned k;
+
+    um_patch(&f, UM_GOOD, -1, 1);
+
+    /* an ordinary volume: flushed, then marked on the disk, past the cache, and remembered */
+    um_reset(&w);
+    um_busy_exit(&w, &f, UM_ORDINARY, 0, 0);
+    if (ch_rd16(w.disk + 10) != 0x0101 || w.n_cb != 1 || w.n_flush_cache != 1 || w.n_write != 1
+        || w.n_conn_flush != 1 || um_slots_holding(&w, UM_VOL) != 1)
+        um_fail("an ordinary volume must be marked", 1);
+    um_busy_exit(&w, &f, UM_ORDINARY, 0, 0); /* a second attempt takes the same data word */
+    if (um_slots_holding(&w, UM_VOL) != 1)
+        um_fail("one data word per volume", 2);
+
+    um_reset(&w);
+    um_no_mark(&w, &f, 0, 0, 0, 3);                /* "No Copland Mount" marker */
+    um_no_mark(&w, &f, UM_ORDINARY, 0x8000, 0, 4); /* locked by software */
+    um_no_mark(&w, &f, UM_ORDINARY, 0x0080, 0, 5); /* locked by hardware */
+    um_no_mark(&w, &f, UM_ORDINARY, 0, 0x20000000u, 6); /* read-only */
+    um_reset(&w);
+    w.err_cb = -36;
+    um_no_mark(&w, &f, UM_ORDINARY, 0, 0, 7);
+    um_reset(&w);
+    w.err_flush_cache = -36;
+    um_no_mark(&w, &f, UM_ORDINARY, 0, 0, 8);
+    um_reset(&w);
+    w.err_read = -36;
+    um_no_mark(&w, &f, UM_ORDINARY, 0, 0, 9);
+    um_reset(&w);
+    put16(w.disk, 0x4245);
+    um_no_mark(&w, &f, UM_ORDINARY, 0, 0, 10);     /* not an MDB */
+    um_reset(&w);
+    for (k = 0; k < 8u; k++)
+        um_set(&w, UM_SLOTS + 4u * k, 0x3000u + k);
+    um_no_mark(&w, &f, UM_ORDINARY, 0, 0, 11);     /* no data word left */
+    um_set(&w, UM_SLOTS + 28u, 0);
+    um_busy_exit(&w, &f, UM_ORDINARY, 0, 0);       /* the last one is free */
+    if (um_get(&w, UM_SLOTS + 28u) != UM_VOL || ch_rd16(w.disk + 10) != 0x0101)
+        um_fail("the last data word must be usable", 12);
+
+    for (k = 0; k < 2u; k++) {
+        uint32_t proc = k == 0 ? 0x1C48Cu : 0x1C5A0u;
+
+        um_reset(&w);
+        um_write_proc(&w, &f, proc);               /* no mark: nothing is read or written */
+        if (w.n_read != 0 || w.n_write != 0)
+            um_fail("an unmarked volume must pass straight on", proc);
+        um_busy_exit(&w, &f, UM_ORDINARY, 0, 0);
+        w.err_read = -36;                          /* each failure keeps the volume remembered */
+        um_write_proc(&w, &f, proc);
+        w.err_read = 0;
+        w.err_write = -36;
+        um_write_proc(&w, &f, proc);
+        if (ch_rd16(w.disk + 10) != 0x0101 || um_slots_holding(&w, UM_VOL) != 1)
+            um_fail("a mark that could not be removed must stay remembered", proc);
+        w.err_write = 0;
+        w.err_conn_flush = -36;
+        um_write_proc(&w, &f, proc);
+        if (um_slots_holding(&w, UM_VOL) != 1)
+            um_fail("not flushed is not removed", proc);
+        put16(w.disk + 10, 0x0101);
+        w.err_conn_flush = 0;
+        um_write_proc(&w, &f, proc);
+        if (ch_rd16(w.disk + 10) != 0x0001 || um_slots_holding(&w, UM_VOL) != 0)
+            um_fail("the next write must take the mark off", proc);
+        um_busy_exit(&w, &f, UM_ORDINARY, 0, 0);
+        put16(w.disk + 10, 0x0001);                /* an MDB flush has removed it already */
+        w.n_write = 0;
+        um_write_proc(&w, &f, proc);
+        if (w.n_write != 0 || um_slots_holding(&w, UM_VOL) != 0)
+            um_fail("nothing to remove: forget the volume", proc);
+    }
+    g_hook_returned = 1;
+}
+
+static void case_hfsum_real_ok(void)
+{
+    ch_buf d, wd;
+
+    if (!fbb20_read_pair("hfsum_real_ok", "/build/b12ops/HfsMark_in.data", "/build/b12ops/HfsMark_out.data", &d, &wd))
+        return;
+    ch_stage4b_test_hfs_unmount_mark(&d, NULL, NULL);
+    if (d.len != wd.len || memcmp(d.p, wd.p, d.len) != 0) {
+        fprintf(stderr, "hfsum_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
     g_hook_returned = 1;
 }
 
@@ -5331,9 +8348,151 @@ static void case_panelinst_wrong_pef(void)
 {
     install_run("sounds_monitors_install", bad_dir("SoundsMonitors.pef"), 1);
 }
+static void case_energyinst_ok(void) { install_run("energy_install", OWN_DIR, 1); }
+static void case_energyinst_twice(void) { install_run("energy_install", OWN_DIR, 2); }
+static void case_energyinst_wrong_pef(void) { install_run("energy_install", bad_dir("Energy.pef"), 1); }
 static void case_soundinst_unpatched(void) { install_run("sound_output_install", OWN_DIR, 1); }
 static void case_sfoutput_without_soundfpi(void) { install_run("sound_family_output_info", OWN_DIR, 1); }
 static void case_sbvolume_without_soundfpi(void) { install_run("sound_component_volume", OWN_DIR, 1); }
+
+/* ------------------------------------------------------------------ disk_rest (B4 batch 14). On the B2 source disk
+ * (PowerServer is D11E4's there, so power_family_install runs first) and on the pm7500 golden. */
+#define GOLDEN_ASSET "/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img"
+
+/* The file record at the end of suffix, with the catalog it was read from. */
+static ch_hfs_file dr_file(const ch_buf *img, const ch_hfs *v, const char *suffix, ch_buf *ct)
+{
+    ch_hfs_file *files = NULL, found;
+    size_t i, n, sl = strlen(suffix), hits = 0;
+
+    memset(&found, 0, sizeof found);
+    ch_buf_init(ct);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, ct);
+    n = ch_hfs_parse_catalog(ct->p, ct->len, &files);
+    for (i = 0; i < n; i++) {
+        size_t pl = strlen(files[i].path);
+        if (pl >= sl && strcmp(files[i].path + pl - sl, suffix) == 0) {
+            found = files[i];
+            found.path = found.name = NULL;
+            hits++;
+        }
+    }
+    ch_hfs_free_catalog(files, n);
+    if (hits != 1)
+        ch_die("test: %lu files end in %s", (unsigned long)hits, suffix);
+    return found;
+}
+
+static void dr_fork(const ch_buf *img, const ch_hfs *v, const char *suffix, int resource, ch_buf *out)
+{
+    ch_buf ct;
+    ch_hfs_file f = dr_file(img, v, suffix, &ct);
+
+    ch_hfs_read_fork_buf(v, img, resource ? f.r_exts : f.d_exts, resource ? f.r_lg_len : f.d_lg_len, out);
+    ch_buf_free(&ct);
+}
+
+/* Change the first byte of a file's data fork in the image. */
+static void dr_spoil(ch_buf *img, const ch_hfs *v, const char *suffix)
+{
+    ch_buf ct;
+    ch_hfs_file f = dr_file(img, v, suffix, &ct);
+
+    img->p[v->hfs_base + (size_t)v->dr_al_bl_st * 512 + (size_t)f.d_exts[0] * v->dr_al_blk_siz] ^= 1;
+    ch_buf_free(&ct);
+}
+
+static int dr_same(const ch_buf *a, const ch_buf *b)
+{
+    return a->len == b->len && memcmp(a->p, b->p, a->len) == 0;
+}
+
+/* 1 if the disk is as disk_rest leaves it. */
+static int dr_installed(const ch_buf *img, const ch_hfs *v)
+{
+    ch_buf plugin, ours, server, own_server, apple, apple_rsrc, rsrc, ct;
+    const uint8_t *a = NULL, *b = NULL;
+    size_t an = 0, bn = 0;
+    ch_hfs_file f;
+    int16_t id;
+    char sha[65];
+
+    dr_fork(img, v, ":Hardware Support:BSSCSIDisk", 0, &plugin);
+    dr_fork(img, v, ":Hardware Support:BSSCSIDisk", 1, &rsrc);
+    dr_fork(img, v, ":Hardware Support:PowerServer", 0, &server);
+    dr_fork(img, v, ":System Libraries:BSSCSIDiskApple", 0, &apple);
+    dr_fork(img, v, ":System Libraries:BSSCSIDiskApple", 1, &apple_rsrc);
+    if (ch_read_file(OWN_DIR "/BSDiskRest.pef", &ours) != 0 ||
+        ch_read_file(OWN_DIR "/PowerServer.pef", &own_server) != 0)
+        ch_die("test: cannot read the canonical files");
+    if (!dr_same(&plugin, &ours) || !dr_same(&server, &own_server))
+        return 0;
+    ch_sha256_hex(apple.p, apple.len, sha);
+    if (apple.len != 17648 || strncmp(sha, "677f9c3a79d70b84", 16) != 0)
+        return 0;
+    for (id = 1; id <= 2; id++) /* 'vers' kept */
+        if (ch_rsrc_get(rsrc.p, rsrc.len, "vers", id, &a, &an) != 1 ||
+            ch_rsrc_get(apple_rsrc.p, apple_rsrc.len, "vers", id, &b, &bn) != 1 || an != bn || memcmp(a, b, an) != 0)
+            return 0;
+    if (ch_rsrc_get(rsrc.p, rsrc.len, "cfrg", 0, &a, &an) != 1 ||
+        ch_rsrc_get(apple_rsrc.p, apple_rsrc.len, "cfrg", 0, &b, &bn) != 1)
+        return 0;
+    /* the original's list, the member 4 bytes longer (length at 72, name at 74) */
+    if (an != 88 || bn != 92 || memcmp(a, b, 73) != 0 || b[73] != 60 || b[74] != 15 ||
+        memcmp(b + 75, "BSSCSIDiskApple\0\0", 17) != 0)
+        return 0;
+    f = dr_file(img, v, ":System Libraries:BSSCSIDiskApple", &ct);
+    return memcmp(ct.p + (size_t)f.leaf_node * 512 + f.data_off + 4, "maxbmaxx", 8) == 0;
+}
+
+enum { DR_OK, DR_TWICE, DR_NO_POWER, DR_UNKNOWN, DR_WRONG_PEF, DR_NO_DIR, DR_PART, DR_NO_ROOM, DR_GOLDEN };
+
+static void disk_rest_run(int mode)
+{
+    static ch_buf img, before;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, mode == DR_GOLDEN ? GOLDEN_ASSET : INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    if (mode != DR_NO_POWER && mode != DR_GOLDEN)
+        ch_stage4b_test_run_op("power_family_install", &img, &v, &in);
+    if (mode == DR_UNKNOWN)
+        dr_spoil(&img, &v, ":Hardware Support:BSSCSIDisk");
+    if (mode == DR_WRONG_PEF)
+        in.system_dir = bad_dir("BSDiskRest.pef");
+    if (mode == DR_NO_DIR)
+        in.system_dir = NULL;
+    if (mode == DR_NO_ROOM)
+        ch_wr16(img.p + v.hfs_base + 1024 + 34, 0); /* drFreeBks */
+    ch_stage4b_test_run_op("disk_rest", &img, &v, &in);
+    if (mode == DR_PART)
+        dr_spoil(&img, &v, ":System Libraries:BSSCSIDiskApple");
+    ch_buf_init(&before);
+    ch_buf_put(&before, img.p, img.len);
+    if (mode == DR_TWICE || mode == DR_PART)
+        ch_stage4b_test_run_op("disk_rest", &img, &v, &in);
+    if (!dr_same(&before, &img) || !dr_installed(&img, &v)) {
+        fprintf(stderr, "disk_rest: the disk is not as it should be\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+static void case_diskrest_ok(void) { disk_rest_run(DR_OK); }
+static void case_diskrest_twice(void) { disk_rest_run(DR_TWICE); }
+static void case_diskrest_no_power(void) { disk_rest_run(DR_NO_POWER); }
+static void case_diskrest_unknown(void) { disk_rest_run(DR_UNKNOWN); }
+static void case_diskrest_wrong_pef(void) { disk_rest_run(DR_WRONG_PEF); }
+static void case_diskrest_no_dir(void) { disk_rest_run(DR_NO_DIR); }
+static void case_diskrest_part(void) { disk_rest_run(DR_PART); }
+static void case_diskrest_no_room(void) { disk_rest_run(DR_NO_ROOM); }
+static void case_diskrest_golden_ok(void) { disk_rest_run(DR_GOLDEN); }
 
 /* ------------------------------------------------------------------ shutdown_helper_install and
  * finder_shutdown_asks (F-58). The real Finder data fork is a scratch copy that is not in the repository: those
@@ -5377,6 +8536,42 @@ static void case_shutinst_wrong_pef(void)
     install_run("shutdown_helper_install", bad_dir("ShutdownHelper.pef"), 1);
 }
 static void case_shutfnd_no_helper(void) { install_run("finder_shutdown_asks", OWN_DIR, 1); }
+
+/* ------------------------------------------------------------------ sleep_helper_install and finder_sleep_item. The
+ * scratch copies are the Finder's data fork before and after. mode as above; 2 changes a word of the F-58 code. */
+static void finder_sleep_run(const char *name, int mode)
+{
+    ch_buf d, r, out, again;
+    char sha[65];
+
+    if (!fbb20_read_pair(name, "/build/b12ops/Finder_f58_out.data", "/build/b12ops/Finder_sleep_out.data", &d, &r))
+        return;
+    if (mode == 1)
+        d.p[d.len - 1] ^= 1;
+    if (mode == 2) {
+        ch_wr32(d.p + ch_rd32(d.p + 40 + 20) + 0x184638u, 0x60000000u);
+        ch_sha256_hex(d.p, d.len, sha);
+    }
+    ch_stage4b_test_finder_sleep(&d, mode == 2 ? sha : NULL,
+                                 mode == 3 ? "0000000000000000000000000000000000000000000000000000000000000000" : NULL,
+                                 &out);
+    if (mode == 4)
+        ch_stage4b_test_finder_sleep(&out, NULL, NULL, &again);
+    if (out.len != r.len || memcmp(out.p, r.p, out.len) != 0) {
+        fprintf(stderr, "%s: not the bytes of the reference\n", name);
+        return;
+    }
+    g_hook_returned = 1;
+}
+static void case_sleepfnd_real_ok(void) { finder_sleep_run("sleepfnd_real_ok", 0); }
+static void case_sleepfnd_wrong_hash(void) { finder_sleep_run("sleepfnd_wrong_hash", 1); }
+static void case_sleepfnd_wrong_word(void) { finder_sleep_run("sleepfnd_wrong_word", 2); }
+static void case_sleepfnd_wrong_result(void) { finder_sleep_run("sleepfnd_wrong_result", 3); }
+static void case_sleepfnd_twice(void) { finder_sleep_run("sleepfnd_twice", 4); }
+static void case_sleepinst_ok(void) { install_run("sleep_helper_install", OWN_DIR, 1); }
+static void case_sleepinst_twice(void) { install_run("sleep_helper_install", OWN_DIR, 2); }
+static void case_sleepinst_wrong_pef(void) { install_run("sleep_helper_install", bad_dir("SleepHelper.pef"), 1); }
+static void case_sleepfnd_no_helper(void) { install_run("finder_sleep_item", OWN_DIR, 1); }
 
 /* ------------------------------------------------------------------ systemprocess_one_finder (F-55). The real
  * fragment is a scratch copy that is not in the repository: those cases are registered only where it exists. */
@@ -5607,6 +8802,125 @@ static const tc_case g_cases[] = {
     { "cliprow_twice", 1, "refusing the clip row end patch", case_cliprow_twice },
     { "cliprow_patch_ok", 0, NULL, case_cliprow_patch_ok },
     { "cliprow_real_ok", 0, NULL, case_cliprow_real_ok },
+    { "celllen_wrong_hash", 1, "refusing the missing cell length patch", case_celllen_wrong_hash },
+    { "celllen_wrong_context", 1, "unexpected Lists bytes at code+0x22f4", case_celllen_wrong_context },
+    { "celllen_wrong_store", 1, "unexpected Lists bytes at code+0x2368", case_celllen_wrong_store },
+    { "celllen_wrong_result", 1, "not the expected bytes", case_celllen_wrong_result },
+    { "celllen_twice", 0, NULL, case_celllen_twice },
+    { "celllen_patch_ok", 0, NULL, case_celllen_patch_ok },
+    { "celllen_real_ok", 0, NULL, case_celllen_real_ok },
+    { "lastclick_wrong_hash", 1, "refusing the LLastClick glue patch", case_lastclick_wrong_hash },
+    { "lastclick_wrong_context", 1, "unexpected Lists bytes at code+0x7b4c", case_lastclick_wrong_context },
+    { "lastclick_wrong_word", 1, "unexpected Lists bytes at code+0x7b6c", case_lastclick_wrong_word },
+    { "lastclick_wrong_result", 1, "not the expected bytes", case_lastclick_wrong_result },
+    { "structres_wrong_hash", 1, "refusing the structure result patch", case_structres_wrong_hash },
+    { "structres_wrong_rsrc_hash", 1, "refusing the structure result patch", case_structres_wrong_rsrc_hash },
+    { "structres_wrong_result", 1, "the structure result patch result is not the expected bytes", case_structres_wrong_result },
+    { "structres_half", 1, "refusing the structure result patch", case_structres_half },
+    { "structres_wrong_import", 1, "ListsDIL does not import LLastClick", case_structres_wrong_import },
+    { "structres_wrong_reloc", 1, "TextUtilsDIL: unexpected relocations", case_structres_wrong_reloc },
+    { "lastclick_twice", 0, NULL, case_lastclick_twice },
+    { "lastclick_patch_ok", 0, NULL, case_lastclick_patch_ok },
+    { "lastclick_glue", 0, NULL, case_lastclick_glue },
+    { "lastclick_real_ok", 0, NULL, case_lastclick_real_ok },
+    { "structres_patch_ok", 0, NULL, case_structres_patch_ok },
+    { "structres_real_ok", 0, NULL, case_structres_real_ok },
+    { "alcnt_wrong_hash", 1, "refusing the Allocate slack count patch", case_alcnt_wrong_hash },
+    { "alcnt_wrong_context", 1, "unexpected Files bytes at code+0x140f0", case_alcnt_wrong_context },
+    { "alcnt_wrong_first", 1, "unexpected Files bytes at code+0x14104", case_alcnt_wrong_first },
+    { "alcnt_wrong_last", 1, "unexpected Files bytes at code+0x1416c", case_alcnt_wrong_last },
+    { "alcnt_wrong_result", 1, "not the expected bytes", case_alcnt_wrong_result },
+    { "alcnt_twice", 0, NULL, case_alcnt_twice },
+    { "alcnt_patch_ok", 0, NULL, case_alcnt_patch_ok },
+    { "alcnt_real_ok", 0, NULL, case_alcnt_real_ok },
+    { "complist_wrong_hash", 1, "refusing the component connection list patch", case_complist_wrong_hash },
+    { "complist_wrong_context", 1, "unexpected Components bytes at code+0x232c", case_complist_wrong_context },
+    { "complist_wrong_first", 1, "unexpected Components bytes at code+0x2338", case_complist_wrong_first },
+    { "complist_wrong_last", 1, "unexpected Components bytes at code+0x2358", case_complist_wrong_last },
+    { "complist_wrong_result", 1, "not the expected bytes", case_complist_wrong_result },
+    { "complist_twice", 0, NULL, case_complist_twice },
+    { "complist_patch_ok", 0, NULL, case_complist_patch_ok },
+    { "complist_real_ok", 0, NULL, case_complist_real_ok },
+    { "sndshared_wrong_hash", 1, "refusing the shared sound output patch", case_sndshared_wrong_hash },
+    { "sndshared_wrong_rsrc_hash", 1, "resource fork is not the known input", case_sndshared_wrong_rsrc_hash },
+    { "sndshared_wrong_result", 1, "not the expected bytes", case_sndshared_wrong_result },
+    { "sndshared_wrong_rsrc_result", 1, "not the expected bytes", case_sndshared_wrong_rsrc_result },
+    { "sndshared_wrong_word", 1, "unexpected SoundBundle bytes at code+0xc214", case_sndshared_wrong_word },
+    { "sndshared_wrong_mixer", 1, "unexpected SoundBundle mixer bytes at 0x2460", case_sndshared_wrong_mixer },
+    { "sndshared_export_moved", 1, "is not the known routine", case_sndshared_export_moved },
+    { "sndshared_has_term", 1, "already has a termination routine", case_sndshared_has_term },
+    { "sndshared_wrong_first_site", 1, "unexpected SoundBundle bytes at code+0x365c", case_sndshared_wrong_first_site },
+    { "sndshared_wrong_last_site", 1, "unexpected SoundBundle bytes at code+0xb7d4", case_sndshared_wrong_last_site },
+    { "sndshared_wrong_room", 1, "unexpected SoundBundle bytes at code+0xc414", case_sndshared_wrong_room },
+    { "sndshared_half", 1, "SoundBundle is not the known input", case_sndshared_half },
+    { "sndshared_twice", 0, NULL, case_sndshared_twice },
+    { "sndshared_patch_ok", 0, NULL, case_sndshared_patch_ok },
+    { "sndshared_routine", 0, NULL, case_sndshared_routine },
+    { "sndshared_callback", 0, NULL, case_sndshared_callback },
+    { "sndshared_real_ok", 0, NULL, case_sndshared_real_ok },
+    { "rsrcmap_patch_ok", 0, NULL, case_rsrcmap_patch_ok },
+    { "rsrcmap_twice", 1, "not the known input", case_rsrcmap_twice },
+    { "rsrcmap_wrong_hash", 1, "not the known input", case_rsrcmap_wrong_hash },
+    { "rsrcmap_wrong_result", 1, "not the expected bytes", case_rsrcmap_wrong_result },
+    { "rsrcmap_wrong_changed", 1, "unexpected Resources bytes", case_rsrcmap_wrong_changed },
+    { "rsrcmap_wrong_attrs", 1, "unexpected Resources bytes", case_rsrcmap_wrong_attrs },
+    { "rsrcmap_wrong_info", 1, "unexpected Resources bytes", case_rsrcmap_wrong_info },
+    { "rsrcmap_wrong_add", 1, "unexpected Resources bytes", case_rsrcmap_wrong_add },
+    { "rsrcmap_wrong_remove", 1, "unexpected Resources bytes", case_rsrcmap_wrong_remove },
+    { "rsrcmap_wrong_setattr", 1, "unexpected Resources bytes", case_rsrcmap_wrong_setattr },
+    { "rsrcmap_wrong_updated", 1, "unexpected Resources bytes", case_rsrcmap_wrong_updated },
+    { "rsrcmap_wrong_newfile", 1, "unexpected Resources bytes", case_rsrcmap_wrong_newfile },
+    { "rsrcmap_wrong_close", 1, "unexpected Resources bytes", case_rsrcmap_wrong_close },
+    { "rsrcmap_wrong_term", 1, "unexpected Resources bytes", case_rsrcmap_wrong_term },
+    { "rsrcmap_rules", 0, NULL, case_rsrcmap_rules },
+    { "rsrcmap_real_ok", 0, NULL, case_rsrcmap_real_ok },
+    { "growfork_ok", 0, NULL, case_growfork_ok },
+    { "growfork_no_room", 1, "no room on the disk", case_growfork_no_room },
+    { "growfork_no_extent", 1, "no free extent", case_growfork_no_extent },
+    { "growfork_bad_layout", 1, "unexpected file layout", case_growfork_bad_layout },
+    { "rsrcren_patch_ok", 0, NULL, case_rsrcren_patch_ok },
+    { "rsrcren_twice", 1, "not the known input", case_rsrcren_twice },
+    { "rsrcren_wrong_hash", 1, "not the known input", case_rsrcren_wrong_hash },
+    { "rsrcren_wrong_result", 1, "not the expected bytes", case_rsrcren_wrong_result },
+    { "rsrcren_wrong_size", 1, "unexpected Resources bytes", case_rsrcren_wrong_size },
+    { "rsrcren_wrong_dispose", 1, "unexpected Resources bytes", case_rsrcren_wrong_dispose },
+    { "rsrcren_wrong_init", 1, "unexpected Resources bytes", case_rsrcren_wrong_init },
+    { "rsrcren_wrong_setinfo", 1, "unexpected Resources bytes", case_rsrcren_wrong_setinfo },
+    { "rsrcren_wrong_move", 1, "unexpected Resources bytes", case_rsrcren_wrong_move },
+    { "rsrcren_wrong_err", 1, "unexpected Resources bytes", case_rsrcren_wrong_err },
+    { "rsrcren_wrong_first", 1, "unexpected Resources bytes", case_rsrcren_wrong_first },
+    { "rsrcren_wrong_last", 1, "unexpected Resources bytes", case_rsrcren_wrong_last },
+    { "rsrcren_rules", 0, NULL, case_rsrcren_rules },
+    { "rsrcren_real_ok", 0, NULL, case_rsrcren_real_ok },
+    { "treelinks_patch_ok", 0, NULL, case_treelinks_patch_ok },
+    { "treelinks_tree", 0, NULL, case_treelinks_tree },
+    { "treelinks_twice", 1, "not the known input", case_treelinks_twice },
+    { "treelinks_wrong_hash", 1, "not the known input", case_treelinks_wrong_hash },
+    { "treelinks_wrong_result", 1, "not the expected bytes", case_treelinks_wrong_result },
+    { "treelinks_wrong_first", 1, "unexpected CoreResources bytes", case_treelinks_wrong_first },
+    { "treelinks_wrong_last", 1, "unexpected CoreResources bytes", case_treelinks_wrong_last },
+    { "hfsum_patch_ok", 0, NULL, case_hfsum_patch_ok },
+    { "hfsum_twice", 1, "not the known input", case_hfsum_twice },
+    { "hfsum_wrong_hash", 1, "not the known input", case_hfsum_wrong_hash },
+    { "hfsum_wrong_result", 1, "not the expected bytes", case_hfsum_wrong_result },
+    { "hfsum_wrong_busy", 1, "unexpected HFSFileSystem bytes", case_hfsum_wrong_busy },
+    { "hfsum_wrong_proc", 1, "unexpected HFSFileSystem bytes", case_hfsum_wrong_proc },
+    { "hfsum_wrong_async", 1, "unexpected HFSFileSystem bytes", case_hfsum_wrong_async },
+    { "hfsum_rules", 0, NULL, case_hfsum_rules },
+    { "hfsum_real_ok", 0, NULL, case_hfsum_real_ok },
+    { "sndrate_wrong_hash", 1, "SoundBundle is not the known input", case_sndrate_wrong_hash },
+    { "sndrate_wrong_rsrc_hash", 1, "SoundBundle is not the known input", case_sndrate_wrong_rsrc_hash },
+    { "sndrate_wrong_result", 1, "not the expected bytes", case_sndrate_wrong_result },
+    { "sndrate_wrong_rsrc_result", 1, "not the expected bytes", case_sndrate_wrong_rsrc_result },
+    { "sndrate_wrong_site", 1, "unexpected SoundBundle layout", case_sndrate_wrong_site },
+    { "sndrate_wrong_glue", 1, "unexpected SoundBundle layout", case_sndrate_wrong_glue },
+    { "sndrate_wrong_open", 1, "unexpected SoundBundle OpenOutputDevice", case_sndrate_wrong_open },
+    { "sndrate_route", 0, NULL, case_sndrate_route },
+    { "sndrate_wrong_default", 1, "unexpected SoundBundle layout", case_sndrate_wrong_default },
+    { "sndrate_wrong_cfrg", 1, "cfrg resource is not the known one", case_sndrate_wrong_cfrg },
+    { "sndrate_twice", 0, NULL, case_sndrate_twice },
+    { "sndrate_patch_ok", 0, NULL, case_sndrate_patch_ok },
+    { "sndrate_real_ok", 0, NULL, case_sndrate_real_ok },
     { "qd1632_wrong_hash", 1, "refusing the 16 to 32 left-out dots patch", case_qd1632_wrong_hash },
     { "qd1632_wrong_word", 1, "unexpected Quickdraw bytes at code+0x56630", case_qd1632_wrong_word },
     { "qd1632_wrong_result", 1, "not the expected bytes", case_qd1632_wrong_result },
@@ -5724,7 +9038,28 @@ static const tc_case g_cases[] = {
     { "panelinst_ok", 0, NULL, case_panelinst_ok },
     { "panelinst_twice", 1, "is already on the disk", case_panelinst_twice },
     { "panelinst_wrong_pef", 1, "does not match its pinned hash", case_panelinst_wrong_pef },
+    { "energyinst_ok", 0, NULL, case_energyinst_ok },
+    { "energyinst_twice", 1, "is already on the disk", case_energyinst_twice },
+    { "energyinst_wrong_pef", 1, "does not match its pinned hash", case_energyinst_wrong_pef },
     { "shutinst_ok", 0, NULL, case_shutinst_ok },
+    { "sleepinst_ok", 0, NULL, case_sleepinst_ok },
+    { "sleepinst_twice", 1, "the sleep helper is already on the disk", case_sleepinst_twice },
+    { "sleepinst_wrong_pef", 1, "does not match its pinned hash", case_sleepinst_wrong_pef },
+    { "sleepfnd_no_helper", 1, "the sleep helper is not on the disk", case_sleepfnd_no_helper },
+    { "sleepfnd_real_ok", 0, NULL, case_sleepfnd_real_ok },
+    { "sleepfnd_wrong_hash", 1, "refusing the sleep patch", case_sleepfnd_wrong_hash },
+    { "sleepfnd_wrong_word", 1, "unexpected Finder bytes at code+0x184638", case_sleepfnd_wrong_word },
+    { "sleepfnd_wrong_result", 1, "not the expected bytes", case_sleepfnd_wrong_result },
+    { "sleepfnd_twice", 1, "refusing the sleep patch", case_sleepfnd_twice },
+    { "diskrest_ok", 0, NULL, case_diskrest_ok },
+    { "diskrest_twice", 0, NULL, case_diskrest_twice },
+    { "diskrest_golden_ok", 0, NULL, case_diskrest_golden_ok },
+    { "diskrest_no_power", 1, "power_family_install goes first", case_diskrest_no_power },
+    { "diskrest_unknown", 1, "BSSCSIDisk is not the D11E4 plug-in", case_diskrest_unknown },
+    { "diskrest_wrong_pef", 1, "does not match its pinned hash", case_diskrest_wrong_pef },
+    { "diskrest_no_dir", 1, "--system-files DIR is required", case_diskrest_no_dir },
+    { "diskrest_part", 1, "only part of the disk rest plug-in", case_diskrest_part },
+    { "diskrest_no_room", 1, "no room on the disk", case_diskrest_no_room },
     { "shutinst_twice", 1, "is already on the disk", case_shutinst_twice },
     { "shutinst_wrong_pef", 1, "does not match its pinned hash", case_shutinst_wrong_pef },
     { "shutfnd_no_helper", 1, "the shut down helper is not on the disk", case_shutfnd_no_helper },

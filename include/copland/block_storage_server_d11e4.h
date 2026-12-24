@@ -232,7 +232,7 @@ typedef struct BSStore {
     struct BSStore        *children[32];     /* +0x0CC */
     struct BSStore        *next;             /* +0x14C master store list */
     struct BSStore        *nrNext;           /* +0x150 Name Registry (top-level) store list */
-    uint32_t               reserved154;      /* +0x154 */
+    uint32_t               flags;            /* +0x154 ours (unused by D11E4): kBSStore... bits, see the .c */
     uint32_t               readBlockSize;    /* +0x158 U32SetU(MPI readBlockSize) */
     uint32_t               writeBlockSize;   /* +0x15C U32SetU(MPI writeBlockSize) */
     uint16_t               storeSize[4];     /* +0x160 MPI storeSize, copied as halfwords */
@@ -241,7 +241,7 @@ typedef struct BSStore {
     BSObjectID             adminObject;      /* +0x170 BSNotificationObject */
     uint32_t               pmMonitorRef;     /* +0x174 */
     void                  *mappingPrivate;   /* +0x178 */
-    uint32_t               reserved17C;      /* +0x17C */
+    uint32_t               busy;             /* +0x17C ours (unused by D11E4): tasks holding this record */
     void                  *partitioningPrivate; /* +0x180 */
     BSStoreMappingOps      mappingOps;       /* +0x184 */
     BSStorePartitioningOps partitioningOps;  /* +0x1BC */

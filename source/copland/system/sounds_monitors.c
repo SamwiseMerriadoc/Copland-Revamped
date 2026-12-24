@@ -15,7 +15,8 @@
  *
  * Preferences: "Sounds & Monitors Preferences" (Preferences folder, plain text): "page=0|1|2", "show=0|1"
  * (resolutions "Recommended" or "All"), and, so that they can be set again later, "main=0..100",
- * "balance=0..100" (50 = middle), "mute=0|1" and "alert=1..100" (what the alerts' "Mute" puts back).
+ * "balance=0..100" (50 = middle), "mute=0|1", "alert=1..100" (what the alerts' "Mute" puts back) and
+ * "rate=22|44" (the output rate chosen, in kHz).
  *
  * The pure logic comes first and is tested on the host (tests/unit/test_sounds_monitors_host.c builds this
  * file with SM_HOST_TEST).
@@ -23,12 +24,11 @@
 #include <stdint.h>
 
 #include "display_bw.h"
+#include "panel_kit.h"
+#include "sounds_monitors_shared.h"
 
 /* ====================================================================== pure logic */
-enum { kFullLevel = 256, kPercentMax = 100, kBalanceMiddle = 50, kBalanceSnap = 4 };
 enum { kMaxAlerts = 8, kMaxModes = 16, kDepthCount = 6, kMaxModeDepths = 8 };
-enum { kPageMonitor = 0, kPageSound = 1, kPageAlerts = 2, kPages = 3 };
-enum { kShowRecommended = 0, kShowAll = 1 };
 enum { kKeepTicks = 15 * 60 };
 enum { kRepeatDelayTicks = 24, kRepeatTicks = 8 };
 enum { kRowHeight = 12 };
@@ -50,47 +50,6 @@ typedef struct {
     int count;
     SMMode mode[kMaxModes];
 } SMModeList;
-
-static int sm_clamp_percent(int v)
-{
-    return v < 0 ? 0 : v > kPercentMax ? kPercentMax : v;
-}
-
-/* Volumes: a slider runs 0..100, a channel's level 0..256, and the Sound Manager takes both channels in
- * one long with the right one in the high word. The balance slider runs 0..100 with 50 in the middle: at
- * volume v and balance b the quieter side is v * (100 - 2*|b - 50|) / 100. */
-int sm_percent_from_level(uint32_t level)
-{
-    return sm_clamp_percent((int)((level * kPercentMax + kFullLevel / 2) / kFullLevel));
-}
-
-uint32_t sm_level_from_percent(int percent)
-{
-    return (uint32_t)sm_clamp_percent(percent) * kFullLevel / kPercentMax;
-}
-
-uint32_t sm_volume_pack(int percent, int balance)
-{
-    uint32_t level = sm_level_from_percent(percent), left = level, right = level;
-    int b = (sm_clamp_percent(balance) - kBalanceMiddle) * 2; /* -100 (left only) .. 100 (right only) */
-    if (b > 0)
-        left = level * (uint32_t)(kPercentMax - b) / kPercentMax;
-    else
-        right = level * (uint32_t)(kPercentMax + b) / kPercentMax;
-    return (right << 16) | left;
-}
-
-/* The slider positions for a volume read from the system. In silence the balance is unknown: kept. */
-void sm_volume_unpack(uint32_t volume, int *percent, int *balance)
-{
-    uint32_t right = volume >> 16, left = volume & 0xFFFFu, loud = left > right ? left : right;
-    *percent = sm_percent_from_level(loud);
-    if (!loud)
-        return;
-    int quiet = (int)(((left > right ? right : left) * kPercentMax + loud / 2) / loud); /* 0..100 */
-    int off = (kPercentMax - quiet + 1) / 2;
-    *balance = left > right ? kBalanceMiddle - off : kBalanceMiddle + off;
-}
 
 /* The mouse `offset` pixels right of a slider's left end -> its value; snap: hold the middle. */
 int sm_slider_value(int offset, int snap)
@@ -193,26 +152,6 @@ int sm_keep_expired(uint32_t start, uint32_t now)
     return (uint32_t)(now - start) >= kKeepTicks;
 }
 
-static int sm_put(char *out, int at, const char *s)
-{
-    while (*s)
-        out[at++] = *s++;
-    return at;
-}
-
-static int sm_put_dec(char *out, int at, uint32_t v)
-{
-    char digits[10];
-    int n = 0;
-    do {
-        digits[n++] = (char)('0' + v % 10u);
-        v /= 10u;
-    } while (v);
-    while (n)
-        out[at++] = digits[--n];
-    return at;
-}
-
 /* "640 x 480, 67 Hz"; without the rate when it is unknown. out: at least 48 bytes. Returns the length. */
 int sm_mode_label(char *out, uint32_t width, uint32_t height, uint32_t hertz)
 {
@@ -285,53 +224,17 @@ uint32_t sm_ramp(int x, int width)
     return width > 1 ? (uint32_t)x * 0xFFFFu / (uint32_t)(width - 1) : 0u;
 }
 
-typedef struct {
-    int page, show;
-    int main, balance, mute, alert; /* -1 = never chosen */
-    int depth;                      /* the colour depth before Grays or Black & White */
-    int bw;                         /* 1: Black & White by colour table, for the start-up program */
-} SMPrefs;
-
-/* The number of a line "key=N" that starts at buf[at], or -1. */
-static int sm_line_number(const char *buf, int n, int at, const char *key)
-{
-    int value = -1;
-    while (*key) {
-        if (at >= n || buf[at] != *key)
-            return -1;
-        at++, key++;
-    }
-    while (at < n && buf[at] >= '0' && buf[at] <= '9' && value < 1000)
-        value = (value < 0 ? 0 : value * 10) + (buf[at++] - '0');
-    return value;
-}
-
-void sm_prefs_parse(const char *buf, int n, SMPrefs *p)
-{
-    static const char *const key[8] = {"page=", "show=", "main=", "balance=", "mute=", "alert=", "depth=", "bw="};
-    static const uint8_t most[8] = {kPages - 1, kShowAll, kPercentMax, kPercentMax, 1, kPercentMax, 32, 1};
-    int *const field[8] = {&p->page, &p->show, &p->main, &p->balance, &p->mute, &p->alert, &p->depth, &p->bw};
-    p->page = kPageMonitor;
-    p->show = kShowRecommended;
-    p->main = p->balance = p->mute = p->alert = p->depth = p->bw = -1;
-    for (int i = 0; i < n; i++) {
-        if (i && buf[i - 1] != '\r' && buf[i - 1] != '\n')
-            continue;
-        for (int k = 0; k < 8; k++) {
-            int value = sm_line_number(buf, n, i, key[k]);
-            if (value >= 0 && value <= most[k])
-                *field[k] = value;
-        }
-    }
-}
+#define SM_SHARED_PREFS
+#include "sounds_monitors_shared.h"
 
 /* out: at least 100 bytes. Returns the length. */
 int sm_prefs_format(char *out, const SMPrefs *p)
 {
-    static const char *const key[8] = {"page=", "show=", "main=", "balance=", "mute=", "alert=", "depth=", "bw="};
-    const int value[8] = {p->page, p->show, p->main, p->balance, p->mute, p->alert, p->depth, p->bw};
+    static const char *const key[9] = {"page=", "show=", "main=", "balance=", "mute=", "alert=", "depth=", "bw=",
+                                       "rate="};
+    const int value[9] = {p->page, p->show, p->main, p->balance, p->mute, p->alert, p->depth, p->bw, p->rate};
     int at = 0;
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 9; k++) {
         if (value[k] < 0)
             continue;
         at = sm_put(out, at, key[k]);
@@ -343,34 +246,9 @@ int sm_prefs_format(char *out, const SMPrefs *p)
 
 #ifndef SM_HOST_TEST
 /* ====================================================================== Toolbox */
-typedef int16_t OSErr;
-typedef uint8_t Boolean;
-typedef char **Handle;
-typedef uint8_t *DialogRef;
-typedef Handle MenuRef;
-typedef uint8_t *WindowRef;
-typedef Handle ControlRef;
-typedef void *UniversalProcPtr;
-#define PACK68K __attribute__((packed, aligned(2)))
-typedef struct PACK68K {
-    int16_t top, left, bottom, right;
-} Rect;
-typedef struct PACK68K {
-    uint16_t red, green, blue;
-} RGBColor;
-typedef struct PACK68K {
-    int16_t v, h;
-} Point;
-typedef struct PACK68K {
-    uint16_t what;
-    uint32_t message, when, where;
-    uint16_t modifiers;
-} EventRecord;
-typedef struct PACK68K {
-    int16_t vRefNum;
-    int32_t parID;
-    uint8_t name[64];
-} FSSpec;
+#define PANEL_KIT_TOOLBOX
+#include "panel_kit.h"
+
 typedef struct PACK68K {
     uint16_t cmd;
     int16_t param1;
@@ -454,68 +332,12 @@ _Static_assert(sizeof(VDSwitchInfoRec) == 16, "VDSwitchInfoRec");
 _Static_assert(__builtin_offsetof(VPBlock, vpPixelSize) == 32, "VPBlock.vpPixelSize");
 _Static_assert(sizeof(DMModeEntry) == 28, "DMModeEntry");
 
-enum { noErr = 0, fnfErr = -43, dupFNErr = -48 };
-enum { fsRdPerm = 1, fsRdWrPerm = 3 };
-enum { kOnSystemDisk = -32768 };
 
 /* ---- D11E4 imports: InterfaceLib ---- */
-extern void InitGraf(void *thePortField);
-extern void InitFonts(void);
-extern void InitWindows(void);
-extern void InitMenus(void);
-extern void TEInit(void);
-extern void InitDialogs(void *resumeProc);
-extern void InitCursor(void);
-extern void FlushEvents(uint16_t whichMask, uint16_t stopMask);
-extern uint32_t TickCount(void);
 /* events and windows */
-extern Boolean WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *mouseRgn);
-extern Boolean StillDown(void);
-extern void GetMouse(Point *where);
-extern WindowRef NewCWindow(void *storage, const Rect *bounds, const uint8_t *title, Boolean visible,
-                            int16_t procID, WindowRef behind, Boolean goAway, int32_t refCon);
-extern void DisposeWindow(WindowRef window);
-extern int16_t FindWindow(uint32_t point, WindowRef *window);
-extern WindowRef FrontWindow(void);
-extern void SelectWindow(WindowRef window);
-extern void DragWindow(WindowRef window, uint32_t point, const Rect *limit);
-extern Boolean TrackGoAway(WindowRef window, uint32_t point);
-extern void BeginUpdate(WindowRef window);
-extern void EndUpdate(WindowRef window);
 /* menus */
-extern MenuRef NewMenu(int16_t id, const uint8_t *title);
-extern void AppendMenu(MenuRef menu, const uint8_t *data);
-extern void InsertMenu(MenuRef menu, int16_t before);
-extern void DrawMenuBar(void);
-extern void DisableItem(MenuRef menu, int16_t item);
-extern int32_t MenuSelect(uint32_t point);
-extern int32_t MenuKey(int16_t ch);
-extern void HiliteMenu(int16_t id);
 /* drawing */
-extern void SetPort(void *port);
-extern void InvalRect(const Rect *r);
-extern void GlobalToLocal(uint32_t *point);
-extern void RGBForeColor(const RGBColor *color);
-extern void RGBBackColor(const RGBColor *color);
-extern void PaintRect(const Rect *r);
-extern void EraseRect(const Rect *r);
-extern void FrameRect(const Rect *r);
-extern void FrameRoundRect(const Rect *r, int16_t ovalWidth, int16_t ovalHeight);
-extern void MoveTo(int16_t h, int16_t v);
-extern void LineTo(int16_t h, int16_t v);
-extern void TextFont(int16_t font);
-extern void TextSize(int16_t size);
-extern void DrawString(const uint8_t *s);
-extern int16_t StringWidth(const uint8_t *s);
 /* controls */
-extern ControlRef NewControl(WindowRef window, const Rect *bounds, const uint8_t *title, Boolean visible,
-                             int16_t value, int16_t min, int16_t max, int16_t procID,
-                             int32_t refCon); /* 9th argument on the stack: "import_stack_words" */
-extern void DrawControls(WindowRef window);
-extern int16_t FindControl(uint32_t point, WindowRef window, ControlRef *control);
-extern int16_t TrackControl(ControlRef control, uint32_t point, UniversalProcPtr action);
-extern int16_t GetControlValue(ControlRef c);
-extern void SetControlValue(ControlRef c, int16_t value);
 extern void SetControlMaximum(ControlRef c, int16_t max);
 extern void HideControl(ControlRef c);
 extern void ShowControl(ControlRef c);
@@ -529,18 +351,6 @@ extern void ModalDialog(UniversalProcPtr filter, int16_t *itemHit);
 extern OSErr SetDialogDefaultItem(DialogRef d, int16_t item);
 extern void DisposeDialog(DialogRef d);
 /* callbacks, files, resources */
-extern UniversalProcPtr NewRoutineDescriptor(void *proc, uint32_t procInfo, int8_t isa);
-extern void DisposeRoutineDescriptor(UniversalProcPtr upp);
-extern OSErr FindFolder(int16_t vRefNum, uint32_t folderType, Boolean createFolder, int16_t *foundVRefNum,
-                        int32_t *foundDirID);
-extern OSErr FSMakeFSSpec(int16_t vRefNum, int32_t dirID, const uint8_t *fileName, FSSpec *spec);
-extern OSErr FSpCreate(const FSSpec *spec, uint32_t creator, uint32_t fileType, int16_t scriptTag);
-extern OSErr FSpOpenDF(const FSSpec *spec, int8_t permission, int16_t *refNum);
-extern OSErr FSRead(int16_t refNum, int32_t *count, void *buffer);
-extern OSErr FSWrite(int16_t refNum, int32_t *count, const void *buffer);
-extern OSErr SetEOF(int16_t refNum, int32_t logEOF);
-extern OSErr FSClose(int16_t refNum);
-extern OSErr FlushVol(const uint8_t *volName, int16_t vRefNum);
 extern int16_t CurResFile(void);
 extern void UseResFile(int16_t refNum);
 extern void SetResLoad(Boolean load);
@@ -549,10 +359,6 @@ extern Handle Get1IndResource(uint32_t type, int16_t index);
 extern void GetResInfo(Handle h, int16_t *id, uint32_t *type, uint8_t *name);
 extern void DisposeHandle(Handle h);
 /* the Code Fragment Manager and Mixed Mode, for the sound family's library */
-extern OSErr GetSharedLibrary(const uint8_t *libName, uint32_t arch, uint32_t loadFlags, uint32_t *connID,
-                              void **mainAddr, uint8_t *errName);
-extern OSErr FindSymbol(uint32_t connID, const uint8_t *symName, void **symAddr, uint8_t *symClass);
-extern int32_t CallUniversalProc(UniversalProcPtr upp, uint32_t procInfo, ...);
 /* displays */
 extern GDHandle DMGetFirstScreenDevice(Boolean activeOnly);
 extern OSErr DMGetDisplayIDByGDevice(GDHandle device, uint32_t *displayID, Boolean failToMain);
@@ -586,7 +392,6 @@ extern OSErr SndNewChannel(void **channel, int16_t synth, int32_t init, void *us
 extern OSErr SndDoCommand(void *channel, const SndCommand *command, Boolean noWait);
 extern OSErr SndDisposeChannel(void *channel, Boolean quietNow);
 
-#define FOURCC(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
 static const uint8_t kTitle[] = "\x11" "Sounds & Monitors";
 static const uint8_t kPrefsName[] = DBW_PREFS_NAME;
@@ -609,15 +414,12 @@ static const int16_t kSliderLeft[kSliders] = {55, 266, 55};
 enum { kSliderY = 108, kRates = 2, kRateMenu = 201, kCheckProc = 1, kLists = 3 };
 static const uint32_t kRate[kRates] = {0xAC440000u /* 44100 */, 0x56220000u /* 22050 */};
 enum { kKeyUp = 30, kKeyDown = 31 };
-enum { kAppleMenu = 128, kFileMenu = 129, kEditMenu = 130, kShowMenu = 200 };
+enum { kShowMenu = 200 };
 enum { kRadioProc = 2, kScrollProc = 16, kPopupProc = 1008 };
 enum { kStaticText = 8, kButton = 4, kDisabled = 0x80 };
 enum { kDepthListIndex = 0, kModeListIndex = 1, kAlertListIndex = 2 };
 
 /* ---- our own art: 4-bit indexes into kPalette, 0 = transparent ---- */
-static const uint8_t kPalette[12][3] = {{0, 0, 0},       {0, 0, 0},       {255, 255, 255}, {221, 221, 221},
-                                        {170, 170, 170}, {102, 102, 102}, {255, 238, 34},  {221, 153, 0},
-                                        {204, 0, 0},     {51, 68, 187},   {153, 170, 238}, {34, 153, 68}};
 static const uint8_t kArtMonitor[800] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -799,12 +601,7 @@ static int g_repeating, g_scrolling; /* g_scrolling: the list whose scroll bar i
 /* ---- preferences ---- */
 static OSErr prefs_spec(FSSpec *spec, Boolean create)
 {
-    int16_t vref;
-    int32_t dir;
-    OSErr err = FindFolder(kOnSystemDisk, FOURCC('p', 'r', 'e', 'f'), create, &vref, &dir);
-    if (err != noErr)
-        return err;
-    return FSMakeFSSpec(vref, dir, kPrefsName, spec);
+    PK_PREFS_SPEC(kPrefsName, spec, create);
 }
 
 static void read_prefs(void)
@@ -813,11 +610,7 @@ static void read_prefs(void)
     int16_t ref;
     char buf[128];
     int32_t n = 0;
-    if (prefs_spec(&spec, 0) == noErr && FSpOpenDF(&spec, fsRdPerm, &ref) == noErr) {
-        n = (int32_t)sizeof buf;
-        (void)FSRead(ref, &n, buf); /* a short file reports end of file and the bytes read */
-        (void)FSClose(ref);
-    }
+    PK_PREFS_READ(prefs_spec(&spec, 0), spec, ref, buf, n);
     sm_prefs_parse(buf, (int)n, &g_prefs);
 }
 
@@ -828,85 +621,12 @@ static void write_prefs(void)
     char buf[128];
     int32_t n = sm_prefs_format(buf, &g_prefs);
     OSErr err = prefs_spec(&spec, 1);
-    if (err != noErr && err != fnfErr)
-        return;
-    err = FSpCreate(&spec, FOURCC('t', 't', 'x', 't'), FOURCC('T', 'E', 'X', 'T'), 0);
-    if ((err != noErr && err != dupFNErr) || FSpOpenDF(&spec, fsRdWrPerm, &ref) != noErr)
-        return;
-    (void)SetEOF(ref, 0);
-    (void)FSWrite(ref, &n, buf);
-    (void)FSClose(ref);
-    (void)FlushVol(0, spec.vRefNum);
+    PK_PREFS_WRITE(err, spec, ref, buf, n);
 }
 
-/* ---- the sound output: every level, mute and rate goes through these functions ----------------------
- * D11E4's Sound Manager keeps the main volume in the open output component only and has no mute at all. A
- * system with the sound family's own calls (SoundFamilyGetOutputInfo / SoundFamilySetOutputInfo, library
- * "SoundFPI") keeps both for every program and hands them to the hardware. */
-#define SELECTOR_VOLUME FOURCC('h', 'v', 'o', 'l')
-#define SELECTOR_MUTE FOURCC('h', 'm', 'u', 't')
-#define SELECTOR_RATE FOURCC('s', 'r', 'a', 't')
-enum { kFamilyProcInfo = 0x3F1 }; /* C convention: long f(long, long) */
-
-static UniversalProcPtr snd_symbol(uint32_t library, const uint8_t *name)
-{
-    void *address = 0;
-    uint8_t class_ = 0;
-    if (FindSymbol(library, name, &address, &class_) != noErr || !address)
-        return 0;
-    return NewRoutineDescriptor(address, kFamilyProcInfo, 1 /* PowerPC */);
-}
-
-static void snd_open(void)
-{
-    uint32_t library = 0;
-    void *main_address = 0;
-    uint8_t error_name[256];
-    if (GetSharedLibrary((const uint8_t *)"\x08" "SoundFPI", FOURCC('p', 'w', 'p', 'c'), 1 /* load */, &library,
-                         &main_address, error_name) != noErr)
-        return;
-    g_family_set = snd_symbol(library, (const uint8_t *)"\x18" "SoundFamilySetOutputInfo");
-    g_family_get = snd_symbol(library, (const uint8_t *)"\x18" "SoundFamilyGetOutputInfo");
-}
-
-static int snd_family(void)
-{
-    return g_family_set && g_family_get;
-}
-
-/* Both channels, the right one in the high word. */
-static uint32_t snd_level(void)
-{
-    uint32_t v = 0;
-    if (snd_family() && CallUniversalProc(g_family_get, kFamilyProcInfo, SELECTOR_VOLUME, &v) == 0)
-        return v;
-    return GetDefaultOutputVolume(&v) == noErr ? v : 0;
-}
-
-static void snd_set_level(uint32_t volume)
-{
-    (void)SetDefaultOutputVolume(volume); /* the Sound Manager's own idea of it */
-    if (snd_family())
-        (void)CallUniversalProc(g_family_set, kFamilyProcInfo, SELECTOR_VOLUME, volume);
-}
-
-/* silent: the level just read is zero. Without the family's calls that is what "muted" is. */
-static int snd_muted(int silent)
-{
-    uint32_t v = 0;
-    if (snd_family() && CallUniversalProc(g_family_get, kFamilyProcInfo, SELECTOR_MUTE, &v) == 0)
-        return v != 0;
-    return silent;
-}
-
-/* restore: the level to go back to where mute is volume zero. */
-static void snd_set_mute(int on, uint32_t restore)
-{
-    if (snd_family())
-        (void)CallUniversalProc(g_family_set, kFamilyProcInfo, SELECTOR_MUTE, (uint32_t)on);
-    else
-        snd_set_level(on ? 0u : restore);
-}
+/* the levels and "Mute" */
+#define SM_SHARED_SOUND
+#include "sounds_monitors_shared.h"
 
 static uint32_t snd_rate(void)
 {
@@ -919,16 +639,11 @@ static void snd_set_rate(uint32_t rate)
     (void)SetSoundOutputInfo(0, SELECTOR_RATE, (const void *)(uintptr_t)rate);
 }
 
-/* 1 if a rate that is set reads back. Tried with the other rate, then put back. */
+/* 1 if the output's rate can be changed: asked of the chip with the rate the output has, so nothing switches. */
 static int snd_rate_settable(void)
 {
-    uint32_t now = snd_rate(), other = now == kRate[0] ? kRate[1] : kRate[0];
-    if (!now)
-        return 0;
-    snd_set_rate(other);
-    int takes = snd_rate() == other;
-    snd_set_rate(now);
-    return takes;
+    uint32_t now = snd_rate();
+    return now && snd_chip_rate(now);
 }
 
 /* Which of the two usual rates the output offers, as bits. */
@@ -1143,98 +858,8 @@ static void list_update_bar(int k)
 }
 
 /* ---- drawing ---- */
-static RGBColor g_fore;                                   /* the colour box() and frame() paint with */
-static RGBColor g_back = {0xFFFF, 0xFFFF, 0xFFFF};        /* the background: erasing, text, controls */
-
-static void set_fore(const RGBColor *c)
-{
-    g_fore = *c;
-    RGBForeColor(c);
-}
-
-static void fore(int r, int g, int b) /* 0..255 */
-{
-    RGBColor c = {(uint16_t)(r * 257), (uint16_t)(g * 257), (uint16_t)(b * 257)};
-    set_fore(&c);
-}
-
-/* A grey; with fewer than 4 bits a light one is white and a dark one black. */
-static void grey(int level)
-{
-    if (g_mono)
-        level = level >= 0x80 ? 255 : 0;
-    fore(level, level, level);
-}
-
-static void set_back(int level)
-{
-    if (g_mono)
-        level = 255;
-    g_back.red = g_back.green = g_back.blue = (uint16_t)(level * 257);
-    RGBBackColor(&g_back);
-}
-
-/* Solid painting is done with the background set to the same colour. With 4 grays or 4 colours QuickDraw
- * otherwise turns a light colour on a white background into black: two different colours that give the
- * same pixel value. The pattern is solid, so the background colour paints nothing itself. */
-static void box(int top, int left, int bottom, int right)
-{
-    Rect r = {(int16_t)top, (int16_t)left, (int16_t)bottom, (int16_t)right};
-    RGBBackColor(&g_fore);
-    PaintRect(&r);
-    RGBBackColor(&g_back);
-}
-
-static void frame(int top, int left, int bottom, int right)
-{
-    Rect r = {(int16_t)top, (int16_t)left, (int16_t)bottom, (int16_t)right};
-    RGBBackColor(&g_fore);
-    FrameRect(&r);
-    RGBBackColor(&g_back);
-}
-
-static void draw_art(const uint8_t *art, int size, int left, int top, int dim, int mirror)
-{
-    for (int y = 0; y < size; y++) {
-        const uint8_t *row = art + y * (size / 2);
-        for (int x = 0; x < size;) {
-            int index = (row[x / 2] >> ((x & 1) ? 0 : 4)) & 15, end = x + 1;
-            while (end < size && ((row[end / 2] >> ((end & 1) ? 0 : 4)) & 15) == index)
-                end++;
-            if (index) {
-                const uint8_t *c = kPalette[index];
-                if (g_one) { /* by brightness: QuickDraw alone makes every colour but white black */
-                    int v = (c[0] * 30 + c[1] * 59 + c[2] * 11) / 100 >= 128 ? 255 : 0;
-                    fore(v, v, v);
-                } else {
-                    fore(c[0] >> dim, c[1] >> dim, c[2] >> dim);
-                }
-                box(top + y, left + (mirror ? size - end : x), top + y + 1, left + (mirror ? size - x : end));
-            }
-            x = end;
-        }
-    }
-}
-
-/* A C string at (h, v), in the current font; centred on h if centre. */
-static void text(int h, int v, const char *s, int centre)
-{
-    uint8_t p[64];
-    int n = 0;
-    while (s[n] && n < 63) {
-        p[n + 1] = (uint8_t)s[n];
-        n++;
-    }
-    p[0] = (uint8_t)n;
-    MoveTo((int16_t)(centre ? h - StringWidth(p) / 2 : h), (int16_t)v);
-    DrawString(p);
-}
-
-static void small_font(int small)
-{
-    TextFont(small ? 3 /* Geneva */ : 0 /* the system font */);
-    TextSize(small ? 9 : 0);
-}
+#define PANEL_KIT_DRAW
+#include "panel_kit.h"
 
 /* The two-tone edge of a raised (light above and left) or pressed thing. */
 static void bevel(int top, int left, int bottom, int right, int light, int dark)
@@ -1291,31 +916,6 @@ static void draw_strip(void)
     box(65, 0, 66, kWidth);
     grey(0xFF);
     box(66, 0, 67, kWidth);
-}
-
-/* An etched box with its title breaking the top line. */
-static void group(int left, int top, int right, int bottom, const char *title)
-{
-    uint8_t p[32];
-    int n = 0;
-    top -= 3; /* as measured against the line under the strip */
-    if (!g_mono) { /* in black and white one black line */
-        grey(0xFF);
-        frame(top + 1, left + 1, bottom + 1, right + 1);
-    }
-    grey(g_mono ? 0 : 0x88);
-    frame(top, left, bottom, right);
-    while (title[n]) {
-        p[n + 1] = (uint8_t)title[n];
-        n++;
-    }
-    p[0] = (uint8_t)n;
-    Rect gap = {(int16_t)top, (int16_t)(left + 8), (int16_t)(top + 2), (int16_t)(left + 14 + StringWidth(p))};
-    set_back(0xDD);
-    EraseRect(&gap);
-    grey(0);
-    MoveTo((int16_t)(left + 11), (int16_t)(top + 5));
-    DrawString(p);
 }
 
 static void draw_list(int k)
@@ -1399,22 +999,8 @@ static void draw_slider(int k, int old)
     grey(0xFF);
     box(y + 2, x - 1, y + 3, x + kPercentMax + 2);
     box(y - 1, x + kPercentMax + 1, y + 2, x + kPercentMax + 2);
-    /* the thumb: a square top and six narrowing rows */
     int cx = x + v;
-    grey(0);
-    box(y - 7, cx - 6, y + 2, cx + 7);
-    for (int i = 0; i < 5; i++)
-        box(y + 2 + i, cx - 5 + i, y + 3 + i, cx + 6 - i);
-    grey(0xBB);
-    box(y - 6, cx - 5, y + 2, cx + 6);
-    for (int i = 0; i < 4; i++)
-        box(y + 2 + i, cx - 4 + i, y + 3 + i, cx + 5 - i);
-    grey(0xFF);
-    box(y - 6, cx - 5, y - 5, cx + 5);
-    box(y - 6, cx - 5, y + 2, cx - 4);
-    grey(0x55);
-    for (int i = -2; i <= 2; i += 2)
-        box(y - 4, cx + i, y + 1, cx + i + 1);
+    PK_THUMB(cx, y, 0, 0xBB, 0x55);
 }
 
 /* The two speakers at the ends of a volume slider. */
@@ -1856,6 +1442,10 @@ static void change_rate(int i)
     if (i < 0 || i >= kRates)
         return;
     snd_set_rate(kRate[i]);
+    if (snd_rate() == kRate[i]) {
+        g_prefs.rate = kRate[i] == RATE_44K ? 44 : 22; /* for the next start */
+        write_prefs();
+    }
     show_sound(); /* shows the rate the system reports */
 }
 
@@ -2003,21 +1593,6 @@ static void handle(EventRecord *ev)
         draw_window();
         EndUpdate(g_window);
     }
-}
-
-static void make_menus(void)
-{
-    MenuRef m = NewMenu(kAppleMenu, (const uint8_t *)"\x01\x14");
-    InsertMenu(m, 0);
-    m = NewMenu(kFileMenu, (const uint8_t *)"\x04" "File");
-    AppendMenu(m, (const uint8_t *)"\x15" "Close Window/W;Quit/Q");
-    InsertMenu(m, 0);
-    m = NewMenu(kEditMenu, (const uint8_t *)"\x04" "Edit");
-    AppendMenu(m, (const uint8_t *)"\x1E" "Undo/Z;(-;Cut/X;Copy/C;Paste/V");
-    for (int16_t i = 1; i <= 5; i++)
-        DisableItem(m, i);
-    InsertMenu(m, 0);
-    DrawMenuBar();
 }
 
 static void make_controls(void)

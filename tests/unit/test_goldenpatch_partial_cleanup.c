@@ -110,15 +110,59 @@
  * yet promoted.
  * 2026-12-23: shutdown_helper_install and finder_shutdown_asks, F-58 (101 numbered ops): FINAL hash from 329aec5d…
  * to 376a97f8…; a candidate, not yet tried on a machine.
- * 2026-12-23: quickdraw_16to32_left_out_dots, no failure number yet (102 numbered ops): FINAL hash from 376a97f8…
- * to cd64008d…; not yet promoted.
+ * 2026-12-23: quickdraw_16to32_left_out_dots, F-61 (102 numbered ops): FINAL hash from 376a97f8…
+ * to cd64008d….
  * 2026-12-23: ShutdownHelper.pef puts 'inte' = 'alwi' on its Apple events, F-58 (102 numbered ops, unchanged):
  * FINAL hash from cd64008d… to c242710d…; a candidate, not yet promoted.
  * 2026-12-23: ShutdownHelper.pef waits without a time limit for a program that takes high-level events and has been
- * in front, F-58 (102 numbered ops, unchanged): FINAL hash from c242710d… to the value below, promoted
- * 2026-12-23 09:18 (B4 batch 13). */
-#define PM7500_GOLDEN_SHA256 "f9d2fe16625e594729c06b9efde2c23cb107cf190bed763a67b4efc2697234d7"
-#define PM7500_OPS 102
+ * in front, F-58 (102 numbered ops, unchanged): FINAL hash from c242710d… to f9d2fe16…, promoted
+ * 2026-12-23 09:18 (B4 batch 13).
+ * 2026-12-23: disk_rest, B4 batch 14, with the PowerServer that goes with it (103 numbered ops): FINAL hash from
+ * f9d2fe16… to the value below; not yet promoted.
+ * 2026-12-23: BSDiskRest.pef answers a flush for a resting disk without waking it (103 numbered ops, unchanged):
+ * FINAL hash from 1f2a54fe… to the value below; not yet promoted.
+ * 2026-12-23: BSDiskRest.pef takes a flush out of the disk's usage count and waits out a stop before it answers
+ * one (103 numbered ops, unchanged): FINAL hash from 1d12bb06… to the value below; not yet promoted.
+ * 2026-12-23: files_allocate_count, Allocate slack count (104 numbered ops): FINAL hash from 06aa747e… to the
+ * value below; not yet promoted.
+ * 2026-12-23: components_connection_list and sound_shared_output (106 numbered ops): FINAL hash from d90bf4d3…
+ * to the value below; not yet promoted.
+ * 2026-12-23: PowerServer.pef gained light sleep (106 numbered ops, unchanged): FINAL hash from cd340733… to the
+ * value below; not yet promoted.
+ * 2026-12-23: sleep_helper_install and finder_sleep_item, B4 batch 14 (108 numbered ops): FINAL hash from
+ * 2048d641… to a9d93a78….
+ * 2026-12-23: energy_install, with "Control Panels Startup" in place of "Sounds & Monitors Startup" (109 numbered
+ * ops): FINAL hash to the value below; a candidate, not yet promoted.
+ * 2026-12-23: finder_sleep_item moved to the menu item's command 'lkws' (109 numbered ops, unchanged): FINAL hash
+ * from 92db19b8… to the value below; a candidate, not yet promoted.
+ * 2026-12-23: Power.pef and PowerServer.pef, a request that never returned (109 numbered ops, unchanged): FINAL
+ * hash from 90e44c43… to the value below; a candidate, not yet promoted.
+ * 2026-12-23: sound_shared_output also loads the converters and leaves resource files alone (109 numbered ops,
+ * unchanged): FINAL hash from fe757ed5… to the value below; a candidate, not yet promoted.
+ * 2026-12-23: sound_output_rate, 44.1 kHz output, with the sound driver, panel and start-up program that go with
+ * it (110 numbered ops): FINAL hash from 01bfc58a… to 487c4f9b…; a candidate, not yet promoted.
+ * 2026-12-23: batch 13's last ShutdownHelper.pef under all of these, and BlockStorageServer.pef, plug and play
+ * slices 1 and 2 (a device that goes away; 110 numbered ops, unchanged): FINAL hash to the value below; a
+ * candidate, not yet promoted.
+ * 2026-12-23: ControlPanelsStartup.pef sets the Energy starting times (110 numbered ops, unchanged): FINAL hash
+ * from 928bfb5d… to the value below; a candidate, not yet promoted.
+ * 2026-12-23: Energy.pef starts a ticked box at a fresh Copland's time (110 numbered ops, unchanged): FINAL hash from
+ * a4e8d9a7… to the value below; a candidate, not yet promoted.
+ * 2026-12-23: sound_output_rate reaches the shared output and keeps unknown selectors from the mixer (110 numbered
+ * ops, unchanged): FINAL hash from d7b82294… to the value below.
+ * 2026-12-23: hfsfs_busy_unmount_mark, F-54 (111 numbered ops): FINAL hash from 15f1f993… to 52aaec98….
+ * 2026-12-23: lists_missing_cell_length, F-67 (112 numbered ops): FINAL hash from 52aaec98… to 502c0192….
+ * 2026-12-23: resources_map_changed, F-66 (113 numbered ops): FINAL hash from 502c0192… to 881e494f….
+ * 2026-12-23: coreresources_tree_links and resources_renamed_lookup, F-68 (two more ops).
+ * 2026-12-23: ShutdownHelper.pef, Cancel ends Shut Down and Restart, and skips windows whose program cannot be
+ * read (op count unchanged).
+ * 2026-12-23: lists_last_click_glue and intermediatelibs_struct_results, FBB-24 (two more ops).
+ * 2026-12-23: batches 14 and 15 merged: FINAL hash a54908ed….
+ * 2026-12-23: 68kExceptionVectors.pef leaves a current port that lies in a quitting program's released stack
+ * (FBB-11 addendum; op count unchanged): FINAL hash from a54908ed… to the value below; a candidate, not yet
+ * promoted. */
+#define PM7500_GOLDEN_SHA256 "f5bff4859321edff404aaf59825c788baa01e32c7016aba4de0a263046f0d221"
+#define PM7500_OPS 117
 
 static int file_exists(const char *path)
 {

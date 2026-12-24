@@ -22,7 +22,7 @@ the minimum needed (a few lines, offsets, names) in project docs.
 | JDK 21 | Flatpak Ghidra's bundled JDK, `/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/jdk` |
 | GhidraMCP 2.0 (LaurieWired) server + PyGhidra 3.1.0 / JPype 1.5.2 | uv tool `ghidra-mcp` (Python 3.13); its Python: `~/.local/share/uv/tools/ghidra-mcp/bin/python` |
 | Launcher (headless, `PowerPC:BE:32:default`, per-binary project, saves on exit) | `~/.local/bin/ghidra-mcp-copland` |
-| Registered MCP server `ghidra` (local scope) | serves the binary named in `build/ghidra/target.txt` |
+| MCP server `ghidra` | not registered (owner, 2026-12-23): on only when necessary, shut down again after use; see "Interactive server" |
 
 Language matters: left to itself Ghidra picks `PowerPC:BE:64:VLE-32addr`, which mis-decodes
 601/604/750 code. The launcher and `tb_seed.py` force `PowerPC:BE:32:default`.
@@ -40,8 +40,8 @@ Run from `copland-os/`. `PY=~/.local/share/uv/tools/ghidra-mcp/bin/python`; scri
      --path "System Libraries:Windows:Windows"
    ```
    Output: `build/ghidra/bin/System_Libraries__Windows__Windows.pef` plus its SHA-256. Record that
-   hash in any finding. Use `--set-target` to point the registered `ghidra` server at it (then the
-   user must reconnect it with `/mcp`; you cannot do that yourself).
+   hash in any finding. `--set-target` points the interactive `ghidra` server at it, if one is in
+   use.
 2. **Names** — list traceback-table functions (offsets are code-section relative):
    ```bash
    python3 .claude/skills/pef-analysis/scripts/tb_names.py build/ghidra/bin/X.pef | grep -i nudge
@@ -63,10 +63,16 @@ Run from `copland-os/`. `PY=~/.local/share/uv/tools/ghidra-mcp/bin/python`; scri
    `disassemble_function {"address"}`, `get_xrefs_to/get_xrefs_from {"address"}`,
    `get_function_calls`, `list_imports`, `list_exports`, `list_strings`, `read_memory
    {"address","length"}`, plus rename/comment/prototype setters (persisted in the project).
-   If the binary is the registered server's current target, use the `mcp__ghidra__*` tools
-   instead — the project is locked while that server holds it.
+   The script starts Ghidra, prints the answers and closes it: this is the normal way. After the work
+   `pgrep -af ghidra-mcp` must show nothing.
 5. **Imports/exports quick look** without Ghidra:
    `python3 tools/binary-analysis/pef_dump.py --image <img> --path "<HFS path>" [--json]`.
+
+## Interactive server
+
+Only when a session really needs it: `claude mcp add ghidra -s local -- ~/.local/bin/ghidra-mcp-copland`, and
+straight after the work `claude mcp remove ghidra -s local`. Each running helper holds several hundred MB, and a
+helper left idle can keep the emulators from starting.
 
 ## Addresses
 
@@ -86,8 +92,8 @@ reading aid — confirm anything load-bearing in the disassembly (`disassemble_f
 
 ## When something fails
 
-- `HeadlessError … locked`: the same binary is open in another session (often the registered
-  server). Query a different binary, or have the user change `target.txt` + `/mcp`.
+- `HeadlessError … locked`: the same binary is open in another session or in an interactive server that was
+  left running. Query a different binary, or wait until that work is done.
 - `FUNCTION_NOT_FOUND` for a known name: the binary was not seeded — run `tb_seed.py`.
 - `LaunchSupport … -jdk_home` errors: `JAVA_HOME` is not a JDK; the host's
   `java-25-openjdk-headless` has no `javac`. The Flatpak path above must exist.

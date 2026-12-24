@@ -5,7 +5,8 @@
 # (tools/binary-analysis/elf2pef.py) and with the C99 port, each into its own temporary folder,
 # and compare the two files byte for byte with the PEF container's dateTimeStamp (bytes 16..19,
 # the build time) masked. The tracked canonical PEFs (config/pef/canonical/) are compared the same
-# way against the C99 build of their manifest. Exit status 0 only if every comparison matches and
+# way against the C99 build of their manifest (also for manifests with a C99-only key, which have
+# no Python side). Exit status 0 only if every comparison matches and
 # at least one manifest was checked. Each C-built PEF is then packaged as an application by
 # tools/packaging/make_cfm_app.py and by the C99 mkcfmapp (as the guest build scripts do) and the two
 # MacBinary II files must be byte-identical (no timestamp in them), and the import/export listings of
@@ -36,16 +37,30 @@ retarget() {
     sed "s|\"out_pef\"[[:space:]]*:[[:space:]]*\"[^\"]*\"|\"out_pef\": \"$2/$(basename "$(sed -n 's/.*"out_pef"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1")")\"|" "$1" > "$3"
 }
 
+# The pinned canonical PEF of C build $1 (manifest $2), if there is one, compared with "$TMP/c.m".
+check_canonical() {
+    # B4 (2026-12-16): the D11E4-era manifest builds BlockStorageServer_D11E4.pef while the
+    # pinned canonical file carries the pre-rename name BlockStorageServer.pef (same library);
+    # map it. Anything else without a pinned canonical file gets a loud SKIP, never a silent one.
+    canon=config/pef/canonical/$(basename "$1")
+    if [ ! -f "$canon" ] && [ "$(basename "$1")" = "BlockStorageServer_D11E4.pef" ]; then
+        canon=config/pef/canonical/BlockStorageServer.pef
+    fi
+    if [ -f "$canon" ]; then
+        masked "$canon" "$TMP/canon.m"
+        if cmp -s "$TMP/canon.m" "$TMP/c.m"; then
+            echo "OK    $canon = C build of $2 (timestamp masked)"
+        else
+            echo "NOTE  $canon differs from today's build of $2 (source or toolchain changed since it was pinned)"
+        fi
+    else
+        echo "SKIP  canonical for $(basename "$1"): not pinned in config/pef/canonical/"
+    fi
+}
+
 checked=0 failed=0 skipped=0
 for m in config/pef/*.json tests/b3_stress_suite/manifests/*.json tests/hw_probe/hw_probe.json tests/mt_probe/mt_probe.json; do
     [ -f "$m" ] || continue
-    if grep -q '"reexports"' "$m"; then
-        # C99-only key (2026-12-18, Carbon proof of concept): the frozen Python reference has no
-        # re-exports, so there is nothing to compare; tests/unit/test_elf2pef_synthetic.c covers it.
-        echo "SKIP  $m (uses the C99-only \"reexports\" key)"
-        skipped=$((skipped + 1))
-        continue
-    fi
     elf=$(sed -n 's/.*"elf"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$m")
     if [ ! -f "$elf" ]; then
         echo "SKIP  $m (ELF $elf not built)"
@@ -54,8 +69,19 @@ for m in config/pef/*.json tests/b3_stress_suite/manifests/*.json tests/hw_probe
     fi
     name=$(basename "$m" .json)
     mkdir -p "$TMP/py/$name" "$TMP/c/$name"
-    retarget "$m" "$TMP/py/$name" "$TMP/py/$name.json"
     retarget "$m" "$TMP/c/$name" "$TMP/c/$name.json"
+    if grep -qE '"(reexports|import_names)"' "$m"; then
+        # C99-only keys ("reexports", 2026-12-18; "import_names", 2026-12-23): the frozen Python
+        # reference has neither, so only the pinned canonical file is compared.
+        echo "SKIP  $m (uses a C99-only key)"
+        skipped=$((skipped + 1))
+        "$C_ELF2PEF" "$TMP/c/$name.json" > "$TMP/c/$name.log" 2>&1 || { echo "FAIL  $m: C elf2pef failed"; cat "$TMP/c/$name.log"; failed=$((failed + 1)); continue; }
+        c=$(ls "$TMP/c/$name"/*.pef)
+        masked "$c" "$TMP/c.m"
+        check_canonical "$c" "$m"
+        continue
+    fi
+    retarget "$m" "$TMP/py/$name" "$TMP/py/$name.json"
     python3 "$PY_ELF2PEF" "$TMP/py/$name.json" > "$TMP/py/$name.log" 2>&1 || { echo "FAIL  $m: Python elf2pef failed"; cat "$TMP/py/$name.log"; failed=$((failed + 1)); continue; }
     "$C_ELF2PEF" "$TMP/c/$name.json" > "$TMP/c/$name.log" 2>&1 || { echo "FAIL  $m: C elf2pef failed"; cat "$TMP/c/$name.log"; failed=$((failed + 1)); continue; }
     py=$(ls "$TMP/py/$name"/*.pef) c=$(ls "$TMP/c/$name"/*.pef)
@@ -86,23 +112,7 @@ for m in config/pef/*.json tests/b3_stress_suite/manifests/*.json tests/hw_probe
             failed=$((failed + 1))
         fi
     done
-    # B4 (2026-12-16): the D11E4-era manifest builds BlockStorageServer_D11E4.pef while the
-    # pinned canonical file carries the pre-rename name BlockStorageServer.pef (same library);
-    # map it. Anything else without a pinned canonical file gets a loud SKIP, never a silent one.
-    canon=config/pef/canonical/$(basename "$c")
-    if [ ! -f "$canon" ] && [ "$(basename "$c")" = "BlockStorageServer_D11E4.pef" ]; then
-        canon=config/pef/canonical/BlockStorageServer.pef
-    fi
-    if [ -f "$canon" ]; then
-        masked "$canon" "$TMP/canon.m"
-        if cmp -s "$TMP/canon.m" "$TMP/c.m"; then
-            echo "OK    $canon = C build of $m (timestamp masked)"
-        else
-            echo "NOTE  $canon differs from today's build of $m (source or toolchain changed since it was pinned)"
-        fi
-    else
-        echo "SKIP  canonical for $(basename "$c"): not pinned in config/pef/canonical/"
-    fi
+    check_canonical "$c" "$m"
 done
 # pefdump --image (read-only HFS layer) against pef_dump.py --image, when the promoted pm7500 golden is present
 IMG=assets/disk-images/copland_b3_piedmont_256mb_pm7500.img

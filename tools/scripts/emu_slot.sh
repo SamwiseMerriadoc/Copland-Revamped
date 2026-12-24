@@ -6,16 +6,16 @@
 #
 # Several emulators (one per machine) can run at once only if each has its own Xvfb display, its own
 # screenshot file (the harness handles that from COPLAND_EMU_DISPLAY / COPLAND_FRAME_BMP) and a memory cap.
-# This wrapper takes the lowest free slot K (1..N, default N = 3), exports
-#     COPLAND_EMU_SLOT=K   COPLAND_EMU_DISPLAY=:5K        (:51, :52, :53; :45..:48 belong to other sessions)
+# This wrapper takes the lowest free slot K (1..N, default N = 6), exports
+#     COPLAND_EMU_SLOT=K   COPLAND_EMU_DISPLAY=:5K        (:51 to :56; :45..:48 belong to other sessions)
 # and runs the command as
 #     systemd-run --user --scope -q -p MemoryMax=<cap>M -p MemorySwapMax=0 -- command...
-# Options:  --slots N     number of slots, 1..9 (default 3)
+# Options:  --slots N     number of slots, 1..9 (default 6)
 #           --wait S      wait up to S seconds for a free slot and for the memory gate (default 0: fail at once)
 #           --mem-mb M    memory cap of the command in MB (default 3072)
 #
 # Slot directory (shared by every checkout and worktree of the repository for the same user, because the
-# displays :51..:53 and the memory are per machine, not per checkout):
+# displays :51..:56 and the memory are per machine, not per checkout):
 #     $XDG_RUNTIME_DIR/copland-emu-slots           when XDG_RUNTIME_DIR is a writable directory
 #     ${TMPDIR:-/tmp}/copland-emu-slots-<uid>      otherwise
 # created with mode 700. A directory that exists but is a symbolic link or is not owned by the current user
@@ -72,7 +72,7 @@ SYSTEMD_RUN=${EMU_SLOT_SYSTEMD_RUN:-systemd-run}
 UNIT_PREFIX=${EMU_SLOT_UNIT_PREFIX:-copland-emu-slot}
 DISPLAY_BASE=50
 
-SLOTS=3
+SLOTS=6
 WAIT=0
 CAP=3072
 STATUS=0

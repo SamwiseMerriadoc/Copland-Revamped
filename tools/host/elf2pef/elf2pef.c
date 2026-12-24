@@ -20,6 +20,11 @@
  * uses it to pass most Carbon names straight to the D11E4 library that already exports them. Manifests
  * without the key produce the same bytes and report line as before.
  *
+ * C99-only manifest key (2026-12-23): "import_names": {"SourceName": "PEFName", ...} imports the source's
+ * symbol under another name, for a plug-in that uses a library's export of the same name as one of its
+ * own. A data import renamed this way gets the data symbol class. Skipped by the equivalence gate like
+ * "reexports".
+ *
  * v3.6 (2026-12-22): internal TVects that do not directly follow the exported ones are relocated
  * (through v3.5 the data section's 16-byte padding between them shifted or lost their relocations),
  * and a final self-check stops the build if the emitted relocations do not match the ELF input.
@@ -552,6 +557,7 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     const cj_value *stack_words = cj_get(cfg, "import_stack_words");
     const cj_value *data_imports = cj_get(cfg, "data_imports");
     const cj_value *reexports = cj_get(cfg, "reexports");
+    const cj_value *import_names = cj_get(cfg, "import_names");
 
     ch_buf raw;
     ch_buf_init(&raw);
@@ -975,7 +981,9 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     }
     for (size_t k = 0; k < nimp; k++) {
         uint32_t w;
-        if (ch_pef_enc_symbol(CH_PEF_TVECT_SYMBOL, add_str(&st, imp[k].name), &w) != 0)
+        const char *as = cj_str(cj_get(import_names, imp[k].name));
+        unsigned sclass = as && list_contains(data_imports, imp[k].name) ? CH_PEF_DATA_SYMBOL : CH_PEF_TVECT_SYMBOL;
+        if (ch_pef_enc_symbol(sclass, add_str(&st, as ? as : imp[k].name), &w) != 0)
             EF_DIE("loader string table too large for import %s (24-bit name offset)", imp[k].name);
         ch_buf_u32(&symtbl, w);
     }
@@ -1200,6 +1208,11 @@ int main(int argc, char **argv)
             if (di->items[k].type != CJ_STRING || !cj_get(imports, di->items[k].string))
                 EF_DIE("data_imports names symbols not in imports: %s",
                        di->items[k].type == CJ_STRING ? di->items[k].string : "?");
+    const cj_value *in = cj_get(cfg, "import_names");
+    if (in && in->type == CJ_OBJECT)
+        for (size_t k = 0; k < in->count; k++)
+            if (!cj_get(imports, in->keys[k]) || !cj_str(&in->items[k]))
+                EF_DIE("import_names names symbols not in imports: %s", in->keys[k]);
     build_pef(elf_p, cfg, out_p);
     trk_release(mark);
     return 0;

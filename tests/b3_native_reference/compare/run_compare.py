@@ -9,7 +9,7 @@ A-01 (first launch + basic action + quit) and A-02 (second launch) run in the sa
 program, so a program that hangs cannot affect the next one. Results go to
 build/compare/runs/<timestamp>_<scenario>_<machine>/ (screenshots/, result.json). Use montage_compare.py to
 put the machines side by side. Run one machine at a time (all share Xvfb :45), except Copland machines inside an
-emu_slot.sh slot (rule 10): up to three at once, each on its own display; run dirs get a _slotK suffix.
+emu_slot.sh slot (rule 10): up to six at once, each on its own display; run dirs get a _slotK suffix.
 
 Verdict (since 2026-12-10 review §3.3): each program gets PASS, FAIL or INVALID and the run the worst of them
 (FAIL > INVALID > PASS); the exit code is 0 / 1 / 2. INVALID = the test did not happen as scripted (harness

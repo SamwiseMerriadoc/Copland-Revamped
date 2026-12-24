@@ -12,8 +12,14 @@
 
 #include "../../source/copland/system/shutdown_helper.c"
 
+#define LONG_WAIT (30 * 60 * 60) /* 30 minutes of ticks */
+
 /* what a fake program does when it gets 'quit' */
-enum { QUITS, STAYS, USER_SWITCHES, USER_STARTS, STARTS_THEN_QUITS, SEND_FAILS, HELPER_ARRIVES };
+enum { QUITS, STAYS, USER_SWITCHES, USER_STARTS, STARTS_THEN_QUITS, SEND_FAILS, HELPER_ARRIVES, ASKS };
+
+/* ASKS: one question per document; `after` is how long the user takes for each. */
+enum { DONT_SAVE, SAVE, CANCEL };
+enum { IDLE, QUESTION, BETWEEN, SAVING }; /* a program that ASKS; IDLE and BETWEEN read high-level events */
 
 typedef struct {
     const char *name;
@@ -25,6 +31,18 @@ typedef struct {
     uint32_t asked_at;
     uint32_t born; /* ticks at its start */
     uint32_t loading; /* ticks until it has its low serial word */
+    /* for ASKS */
+    int state, docs;
+    int answer, last_answer;   /* what the user says for each document, and for the last one */
+    uint32_t since;            /* ticks at the start of the state */
+    uint32_t between;          /* from one document to the next question */
+    uint32_t saving;           /* how long a Save takes */
+    int save_blocks;           /* nothing else runs during it */
+    int progress;              /* it shows a progress window during it */
+    int deaf;                  /* never answers a ping */
+    int dialog_answers;        /* answers pings while its question is up (a movable dialog) */
+    int find_dialog;           /* a dialog window that is there all the time */
+    int ping;                  /* return ID of the ping in its queue, 0: none */
 } Proc;
 
 #define MAXP 16
@@ -44,6 +62,9 @@ static OSErr send_err;      /* what sending to a SEND_FAILS program returns */
 static uint32_t made_id;
 static int made_to;
 static int failures;
+static int reply_id;        /* the reply in the helper's queue, 0: none */
+static ReplyProc handler;   /* installed for 'aevt' 'ansr' */
+static int handled, pings, replies_taken, ping_return;
 
 /* Errors: the calls that can fail are numbered; calls fail_from .. fail_from + fail_n - 1 return fail_err. */
 static long call_no, fail_from, fail_n;
@@ -71,6 +92,11 @@ static int add(const char *name, const char *sig, uint32_t mode, int does, uint3
     p->asked = 0;
     p->born = ticks;
     p->loading = 0;
+    p->state = IDLE;
+    p->docs = 1;
+    p->answer = p->last_answer = DONT_SAVE;
+    p->since = p->between = p->saving = 0;
+    p->save_blocks = p->progress = p->deaf = p->dialog_answers = p->find_dialog = p->ping = 0;
     return nproc++;
 }
 
@@ -84,6 +110,8 @@ static void reset(void)
     quit_inte_err = 0;
     send_err = -609;
     call_no = fail_from = fail_n = 0;
+    reply_id = handled = pings = replies_taken = 0;
+    handler = 0;
     add("SystemProcess", "proc", 0x5CE0, STAYS, 0);
     add("NotificationServer", "noti", 0x1480, STAYS, 0);
     front_i = add("Finder", "MACS", 0x7BE0, STAYS, 0);
@@ -94,20 +122,74 @@ static int helper(const char *name)
     return add(name, "SdHp", 0x14C0, STAYS, 0);
 }
 
+static void ends(int i)
+{
+    proc[i].alive = 0;
+    if (front_i == i) /* the next layer comes forward: here the last started program */
+        for (int k = nproc - 1; k >= 0; k--)
+            if (proc[k].alive && !(proc[k].mode & 0x400)) {
+                front_i = k;
+                break;
+            }
+}
+
+static void enter(Proc *p, int state)
+{
+    p->state = state;
+    p->since = ticks;
+}
+
+/* One document is done with: the next question, or the end. */
+static void document_closed(int i)
+{
+    if (--proc[i].docs)
+        enter(&proc[i], BETWEEN);
+    else
+        ends(i);
+}
+
+static void step_asking(int i)
+{
+    Proc *p = &proc[i];
+    if (p->state == BETWEEN && ticks - p->since >= p->between)
+        enter(p, QUESTION);
+    else if (p->state == QUESTION && ticks - p->since >= p->after) {
+        int answer = p->docs > 1 ? p->answer : p->last_answer;
+        if (answer == CANCEL) {
+            p->asked = 0;
+            enter(p, IDLE);
+        } else if (answer == DONT_SAVE) {
+            document_closed(i);
+        } else if (p->save_blocks) {
+            ticks += p->saving; /* the helper gets no time */
+            document_closed(i);
+        } else {
+            enter(p, SAVING);
+        }
+    } else if (p->state == SAVING && ticks - p->since >= p->saving) {
+        document_closed(i);
+    }
+    /* the main loop reads the ping and the reply goes into the helper's queue */
+    if (p->alive && p->ping && !p->deaf &&
+        (p->state == IDLE || p->state == BETWEEN || (p->state == QUESTION && p->dialog_answers))) {
+        reply_id = p->ping;
+        p->ping = 0;
+    }
+}
+
 static void step_world(void)
 {
     for (int i = 0; i < nproc; i++) {
         Proc *p = &proc[i];
+        if (p->alive && p->does == ASKS && (p->asked || p->ping)) {
+            if (p->asked || p->state == IDLE)
+                step_asking(i);
+            continue;
+        }
         if (!p->alive || !p->asked || ticks - p->asked_at < p->after)
             continue;
         if (p->does == QUITS || p->does == STARTS_THEN_QUITS) {
-            p->alive = 0;
-            if (front_i == i) /* the next layer comes forward: here the last started program */
-                for (int k = nproc - 1; k >= 0; k--)
-                    if (proc[k].alive && !(proc[k].mode & 0x400)) {
-                        front_i = k;
-                        break;
-                    }
+            ends(i);
         } else if (p->does == USER_SWITCHES) {
             front_i = 2; /* the Finder */
         } else if (p->does == HELPER_ARRIVES) {
@@ -182,15 +264,118 @@ OSErr SetFrontProcess(const ProcessSerialNumber *psn)
 }
 uint8_t WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *mouseRgn)
 {
-    (void)mask, (void)event, (void)mouseRgn;
+    (void)mouseRgn;
     ticks += sleep;
     step_world();
+    event->what = 0;
     if (ticks - ticks_at_reset > 1000000) {
         printf("FAIL: the helper waits for ever\n");
         exit(1);
     }
+    if (reply_id && (mask & 0x400)) {
+        event->what = 23;
+        return 1;
+    }
     return 0;
 }
+
+/* -------------------------------------------------------------- the ping's handler and the windows */
+void *NewRoutineDescriptor(ReplyProc proc_, uint32_t procInfo, int8_t isa)
+{
+    if (injected())
+        return 0;
+    if (procInfo != 0x0FE0 || isa != 1)
+        printf("FAIL: wrong routine descriptor\n"), failures++;
+    handler = proc_;
+    return &handler;
+}
+OSErr AEInstallEventHandler(uint32_t c, uint32_t id, void *h, int32_t refcon, uint8_t sys)
+{
+    (void)refcon;
+    MAY_FAIL();
+    if (c != FOUR('a', 'e', 'v', 't') || id != FOUR('a', 'n', 's', 'r') || h != (void *)&handler || sys)
+        return -50;
+    handled++;
+    return 0;
+}
+OSErr AERemoveEventHandler(uint32_t c, uint32_t id, void *h, uint8_t sys)
+{
+    (void)c, (void)id, (void)h, (void)sys;
+    handled--;
+    return 0;
+}
+OSErr AEProcessAppleEvent(const EventRecord *event)
+{
+    AEDesc e = {0, 0}, r = {0, 0};
+    int id = reply_id;
+    (void)event;
+    reply_id = 0;
+    MAY_FAIL();
+    e.descriptorType = (uint32_t)id;
+    if (handled && handler(&e, &r, 0) == 0)
+        replies_taken++;
+    return 0;
+}
+OSErr AEGetAttributePtr(const AEDesc *e, uint32_t key, uint32_t want, uint32_t *type, void *data, int32_t max,
+                        int32_t *size)
+{
+    int32_t id = (int32_t)e->descriptorType;
+    MAY_FAIL();
+    if (key != FOUR('r', 't', 'i', 'd') || want != FOUR('l', 'o', 'n', 'g') || max != 4)
+        return -50;
+    *type = want;
+    *size = 4;
+    memcpy(data, &id, 4);
+    return 0;
+}
+
+/* A window is a number: 8 * program + which. */
+enum { W_DOCUMENT, W_QUESTION, W_PROGRESS, W_FIND, W_HIDDEN_DIALOG, W_KINDS };
+static int has_window(const Proc *p, int w)
+{
+    if (!p->alive || (p->mode & 0x400))
+        return 0;
+    switch (w) {
+    case W_DOCUMENT: return p->docs > 0;
+    case W_QUESTION: return p->does == ASKS && p->state == QUESTION;
+    case W_PROGRESS: return p->does == ASKS && p->state == SAVING && p->progress;
+    case W_FIND: return p->find_dialog;
+    default: return 1;
+    }
+}
+static char orphan_window;
+int16_t EachWindow(void *first, void *stop, void *layer, WindowProc cb, void *refcon)
+{
+    (void)stop, (void)layer;
+    MAY_FAIL();
+    if (first != (void *)-1)
+        return -50;
+    /* in front of the programs' windows, a null one and one whose program cannot be read: neither may matter */
+    if (cb(0, 0, refcon) || cb(&orphan_window, 0, refcon))
+        return 0;
+    for (int i = 0; i < nproc; i++)
+        for (int w = 0; w < W_KINDS; w++)
+            if (has_window(&proc[i], w) && cb((void *)(uintptr_t)(8 * i + w + 8), 0, refcon))
+                return 0;
+    return 0;
+}
+static int window_no(void *window) { return (int)((uintptr_t)window - 8); }
+OSErr GetWindowProcess(void *window, ProcessSerialNumber *psn)
+{
+    MAY_FAIL();
+    if (!window)
+        printf("FAIL: the program of a null window is asked for\n"), failures++;
+    if (!window || window == &orphan_window)
+        return -50;
+    psn_of(window_no(window) / 8, psn);
+    return 0;
+}
+int16_t GetWindowKind(void *window)
+{
+    int w = window_no(window) % 8;
+    return (int16_t)(w == W_QUESTION || w == W_FIND || w == W_HIDDEN_DIALOG ? 2 : 8);
+}
+uint8_t IsWindowVisible(void *window) { return window_no(window) % 8 != W_HIDDEN_DIALOG; }
 uint32_t TickCount(void) { return ticks; }
 static int target_of[1];
 OSErr AECreateDesc(uint32_t type, const void *data, int32_t size, AEDesc *desc)
@@ -207,11 +392,15 @@ OSErr AECreateAppleEvent(uint32_t c, uint32_t id, const AEDesc *target, int16_t 
 {
     (void)tr;
     MAY_FAIL();
-    event->descriptorType = FOUR('a', 'e', 'v', 't');
+    event->descriptorType = c;
     made_id = id;
     made_to = *(const int *)target->dataHandle;
     ans_have = 0;
     has_inte = 0;
+    if (c == FOUR('S', 'd', 'H', 'p') && id == FOUR('p', 'i', 'n', 'g') && ret > 0) {
+        ping_return = ret;
+        return 0;
+    }
     return (OSErr)(c == FOUR('a', 'e', 'v', 't') && ret == -1 ? 0 : -50);
 }
 OSErr AEPutAttributePtr(AEDesc *e, uint32_t key, uint32_t type, const void *data, int32_t size)
@@ -252,6 +441,16 @@ OSErr AESend(const AEDesc *e, AEDesc *reply, int32_t mode, int16_t priority, int
 {
     (void)e, (void)reply, (void)priority, (void)timeOut, (void)idle, (void)filter;
     MAY_FAIL();
+    if (made_id == FOUR('p', 'i', 'n', 'g')) {
+        Proc *p = &proc[made_to];
+        if (mode != 2 || !handled)
+            printf("FAIL: a ping without a queued reply or without a handler\n"), failures++;
+        if (p->ping)
+            printf("FAIL: a second ping while one is on its way\n"), failures++;
+        p->ping = ping_return;
+        pings++;
+        return 0;
+    }
     if (mode != 0x31)
         return -50;
     if (!has_inte)
@@ -264,6 +463,8 @@ OSErr AESend(const AEDesc *e, AEDesc *reply, int32_t mode, int16_t priority, int
             return send_err;
         p->asked = 1;
         p->asked_at = ticks;
+        if (p->does == ASKS)
+            enter(p, QUESTION);
         order[norder++] = made_to;
         if (p->does == STARTS_THEN_QUITS) /* another program appears while nobody is waiting yet */
             p->after = 30;
@@ -298,46 +499,244 @@ OSErr AESend(const AEDesc *e, AEDesc *reply, int32_t mode, int16_t priority, int
 static void run(int me)
 {
     self_i = me;
+    reply_id = 0;
+    for (int i = 0; i < nproc; i++) /* a ping of an earlier helper: its reply goes nowhere */
+        proc[i].ping = 0;
     ShutdownHelperMain();
+    if (handled && !fail_from)
+        printf("FAIL: the reply handler stays installed\n"), failures++;
+    handled = 0;
 }
 
-static void test_should_stop(void)
+/* The decision, look by look: `looks` looks, `step` ticks apart, with the same inputs; the last result. */
+static int looks(StopState *st, StopInputs *in, int n, uint32_t step)
 {
-    StopInputs in = {0, 1, 0, 0, 1, 1};
-    CHECK(shutdown_should_stop(&in) == kGoOn);
-    in.waited = 30 * 60 * 60; /* no time limit */
-    CHECK(shutdown_should_stop(&in) == kGoOn);
-    in.waited = UINT32_MAX;
-    CHECK(shutdown_should_stop(&in) == kGoOn);
-    in.waited = 0;
-    in.target_in_front = 0;
+    int result = kGoOn;
+    for (int i = 0; i < n && result == kGoOn; i++) {
+        in->now += step;
+        in->waited += step;
+        result = shutdown_decide(st, in);
+    }
+    return result;
+}
+
+/* asked, in front, takes high-level events, its question up, no reply */
+static StopInputs asked_program(void)
+{
+    StopInputs in = {0};
+    in.now = 5000;
+    in.alive = in.target_in_front = in.takes_events = in.was_front = in.windows_known = in.dialog = 1;
+    return in;
+}
+
+static void test_decide_cancel(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    CHECK(looks(&st, &in, 10000, 10) == kGoOn); /* the question stands: no time limit */
+    in.dialog = 0;
+    in.replied = 1;
+    CHECK(looks(&st, &in, 6, 10) == kGoOn);       /* 0 .. 50 ticks after the reply */
+    CHECK(looks(&st, &in, 1, 10) == kStopQuietly); /* 60 */
+}
+
+static void test_decide_dont_save(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    CHECK(looks(&st, &in, 10, 10) == kGoOn);
+    in.alive = 0;
+    CHECK(looks(&st, &in, 1, 10) == kNextProgram);
+}
+
+static void test_decide_long_save(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    CHECK(looks(&st, &in, 10, 10) == kGoOn);
+    in.dialog = 0; /* Save: one look, nothing else runs for 15 s, then a few looks before it is gone */
+    CHECK(looks(&st, &in, 1, 10) == kGoOn);
+    CHECK(looks(&st, &in, 1, 15 * 60) == kGoOn);
+    CHECK(looks(&st, &in, 3, 10) == kGoOn);
+    in.alive = 0;
+    CHECK(looks(&st, &in, 1, 10) == kNextProgram);
+    in = asked_program(); /* with a progress window and time for the others */
+    st = (StopState){0};
+    CHECK(looks(&st, &in, 10, 10) == kGoOn);
+    in.dialog = 0;
+    in.more_windows = 1;
+    CHECK(looks(&st, &in, 15 * 6, 10) == kGoOn);
+}
+
+static void test_decide_silent_after_dialog(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    CHECK(looks(&st, &in, 10, 10) == kGoOn);
+    in.dialog = 0;
+    CHECK(looks(&st, &in, 60, 10) == kGoOn); /* 0 .. 590 ticks */
+    CHECK(looks(&st, &in, 1, 10) == kStopQuietly);
+    st = (StopState){0}; /* a second dialog starts the 10 s again */
+    in = asked_program();
+    CHECK(looks(&st, &in, 1, 10) == kGoOn);
+    in.dialog = 0;
+    CHECK(looks(&st, &in, 50, 10) == kGoOn);
+    in.dialog = 1;
+    CHECK(looks(&st, &in, 1, 10) == kGoOn);
+    in.dialog = 0;
+    CHECK(looks(&st, &in, 60, 10) == kGoOn);
+    CHECK(looks(&st, &in, 1, 10) == kStopQuietly);
+    in = asked_program(); /* no dialog was ever seen: no limit */
+    in.dialog = 0;
+    st = (StopState){0};
+    CHECK(looks(&st, &in, 10000, 10) == kGoOn);
+}
+
+static void test_decide_second_document(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    CHECK(looks(&st, &in, 10, 10) == kGoOn);
+    in.dialog = 0; /* a reply between the two questions */
+    in.replied = 1;
+    CHECK(looks(&st, &in, 6, 10) == kGoOn);
+    in.dialog = 1; /* the second question, within the second */
+    CHECK(looks(&st, &in, 1000, 10) == kGoOn);
+    in.dialog = 0; /* the old reply is gone with the new ping */
+    in.replied = 0;
+    CHECK(looks(&st, &in, 3, 10) == kGoOn);
+    in.replied = 1; /* Cancel */
+    CHECK(looks(&st, &in, 6, 10) == kGoOn);
+    CHECK(looks(&st, &in, 1, 10) == kStopQuietly);
+}
+
+static void test_decide_reply_with_dialog(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    in.replied = 1;
+    CHECK(looks(&st, &in, 10000, 10) == kGoOn);
+    in.windows_known = 0; /* the windows cannot be read: as without the rule */
+    in.dialog = 0;
+    CHECK(looks(&st, &in, 10000, 10) == kGoOn);
+}
+
+static void test_decide_as_before(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    in.dialog = 0;
+    in.replied = 0;
+    in.now = UINT32_MAX - 100; /* TickCount() wraps */
+    CHECK(looks(&st, &in, 10000, 10) == kGoOn);
+    in.target_in_front = 0; /* the user clicks another program */
     in.other_front_ticks = 179;
-    CHECK(shutdown_should_stop(&in) == kGoOn);
+    CHECK(looks(&st, &in, 1, 10) == kGoOn);
     in.other_front_ticks = 180;
-    CHECK(shutdown_should_stop(&in) == kStopQuietly);
-    in.waited = 120 * 60;
-    CHECK(shutdown_should_stop(&in) == kStopQuietly);
+    CHECK(looks(&st, &in, 1, 10) == kStopQuietly);
     in.other_front_ticks = 0;
     in.target_in_front = 1;
-    in.waited = 0;
     in.new_program = 1;
-    CHECK(shutdown_should_stop(&in) == kStopQuietly);
+    CHECK(looks(&st, &in, 1, 10) == kStopQuietly);
     in.new_program = 0;
     in.was_front = 0; /* never in front: named after 120 s */
     in.target_in_front = 0;
-    in.waited = 120 * 60 - 1;
-    CHECK(shutdown_should_stop(&in) == kGoOn);
-    in.waited = 120 * 60;
-    CHECK(shutdown_should_stop(&in) == kStopNamed);
+    in.waited = 120 * 60 - 11;
+    CHECK(looks(&st, &in, 1, 10) == kGoOn);
+    CHECK(looks(&st, &in, 1, 10) == kStopNamed);
     in.target_in_front = 1;
-    in.takes_events = 0; /* named after 5 s, in front or not */
-    in.was_front = 1;
-    in.waited = 5 * 60 - 1;
-    CHECK(shutdown_should_stop(&in) == kGoOn);
-    in.waited = 5 * 60;
-    CHECK(shutdown_should_stop(&in) == kStopNamed);
+    in.takes_events = 0; /* no high-level events: named after 5 s, whatever it shows or answers */
+    in.was_front = in.replied = 1;
+    in.waited = 0;
+    CHECK(looks(&st, &in, 29, 10) == kGoOn);
+    CHECK(looks(&st, &in, 1, 10) == kStopNamed);
     in.new_program = 1; /* the user's choice goes before the name */
-    CHECK(shutdown_should_stop(&in) == kStopQuietly);
+    CHECK(looks(&st, &in, 1, 10) == kStopQuietly);
+}
+
+/* ------------------------------------------------------------------ the same with the made-up programs */
+static int asking(const char *name, uint32_t after)
+{
+    int a = add(name, "ttxt", 0x58F0, ASKS, after);
+    front_i = a;
+    return a;
+}
+
+static void test_cancel(void)
+{
+    for (int kind = 0; kind < 3; kind++) { /* plain; a dialog of its own all the time; never answers a ping */
+        reset();
+        add("ResEdit", "RSED", 0xF8D0, QUITS, 60);
+        int a = asking("SimpleText", LONG_WAIT);
+        proc[a].last_answer = CANCEL;
+        proc[a].find_dialog = kind == 1;
+        proc[a].deaf = kind == 2;
+        uint32_t t0 = ticks, waited;
+        run(helper("Shut Down Helper"));
+        waited = ticks - t0 - LONG_WAIT;
+        CHECK(answers == 0 && norder == 1 && proc[a].alive && !finder_fronted);
+        CHECK(kind == 2 ? waited >= 10 * 60 && waited < 11 * 60 : waited >= 60 && waited < 100);
+        /* and a second Shut Down asks again */
+        proc[a].last_answer = DONT_SAVE;
+        run(helper("Shut Down Helper"));
+        CHECK(!proc[a].alive && answers == 1 && ans_errn == 0 && norder == 3);
+    }
+}
+
+static void test_save_and_dont_save(void)
+{
+    for (int kind = 0; kind < 4; kind++) { /* Don't Save; Save: quick, 15 s alone, 15 s with a progress window */
+        reset();
+        int a = asking("SimpleText", 600);
+        proc[a].last_answer = kind ? SAVE : DONT_SAVE;
+        proc[a].saving = kind == 1 ? 30 : 15 * 60;
+        proc[a].save_blocks = kind == 2;
+        proc[a].progress = kind == 3;
+        run(helper("Shut Down Helper"));
+        CHECK(!proc[a].alive && answers == 1 && ans_errn == 0);
+    }
+    /* the limit of the rule: 15 s that let others run, without a progress window and without reading events */
+    reset();
+    int a = asking("SimpleText", 600);
+    proc[a].last_answer = SAVE;
+    proc[a].saving = 15 * 60;
+    run(helper("Shut Down Helper"));
+    CHECK(proc[a].alive && answers == 0);
+}
+
+static void test_two_documents(void)
+{
+    static const uint32_t gaps[] = {0, 10, 30, 50};
+    for (size_t g = 0; g < sizeof gaps / sizeof gaps[0]; g++)
+        for (int second = 0; second < 2; second++) { /* Don't Save, Cancel on the second */
+            reset();
+            int a = asking("BBEdit", 600);
+            proc[a].docs = 2;
+            proc[a].between = gaps[g];
+            proc[a].last_answer = second ? CANCEL : DONT_SAVE;
+            run(helper("Shut Down Helper"));
+            CHECK(proc[a].alive == second && answers == !second && proc[a].docs == second);
+        }
+}
+
+static void test_reply_with_dialog(void)
+{
+    reset(); /* a movable dialog: pings are answered while the question is up */
+    int a = asking("SimpleText", LONG_WAIT);
+    proc[a].dialog_answers = 1;
+    run(helper("Shut Down Helper"));
+    CHECK(!proc[a].alive && answers == 1 && ans_errn == 0 && pings > 100 && replies_taken > 100);
+}
+
+static void test_user_leaves_the_question(void)
+{
+    reset();
+    int a = asking("SimpleText", LONG_WAIT);
+    int h = helper("Shut Down Helper");
+    proc[a].does = USER_SWITCHES;
+    proc[a].after = 600;
+    run(h);
+    CHECK(answers == 0 && proc[a].alive);
 }
 
 static void test_nothing_open(void)
@@ -380,8 +779,6 @@ static void test_finder_in_front(void)
     run(helper("Shut Down Helper")); /* the Finder is in front: the list's order */
     CHECK(norder == 1 && order[0] == a && answers == 1 && ans_errn == 0);
 }
-
-#define LONG_WAIT (30 * 60 * 60) /* 30 minutes of ticks */
 
 static void test_long_wait(void)
 {
@@ -564,6 +961,17 @@ static int scenario(int which)
         h = helper("Shut Down Helper");
         add("Late", "late", 0x5880, STAYS, 0);
         return h;
+    case 4: /* two questions, both answered with Don't Save */
+        a = asking("BBEdit", 90);
+        proc[a].docs = 2;
+        proc[a].between = 30;
+        return helper("Shut Down Helper");
+    case 5: /* a Save that takes a while, pings answered while the question is up */
+        a = asking("SimpleText", 90);
+        proc[a].last_answer = SAVE;
+        proc[a].saving = 120;
+        proc[a].progress = proc[a].dialog_answers = 1;
+        return helper("Restart Helper");
     default: /* a program started after the helper, the Finder in front */
         add("Slow", "slow", 0x58F0, QUITS, 120 * 60);
         h = helper("Shut Down Helper");
@@ -578,7 +986,7 @@ static void test_every_error(void)
     static const long runs[] = {1, 2, 3, 7, 1000000};
     long tried = 0;
 
-    for (int which = 0; which < 5; which++) {
+    for (int which = 0; which < 7; which++) {
         int h = scenario(which);
         run(h);
         long total = call_no < 4000 ? call_no : 4000; /* the long waits repeat the same calls */
@@ -598,7 +1006,18 @@ static void test_every_error(void)
 
 int main(void)
 {
-    test_should_stop();
+    test_decide_cancel();
+    test_decide_dont_save();
+    test_decide_long_save();
+    test_decide_silent_after_dialog();
+    test_decide_second_document();
+    test_decide_reply_with_dialog();
+    test_decide_as_before();
+    test_cancel();
+    test_save_and_dont_save();
+    test_two_documents();
+    test_reply_with_dialog();
+    test_user_leaves_the_question();
     test_nothing_open();
     test_other_name();
     test_skips_and_order();

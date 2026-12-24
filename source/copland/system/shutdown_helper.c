@@ -11,7 +11,7 @@
  * program has agreed only when its process is gone. When all are gone, the Finder gets an 'aevt' 'ansr'
  * and switches off by the path it already has. When the user turns to something else, this program ends
  * and nothing happens. A program that takes high-level events and has been in front is waited for without a time
- * limit, as System 7.5.5 does. It never switches the Mac off itself. Background-only programs and the Finder are
+ * limit while its question stands. It never switches the Mac off itself. Background-only programs and the Finder are
  * not asked. Choosing again starts another helper (LaunchApplication does not look for a running copy):
  * the newest one goes on, the older ones end.
  *
@@ -31,6 +31,19 @@
  * so make_event puts the attribute in (as F-24f does for 'obit'). 'quit' gets it too: a program built on
  * Apple's Copland framework reads it before it asks the user. A message from a program in the background is
  * not seen, so the Finder is brought to the front before an answer with an error.
+ *
+ * Cancel ends it: the Mac stays on and no message appears (System 7.5.5 shuts down when that last program is
+ * quit later; this is meant to differ). A Cancel is not reported to anyone, so two things are watched:
+ *  - a "ping", an event of our own with a queued reply, one at a time. A program reads it only in its main event
+ *    loop: ModalDialog asks for no high-level events. A reply while the program shows no dialog window, and the
+ *    program still there a second later: it did not quit, the matter is over. A reply while a dialog is up says
+ *    nothing, and the next ping goes out.
+ *  - its dialog windows: visible windows of kind 2 that were not there when it was asked, from the Window
+ *    Manager's list of all programs' windows. A dialog was there, none for 10 s, and no window that was not there
+ *    before (a program saving with a progress window): over as well.
+ * Both times count only while the helper itself gets time: a program that saves without letting anything else
+ * run does not use them up.
+ * When one of these calls fails, neither is used and the program is waited for.
  *
  * tests/unit/test_shutdown_helper_host.c builds this file with fake calls.
  * --------------------------------------------------------------------------------------------------- */
@@ -67,6 +80,16 @@ typedef struct {
 enum {
     kModeHighLevelEventAware = 0x40,
     kModeOnlyBackground = 0x400,
+    kQueueReply = 0x02,
+    kEveryEvent = 0xFFFF, /* a background program without windows gets null and high-level events only */
+    kHighLevelEvent = 23,
+    kDialogKind = 2,
+    kPowerPCISA = 1,
+    kAfterReplyTicks = 60,             /* a program that replies on its way out is gone by then */
+    kSilentAfterDialogTicks = 10 * 60, /* the dialog gone, no reply, no sign of saving */
+    kMostTicksPerLook = 20,            /* what one look adds to the two times at most */
+    kMaxWindows = 16,
+    kErrNotHandled = -1708,
     /* kAENoReply | kAEAlwaysInteract. D11E4 ignores the interaction bits: the attribute 'inte' counts. */
     kNoReplyAlwaysInteract = 0x31,
     kTicksBetweenLooks = 10,
@@ -98,29 +121,84 @@ extern OSErr AEPutAttributePtr(AEDesc *event, uint32_t keyword, uint32_t type, c
 extern OSErr AEPutParamPtr(AEDesc *event, uint32_t keyword, uint32_t type, const void *data, int32_t size);
 extern OSErr AESend(const AEDesc *event, AEDesc *reply, int32_t mode, int16_t priority, int32_t timeOut,
                     void *idleProc, void *filterProc);
+extern OSErr AEGetAttributePtr(const AEDesc *event, uint32_t keyword, uint32_t want, uint32_t *type, void *data,
+                               int32_t max, int32_t *size);
+typedef OSErr (*ReplyProc)(const AEDesc *event, AEDesc *reply, int32_t refcon);
+extern void *NewRoutineDescriptor(ReplyProc proc, uint32_t procInfo, int8_t isa);
+extern OSErr AEInstallEventHandler(uint32_t eventClass, uint32_t eventID, void *handler, int32_t refcon,
+                                   uint8_t isSysHandler);
+extern OSErr AERemoveEventHandler(uint32_t eventClass, uint32_t eventID, void *handler, uint8_t isSysHandler);
+extern OSErr AEProcessAppleEvent(const EventRecord *event);
+/* From "Windows". EachWindow with -1 walks the windows of every program (read at code+0x2EDC). */
+typedef int16_t (*WindowProc)(void *window, void *layer, void *refcon);
+extern int16_t EachWindow(void *first, void *stop, void *layer, WindowProc proc, void *refcon);
+extern OSErr GetWindowProcess(void *window, ProcessSerialNumber *psn);
+extern int16_t GetWindowKind(void *window);
+extern uint8_t IsWindowVisible(void *window);
 
 /* ====================================================================== the rule for giving up */
-enum { kGoOn = 0, kStopQuietly = 1, kStopNamed = 2 };
+enum { kGoOn = 0, kStopQuietly = 1, kStopNamed = 2, kNextProgram = 3 };
 
 typedef struct {
+    uint32_t now;               /* TickCount() */
     uint32_t waited;            /* ticks since the program was asked */
+    int alive;
     int target_in_front;
     uint32_t other_front_ticks; /* how long another program has been in front, after the asked one was */
     int new_program;            /* the user started something since the request */
     int takes_events;           /* the asked program takes high-level events */
     int was_front;              /* it has been in front, when asked or later */
+    int windows_known;          /* its windows could be read, and it can be pinged */
+    int dialog;                 /* it shows a dialog window that was not there when it was asked */
+    int more_windows;           /* it shows more windows than when it was asked */
+    int replied;                /* the ping last sent has been answered */
 } StopInputs;
 
-/* The program is still there: go on waiting, give up without a word, or give up and name it?
- * Neither stop leads to switching off. */
-int shutdown_should_stop(const StopInputs *in)
+typedef struct {
+    uint32_t looked_at, reply_ticks, quiet_ticks;
+    int replied, quiet, dialog_seen;
+} StopState; /* all zero when the program is asked */
+
+/* Wait, go on with the next program, give up without a word, or give up and name the program? Neither way of
+ * giving up leads to switching off. */
+int shutdown_decide(StopState *st, const StopInputs *in)
 {
+    uint32_t step = in->now - st->looked_at;
+    st->looked_at = in->now;
+    if (step > kMostTicksPerLook)
+        step = kMostTicksPerLook;
+    if (!in->alive)
+        return kNextProgram;
     if (in->new_program || (!in->target_in_front && in->other_front_ticks >= kOtherFrontTicks))
         return kStopQuietly;
-    if (in->takes_events && in->was_front)
-        return kGoOn; /* no time limit */
-    if (in->waited >= (in->takes_events ? (uint32_t)kGiveUpTicks : (uint32_t)kGiveUpUnawareTicks))
-        return kStopNamed;
+    if (!in->takes_events || !in->was_front) {
+        if (in->waited >= (in->takes_events ? (uint32_t)kGiveUpTicks : (uint32_t)kGiveUpUnawareTicks))
+            return kStopNamed;
+        return kGoOn;
+    }
+    /* no time limit; only a Cancel ends the wait */
+    if (!in->windows_known || in->dialog) {
+        st->replied = st->quiet = 0;
+        if (in->windows_known)
+            st->dialog_seen = 1;
+        return kGoOn;
+    }
+    if (in->replied) {
+        st->reply_ticks = st->replied ? st->reply_ticks + step : 0;
+        st->replied = 1;
+        if (st->reply_ticks >= kAfterReplyTicks)
+            return kStopQuietly;
+    } else {
+        st->replied = 0;
+    }
+    if (st->dialog_seen && !in->more_windows) {
+        st->quiet_ticks = st->quiet ? st->quiet_ticks + step : 0;
+        st->quiet = 1;
+        if (st->quiet_ticks >= kSilentAfterDialogTicks)
+            return kStopQuietly;
+    } else {
+        st->quiet = 0;
+    }
     return kGoOn;
 }
 
@@ -148,10 +226,30 @@ static int look(const ProcessSerialNumber *psn, ProcessInfoRec *info, uint8_t *n
     return GetProcessInformation(psn, info) == 0;
 }
 
+/* The reply to the ping: the handler takes the one with the number last sent, and nothing else. */
+static int16_t ping_id;
+static int ping_answered;
+
+static OSErr ping_reply(const AEDesc *event, AEDesc *reply, int32_t refcon)
+{
+    uint32_t type = 0;
+    int32_t id = 0, size = 0;
+    (void)reply;
+    (void)refcon;
+    if (AEGetAttributePtr(event, FOUR('r', 't', 'i', 'd'), FOUR('l', 'o', 'n', 'g'), &type, &id, 4, &size) ||
+        id != ping_id)
+        return kErrNotHandled;
+    ping_answered = 1;
+    return 0;
+}
+
 static void give_time(void)
 {
     EventRecord ev;
-    (void)WaitNextEvent(0, &ev, kTicksBetweenLooks, 0); /* null events only */
+    ev.what = 0;
+    (void)WaitNextEvent(kEveryEvent, &ev, kTicksBetweenLooks, 0);
+    if (ev.what == kHighLevelEvent)
+        (void)AEProcessAppleEvent(&ev);
 }
 
 typedef struct {
@@ -170,6 +268,7 @@ typedef struct {
     ProcessSerialNumber self, finder;
     uint32_t creator;
     int have_finder;
+    void *handler; /* for the ping's reply; 0: none */
 } Helper;
 
 enum { kListOk, kListBusy, kListBad };
@@ -274,16 +373,77 @@ static int in_front(const ProcessSerialNumber *psn)
     return GetFrontProcess(&front) == 0 && same_psn(&front, psn);
 }
 
+/* ====================================================================== windows */
+typedef struct {
+    ProcessSerialNumber psn;
+    int visible, dialogs, unknown;
+    void *dialog[kMaxWindows]; /* its visible dialog windows */
+} Windows;
+
+static int16_t each_window(void *window, void *layer, void *refcon)
+{
+    Windows *w = refcon;
+    ProcessSerialNumber owner = {0, 0};
+    (void)layer;
+    /* A null window, or one whose program cannot be read (GetWindowProcess can return -50), is skipped: to our
+     * knowledge it cannot be the asked program's. Skipping is safe: the rule ends the wait only on a reply, which
+     * comes from the program's main event loop alone, or after a dialog that was seen here has gone. */
+    if (!window || GetWindowProcess(window, &owner))
+        return 0;
+    if (!same_psn(&owner, &w->psn) || !IsWindowVisible(window))
+        return 0;
+    w->visible++;
+    if (GetWindowKind(window) == kDialogKind) {
+        if (w->dialogs < kMaxWindows)
+            w->dialog[w->dialogs++] = window;
+        else
+            w->unknown = 1;
+    }
+    return 0;
+}
+
+/* elf2pef gives a function's address through a data word only (a TVector). */
+static const WindowProc volatile window_proc = each_window;
+
+static void look_at_windows(const ProcessSerialNumber *psn, Windows *w)
+{
+    copy_psn(&w->psn, psn);
+    w->visible = w->dialogs = w->unknown = 0;
+    if (EachWindow((void *)-1, 0, 0, window_proc, w))
+        w->unknown = 1;
+}
+
+/* A dialog window that was not there before. */
+static int new_dialog(const Windows *before, const Windows *now)
+{
+    for (int i = 0; i < now->dialogs; i++) {
+        int k = 0;
+        while (k < before->dialogs && before->dialog[k] != now->dialog[i])
+            k++;
+        if (k == before->dialogs)
+            return 1;
+    }
+    return 0;
+}
+
 /* ====================================================================== Apple events */
-static OSErr make_event(uint32_t eventID, const ProcessSerialNumber *to, AEDesc *event)
+static OSErr create_event(uint32_t eventClass, uint32_t eventID, const ProcessSerialNumber *to, int16_t returnID,
+                          AEDesc *event)
 {
     AEDesc target;
-    uint32_t level = FOUR('a', 'l', 'w', 'i');
     OSErr err = AECreateDesc(FOUR('p', 's', 'n', ' '), to, (int32_t)sizeof *to, &target);
     if (err)
         return err;
-    err = AECreateAppleEvent(FOUR('a', 'e', 'v', 't'), eventID, &target, -1, 0, event);
+    err = AECreateAppleEvent(eventClass, eventID, &target, returnID, 0, event);
     (void)AEDisposeDesc(&target);
+    return err;
+}
+
+/* 'aevt' with 'inte' = 'alwi' */
+static OSErr make_event(uint32_t eventID, const ProcessSerialNumber *to, AEDesc *event)
+{
+    uint32_t level = FOUR('a', 'l', 'w', 'i');
+    OSErr err = create_event(FOUR('a', 'e', 'v', 't'), eventID, to, -1, event);
     if (err)
         return err;
     err = AEPutAttributePtr(event, FOUR('i', 'n', 't', 'e'), FOUR('e', 'n', 'u', 'm'), &level, 4);
@@ -297,6 +457,21 @@ static OSErr send_and_dispose(AEDesc *event)
     AEDesc reply = {0, 0};
     OSErr err = AESend(event, &reply, kNoReplyAlwaysInteract, 0, -1, 0, 0);
     (void)AEDisposeDesc(event);
+    return err;
+}
+
+/* An event of our own, which no program knows: the reply says only that it was read. */
+static OSErr send_ping(const ProcessSerialNumber *to)
+{
+    AEDesc event, reply = {0, 0};
+    OSErr err;
+    ping_id = (int16_t)(ping_id >= 32000 ? 1 : ping_id + 1);
+    ping_answered = 0;
+    err = create_event(FOUR('S', 'd', 'H', 'p'), FOUR('p', 'i', 'n', 'g'), to, ping_id, &event);
+    if (err)
+        return err;
+    err = AESend(&event, &reply, kQueueReply, 0, -1, 0, 0);
+    (void)AEDisposeDesc(&event);
     return err;
 }
 
@@ -317,10 +492,11 @@ static void answer_finder(const Helper *h, uint32_t command, int32_t error, cons
 }
 
 /* ====================================================================== asking */
-enum { kGone = 3, kNewer = 4, kNoList = 5 }; /* besides kStopQuietly and kStopNamed */
+enum { kNewer = 4, kNoList = 5 }; /* besides kStopQuietly, kStopNamed and kNextProgram */
 
 /* The lists are too large for the stack of a small program. */
 static List list_now, list_before;
+static Windows windows_before, windows_now;
 
 /* 0: go on with the target; else what to report. */
 static int check(Helper *h, const ProcessSerialNumber *target)
@@ -329,14 +505,15 @@ static int check(Helper *h, const ProcessSerialNumber *target)
         return kNoList;
     if (newer_helper(h, &list_now))
         return kNewer;
-    return find(&list_now, target) < 0 ? kGone : 0;
+    return find(&list_now, target) < 0 ? kNextProgram : 0;
 }
 
 static int ask(Helper *h, const ProcessSerialNumber *target, int takes_events, int32_t *error)
 {
     AEDesc event;
+    StopState state = {0, 0, 0, 0, 0, 0};
     uint32_t start, other_since = 0;
-    int result, was_front, other = 0;
+    int result, was_front, can_ping, other = 0;
     OSErr err;
 
     (void)SetFrontProcess(target); /* a question in a background program is not seen */
@@ -351,6 +528,8 @@ static int ask(Helper *h, const ProcessSerialNumber *target, int takes_events, i
     }
     if (!get_list(h, &list_before))
         return kNoList;
+    look_at_windows(target, &windows_before);
+    can_ping = h->handler && takes_events && !windows_before.unknown;
     err = make_event(FOUR('q', 'u', 'i', 't'), target, &event);
     if (!err)
         err = send_and_dispose(&event);
@@ -359,6 +538,8 @@ static int ask(Helper *h, const ProcessSerialNumber *target, int takes_events, i
         *error = err;
         return result ? result : kStopNamed;
     }
+    if (can_ping)
+        can_ping = !send_ping(target); /* behind 'quit' in the program's queue */
     for (start = TickCount();;) {
         StopInputs in;
         ProcessSerialNumber front = {0, 0};
@@ -367,6 +548,12 @@ static int ask(Helper *h, const ProcessSerialNumber *target, int takes_events, i
         result = check(h, target);
         if (result)
             return result;
+        look_at_windows(target, &windows_now);
+        in.windows_known = can_ping && !windows_now.unknown;
+        in.dialog = new_dialog(&windows_before, &windows_now);
+        in.more_windows = windows_now.visible > windows_before.visible;
+        in.replied = ping_answered;
+        in.alive = 1;
         in.target_in_front = in_front(target);
         was_front |= in.target_in_front;
         if (was_front && !in.target_in_front && GetFrontProcess(&front) == 0) {
@@ -377,11 +564,14 @@ static int ask(Helper *h, const ProcessSerialNumber *target, int takes_events, i
             other = 0;
         }
         in.other_front_ticks = other ? TickCount() - other_since : 0;
-        in.waited = TickCount() - start;
+        in.now = TickCount();
+        in.waited = in.now - start;
         in.new_program = started_since(h, &list_before, &list_now);
         in.takes_events = takes_events;
         in.was_front = was_front;
-        decision = shutdown_should_stop(&in);
+        decision = shutdown_decide(&state, &in);
+        if (decision == kGoOn && can_ping && ping_answered && in.dialog)
+            can_ping = !send_ping(target); /* that reply said nothing: it came while a dialog was up */
         if (decision != kGoOn) {
             result = check(h, target); /* gone wins */
             *error = kErrTimeout;
@@ -404,7 +594,7 @@ static int name_is(const uint8_t *name, const char *want)
     return 1;
 }
 
-void ShutdownHelperMain(void)
+static void run_helper(void *handler)
 {
     Helper h;
     ProcessInfoRec info;
@@ -417,6 +607,7 @@ void ShutdownHelperMain(void)
     name[0] = 0;
     h.self.hi = h.self.lo = h.finder.hi = h.finder.lo = 0;
     h.have_finder = 0;
+    h.handler = handler;
     if (GetCurrentProcess(&h.self))
         return;
     for (start = TickCount(); !look(&h.self, &info, name); give_time())
@@ -453,7 +644,7 @@ void ShutdownHelperMain(void)
         takes_events = (list_now.e[i].mode & kModeHighLevelEventAware) != 0;
         asked = 1;
         result = ask(&h, &target, takes_events, &error);
-        if (result == kGone)
+        if (result == kNextProgram)
             continue;
         if (result == kNoList) {
             error = kErrTimeout;
@@ -465,4 +656,16 @@ void ShutdownHelperMain(void)
     }
     /* no believable list: tell the Finder, naming the program asked last */
     answer_finder(&h, command, error, asked ? &target : &h.self);
+}
+
+static const ReplyProc volatile reply_proc = ping_reply;
+
+void ShutdownHelperMain(void)
+{
+    void *handler = NewRoutineDescriptor(reply_proc, 0x0FE0u /* uppAEEventHandlerProcInfo */, kPowerPCISA);
+    if (handler && AEInstallEventHandler(FOUR('a', 'e', 'v', 't'), FOUR('a', 'n', 's', 'r'), handler, 0, 0))
+        handler = 0; /* no ping: programs are waited for as before */
+    run_helper(handler);
+    if (handler)
+        (void)AERemoveEventHandler(FOUR('a', 'e', 'v', 't'), FOUR('a', 'n', 's', 'r'), handler, 0);
 }

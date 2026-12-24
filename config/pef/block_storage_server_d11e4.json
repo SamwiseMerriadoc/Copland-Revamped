@@ -62,7 +62,8 @@
     "CStrNCopy": "DriverSupport",
     "DFMReportInitStatus": "DriverFamilyMatching",
     "AMPGetMessageType": "AdminMessagePort",
-    "PMMonitorUsage": "Power"
+    "PMMonitorUsage": "Power",
+    "PMStopMonitoring": "Power"
   },
   "import_stack_words": {
     "CreateTask": 1

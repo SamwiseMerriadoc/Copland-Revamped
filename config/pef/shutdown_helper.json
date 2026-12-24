@@ -15,7 +15,16 @@
     "AECreateAppleEvent": "InterfaceLib",
     "AEPutAttributePtr": "InterfaceLib",
     "AEPutParamPtr": "InterfaceLib",
-    "AESend": "InterfaceLib"
+    "AESend": "InterfaceLib",
+    "AEGetAttributePtr": "InterfaceLib",
+    "AEInstallEventHandler": "InterfaceLib",
+    "AERemoveEventHandler": "InterfaceLib",
+    "AEProcessAppleEvent": "InterfaceLib",
+    "NewRoutineDescriptor": "InterfaceLib",
+    "EachWindow": "Windows",
+    "GetWindowProcess": "Windows",
+    "GetWindowKind": "Windows",
+    "IsWindowVisible": "Windows"
   },
   "exports": []
 }

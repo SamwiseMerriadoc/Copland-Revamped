@@ -27,9 +27,24 @@
  * files_async_record_release (F-52), 2026-12-22; then displays_apply_saved_prefs (F-53: saved display settings
  * are applied at start), 2026-12-22; then quickdrawtext_narrow_glyphs (F-56), theme_bw_picture_lists and
  * appearancebundle_frame_rings (F-57), drawing below 256 colours, 2026-12-22; then quickdraw_clip_row_end (F-59: a
- * clipped picture no longer changes the words right of it), 2026-12-22; then quickdraw_16to32_left_out_dots (no
- * number yet: a 16-bit picture drawn into 32 bits through a mask no longer changes the dots left out), 2026-12-23.
+ * clipped picture no longer changes the words right of it), 2026-12-22; then quickdraw_16to32_left_out_dots
+ * (F-61: a 16-bit picture drawn into 32 bits through a mask no longer changes the dots left out), 2026-12-23.
  * Then shutdown_helper_install and finder_shutdown_asks (F-58), promoted 2026-12-23 (B4 batch 13).
+ * Then disk_rest (B4 batch 14), 2026-12-23: the plug-in that lets a fixed SCSI disk rest.
+ * Then files_allocate_count (F-64, Allocate slack count, B4 batch 14), 2026-12-23: two words in Files.
+ * Then components_connection_list (F-63, component connection list) and sound_shared_output (F-62, shared sound output),
+ * B4 batch 14, 2026-12-23: a program that quits no longer takes the sound of the others with it. sound_shared_output
+ * also makes a program's sound callbacks save that program's own 68K registers (part 5).
+ * Then sleep_helper_install and finder_sleep_item (the Finder's "Sleep"), B4 batch 14, 2026-12-23.
+ * Then energy_install (B4 batch 14), 2026-12-23: the "Energy" control panel.
+ * Then hfsfs_busy_unmount_mark (F-54, B4 batch 15), 2026-12-23: the start-up disk is marked as cleanly closed at
+ * Shut Down and Restart.
+ * Then lists_missing_cell_length (F-67, B4 batch 15), 2026-12-23: one word in Lists.
+ * Then resources_map_changed (F-66, B4 batch 15), 2026-12-23: ten branches and appended code in Resources,
+ * whose data fork gets further allocation blocks.
+ * Then coreresources_tree_links and resources_renamed_lookup (F-68, B4 batch 15), 2026-12-23: a new ID given with SetResInfo is saved.
+ * Then lists_last_click_glue and intermediatelibs_struct_results (FBB-24, 68K calls with structure
+ * results), 2026-12-23: one word in Lists and three DILs of IntermediateLibsBundle.
  * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
@@ -670,6 +685,69 @@ static void install_d_fork(ch_buf *work, ch_hfs *v, const ch_hfs_file *ent, cons
     ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
 }
 
+/* Make room for a data fork of len bytes where its allocation blocks are too few: the last extent is
+ * extended in place, or a further extent takes a run from the volume's allocation pointer (drAllocPtr) on,
+ * as the File Manager allocates. Marks the blocks
+ * in the volume bitmap, lowers drFreeBks, updates *ent and the catalog record in ct (written back by
+ * install_d_fork). */
+static int block_free(const ch_hfs *v, const uint8_t *vbm, uint32_t b)
+{
+    return b < v->dr_nm_al_blks && (vbm[b >> 3] & (0x80u >> (b & 7u))) == 0;
+}
+
+static void grow_data_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct)
+{
+    const uint32_t block = v->dr_al_blk_siz;
+    const size_t bm = (size_t)v->hfs_base + (size_t)v->dr_vbm_st * 512u;
+    const size_t rec = (size_t)ent->leaf_node * 512u + ent->data_off;
+    uint32_t have = ent->d_py_len / block, want = (uint32_t)((len + block - 1u) / block);
+    uint32_t add, first, run, b, k, n = 0, used = 0, freebks;
+    uint8_t *vbm, *mdb;
+    unsigned i;
+
+    if (want <= have)
+        return;
+    add = want - have;
+    while (used < 3u && ent->d_exts[2u * used + 1u] != 0)
+        n += ent->d_exts[2u * used++ + 1u];
+    if (used == 0 || n != have || rec + 86u > ct->len || bm + (v->dr_nm_al_blks + 7u) / 8u > work->len)
+        ch_die("unexpected file layout; cannot enlarge the fork");
+    vbm = work->p + bm;
+    mdb = work->p + v->hfs_base + 1024;
+    freebks = ch_rd16(mdb + 34);
+    if (add > freebks)
+        ch_die("no room on the disk to enlarge the fork");
+    first = (uint32_t)ent->d_exts[2u * used - 2u] + ent->d_exts[2u * used - 1u];
+    for (run = 0; run < add && block_free(v, vbm, first + run); run++)
+        ;
+    if (run == add) {
+        ent->d_exts[2u * used - 1u] = (uint16_t)(ent->d_exts[2u * used - 1u] + add);
+    } else {
+        if (used == 3u)
+            ch_die("no free extent to enlarge the fork");
+        /* from the allocation pointer to the end, then from block 0; a run does not wrap */
+        for (b = ch_rd16(mdb + 16), k = 0, run = 0; k < v->dr_nm_al_blks + add && run < add; k++, b++) {
+            if (b >= v->dr_nm_al_blks) {
+                b = 0;
+                run = 0;
+            }
+            run = block_free(v, vbm, b) ? run + 1u : 0u;
+        }
+        if (run < add)
+            ch_die("no free run of blocks to enlarge the fork");
+        first = b - add;
+        ent->d_exts[2u * used] = (uint16_t)first;
+        ent->d_exts[2u * used + 1u] = (uint16_t)add;
+    }
+    for (b = first; b < first + add; b++)
+        vbm[b >> 3] = (uint8_t)(vbm[b >> 3] | (0x80u >> (b & 7u)));
+    ch_wr16(mdb + 34, (uint16_t)(freebks - add));
+    ent->d_py_len = want * block;
+    ch_wr32(ct->p + rec + 30u, ent->d_py_len);
+    for (i = 0; i < 6u; i++)
+        ch_wr16(ct->p + rec + 74u + 2u * i, ent->d_exts[i]);
+}
+
 /* ------------------------------------------------------------------ blue_box_vectors
  * (F-24 R1, owner-approved 2026-12-01; frozen install_blue_box_68k_vectors). 68kEnvironment gains
  * one weak import-library entry with no imported symbols, so CFM prepares (and initializes) the
@@ -957,9 +1035,13 @@ static const uint32_t hfsfs_site_off[HFSFS_NSITES]  = { 0x0E10u, 0xB2D4u, 0x91D4
 static const uint32_t hfsfs_site_word[HFSFS_NSITES] = { 0x90C5002Cu, 0x81010054u, 0x48014D1Du, 0x28850000u };
 
 /* frozen _Asm: tiny PowerPC assembler with labels (32-bit, big-endian). */
-#define HFSFS_ASM_MAXW 96u
-#define HFSFS_ASM_MAXFIX 24u
-enum { L_P2_BACK, L_P3_LOOP, L_P3_NEXT, L_P3_OUT, L_P4_LOOP, L_P4_NEXT };
+#define HFSFS_ASM_MAXW 640u
+#define HFSFS_ASM_MAXFIX 192u
+enum { L_P2_BACK, L_P3_LOOP, L_P3_NEXT, L_P3_OUT, L_P4_LOOP, L_P4_NEXT,
+       L_UM_SAME, L_UM_FREE, L_UM_SLOT, L_UM_POP, L_UM_OUT, L_UM_HIT, L_UM_FORGET, L_UM_DONE,
+       L_RM_CLOSE, L_RM_FLUSH, L_RM_TYPE, L_RM_ENTRY, L_RM_NEXT, L_RM_NEXTTYPE, L_RM_UPDATE, L_RM_OUT,
+       L_RN_FIRST, L_RN_LAST = L_RN_FIRST + 63,
+       L_UM_LABELS };
 typedef struct {
     size_t   idx;     /* word index the fixup patches */
     int      is_bc;   /* 1 = conditional (16-bit disp), 0 = unconditional (26-bit disp) */
@@ -973,7 +1055,7 @@ typedef struct {
     size_t      nw;
     ch_hfsfs_fix fix[HFSFS_ASM_MAXFIX];
     size_t      nfix;
-    uint32_t    lab[6];
+    uint32_t    lab[L_UM_LABELS];
 } ch_hfsfs_asm;
 
 static uint32_t a_pc(const ch_hfsfs_asm *a) { return a->base + 4u * (uint32_t)a->nw; }
@@ -7766,6 +7848,470 @@ static void apply_files_async_record_release(ch_buf *work, ch_hfs *v, const ch_s
                      FILES_ASYNCREC_OUT_SHA256, asyncrec_words, N_WORDS(asyncrec_words));
 }
 
+/* ------------------------------------------------------------------ files_allocate_count (F-64, Allocate slack count).
+ * AllocateCommon asks FSStreamAllocate for what the caller wants plus the slack (physical minus logical size,
+ * S64 at 136(r1)), gets the growth of the PHYSICAL size back and takes the slack off that count again, so
+ * Allocate and AllocContig on a file whose last block is not full report -34 and too small a count although
+ * the space was given. Two words: the low word of the slack is set to 0 after the request used it (r4 is 0:
+ * this point is reached only by the beq at code+0x140F4; the high word is always 0), and the next load takes
+ * the same pointer from r5, because r7 is no longer loaded here. After files_async_record_release. A second
+ * run leaves the library as it is. */
+#define FILES_ALLOCCOUNT_OUT_SHA256 "30c3e5cc2f3a565157f0c44411160d2ece6813f273893b340c4a6eedba4bac2c"
+
+static const ch_word_patch alloccount_words[] = {
+    { 0x140F0u, 0x2C040000u, 0x2C040000u }, /* cmpwi r4,0 (context) */
+    { 0x140F4u, 0x41820008u, 0x41820008u }, /* beq 0x140FC (context) */
+    { 0x140FCu, 0x80A1003Cu, 0x80A1003Cu }, /* lwz r5,60(r1) (context) */
+    { 0x14104u, 0x80E1003Cu, 0x9081008Cu }, /* lwz r7,60(r1) -> stw r4,140(r1) */
+    { 0x14108u, 0x81070008u, 0x81050008u }, /* lwz r8,8(r7) -> lwz r8,8(r5) */
+    { 0x14168u, 0x39010088u, 0x39010088u }, /* addi r8,r1,136: the later subtraction reads the slack (context) */
+    { 0x1416Cu, 0x80E80004u, 0x80E80004u }, /* lwz r7,4(r8) (context) */
+};
+
+/* word_patch_fork for an op whose second run leaves the library as it is: the exact result is accepted. */
+static void word_patch_fork_once(ch_buf *fork, const char *name, const char *tag, const char *sha_in,
+                                 const char *sha_out, const ch_word_patch *w, size_t n)
+{
+    char sha[65];
+
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_out) == 0)
+        return;
+    word_patch_fork(fork, name, tag, sha_in, sha_out, w, n);
+}
+
+static void files_allocate_count_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    word_patch_fork_once(fork, "Files", "Allocate slack count", sha_in, sha_out, alloccount_words,
+                         N_WORDS(alloccount_words));
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_files_allocate_count_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    files_allocate_count_fork(fork, sha_in_override ? sha_in_override : FILES_ASYNCREC_OUT_SHA256,
+                              sha_out_override ? sha_out_override : FILES_ALLOCCOUNT_OUT_SHA256);
+}
+#endif
+
+static void apply_files_allocate_count(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                                       size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FILES_PATH);
+    ch_buf fork;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    files_allocate_count_fork(&fork, FILES_ASYNCREC_OUT_SHA256, FILES_ALLOCCOUNT_OUT_SHA256);
+    pad_to_physical(&fork, ent->d_py_len, "Files");
+    ch_hfs_write_fork(v, work, ent->d_exts, fork.p, fork.len);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ lists_missing_cell_length (F-67).
+ * _eLGetCell (code+0x2274) stored 0 in *dataLen for a cell that does not exist. System 7.5.5 leaves *dataLen and
+ * the buffer as they are (measured, 68K and PowerPC), and ResEdit's "Create New Resource" relies on that: in an
+ * empty file it took the 0 for a free cell, added no row and created nothing. That one store goes; the assert
+ * before it and an existing empty cell (length 0) stay. A second run leaves the library as it is. */
+#define LISTS_PATH ":System Libraries:Lists"
+#define LISTS_CELLLEN_IN_SHA256 "77833f6b8ddc52413bfcb93cd5aac80c06fccbde80d32a0f51385aa71b93f78a"
+#define LISTS_CELLLEN_OUT_SHA256 "ba39e027fe2bc88da825fa0ac67954745852cfe3b90e97bc120229b785bce31e"
+
+static const ch_word_patch cellen_words[] = {
+    { 0x22F4u, 0x4800006Cu, 0x4800006Cu }, /* b 0x2360: the path of the missing cell (context) */
+    { 0x2360u, 0x8061006Cu, 0x8061006Cu }, /* lwz r3,108(r1): dataLen (context) */
+    { 0x2364u, 0x38800000u, 0x38800000u }, /* li r4,0 (context) */
+    { 0x2368u, 0xB0830000u, 0x60000000u }, /* sth r4,0(r3) -> nop */
+    { 0x236Cu, 0x38210050u, 0x38210050u }, /* addi r1,r1,80 (context) */
+};
+
+static void lists_cell_length_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    word_patch_fork_once(fork, "Lists", "missing cell length", sha_in, sha_out, cellen_words, N_WORDS(cellen_words));
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_lists_cell_length_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    lists_cell_length_fork(fork, sha_in_override ? sha_in_override : LISTS_CELLLEN_IN_SHA256,
+                           sha_out_override ? sha_out_override : LISTS_CELLLEN_OUT_SHA256);
+}
+#endif
+
+static void apply_lists_missing_cell_length(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                            const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, LISTS_PATH);
+    ch_buf fork;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    lists_cell_length_fork(&fork, LISTS_CELLLEN_IN_SHA256, LISTS_CELLLEN_OUT_SHA256);
+    pad_to_physical(&fork, ent->d_py_len, "Lists");
+    ch_hfs_write_fork(v, work, ent->d_exts, fork.p, fork.len);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ lists_last_click_glue
+ * (FBB-24: 68K calls with structure results). LLastClick returns a Cell through a hidden result
+ * pointer; Lists exports LLastClick_TrapTableGlue for the 68K binding, but that routine returned
+ * (h << 16) | (v | 0xFFFF). It returns the stored Cell unchanged now. After lists_missing_cell_length.
+ * A second run leaves the library as it is. */
+#define LISTS_LASTCLICK_OUT_SHA256 "d0a0c105e9f4d42f974183bb373d3f6d910f1efdb92403809346c5b2894394a0"
+
+static const ch_word_patch lastclick_words[] = {
+    { 0x7B4Cu, 0x90810040u, 0x90810040u }, /* stw r4,64(r1): the Cell (context) */
+    { 0x7B68u, 0x90C10048u, 0x90C10048u }, /* stw r6,72(r1): the value it built (context) */
+    { 0x7B6Cu, 0x80610048u, 0x80610040u }, /* lwz r3,72(r1) -> lwz r3,64(r1) */
+    { 0x7B70u, 0x38210050u, 0x38210050u }, /* addi r1,r1,80 (context) */
+};
+
+static void lists_last_click_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    word_patch_fork_once(fork, "Lists", "LLastClick glue", sha_in, sha_out, lastclick_words,
+                         N_WORDS(lastclick_words));
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_lists_last_click_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    lists_last_click_fork(fork, sha_in_override ? sha_in_override : LISTS_CELLLEN_OUT_SHA256,
+                          sha_out_override ? sha_out_override : LISTS_LASTCLICK_OUT_SHA256);
+}
+#endif
+
+static void apply_lists_last_click_glue(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, LISTS_PATH);
+    ch_buf fork;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    lists_last_click_fork(&fork, LISTS_CELLLEN_OUT_SHA256, LISTS_LASTCLICK_OUT_SHA256);
+    pad_to_physical(&fork, ent->d_py_len, "Lists");
+    ch_hfs_write_fork(v, work, ent->d_exts, fork.p, fork.len);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ intermediatelibs_struct_results
+ * (FBB-24: 68K calls with structure results). Mixed Mode passes no result pointer, so three 68K
+ * calls must not reach the native routine directly:
+ *   ListsDIL imports LLastClick_TrapTableGlue instead of LLastClick;
+ *   TextEditDIL imports TEGetPoint_TrapTableGlue instead of TEGetPoint;
+ *   TextUtilsDIL gets a glue of its own for FindScriptRun (TextUtils exports none): a code section and a
+ *   transition vector in the DIL's data, and slot 3 of its table points at that vector.
+ * The three containers grow, so they are written anew at the end of the data fork and the cfrg members
+ * point there; every other container stays where it is. A second run leaves the bundle as it is. */
+#define INTERMEDIATE_STRUCT_DATA_IN_SHA256 "a7c8c977e4e69ca67af6c183e61e7ee33ba8c25394579da31bd525a3ca2d1610"
+#define INTERMEDIATE_STRUCT_RSRC_IN_SHA256 "8f13be9457945674e4a7726eb6e476baa0c2282fec9c1c76fce6ad27be9a3dcb"
+#define INTERMEDIATE_STRUCT_DATA_OUT_SHA256 "64b7622f4815872c16a4f3b5152a604a1a525475ddc367ea2f7f9486f47d5e05"
+#define INTERMEDIATE_STRUCT_RSRC_OUT_SHA256 "240a3ec2eb304f3c1fb50ba09ffbf199cc5e56f137ae324cbf90c415e99e327d"
+
+#define DIL_HDR 40u          /* PEF container header */
+#define DIL_SEC 28u          /* section header */
+#define DIL_LDR_HDR 56u      /* loader header */
+#define DIL_LDR_LIB 24u      /* imported library entry */
+#define DIL_SLOT_FINDSCRIPT 3u
+#define DIL_TEXTUTILS_DATA 160u /* 40 slots */
+
+/* FindScriptRun(textPtr, textLen, VAR lenUsed) as Mixed Mode calls it (procInfo 0xFE0): the native routine
+ * takes the address of its 2-byte result first; the result goes back in the low half of r3. r2 is the DIL's
+ * data section; the word at 160 is the imported TextUtils vector. */
+static const uint32_t find_script_run_glue[19] = {
+    0x7C0802A6u, /* mflr r0 */
+    0x90010008u, /* stw r0,8(r1) */
+    0x9421FFC0u, /* stwu r1,-64(r1) */
+    0x7CA62B78u, /* mr r6,r5: lenUsed */
+    0x7C852378u, /* mr r5,r4: textLen */
+    0x7C641B78u, /* mr r4,r3: textPtr */
+    0x38610038u, /* addi r3,r1,56: the result */
+    0x818200A0u, /* lwz r12,160(r2): FindScriptRun */
+    0x90410014u, /* stw r2,20(r1) */
+    0x800C0000u, /* lwz r0,0(r12) */
+    0x804C0004u, /* lwz r2,4(r12) */
+    0x7C0903A6u, /* mtctr r0 */
+    0x4E800421u, /* bctrl */
+    0x80410014u, /* lwz r2,20(r1) */
+    0xA0610038u, /* lhz r3,56(r1): script and variant */
+    0x38210040u, /* addi r1,r1,64 */
+    0x80010008u, /* lwz r0,8(r1) */
+    0x7C0803A6u, /* mtlr r0 */
+    0x4E800020u  /* blr */
+};
+
+/* The loader section of a two-section DIL (data, then loader at the end of the container). */
+static void dil_loader(const uint8_t *c, size_t len, const char *label, size_t *off, size_t *n)
+{
+    uint32_t lo, ln;
+
+    if (len < DIL_HDR + 2u * DIL_SEC || memcmp(c, "Joy!peffpwpc", 12) != 0 || ch_rd16(c + 32) != 2 ||
+        ch_rd16(c + 34) != 1 || c[DIL_HDR + DIL_SEC + 24] != 4)
+        ch_die("%s: not the expected PEF container", label);
+    ln = ch_rd32(c + DIL_HDR + DIL_SEC + 16);
+    lo = ch_rd32(c + DIL_HDR + DIL_SEC + 20);
+    if (lo > len || ln != len - lo || ln < DIL_LDR_HDR)
+        ch_die("%s: the loader section is not the end of the container", label);
+    *off = lo;
+    *n = ln;
+}
+
+/* The import-symbol word of `name`, as an offset into the loader section; checks the table bounds. */
+static size_t dil_find_import(const uint8_t *ld, size_t n, const char *name, const char *label)
+{
+    uint32_t nlib = ch_rd32(ld + 24), nsym = ch_rd32(ld + 28), str = ch_rd32(ld + 40), hash = ch_rd32(ld + 44);
+    size_t base, want = strlen(name) + 1u;
+    uint32_t i;
+
+    base = DIL_LDR_HDR + (size_t)DIL_LDR_LIB * nlib;
+    if (nlib > 16u || nsym > 4096u || base + 4u * (size_t)nsym > n || str > hash || hash > n)
+        ch_die("%s: the loader tables run past the section", label);
+    for (i = 0; i < nsym; i++) {
+        size_t at = (size_t)str + (ch_rd32(ld + base + 4u * (size_t)i) & 0x00FFFFFFu);
+        if (at + want <= (size_t)hash && memcmp(ld + at, name, want) == 0)
+            return base + 4u * (size_t)i;
+    }
+    ch_die("%s does not import %s", label, name);
+}
+
+/* The container with the import `name` renamed to `new_name`: the new string goes at the end of the loader
+ * strings (the old one stays, unused), the export hash tables after it move. */
+static void dil_rename_import(const uint8_t *c, size_t len, const char *name, const char *new_name,
+                              const char *label, ch_buf *out)
+{
+    size_t lo, n, word, start = out->len, hash, strings;
+    uint32_t cls;
+    ch_buf ld;
+
+    dil_loader(c, len, label, &lo, &n);
+    word = dil_find_import(c + lo, n, name, label);
+    hash = ch_rd32(c + lo + 44);
+    strings = ch_rd32(c + lo + 40);
+    cls = ch_rd32(c + lo + word) & 0xFF000000u;
+    ch_buf_init(&ld);
+    ch_buf_put(&ld, c + lo, hash);
+    ch_buf_put(&ld, new_name, strlen(new_name) + 1u);
+    ch_buf_align(&ld, 4);
+    ch_wr32(ld.p + 44, (uint32_t)ld.len);
+    ch_wr32(ld.p + word, cls | (uint32_t)(hash - strings));
+    ch_buf_put(&ld, c + lo + hash, n - hash);
+    ch_buf_put(out, c, lo);
+    ch_wr32(out->p + start + DIL_HDR + DIL_SEC + 16, (uint32_t)ld.len);
+    ch_buf_put(out, ld.p, ld.len);
+    ch_buf_free(&ld);
+}
+
+/* TextUtilsDIL with the FindScriptRun glue: section 0 code, 1 data, 2 loader. Data word 40 takes the import
+ * that slot 3 had, words 41 and 42 are the glue's transition vector, and slot 3 points at it. */
+static void dil_find_script_run(const uint8_t *c, size_t len, const char *label, ch_buf *out)
+{
+    static const uint8_t zero_pidata[3] = { 0x00, 0x81, 0x20 }; /* 160 zero bytes */
+    const size_t code_len = sizeof find_script_run_glue, data_len = DIL_TEXTUTILS_DATA + 12u;
+    size_t lo, n, start = out->len, code_off, data_off, ld_off, word;
+    uint32_t relo, str, nrel, first, count, k;
+    ch_buf ld;
+
+    dil_loader(c, len, label, &lo, &n);
+    if (ch_rd32(c + DIL_HDR + 8) != DIL_TEXTUTILS_DATA || ch_rd32(c + DIL_HDR + 12) != DIL_TEXTUTILS_DATA ||
+        ch_rd32(c + DIL_HDR + 16) != sizeof zero_pidata || c[DIL_HDR + 24] != 2 ||
+        (size_t)ch_rd32(c + DIL_HDR + 20) + sizeof zero_pidata > len ||
+        memcmp(c + ch_rd32(c + DIL_HDR + 20), zero_pidata, sizeof zero_pidata) != 0)
+        ch_die("%s: unexpected data section", label);
+    word = dil_find_import(c + lo, n, "FindScriptRun", label);
+    relo = ch_rd32(c + lo + 36);
+    str = ch_rd32(c + lo + 40);
+    /* one relocation header, directly after the import symbols */
+    k = (uint32_t)(DIL_LDR_HDR + DIL_LDR_LIB * ch_rd32(c + lo + 24) + 4u * ch_rd32(c + lo + 28));
+    if (ch_rd32(c + lo + 32) != 1u || (size_t)k + 12u > n || relo != k + 12u || relo > str)
+        ch_die("%s: unexpected relocation tables", label);
+    count = ch_rd32(c + lo + k + 4);
+    first = ch_rd32(c + lo + k + 8);
+    nrel = (str - relo) / 2u;
+    /* SmSetSectD(0), then one SmByImport per slot: slot 3 is the fifth instruction */
+    if (ch_rd16(c + lo + k) != 0u || first != 0u || count != nrel || count != DIL_TEXTUTILS_DATA / 4u + 1u ||
+        ch_rd16(c + lo + relo) != 0x6400u ||
+        (uint32_t)ch_rd16(c + lo + relo + 2u * (DIL_SLOT_FINDSCRIPT + 1u)) !=
+            0x6000u + (uint32_t)((word - DIL_LDR_HDR - DIL_LDR_LIB * ch_rd32(c + lo + 24)) / 4u))
+        ch_die("%s: unexpected relocations", label);
+
+    ch_buf_init(&ld);
+    ch_buf_put(&ld, c + lo, str);
+    ch_wr16(ld.p + k, 1u);                                                /* relocates section 1 */
+    ch_wr32(ld.p + k + 4, count + 2u);
+    ch_wr16(ld.p + relo, 0x6401u);                                        /* SmSetSectD(1) */
+    ch_wr16(ld.p + relo + 2u * (DIL_SLOT_FINDSCRIPT + 1u), 0x4200u);      /* slot 3: plus the data section */
+    ch_buf_u16(&ld, ch_rd16(c + lo + relo + 2u * (DIL_SLOT_FINDSCRIPT + 1u))); /* word 40: FindScriptRun */
+    ch_buf_u16(&ld, 0x4600u);                                             /* words 41, 42: a transition vector */
+    ch_wr32(ld.p + 40, str + 4u);
+    ch_wr32(ld.p + 44, ch_rd32(c + lo + 44) + 4u);
+    ch_buf_put(&ld, c + lo + str, n - str);
+    /* the exported table (ProcPtrData) is in section 1 now */
+    {
+        uint32_t exports = ch_rd32(ld.p + 52), hash = ch_rd32(ld.p + 44), power = ch_rd32(ld.p + 48);
+        size_t sym = (size_t)hash + 4u * ((size_t)1u << (power & 15u)) + 4u * (size_t)exports;
+        if (exports != 1u || power != 0u || sym + 10u > ld.len || ch_rd16(ld.p + sym + 8) != 0u)
+            ch_die("%s: unexpected export table", label);
+        ch_wr16(ld.p + sym + 8, 1u);
+    }
+
+    code_off = (DIL_HDR + 3u * DIL_SEC + 15u) & ~(size_t)15u;
+    data_off = (code_off + code_len + 15u) & ~(size_t)15u;
+    ld_off = (data_off + data_len + 15u) & ~(size_t)15u;
+    ch_buf_put(out, c, DIL_HDR);
+    ch_wr16(out->p + start + 32, 3u);
+    ch_wr16(out->p + start + 34, 2u);
+    /* code: name, address, total, unpacked, packed, offset, kind 0, share 4 (all processes), alignment 2^4 */
+    ch_buf_u32(out, 0xFFFFFFFFu);
+    ch_buf_u32(out, 0);
+    ch_buf_u32(out, (uint32_t)code_len);
+    ch_buf_u32(out, (uint32_t)code_len);
+    ch_buf_u32(out, (uint32_t)code_len);
+    ch_buf_u32(out, (uint32_t)code_off);
+    ch_buf_u32(out, 0x00040400u);
+    /* data: kind 1 (not packed), share 1 (per process), alignment 2^3, as before */
+    ch_buf_u32(out, 0xFFFFFFFFu);
+    ch_buf_u32(out, 0);
+    ch_buf_u32(out, (uint32_t)data_len);
+    ch_buf_u32(out, (uint32_t)data_len);
+    ch_buf_u32(out, (uint32_t)data_len);
+    ch_buf_u32(out, (uint32_t)data_off);
+    ch_buf_u32(out, 0x01010300u);
+    ch_buf_put(out, c + DIL_HDR + DIL_SEC, DIL_SEC);
+    ch_wr32(out->p + start + DIL_HDR + 2u * DIL_SEC + 16, (uint32_t)ld.len);
+    ch_wr32(out->p + start + DIL_HDR + 2u * DIL_SEC + 20, (uint32_t)ld_off);
+    ch_buf_zero(out, code_off - (out->len - start));
+    for (k = 0; k < sizeof find_script_run_glue / 4u; k++)
+        ch_buf_u32(out, find_script_run_glue[k]);
+    ch_buf_zero(out, data_off - (out->len - start));
+    ch_buf_zero(out, data_len);
+    ch_wr32(out->p + start + data_off + 4u * DIL_SLOT_FINDSCRIPT, DIL_TEXTUTILS_DATA + 4u);
+    ch_buf_zero(out, ld_off - (out->len - start));
+    ch_buf_put(out, ld.p, ld.len);
+    ch_buf_free(&ld);
+}
+
+/* The offset in the resource fork of the cfrg 0 member called `name`. */
+static size_t dil_cfrg_member(const uint8_t *r, size_t len, const char *name)
+{
+    uint32_t data_off, map_off, tl, ntypes, i, at, count, k;
+    size_t p, want = strlen(name);
+
+    if (len < 16)
+        ch_die("IntermediateLibsBundle: the resource fork is too short");
+    data_off = ch_rd32(r);
+    map_off = ch_rd32(r + 4);
+    if (map_off > len || len - map_off < 30)
+        ch_die("IntermediateLibsBundle: bad resource map");
+    tl = map_off + ch_rd16(r + map_off + 24);
+    if (tl > len || len - tl < 2)
+        ch_die("IntermediateLibsBundle: bad resource type list");
+    ntypes = (ch_rd16(r + tl) + 1u) & 0xFFFFu;
+    for (i = 0; i < ntypes; i++) {
+        size_t e = (size_t)tl + 2u + 8u * (size_t)i;
+        size_t ref;
+        if (e + 8u > len || memcmp(r + e, "cfrg", 4) != 0)
+            continue;
+        ref = (size_t)tl + ch_rd16(r + e + 6);
+        if (ref + 12u > len)
+            break;
+        at = data_off + (ch_rd32(r + ref + 4) & 0x00FFFFFFu);
+        if ((size_t)at + 4u + 32u > len)
+            break;
+        at += 4u;
+        count = ch_rd32(r + at + 28);
+        p = (size_t)at + 32u;
+        for (k = 0; k < count; k++) {
+            if (p + 43u > len || p + 43u + r[p + 42] > len || ch_rd16(r + p + 40) < 43u + r[p + 42])
+                ch_die("IntermediateLibsBundle: bad cfrg member");
+            if (r[p + 42] == want && memcmp(r + p + 43, name, want) == 0)
+                return p;
+            p += ch_rd16(r + p + 40);
+        }
+        break;
+    }
+    ch_die("IntermediateLibsBundle: no cfrg member %s", name);
+}
+
+/* The data and resource fork of the bundle, both forks changed or neither. */
+static void struct_results_forks(ch_buf *data, ch_buf *rsrc, const char *data_in, const char *data_out,
+                                 const char *rsrc_in, const char *rsrc_out)
+{
+    static const struct {
+        const char *member, *name, *glue;
+    } dils[3] = {
+        { "ListsDIL", "LLastClick", "LLastClick_TrapTableGlue" },
+        { "TextEditDIL", "TEGetPoint", "TEGetPoint_TrapTableGlue" },
+        { "TextUtilsDIL", "FindScriptRun", NULL },
+    };
+    char dsha[65], rsha[65];
+    ch_buf next;
+    size_t k;
+
+    ch_sha256_hex(data->p, data->len, dsha);
+    ch_sha256_hex(rsrc->p, rsrc->len, rsha);
+    if (strcmp(dsha, data_out) == 0 && strcmp(rsha, rsrc_out) == 0)
+        return;
+    if (strcmp(dsha, data_in) != 0 || strcmp(rsha, rsrc_in) != 0)
+        ch_die("IntermediateLibsBundle is not the known input; refusing the structure result patch");
+    ch_buf_init(&next);
+    ch_buf_put(&next, data->p, data->len);
+    for (k = 0; k < 3; k++) {
+        size_t m = dil_cfrg_member(rsrc->p, rsrc->len, dils[k].member);
+        uint32_t off = ch_rd32(rsrc->p + m + 24), len = ch_rd32(rsrc->p + m + 28), at;
+
+        if (off > data->len || len > data->len - off)
+            ch_die("%s: the cfrg member lies outside the data fork", dils[k].member);
+        ch_buf_align(&next, 16);
+        at = (uint32_t)next.len;
+        if (dils[k].glue)
+            dil_rename_import(data->p + off, len, dils[k].name, dils[k].glue, dils[k].member, &next);
+        else
+            dil_find_script_run(data->p + off, len, dils[k].member, &next);
+        ch_wr32(rsrc->p + m + 24, at);
+        ch_wr32(rsrc->p + m + 28, (uint32_t)next.len - at);
+    }
+    ch_buf_free(data);
+    *data = next;
+    if (data_out[0]) {
+        ch_sha256_hex(data->p, data->len, dsha);
+        ch_sha256_hex(rsrc->p, rsrc->len, rsha);
+        if (strcmp(dsha, data_out) != 0 || strcmp(rsha, rsrc_out) != 0)
+            ch_die("the structure result patch result is not the expected bytes");
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_struct_results_patch(ch_buf *data, ch_buf *rsrc, const char *data_in, const char *data_out,
+                                          const char *rsrc_in, const char *rsrc_out)
+{
+    struct_results_forks(data, rsrc, data_in ? data_in : INTERMEDIATE_STRUCT_DATA_IN_SHA256,
+                         data_out ? data_out : INTERMEDIATE_STRUCT_DATA_OUT_SHA256,
+                         rsrc_in ? rsrc_in : INTERMEDIATE_STRUCT_RSRC_IN_SHA256,
+                         rsrc_out ? rsrc_out : INTERMEDIATE_STRUCT_RSRC_OUT_SHA256);
+}
+#endif
+
+static void apply_intermediatelibs_struct_results(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                  const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, INTERMEDIATE_LIBS_PATH);
+    ch_buf data, rsrc;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &data);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    struct_results_forks(&data, &rsrc, INTERMEDIATE_STRUCT_DATA_IN_SHA256, INTERMEDIATE_STRUCT_DATA_OUT_SHA256,
+                         INTERMEDIATE_STRUCT_RSRC_IN_SHA256, INTERMEDIATE_STRUCT_RSRC_OUT_SHA256);
+    pad_to_physical(&rsrc, ent->r_py_len, "IntermediateLibsBundle");
+    ch_hfs_write_fork(v, work, ent->r_exts, rsrc.p, rsrc.len);
+    install_d_fork(work, v, ent, "IntermediateLibsBundle", &data, ct); /* the data fork grows */
+    ch_buf_free(&rsrc);
+    ch_buf_free(&data);
+}
+
 /* ------------------------------------------------------------------ displays_apply_saved_prefs (F-53).
  * Saved display settings were not applied at the next start. _eDMInstallDisplayManager (DisplayLib) sets byte
  * +37 of the Display Manager globals to 1 (code+0xCEC li r7,1; code+0xCF0 stb r7,37(r6)). While it is 1,
@@ -8280,7 +8826,7 @@ static void apply_quickdraw_clip_row_end(ch_buf *work, ch_hfs *v, const ch_stage
                      QUICKDRAW_CLIP_OUT_SHA256, clip_row_words, N_WORDS(clip_row_words));
 }
 
-/* ------------------------------------------------------------------ quickdraw_16to32_left_out_dots (no number yet).
+/* ------------------------------------------------------------------ quickdraw_16to32_left_out_dots (F-61).
  * SBCopyDir16To32Clip (code+0x56310) changed dots that the clip mask leaves out inside a row: the dot drawn before
  * was ORed into them. DEVIATION from D11E4: the word of a left-out dot is now the old destination dot alone. The
  * clear of the word between two dots is a shift by the constant 32, which the compiler turned into a rotate by 0
@@ -8558,9 +9104,510 @@ static void apply_sound_component_volume(ch_buf *work, ch_hfs *v, const ch_stage
     ch_buf_free(&new_pef);
 }
 
+/* ------------------------------------------------------------------ components_connection_list (F-63, component
+ * connection list). FindProcessConnectionEntryForCurrentProcess (code+0x2210) appends a new entry to a
+ * component's list and never sets the entry's "previous" pointer (+20). When the program quits,
+ * _UnloadComponent (code+0x5870) cannot unlink it, the freed entry stays on the list and the next program
+ * calls code of a program that is gone. Six words, same length: the new entry (r3) now gets the old last
+ * entry (r4) as its previous one. A second run leaves the library as it is. */
+#define COMPONENTS_PATH ":System Libraries:Components"
+#define COMPONENTS_LIST_IN_SHA256 "f0064df9466e76808ced5e8e0ceaf65c2db9acacbfd30662ee121250630f9ca2"
+#define COMPONENTS_LIST_OUT_SHA256 "c98a6820677790ddd7ce6c71e5562d6a7d3ddafc828094260a4c511655d59482"
+
+static const ch_word_patch complist_words[] = {
+    { 0x232Cu, 0x81410068u, 0x81410068u }, /* lwz r10,104(r1) (context) */
+    { 0x2330u, 0x816A0050u, 0x816A0050u }, /* lwz r11,80(r10) (context) */
+    { 0x2334u, 0x2C8B0000u, 0x2C8B0000u }, /* cmpwi cr1,r11,0 (context) */
+    { 0x2338u, 0x41860014u, 0x80610040u }, /* beq cr1 -> lwz r3,64(r1) */
+    { 0x233Cu, 0x80610040u, 0x41860014u }, /* lwz r3,64(r1) -> beq cr1,0x2350 */
+    { 0x2340u, 0x80810038u, 0x80810038u }, /* lwz r4,56(r1) (context) */
+    { 0x2344u, 0x90640010u, 0x90640010u }, /* stw r3,16(r4) (context) */
+    { 0x2348u, 0x48000010u, 0x90830014u }, /* b 0x2358 -> stw r4,20(r3) */
+    { 0x234Cu, 0x80A10040u, 0x4800000Cu }, /* lwz r5,64(r1) -> b 0x2358 */
+    { 0x2350u, 0x81810068u, 0x906A0050u }, /* lwz r12,104(r1) -> stw r3,80(r10) (empty list) */
+    { 0x2354u, 0x90AC0050u, 0x60000000u }, /* stw r5,80(r12) -> nop */
+    { 0x2358u, 0x80610040u, 0x80610040u }, /* lwz r3,64(r1) (context) */
+};
+
+static void component_list_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    word_patch_fork_once(fork, "Components", "component connection list", sha_in, sha_out, complist_words,
+                         N_WORDS(complist_words));
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_component_list_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    component_list_fork(fork, sha_in_override ? sha_in_override : COMPONENTS_LIST_IN_SHA256,
+                        sha_out_override ? sha_out_override : COMPONENTS_LIST_OUT_SHA256);
+}
+#endif
+
+static void apply_components_connection_list(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                             const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, COMPONENTS_PATH);
+    ch_buf fork;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    component_list_fork(&fork, COMPONENTS_LIST_IN_SHA256, COMPONENTS_LIST_OUT_SHA256);
+    pad_to_physical(&fork, ent->d_py_len, "Components");
+    ch_hfs_write_fork(v, work, ent->d_exts, fork.p, fork.len);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ sound_shared_output (F-62, shared sound output).
+ * All programs share one open sound output, but it belonged to the program that used it first; when that one
+ * quit, the others crashed. After sound_component_volume. Five parts, all or nothing:
+ *
+ * 1. INIT_Sound (code+0xF044): only the first process (SystemProcess, which never quits) goes on; later ones
+ *    return at once (0xF0A0). It registers the output component for everyone, runs InitSoundMgr and then calls
+ *    the routine at 0xC188 (from the nop at 0xF25C).
+ * 2. The converters. A converter component ('sift', 'sdec') first needed while another program is current fails
+ *    to load from the mixer in SystemProcess (error -201): every 16-bit and every compressed sound was silent.
+ *    The routine at 0xC188 opens every 'sift' and then every 'sdec' once, in SystemProcess, and keeps them open
+ *    on purpose; then it opens one silent sampledSynth channel that it keeps too. It replaces the body of
+ *    TryRomBeep. __SysBeep calls TryRomBeep twice (0x38EC, 0x3914), so 0xC180 stays a routine that returns 0:
+ *    TryRomBeep beeps only when Gestalt 'romv' is 117 or 630 (Mac Plus, SE) and returns 0 on every Power Mac.
+ * 3. __MakeSoundComponentChain no longer calls CurResFile (0x5ECC) or UseResFile (0x6304, 0x634C). The calls
+ *    only saved the current resource file and put it back; with the converters already loaded nothing between
+ *    them changes it. Measured: with them, 500 ResourceContext.c line 285 and 6 ResourceShadow messages in a run
+ *    of 24 sounds; without them none.
+ * 4. The first fragment gets a termination routine: its exported SndAppDead, D11E4's own clean-up for a
+ *    program that quits with a sound still playing, which nothing called. And in 'nift' -16561 (the mixer),
+ *    AllocateVolumeTable's table area belonged to the program that added a sound; now the first call makes it
+ *    for all 20 sounds of the mixer and later calls return at once.
+ * 5. A program's callbacks save its own 68K registers. SoundCooperativeTaskWrapper (code+0xE990) saves them with
+ *    the MixedMode of the process that opened the output, which is now SystemProcess, but a callback runs on the
+ *    context of the program that owns it: its 68K code overwrote the registers of the code it interrupted
+ *    (Lemmings 1.5.2 halted at the start of a level). The seven calls of CallUniversalProc for a program's
+ *    routines (0x365C, 0x7CC0, 0xB4B0, 0xB684, 0xB6B0, 0xB7A8, 0xB7D4) go through a routine that saves and
+ *    restores all of them (mask -1: D0-D7, A0-A7 and the CCR, 17 longs) with the MixedMode of the calling
+ *    instance. It takes the place of SetStatusRegister and its traceback table (0xC3A8..0xC418), which nothing
+ *    calls, branches to or points to. The wrapper in SoundCooperativeTaskWrapper stays.
+ *
+ * 'cfrg' and the second fragment stay. A second run leaves both forks as they are; one fork patched and the
+ * other not is refused. */
+#define SOUND_SHARED_IN_SHA256 SOUNDBUNDLE_VOLUME_OUT_SHA256
+#define SOUND_SHARED_OUT_SHA256 "80a2b36b89a4914a5b36a615a8ccb89f67ab0356c61ebe6309a82d01472fde27"
+#define SOUND_SHARED_RSRC_IN_SHA256 "a546dd9fe7b9596c1e007cd01f39ce7e9d2ebfc3b7344579f5962e61bacaaa6d"
+#define SOUND_SHARED_RSRC_OUT_SHA256 "a30f3952072e1e3da9cf77e6fa9959f6bf840f2dc6e9b012e34343e722b12b5e"
+#define SB_APPDEAD_NAME "SndAppDead"
+#define SB_APPDEAD_TVECT 0x8D0u /* in the data section */
+#define SB_APPDEAD_CODE 0x4C30u
+#define SB_MIXER_ID (-16561)
+#define SB_MIXER_SIZE 28912u
+
+static const ch_word_patch shared_init_words[] = {
+    { 0x0365Cu, 0x48018FEDu, 0x48008D4Du }, /* CloseCompletionCommon */
+    { 0x05ECCu, 0x48016EE5u, 0x60000000u }, /* bl CurResFile */
+    { 0x05ED0u, 0x80410014u, 0x60000000u },
+    { 0x06304u, 0x4801665Du, 0x60000000u }, /* bl UseResFile */
+    { 0x06308u, 0x80410014u, 0x60000000u },
+    { 0x0634Cu, 0x48016615u, 0x60000000u }, /* bl UseResFile */
+    { 0x06350u, 0x80410014u, 0x60000000u },
+    { 0x07CC0u, 0x48014989u, 0x480046E9u }, /* ProcessCmd, callBackCmd */
+    { 0x0B4B0u, 0x48011199u, 0x48000EF9u }, /* DoubleBufferComplete */
+    { 0x0B684u, 0x48010FC5u, 0x48000D25u }, /* NextDoubleBuffer */
+    { 0x0B6B0u, 0x48010F99u, 0x48000CF9u }, /* NextDoubleBuffer */
+    { 0x0B7A8u, 0x48010EA1u, 0x48000C01u }, /* NextDoubleBuffer */
+    { 0x0B7D4u, 0x48010E75u, 0x48000BD5u }, /* NextDoubleBuffer */
+    { 0x0C180u, 0x7C0802A6u, 0x38600000u }, /* li r3,0 */
+    { 0x0C184u, 0x90010008u, 0x4E800020u }, /* blr: TryRomBeep returns 0 */
+    { 0x0C188u, 0x9421FFB0u, 0x7C0802A6u }, /* the preload: mflr r0 */
+    { 0x0C18Cu, 0xB061006Au, 0x90010008u },
+    { 0x0C190u, 0x38600000u, 0x9421FFA0u }, /* stwu r1,-96(r1) */
+    { 0x0C194u, 0x90610038u, 0x38000000u },
+    { 0x0C198u, 0x9861003Cu, 0x9001003Cu }, /* ComponentDescription at r1+56: clear subtype, */
+    { 0x0C19Cu, 0x38810040u, 0x90010040u },
+    { 0x0C1A0u, 0x38606D76u, 0x90010044u },
+    { 0x0C1A4u, 0x3C63726Fu, 0x90010048u },
+    { 0x0C1A8u, 0x48011179u, 0x3C607369u }, /* r3 = 'sift' */
+    { 0x0C1ACu, 0x80410014u, 0x60636674u },
+    { 0x0C1B0u, 0xB0610044u, 0x90610038u }, /* componentType */
+    { 0x0C1B4u, 0xA8810044u, 0x38600000u }, /* FindNextComponent(0, &description) */
+    { 0x0C1B8u, 0x2C040000u, 0x9061004Cu },
+    { 0x0C1BCu, 0x41820018u, 0x8061004Cu }, /* next: r3 = last found */
+    { 0x0C1C0u, 0x8062FF10u, 0x38810038u },
+    { 0x0C1C4u, 0x306326F8u, 0x480106C5u }, /* bl FindNextComponent */
+    { 0x0C1C8u, 0x48010F79u, 0x80410014u },
+    { 0x0C1CCu, 0x80410014u, 0x9061004Cu },
+    { 0x0C1D0u, 0x48000064u, 0x2C030000u }, /* none left: 0xC1E4 */
+    { 0x0C1D4u, 0x80610040u, 0x41820010u },
+    { 0x0C1D8u, 0x2C030075u, 0x48010FE1u }, /* bl OpenComponent (kept open) */
+    { 0x0C1DCu, 0x41820014u, 0x80410014u },
+    { 0x0C1E0u, 0x80810040u, 0x4BFFFFDCu }, /* b 0xC1BC */
+    { 0x0C1E4u, 0x2C840276u, 0x80610038u }, /* 'sdec' done too? */
+    { 0x0C1E8u, 0x41860018u, 0x3C807364u },
+    { 0x0C1ECu, 0x48000024u, 0x60846563u },
+    { 0x0C1F0u, 0x38A011DCu, 0x90810038u },
+    { 0x0C1F4u, 0x3CA50040u, 0x7C032000u },
+    { 0x0C1F8u, 0x90A10038u, 0x4082FFBCu }, /* after 'sift': again for 'sdec' (0xC1B4) */
+    { 0x0C1FCu, 0x48000014u, 0x38000000u }, /* chan = 0 */
+    { 0x0C200u, 0x38C029B4u, 0x90010050u },
+    { 0x0C204u, 0x3CC60040u, 0x38610050u }, /* SndNewChannel(&chan, sampledSynth, 0, 0) */
+    { 0x0C208u, 0x90C10038u, 0x38800005u },
+    { 0x0C20Cu, 0x48000004u, 0x38A00000u },
+    { 0x0C210u, 0x80E10038u, 0x38C00000u },
+    { 0x0C214u, 0x2B070000u, 0x4BFF7A99u }, /* bl SndNewChannel (code+0x3CAC) */
+    { 0x0C218u, 0x419A001Cu, 0x60000000u },
+    { 0x0C21Cu, 0xA861006Au, 0x38210060u },
+    { 0x0C220u, 0x81810038u, 0x80010008u },
+    { 0x0C224u, 0x4801118Du, 0x7C0803A6u },
+    { 0x0C228u, 0x80410014u, 0x4E800020u }, /* blr */
+    { 0x0C3A8u, 0x7C0802A6u, 0x7C0802A6u }, /* mflr r0 */
+    { 0x0C3ACu, 0x90010008u, 0x90010008u },
+    { 0x0C3B0u, 0x9421FFC0u, 0x90410014u }, /* the caller's r2, which it reloads */
+    { 0x0C3B4u, 0xB061005Au, 0x9421FF70u }, /* stwu r1,-144(r1) */
+    { 0x0C3B8u, 0x8062FF48u, 0x90610038u }, /* procedure, procInfo and arguments */
+    { 0x0C3BCu, 0x38810038u, 0x9081003Cu },
+    { 0x0C3C0u, 0x80A30000u, 0x90A10040u },
+    { 0x0C3C4u, 0x90A40000u, 0x90C10044u },
+    { 0x0C3C8u, 0xA0A30004u, 0x3860FFFFu }, /* li r3,-1: every register */
+    { 0x0C3CCu, 0xB0A40004u, 0x38810048u }, /* 17 longs at r1+72 */
+    { 0x0C3D0u, 0x7C832378u, 0x48010F99u }, /* bl GetEmulatorRegisterMultiple */
+    { 0x0C3D4u, 0xA8A1005Au, 0x80410014u },
+    { 0x0C3D8u, 0x38801002u, 0x80610038u },
+    { 0x0C3DCu, 0x4801026Du, 0x8081003Cu },
+    { 0x0C3E0u, 0x80410014u, 0x80A10040u },
+    { 0x0C3E4u, 0x38210040u, 0x80C10044u },
+    { 0x0C3E8u, 0x80010008u, 0x48010261u }, /* bl CallUniversalProc */
+    { 0x0C3ECu, 0x7C0803A6u, 0x80410014u },
+    { 0x0C3F0u, 0x4E800020u, 0x9061008Cu }, /* its result */
+    { 0x0C3F4u, 0x00000000u, 0x3860FFFFu }, /* li r3,-1: every register */
+    { 0x0C3F8u, 0x00002041u, 0x38810048u }, /* 17 longs at r1+72 */
+    { 0x0C3FCu, 0x80000001u, 0x48010F3Du }, /* bl SetEmulatorRegisterMultiple */
+    { 0x0C400u, 0x0000004Cu, 0x80410014u },
+    { 0x0C404u, 0x00115365u, 0x8061008Cu },
+    { 0x0C408u, 0x74537461u, 0x38210090u },
+    { 0x0C40Cu, 0x74757352u, 0x80010008u },
+    { 0x0C410u, 0x65676973u, 0x7C0803A6u }, /* mtlr r0 */
+    { 0x0C414u, 0x74657200u, 0x4E800020u }, /* blr */
+    { 0x0F0A0u, 0x40820100u, 0x408201C0u }, /* initialized before: bne 0xF1A0 -> bne 0xF260 (return) */
+    { 0x0F0A4u, 0x38810050u, 0x38810050u }, /* (context) */
+    { 0x0F220u, 0x7D050734u, 0x38A00001u }, /* RegisterComponent: global = 1 */
+    { 0x0F258u, 0x4BFF9665u, 0x4BFF9665u }, /* bl InitSoundMgr (context) */
+    { 0x0F25Cu, 0x60000000u, 0x4BFFCF2Du }, /* bl 0xC188: the preload */
+    { 0x0F260u, 0x38600000u, 0x38600000u }, /* li r3,0 (context) */
+};
+
+/* offsets in the 'nift' resource */
+static const ch_word_patch shared_mixer_words[] = {
+    { 0x2314u, 0x80830670u, 0x80830694u },
+    { 0x2320u, 0x48003309u, 0x38600000u },
+    { 0x2324u, 0x80410014u, 0x48000204u },
+    { 0x237Cu, 0xA8680676u, 0x38600013u },
+    { 0x2460u, 0xA9070676u, 0x39000013u },
+};
+
+/* The data-section offset of the fragment's exported transition vector `name`; dies when there is none. */
+static uint32_t sb_export_tvect(const ch_pef *p, const char *name)
+{
+    size_t key_base = p->lo + p->hash_off + ((size_t)1 << p->hash_pow) * 4;
+    size_t sym_base = key_base + (size_t)p->n_exp * 4;
+    size_t strs = p->lo + p->str_off, len = strlen(name);
+    uint32_t i;
+
+    for (i = 0; i < p->n_exp; i++) {
+        uint32_t key = ch_pef_u32(p, key_base + (size_t)i * 4);
+        uint32_t ca = ch_pef_u32(p, sym_base + (size_t)i * 10);
+        size_t noff = strs + (ca & 0xFFFFFFu);
+        if ((key >> 16) != len || noff + len > p->len || memcmp(p->data + noff, name, len) != 0)
+            continue;
+        if (((ca >> 24) & 0xFu) != CH_PEF_TVECT_SYMBOL || ch_pef_u16(p, sym_base + (size_t)i * 10 + 8) != 1)
+            break;
+        return ch_pef_u32(p, sym_base + (size_t)i * 10 + 4);
+    }
+    ch_die("SoundBundle does not export %s as a transition vector; refusing the shared sound output patch", name);
+}
+
+static void sb_set_termination(ch_buf *fork)
+{
+    ch_pef p;
+    ch_buf data;
+    uint32_t tv;
+    size_t at;
+
+    ch_pef_open(fork->p, fork->len, 0, &p);
+    if (p.nsec < 2 || p.entry_sec[2] != -1 || p.entry_off[2] != 0)
+        ch_die("SoundBundle already has a termination routine; refusing the shared sound output patch");
+    tv = sb_export_tvect(&p, SB_APPDEAD_NAME);
+    ch_pef_section_image(&p, 1, &data);
+    if (tv != SB_APPDEAD_TVECT || (size_t)tv + 8 > data.len || ch_rd32(data.p + tv) != SB_APPDEAD_CODE)
+        ch_die("SoundBundle's %s is not the known routine; refusing the shared sound output patch",
+               SB_APPDEAD_NAME);
+    at = p.lo + 16; /* loader header: termSection, termOffset */
+    ch_buf_free(&data);
+    ch_pef_close(&p);
+    ch_wr32(fork->p + at, 1u);
+    ch_wr32(fork->p + at + 4, tv);
+}
+
+static void sb_patch_mixer(ch_buf *rsrc)
+{
+    rsrc_fork f;
+    size_t i, k, base = 0;
+    unsigned n = 0;
+
+    rsrc_parse(rsrc->p, rsrc->len, &f);
+    for (i = 0; i < f.n_refs; i++) {
+        const rsrc_ref *r = &f.refs[i];
+        if (memcmp(r->type, "nift", 4) != 0 || r->id != SB_MIXER_ID)
+            continue;
+        if (r->size != SB_MIXER_SIZE || (uint64_t)r->off + 4 + r->size > f.dlen)
+            ch_die("unexpected SoundBundle mixer size; refusing the shared sound output patch");
+        base = (size_t)f.doff + r->off + 4;
+        n++;
+    }
+    rsrc_free(&f);
+    if (n != 1)
+        ch_die("SoundBundle has no single mixer resource; refusing the shared sound output patch");
+    for (k = 0; k < N_WORDS(shared_mixer_words); k++) {
+        const ch_word_patch *w = &shared_mixer_words[k];
+        if (ch_rd32(rsrc->p + base + w->off) != w->old_w)
+            ch_die("unexpected SoundBundle mixer bytes at 0x%x", (unsigned)w->off);
+        ch_wr32(rsrc->p + base + w->off, w->new_w);
+    }
+}
+
+/* Patch both forks in memory; dies on any other bytes, before the caller writes anything. */
+static void sound_shared_forks(ch_buf *data, ch_buf *rsrc, const char *sha_in, const char *sha_out,
+                               const char *rsha_in, const char *rsha_out)
+{
+    char sha[65], rsha[65];
+
+    ch_sha256_hex(data->p, data->len, sha);
+    ch_sha256_hex(rsrc->p, rsrc->len, rsha);
+    if (strcmp(sha, sha_out) == 0 && strcmp(rsha, rsha_out) == 0)
+        return;
+    if (strcmp(rsha, rsha_in) != 0)
+        ch_die("SoundBundle's resource fork is not the known input; refusing the shared sound output patch");
+    word_patch_fork(data, "SoundBundle", "shared sound output", sha_in, NULL, shared_init_words,
+                    N_WORDS(shared_init_words));
+    sb_set_termination(data);
+    sb_patch_mixer(rsrc);
+    ch_sha256_hex(data->p, data->len, sha);
+    ch_sha256_hex(rsrc->p, rsrc->len, rsha);
+    if (strcmp(sha, sha_out) != 0 || strcmp(rsha, rsha_out) != 0)
+        ch_die("SoundBundle after the shared sound output patch is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_sound_shared_patch(ch_buf *data, ch_buf *rsrc, const char *sha_in_override,
+                                        const char *sha_out_override, const char *rsha_in_override,
+                                        const char *rsha_out_override)
+{
+    sound_shared_forks(data, rsrc, sha_in_override ? sha_in_override : SOUND_SHARED_IN_SHA256,
+                       sha_out_override ? sha_out_override : SOUND_SHARED_OUT_SHA256,
+                       rsha_in_override ? rsha_in_override : SOUND_SHARED_RSRC_IN_SHA256,
+                       rsha_out_override ? rsha_out_override : SOUND_SHARED_RSRC_OUT_SHA256);
+}
+#endif
+
+static void apply_sound_shared_output(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, SOUNDBUNDLE_PATH);
+    ch_buf data, rsrc;
+
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &data);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    sound_shared_forks(&data, &rsrc, SOUND_SHARED_IN_SHA256, SOUND_SHARED_OUT_SHA256, SOUND_SHARED_RSRC_IN_SHA256,
+                       SOUND_SHARED_RSRC_OUT_SHA256);
+    pad_to_physical(&data, ent->d_py_len, "SoundBundle");
+    pad_to_physical(&rsrc, ent->r_py_len, "SoundBundle resource fork");
+    ch_hfs_write_fork(v, work, ent->d_exts, data.p, data.len);
+    ch_hfs_write_fork(v, work, ent->r_exts, rsrc.p, rsrc.len);
+    ch_buf_free(&data);
+    ch_buf_free(&rsrc);
+}
+
+/* ------------------------------------------------------------------ sound_output_rate (44.1 kHz output).
+ * After sound_shared_output. D11E4's output component only stores the rate ('srat') in SetInfo (code+0xE454):
+ * neither the mixer nor the chip hears of it, and with the output now kept open nothing reads it again.
+ * DEVIATION from D11E4: the case at 0xE5B8 first asks the chip, with SoundFamilySetOutputInfo('crat', rate)
+ * through the glue sound_component_volume added. Only our plug-in knows 'crat' and takes 22050 and 44100;
+ * D11E4's Power Mac 7100 driver takes 'srat' but leaves the chip as it is.
+ *   - taken: the rate is stored (storage+56+4) and put into the output description (+20+12), and the mixer
+ *     (+12), if there is one, gets 'srat' the way every unknown selector does (0xE754): it tells each playing
+ *     sound's converters and corrects the sound clock;
+ *   - refused and 44100: the old rate stays, the result is -225, without this routine's debugger message
+ *     (SetSoundOutputInfo still stops on any error, as for every invalid rate);
+ *   - refused, any other rate: D11E4's code, unchanged (22050 on the 7100, and the rates only stored).
+ *   - a selector it does not know, for source 0: -205 (the guard below), not the mixer;
+ * The rate is not set again in SetupHardware: SystemProcess opens the output at start-up and keeps it, and the
+ * chip keeps its rate. "Sound" grows by 33 words; "SoundLib" moves up and 'cfrg' is rewritten.
+ * Also in OpenOutputDevice (0x8BD8), a DEVIATION from D11E4, where Get/SetSoundOutputInfo(0, ..) works on a fresh
+ * instance of the default output: the default is now looked up BEFORE the list of open outputs is searched, so the
+ * shared instance is reached. Without this the new rate set the chip through an instance of its own and never
+ * reached the mixer of the sounds that play (the two blocks change places, same length). */
+#define SOUND_RATE_IN_SHA256 SOUND_SHARED_OUT_SHA256
+#define SOUND_RATE_OUT_SHA256 "c5819274118baaa017579dbb55f579106a5929d7a275bd8e7d733eb23c78e2e9"
+#define SOUND_RATE_RSRC_IN_SHA256 SOUND_SHARED_RSRC_OUT_SHA256
+#define SOUND_RATE_RSRC_OUT_SHA256 "36087f62b51736541227d67daae02817e54ecdac7c926178498d75a29c11d9ae"
+#define SB_RATE_SITE 0xE5B8u       /* lwz r11,116(r1): the rate */
+#define SB_OPEN_AT 0x8C14u         /* OpenOutputDevice: the search of the open outputs, then the default look-up */
+#define SB_OPEN_WORDS 45u
+static const uint32_t sb_open_old[SB_OPEN_WORDS] = {
+    0x38800000u, 0x90810040u, 0x80A10038u, 0x80C50000u, 0x90C10044u, 0x80E10044u,
+    0x2C070000u, 0x41820050u, 0x81010044u, 0x81280004u, 0x91210048u, 0x81410048u,
+    0x816A0004u, 0x81810068u, 0x7C8B6040u, 0x40860014u, 0x80610048u, 0x80830000u,
+    0x90810040u, 0x48000020u, 0x80A10044u, 0x80C50000u, 0x90C10044u, 0x80E10044u,
+    0x2F070000u, 0x419A0008u, 0x4BFFFFB8u, 0x81010040u, 0x2B880000u, 0x409E011Cu,
+    0x81210068u, 0x28090000u, 0x40820034u, 0x38610068u, 0x48013A3Du, 0x80410014u,
+    0xB061004Cu, 0xA881004Cu, 0x2C040000u, 0x41820018u, 0x8062FF10u, 0x30630778u,
+    0x48014485u, 0x80410014u, 0x48000150u,
+};
+static const uint32_t sb_open_new[SB_OPEN_WORDS] = {
+    0x81210068u, 0x28090000u, 0x40820034u, 0x38610068u, 0x48013AB5u, 0x80410014u,
+    0xB061004Cu, 0xA881004Cu, 0x2C040000u, 0x41820018u, 0x8062FF10u, 0x30630778u,
+    0x480144FDu, 0x80410014u, 0x480001C8u, 0x38800000u, 0x90810040u, 0x80A10038u,
+    0x80C50000u, 0x90C10044u, 0x80E10044u, 0x2C070000u, 0x41820050u, 0x81010044u,
+    0x81280004u, 0x91210048u, 0x81410048u, 0x816A0004u, 0x81810068u, 0x7C8B6040u,
+    0x40860014u, 0x80610048u, 0x80830000u, 0x90810040u, 0x48000020u, 0x80A10044u,
+    0x80C50000u, 0x90C10044u, 0x80E10044u, 0x2F070000u, 0x419A0008u, 0x4BFFFFB8u,
+    0x81010040u, 0x2B880000u, 0x409E00E0u,
+};
+#define SB_SET_GLUE 0x1D454u       /* SoundFamilySetOutputInfo, added by sound_component_volume */
+#define SB_RATE_AT 0x1D470u        /* the end of "Sound"'s code section */
+#define SB_UNKNOWN_SITE 0xE750u    /* lwz r12,104(r1): SetInfo's default case, "pass to the mixer" */
+#define SB_GUARD_AT (SB_RATE_AT + 26u * 4u)
+
+static void sb_rate_code(ch_buf *c)
+{
+    const uint32_t at = SB_RATE_AT, rate_44k_high = 0xAC44u;
+
+    sb_selector(c, 0x63726174u); /* 'crat' */
+    ch_buf_u32(c, ch_ppc_lwz(4, 116, 1));
+    ch_buf_u32(c, ch_ppc_branch(at + 12, SB_SET_GLUE, 1));
+    ch_buf_u32(c, ch_ppc_lwz(2, 20, 1));
+    ch_buf_u32(c, 0x2C030000u);              /* cmpwi r3,0 */
+    ch_buf_u32(c, 0x40820000u | (17 - 6) * 4); /* bne: refused */
+    ch_buf_u32(c, ch_ppc_lwz(4, 116, 1));
+    ch_buf_u32(c, ch_ppc_lwz(12, 104, 1));
+    ch_buf_u32(c, ch_ppc_stw(4, 60, 12));
+    ch_buf_u32(c, ch_ppc_stw(4, 32, 12));
+    ch_buf_u32(c, ch_ppc_lwz(3, 12, 12));    /* the mixer */
+    ch_buf_u32(c, 0x2C030000u);
+    ch_buf_u32(c, 0x41820000u | (15 - 13) * 4); /* beq: none */
+    ch_buf_u32(c, ch_ppc_branch(at + 56, SB_UNKNOWN_SITE + 4u, 0));
+    ch_buf_u32(c, ch_ppc_stw(3, 56, 1));     /* noErr */
+    ch_buf_u32(c, ch_ppc_branch(at + 64, 0xE774u, 0));
+    ch_buf_u32(c, ch_ppc_lwz(4, 116, 1));    /* refused */
+    ch_buf_u32(c, 0x3CA00000u | rate_44k_high); /* lis r5 */
+    ch_buf_u32(c, 0x7C042800u);              /* cmpw r4,r5 */
+    ch_buf_u32(c, 0x41820000u | (23 - 20) * 4); /* beq */
+    ch_buf_u32(c, ch_ppc_lwz(11, 116, 1));   /* the word the branch replaced */
+    ch_buf_u32(c, ch_ppc_branch(at + 88, SB_RATE_SITE + 4, 0));
+    ch_buf_u32(c, ch_ppc_addi(3, 0, -225));  /* siInvalidSampleRate */
+    ch_buf_u32(c, ch_ppc_stw(3, 56, 1));
+    ch_buf_u32(c, ch_ppc_branch(at + 100, 0xE790u, 0));
+}
+
+/* SetInfo's default case hands every selector it does not know to the mixer with the caller's source. Source 0
+ * (SetSoundOutputInfo) has no mixer on a fresh instance, but the shared output has one, and it would read a
+ * component through address 0. Answer badChannel (-205) instead, as the mixer's GetInfo does. */
+static void sb_guard_code(ch_buf *c)
+{
+    ch_buf_u32(c, ch_ppc_lwz(3, 108, 1));    /* the source */
+    ch_buf_u32(c, 0x2C030000u);              /* cmpwi r3,0 */
+    ch_buf_u32(c, 0x41820000u | (5 - 2) * 4); /* beq: none */
+    ch_buf_u32(c, ch_ppc_lwz(12, 104, 1));   /* the word the branch replaced */
+    ch_buf_u32(c, ch_ppc_branch(SB_GUARD_AT + 16, SB_UNKNOWN_SITE + 4u, 0));
+    ch_buf_u32(c, ch_ppc_addi(3, 0, -205));  /* badChannel */
+    ch_buf_u32(c, ch_ppc_branch(SB_GUARD_AT + 24, 0xE76Cu, 0)); /* store it, D11E4's end */
+}
+
+/* Patch both forks; dies on any other bytes, before the caller writes anything. A second run changes nothing. */
+static void sound_output_rate_forks(ch_buf *data, ch_buf *rsrc, const char *sha_in, const char *sha_out,
+                                    const char *rsha_in, const char *rsha_out)
+{
+    ch_buf code, grown, out;
+    uint32_t code_off, sound_length, new_length, w;
+    char sha[65], rsha[65];
+
+    ch_sha256_hex(data->p, data->len, sha);
+    ch_sha256_hex(rsrc->p, rsrc->len, rsha);
+    if (strcmp(sha, sha_out) == 0 && strcmp(rsha, rsha_out) == 0)
+        return;
+    if (strcmp(sha, sha_in) != 0 || strcmp(rsha, rsha_in) != 0 || data->len <= SB_LIB_LENGTH)
+        ch_die("SoundBundle is not the known input; refusing the sound output rate patch");
+    sound_length = (uint32_t)data->len - SB_LIB_LENGTH;
+    code_off = ch_rd32(data->p + 40 + 20);
+    if (ch_rd32(data->p + 40 + 16) != SB_RATE_AT || code_off + SB_RATE_AT > sound_length
+        || ch_rd32(data->p + code_off + SB_RATE_SITE) != 0x81610074u
+        || ch_rd32(data->p + code_off + SB_UNKNOWN_SITE) != 0x81810068u
+        || ch_rd32(data->p + code_off + SB_SET_GLUE) != 0x3D820001u)
+        ch_die("unexpected SoundBundle layout; refusing the sound output rate patch");
+    for (w = 0; w < SB_OPEN_WORDS; w++)
+        if (ch_rd32(data->p + code_off + SB_OPEN_AT + 4u * w) != sb_open_old[w])
+            ch_die("unexpected SoundBundle OpenOutputDevice; refusing the sound output rate patch");
+    ch_buf_init(&code);
+    sb_rate_code(&code);
+    sb_guard_code(&code);
+    ch_pef_grow_code_section(data->p, sound_length, code.p, code.len, &grown, &w);
+    if (w != SB_RATE_AT)
+        ch_die("SoundBundle code section grew at an unexpected offset");
+    new_length = ((uint32_t)grown.len + 15u) & ~15u;
+    ch_buf_init(&out);
+    ch_buf_put(&out, grown.p, grown.len);
+    ch_buf_zero(&out, new_length - grown.len);
+    ch_buf_put(&out, data->p + sound_length, SB_LIB_LENGTH);
+    sb_cfrg_set(rsrc, 0, sound_length, 0, new_length);
+    sb_cfrg_set(rsrc, sound_length, SB_LIB_LENGTH, new_length, SB_LIB_LENGTH);
+    code_off = ch_rd32(out.p + 40 + 20);
+    ch_wr32(out.p + code_off + SB_RATE_SITE, ch_ppc_branch(SB_RATE_SITE, SB_RATE_AT, 0));
+    ch_wr32(out.p + code_off + SB_UNKNOWN_SITE, ch_ppc_branch(SB_UNKNOWN_SITE, SB_GUARD_AT, 0));
+    for (w = 0; w < SB_OPEN_WORDS; w++)
+        ch_wr32(out.p + code_off + SB_OPEN_AT + 4u * w, sb_open_new[w]);
+    ch_buf_free(data);
+    *data = out;
+    ch_buf_free(&code);
+    ch_buf_free(&grown);
+    ch_sha256_hex(data->p, data->len, sha);
+    ch_sha256_hex(rsrc->p, rsrc->len, rsha);
+    if (strcmp(sha, sha_out) != 0 || strcmp(rsha, rsha_out) != 0)
+        ch_die("SoundBundle after the sound output rate patch is not the expected bytes (sha256 %s %s)", sha, rsha);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_sound_rate_patch(ch_buf *data, ch_buf *rsrc, const char *sha_in_override,
+                                      const char *sha_out_override, const char *rsha_in_override,
+                                      const char *rsha_out_override)
+{
+    sound_output_rate_forks(data, rsrc, sha_in_override ? sha_in_override : SOUND_RATE_IN_SHA256,
+                            sha_out_override ? sha_out_override : SOUND_RATE_OUT_SHA256,
+                            rsha_in_override ? rsha_in_override : SOUND_RATE_RSRC_IN_SHA256,
+                            rsha_out_override ? rsha_out_override : SOUND_RATE_RSRC_OUT_SHA256);
+}
+#endif
+
+static void apply_sound_output_rate(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                    const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, SOUNDBUNDLE_PATH);
+    ch_buf data, rsrc;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &data);
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    sound_output_rate_forks(&data, &rsrc, SOUND_RATE_IN_SHA256, SOUND_RATE_OUT_SHA256, SOUND_RATE_RSRC_IN_SHA256,
+                            SOUND_RATE_RSRC_OUT_SHA256);
+    install_d_fork(work, v, ent, "SoundBundle", &data, ct);
+    pad_to_physical(&rsrc, ent->r_py_len, "SoundBundle resource fork");
+    ch_hfs_write_fork(v, work, ent->r_exts, rsrc.p, rsrc.len);
+    ch_buf_free(&data);
+    ch_buf_free(&rsrc);
+}
+
 /* ------------------------------------------------------------------ our own files (B4 batch 12).
  * Three installs put the project's own power, sound output and "Sounds & Monitors" files on the disk. The PEFs
- * are read from --system-files (config/pef/canonical) and pinned by SHA-256. */
+ * are read from --system-files (config/pef/canonical) and pinned by SHA-256. The "Energy" control panel
+ * (energy_install, B4 batch 14, at the end of the table) comes the same way. */
 typedef struct {
     const char *path;       /* catalog path suffix of the D11E4 file whose data fork is replaced */
     const char *name;       /* for messages */
@@ -8569,12 +9616,16 @@ typedef struct {
     const char *pef_sha;
 } ch_own_fork;
 
+#define POWERSERVER_PATH ":Hardware Support:PowerServer"
+/* with the disk time (batch 14); POWERSERVER_B12_SHA256 is the build before it, which disk_rest replaces */
+#define POWERSERVER_OWN_SHA256 "5d20816ebad7b7a13ab65d762e406368ad1295a23832e65225f673f0aa1ddfc6"
+#define POWERSERVER_B12_SHA256 "25203678da8df53c61410861b5ff0d485c273bee40654537ef5ecbe26b6c78c5"
+
 static const ch_own_fork power_forks[] = {
-    { ":Hardware Support:PowerServer", "PowerServer",
-      "1ee35a40937308177af7c5f7336ccaa045fdf432b47cfb6a470b190c4efd1ef9", "PowerServer.pef",
-      "25203678da8df53c61410861b5ff0d485c273bee40654537ef5ecbe26b6c78c5" },
+    { POWERSERVER_PATH, "PowerServer", "1ee35a40937308177af7c5f7336ccaa045fdf432b47cfb6a470b190c4efd1ef9",
+      "PowerServer.pef", POWERSERVER_OWN_SHA256 },
     { ":System Libraries:Power", "Power", "e2af269719f2f00adacc49312459cb8a3e2a7fc857a80f50df7f72baf13003fd",
-      "Power.pef", "db67cfa7d580761d8d1b971cd69f5a082e08f8b1fe2ec9b5eb20a76ef51ac3f8" },
+      "Power.pef", "fd7536a1c41e8b7f6ea22115622581bd7b951c6fc1e06c97455cd90682958a48" },
     { ":System Libraries:InputDevices", "InputDevices",
       "a48786189f8a585b7086d6c40202852009590f9cddac1ba475af0201d661951d", "InputDevices.pef",
       "678597bafe1c7b85c01882de2874de2aa224d9f6e81194a35fb86854d1a7f236" },
@@ -8583,7 +9634,7 @@ static const ch_own_fork power_forks[] = {
 static const ch_own_fork sound_forks[] = {
     { ":Hardware Support:AwacsGCPlugIn", "AwacsGCPlugIn",
       "4f4aaec1f8b38d5fe66105331f75e1437e1bfd75b5d2b494664a7e6c9256e73b", "AwacsGCPlugIn.pef",
-      "9026ca44951e5155104f072ba7e37daa56957c9df5129a989e13beba5f81cbed" },
+      "22dfc142beffbbe3ce4377bfd892aa73e3acfc58ff4e208b23f864388abe4274" },
     { SOUNDFPI_PATH, "SoundFPI", "e5523cc21bca781287074dcff2c3cae8f7361603bb989309bc21156ed1615312",
       "SoundFPI.pef", SOUNDFPI_OWN_SHA256 },
 };
@@ -8646,7 +9697,8 @@ static void apply_sound_output_install(ch_buf *work, ch_hfs *v, const ch_stage4b
 }
 
 #define PANEL_NAME "Sounds & Monitors"
-#define PANEL_STARTUP_NAME "Sounds & Monitors Startup"
+#define PANEL_STARTUP_NAME "Control Panels Startup"
+#define ENERGY_NAME "Energy"
 
 typedef struct {
     const char *folder; /* in "Mac OS Folder" */
@@ -8656,34 +9708,36 @@ typedef struct {
     const char *pef_sha;
     uint32_t size_kb;
     uint16_t size_flags;
+    const char *creator;
 } ch_own_program;
 
 static const ch_own_program panel_programs[2] = {
     { "Control Panels", PANEL_NAME, "APPL", "SoundsMonitors.pef",
-      "3cb552c9989b18b373acaff557ee98be79fa2116aecb410fe68b38c531acef90", 512, 0x58E0u },
-    { "Extensions", PANEL_STARTUP_NAME, "appe", "SoundsMonitorsStartup.pef",
-      "3a1ac98a72c4aa554cd20fdf72dea81705c916cc0ea081b02a15ea3d360239d0", 256, 0x1480u },
+      "6e12fc1f51e73327882b44f5e2b21020ad21404725fb001f5e6240393f10a2e2", 512, 0x58E0u, "SMon" },
+    { "Extensions", PANEL_STARTUP_NAME, "appe", "ControlPanelsStartup.pef",
+      "5cc8d57060750ad684943d2ebacebfd5d7b3e8ce2f92fdfa7d2b7d849722ab58", 256, 0x1480u, "SMon" },
 };
 
-/* Two new files, with the forks mkcfmapp writes and the dates of "Mac OS Folder". "Control Panels" is
- * created when the disk has none (a disk built from the release). */
-static void apply_sounds_monitors_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
-                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+static const ch_own_program energy_program = {
+    "Control Panels", ENERGY_NAME, "APPL", "Energy.pef",
+    "fe7995c2e83176d13039d19fef14f809015a6a96e8833f21506bd0315f30555d", 384, 0x58E0u, "CpEn" };
+
+/* One new file of each entry, with the forks mkcfmapp writes and the dates of "Mac OS Folder". "Control
+ * Panels" is created when the disk has none (a disk built from the release). */
+static void install_own_programs(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, ch_buf *ct,
+                                 const ch_own_program *programs, size_t n)
 {
     uint32_t system, cr_dat, md_dat;
     size_t rec, i;
 
-    if (has_file(files, n_files, ":Mac OS Folder:Control Panels:" PANEL_NAME) ||
-        has_file(files, n_files, ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME))
-        ch_die("\"" PANEL_NAME "\" is already on the disk; refusing to install it again");
     system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
     if (system == 0)
         ch_die("the disk has no \"Mac OS Folder\"");
     rec = ch_hcopy_folder_record(ct, system);
     cr_dat = ch_rd32(ct->p + rec + 10);
     md_dat = ch_rd32(ct->p + rec + 14);
-    for (i = 0; i < 2; i++) {
-        const ch_own_program *prog = &panel_programs[i];
+    for (i = 0; i < n; i++) {
+        const ch_own_program *prog = &programs[i];
         ch_buf now, pef, rsrc;
         uint32_t folder;
         ch_hcopy_file f;
@@ -8700,7 +9754,7 @@ static void apply_sounds_monitors_install(ch_buf *work, ch_hfs *v, const ch_stag
         f.folder_id = folder;
         f.name = prog->name;
         f.type = (const uint8_t *)prog->type;
-        f.creator = (const uint8_t *)"SMon";
+        f.creator = (const uint8_t *)prog->creator;
         f.data = pef.p;
         f.data_len = pef.len;
         f.rsrc = rsrc.p;
@@ -8714,13 +9768,31 @@ static void apply_sounds_monitors_install(ch_buf *work, ch_hfs *v, const ch_stag
     }
 }
 
+static void apply_sounds_monitors_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    if (has_file(files, n_files, ":Mac OS Folder:Control Panels:" PANEL_NAME) ||
+        has_file(files, n_files, ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME))
+        ch_die("\"" PANEL_NAME "\" is already on the disk; refusing to install it again");
+    install_own_programs(work, v, in, ct, panel_programs, 2);
+}
+
+/* energy_install: the "Energy" control panel; "Control Panels Startup" (above) sets its times again. */
+static void apply_energy_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                                 size_t n_files, ch_buf *ct)
+{
+    if (has_file(files, n_files, ":Mac OS Folder:Control Panels:" ENERGY_NAME))
+        ch_die("\"" ENERGY_NAME "\" is already on the disk; refusing to install it again");
+    install_own_programs(work, v, in, ct, &energy_program, 1);
+}
+
 /* ------------------------------------------------------------------ shutdown_helper_install, finder_shutdown_asks
  * (F-58). D11E4's Finder switched off or restarted without asking any open program. The first operation adds our
  * helper twice to "Mac OS Folder", as "Shut Down Helper" and as "Restart Helper" (background only; the name says
  * which was chosen). The second makes the Finder's 'shut'/'rest' case start it instead of ShutDownApplication; the
  * helper asks the programs and answers with an 'ansr' event, which D11E4's Finder already handles. */
 #define SHUTDOWN_HELPER_PEF "ShutdownHelper.pef"
-#define SHUTDOWN_HELPER_PEF_SHA256 "a43e606a36cc2c72aea3e06b03bc15ae4f4ebc957e0252c0e9d6fe260192bc81"
+#define SHUTDOWN_HELPER_PEF_SHA256 "210e4cca792b6b379f4f976e3cbc7b0c7e823d612c72b363056e1fb1e97aa257"
 #define SHUTDOWN_HELPER_NAME "Shut Down Helper"
 #define RESTART_HELPER_NAME "Restart Helper"
 
@@ -8909,6 +9981,158 @@ static void apply_finder_shutdown_asks(ch_buf *work, ch_hfs *v, const ch_stage4b
     ch_buf_free(&new);
 }
 
+/* ------------------------------------------------------------------ sleep_helper_install, finder_sleep_item
+ * The "Sleep" of the Finder's menus ('fmnu' 512 and 518) has the command 'lkws', which D11E4's Finder switches off
+ * in SetupMenu and answers with nothing in Command. The first operation adds our "Sleep Helper" to "Mac OS Folder"
+ * (background only; puts the Mac into light sleep). The second switches the item on and makes it start the helper,
+ * through the code finder_shutdown_asks added: a failed launch shows the same alert with "Sleep Helper". The creator
+ * is not the shut down helpers' 'SdHp': a running shut down helper takes a later program of its own creator for its
+ * successor. */
+#define SLEEP_HELPER_PEF "SleepHelper.pef"
+#define SLEEP_HELPER_PEF_SHA256 "a1915f711ca51e6875092a73ca2a03e6d7a294a3df120b290380ae9d43cca1ce"
+#define SLEEP_HELPER_NAME "Sleep Helper"
+
+static void apply_sleep_helper_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    uint32_t system;
+    ch_buf pef, rsrc;
+    ch_hcopy_file f;
+    size_t rec;
+
+    if (has_file(files, n_files, ":Mac OS Folder:" SLEEP_HELPER_NAME))
+        ch_die("the sleep helper is already on the disk; refusing to install it again");
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    if (system == 0)
+        ch_die("the disk has no \"Mac OS Folder\"");
+    rec = ch_hcopy_folder_record(ct, system);
+    read_own_pef(in, SLEEP_HELPER_PEF, SLEEP_HELPER_PEF_SHA256, &pef);
+    ch_cfmapp_rsrc(SLEEP_HELPER_NAME, 0, 256, 0x14C0u, &rsrc); /* as the shut down helpers */
+    memset(&f, 0, sizeof f);
+    f.folder_id = system;
+    f.name = SLEEP_HELPER_NAME;
+    f.type = (const uint8_t *)"APPL";
+    f.creator = (const uint8_t *)"SpHp";
+    f.data = pef.p;
+    f.data_len = pef.len;
+    f.rsrc = rsrc.p;
+    f.rsrc_len = rsrc.len;
+    f.cr_dat = ch_rd32(ct->p + rec + 10);
+    f.md_dat = ch_rd32(ct->p + rec + 14);
+    f.label = SLEEP_HELPER_NAME;
+    ch_hcopy_add_file(work, v, &f);
+    ch_buf_free(&rsrc);
+    ch_buf_free(&pef);
+}
+
+/* Three places in the Finder. The dispatch of 'lkws' is sent elsewhere:
+ *   SetupMenu__12TApplication+0x40 (code+0x31C7C): "beq" now to code+0x31E1C, which switches the item on.
+ *   Command__12TApplication+0x11C (code+0x31FE0): "beq" now to code+0x32568, the case of 'slep', which no menu
+ *   item of D11E4 has. There two words call the appended ones, then leave the command at code+0x32854.
+ * The appended words make the stack frame of the F-58 code, point r30 at "Sleep Helper" and go on in that code
+ * where it has its name (word 13): FindFolder, FSMakeFSSpec, LaunchApplication or the alert, and its return. */
+#define FINDER_SLEEP_IN_SHA256 FINDER_SHUTDOWN_OUT_SHA256
+#define FINDER_SLEEP_OUT_SHA256 "16abea5cb66575f95bece8c2e801ea004980f5f302288db38b9808d88332ab5e"
+#define FINDER_SLEEP_SETUP 0x31C7Cu   /* "beq" of 'lkws' in SetupMenu */
+#define FINDER_SLEEP_DISPATCH 0x31FE0u /* "beq" of 'lkws' in Command */
+#define FINDER_SLEEP_ENABLE 0x31E1Cu
+#define FINDER_SLEEP_COMMAND 0x32568u
+#define FINDER_SLEEP_DONE 0x32854u
+#define FINDER_SHUTDOWN_CODE 0x184604u                        /* where finder_shutdown_asks put its code */
+#define FINDER_SHUTDOWN_NAMED (FINDER_SHUTDOWN_CODE + 13u * 4u) /* r30 = the program's name from here on */
+
+static void finder_sleep_code(uint32_t base, ch_buf *out)
+{
+    ch_lasm a;
+    size_t mflr_at;
+    uint8_t name[28]; /* with the nine words before it: 64 bytes, so the section after the code stays aligned */
+
+    la_init(&a, base);
+    la_w(&a, 0x7C0802A6u); la_w(&a, 0x90010008u);      /* mflr r0; stw r0,8(r1) */
+    la_w(&a, 0x93E1FFFCu); la_w(&a, 0x93C1FFF8u);      /* save r31, r30 */
+    la_w(&a, 0x9421FF00u);                             /* stwu r1,-256(r1) */
+    la_w(&a, 0x48000005u);                             /* bl .+4: where are we */
+    mflr_at = a.n;
+    la_w(&a, 0x7FC802A6u);                             /* mflr r30 */
+    la_w(&a, 0x3BDE0000u);                             /* addi r30,r30,"Sleep Helper" */
+    la_br(&a, LA_B, LA_ABS, FINDER_SHUTDOWN_NAMED);
+    a.w[mflr_at + 1] |= (uint32_t)(4 * (a.n - mflr_at));
+    la_emit(&a, out);
+    memset(name, 0, sizeof name);
+    name[0] = sizeof SLEEP_HELPER_NAME - 1;
+    memcpy(name + 1, SLEEP_HELPER_NAME, sizeof SLEEP_HELPER_NAME - 1);
+    ch_buf_put(out, name, sizeof name);
+}
+
+static void finder_sleep_fork(const ch_buf *old, const char *sha_in, const char *sha_out, ch_buf *out)
+{
+    static const struct {
+        uint32_t off, w;
+    } want[] = {
+        { FINDER_SLEEP_SETUP, 0x418200B4u },         { FINDER_SLEEP_ENABLE, 0x38000002u },
+        { FINDER_SLEEP_DISPATCH, 0x41820874u },
+        { FINDER_SLEEP_COMMAND, 0x80628E5Cu },       { FINDER_SLEEP_COMMAND + 4u, 0x80630000u },
+        { FINDER_SLEEP_DONE, 0x800104D8u },          { FINDER_SHUTDOWN_CODE, 0x7C0802A6u },
+        { FINDER_SHUTDOWN_NAMED, 0x38608000u },
+    };
+    size_t code_off, code_len, k;
+    ch_buf body;
+    uint32_t at;
+    uint8_t *code;
+    char sha[65];
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("Finder is not the known input; refusing the sleep patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if (code_off + code_len > old->len || code_len < FINDER_SHUTDOWN_NAMED + 4u)
+        ch_die("unexpected Finder layout; refusing the sleep patch");
+    for (k = 0; k < N_WORDS(want); k++)
+        if (ch_rd32(old->p + code_off + want[k].off) != want[k].w)
+            ch_die("unexpected Finder bytes at code+0x%x", (unsigned)want[k].off);
+    finder_sleep_code((uint32_t)code_len, &body);
+    ch_pef_grow_code_section(old->p, old->len, body.p, body.len, out, &at);
+    ch_buf_free(&body);
+    if (at != (uint32_t)code_len)
+        ch_die("unexpected Finder code growth");
+    code = out->p + ch_rd32(out->p + 40 + 20);
+    /* "beq" (0x41820000) with the new distance in its low half */
+    ch_wr32(code + FINDER_SLEEP_SETUP, 0x41820000u | (FINDER_SLEEP_ENABLE - FINDER_SLEEP_SETUP));
+    ch_wr32(code + FINDER_SLEEP_DISPATCH, 0x41820000u | (FINDER_SLEEP_COMMAND - FINDER_SLEEP_DISPATCH));
+    ch_wr32(code + FINDER_SLEEP_COMMAND, ch_ppc_branch(FINDER_SLEEP_COMMAND, at, 1));
+    ch_wr32(code + FINDER_SLEEP_COMMAND + 4u,
+            ch_ppc_branch(FINDER_SLEEP_COMMAND + 4u, FINDER_SLEEP_DONE, 0));
+    ch_sha256_hex(out->p, out->len, sha);
+    if (sha_out != NULL && strcmp(sha, sha_out) != 0)
+        ch_die("the Finder sleep result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_finder_sleep(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                  ch_buf *out)
+{
+    finder_sleep_fork(fork, sha_in_override ? sha_in_override : FINDER_SLEEP_IN_SHA256,
+                      sha_out_override ? sha_out_override : FINDER_SLEEP_OUT_SHA256, out);
+}
+#endif
+
+static void apply_finder_sleep_item(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                    const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, FINDER_PATH_SUFFIX);
+    ch_buf old, new;
+
+    (void)in;
+    if (!has_file(files, n_files, ":Mac OS Folder:" SLEEP_HELPER_NAME))
+        ch_die("the sleep helper is not on the disk; refusing the Finder sleep patch");
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    finder_sleep_fork(&old, FINDER_SLEEP_IN_SHA256, FINDER_SLEEP_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    install_d_fork(work, v, ent, "Finder", &new, ct);
+    ch_buf_free(&new);
+}
+
 /* ------------------------------------------------------------------ systemprocess_one_finder (F-55).
  * A program that ends before the Finder has installed itself makes the program list ask SystemProcess for a
  * Finder ('sys ' 'fndr'); LaunchFinderApp (code+0xF8) started a second one without looking. It now keeps the
@@ -9012,6 +10236,1032 @@ typedef struct {
     ch_stage4b_fn fn; /* NULL = not yet ported */
 } ch_stage4b_op;
 
+/* ------------------------------------------------------------------ disk_rest (B4 batch 14).
+ * Puts our Block Storage plug-in "BSDiskRest" in front of D11E4's BSSCSIDisk, which keeps doing all disk I/O,
+ * unchanged, as the library "BSSCSIDiskApple". 1. A new boot member (type 'maxb') in "System Libraries" with
+ * D11E4's data fork, and its resource fork with the new name in 'cfrg' 0. The loader takes every 'maxb' file of
+ * that folder, so nothing else lists it. 2. The data fork of "Hardware Support:BSSCSIDisk" becomes our plug-in.
+ * 3. A PowerServer of batch 12 is replaced. Everything is checked before the first write: the disk has no driver
+ * if step 2 lands without step 1. A disk that already has all of it is left as it is. */
+#define BSSCSIDISK_PATH ":Hardware Support:BSSCSIDisk"
+#define DISK_APPLE_NAME "BSSCSIDiskApple"
+#define DISK_APPLE_PATH ":System Libraries:" DISK_APPLE_NAME
+#define BSSCSIDISK_DATA_SHA256 "677f9c3a79d70b849090df69a1e184ed1e4ef19b62304069a2f5752f55556c63"
+#define BSSCSIDISK_RSRC_SHA256 "7513998b27fcd2c51b4a59a3d59597e05a2565d255a0776c1cab57fab1cb076f"
+#define DISK_APPLE_RSRC_SHA256 "52f83f3c44f4e55ef4edf5dd4cb35d49c17d53e1d9a921e3a273c1113ebccbaa"
+#define DISK_REST_PEF "BSDiskRest.pef"
+#define DISK_REST_PEF_SHA256 "247783036019bee1389c8f37e8c55b75c1f35437049702cbae257b877a070347"
+
+/* The resource fork of the moved plug-in: the original's, its 'cfrg' 0 naming DISK_APPLE_NAME (4 bytes more),
+ * the data offsets behind it and the header moved along. The input is pinned by hash. */
+static void disk_apple_rsrc(const ch_buf *orig, ch_buf *out)
+{
+    const uint8_t *r = orig->p;
+    uint32_t doff = ch_rd32(r), moff = ch_rd32(r + 4), dlen = ch_rd32(r + 8), mlen = ch_rd32(r + 12);
+    uint32_t tl = moff + ch_rd16(r + moff + 24), n = (uint32_t)ch_rd16(r + tl) + 1, i, j, at = 0, len, grow;
+    uint8_t *map;
+    ch_buf cfrg;
+
+    for (i = 0; i < n; i++) {
+        const uint8_t *t = r + tl + 2 + 8 * i;
+        if (ch_rd32(t) == 0x63667267u) /* 'cfrg' */
+            at = ch_rd32(r + tl + ch_rd16(t + 6) + 4) & 0xFFFFFFu;
+    }
+    len = ch_rd32(r + doff + at);
+    ch_buf_init(&cfrg);
+    library_cfrg(r + doff + at + 4, len, DISK_APPLE_NAME, &cfrg);
+    grow = (uint32_t)cfrg.len - len;
+
+    ch_buf_init(out);
+    ch_buf_put(out, r, doff + at);
+    ch_buf_u32(out, (uint32_t)cfrg.len);
+    ch_buf_put(out, cfrg.p, cfrg.len);
+    ch_buf_put(out, r + doff + at + 4 + len, orig->len - (doff + at + 4 + len));
+    ch_wr32(out->p + 4, moff + grow);
+    ch_wr32(out->p + 8, dlen + grow);
+    map = out->p + moff + grow;
+    ch_wr32(map, doff);
+    ch_wr32(map + 4, moff + grow);
+    ch_wr32(map + 8, dlen + grow);
+    ch_wr32(map + 12, mlen);
+    for (i = 0; i < n; i++) {
+        uint8_t *t = out->p + tl + grow + 2 + 8 * i;
+        uint8_t *ref = out->p + tl + grow + ch_rd16(t + 6);
+        for (j = 0; j <= ch_rd16(t + 4); j++, ref += 12) {
+            uint32_t word = ch_rd32(ref + 4);
+            if ((word & 0xFFFFFFu) > at)
+                ch_wr32(ref + 4, word + grow);
+        }
+    }
+    ch_buf_free(&cfrg);
+}
+
+/* SHA-256 of one fork equals want. */
+static int fork_is(const ch_buf *work, ch_hfs *v, const uint16_t exts[6], uint32_t len, const char *want)
+{
+    ch_buf b;
+    char sha[65];
+
+    ch_hfs_read_fork_buf(v, work, exts, len, &b);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_buf_free(&b);
+    return strcmp(sha, want) == 0;
+}
+
+static void apply_disk_rest(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                            size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *disk = ch_hfs_find(files, n_files, BSSCSIDISK_PATH);
+    const ch_hfs_file *server = ch_hfs_find(files, n_files, POWERSERVER_PATH);
+    int upgrade = fork_is(work, v, server->d_exts, server->d_lg_len, POWERSERVER_B12_SHA256);
+    int server_new = fork_is(work, v, server->d_exts, server->d_lg_len, POWERSERVER_OWN_SHA256);
+    size_t rec = (size_t)disk->leaf_node * 512 + disk->data_off, now_n;
+    ch_hfs_file *now_files = NULL;
+    ch_buf data, rsrc, moved, plugin, new_server, now;
+    uint32_t system, folder, need, block = v->dr_al_blk_siz;
+    ch_hcopy_file f;
+
+    read_own_pef(in, DISK_REST_PEF, DISK_REST_PEF_SHA256, &plugin);
+    if (has_file(files, n_files, DISK_APPLE_PATH)) {
+        const ch_hfs_file *apple = ch_hfs_find(files, n_files, DISK_APPLE_PATH);
+        if (!server_new || !fork_is(work, v, disk->d_exts, disk->d_lg_len, DISK_REST_PEF_SHA256) ||
+            !fork_is(work, v, disk->r_exts, disk->r_lg_len, BSSCSIDISK_RSRC_SHA256) ||
+            !fork_is(work, v, apple->d_exts, apple->d_lg_len, BSSCSIDISK_DATA_SHA256) ||
+            !fork_is(work, v, apple->r_exts, apple->r_lg_len, DISK_APPLE_RSRC_SHA256))
+            ch_die("the disk has only part of the disk rest plug-in, or another one; refusing");
+        ch_buf_free(&plugin);
+        return;
+    }
+    if (!fork_is(work, v, disk->d_exts, disk->d_lg_len, BSSCSIDISK_DATA_SHA256) ||
+        !fork_is(work, v, disk->r_exts, disk->r_lg_len, BSSCSIDISK_RSRC_SHA256))
+        ch_die("BSSCSIDisk is not the D11E4 plug-in; refusing the disk rest install");
+    if (!upgrade && !server_new)
+        ch_die("PowerServer is not the project's server; power_family_install goes first");
+    ch_buf_init(&new_server);
+    if (upgrade) {
+        ch_buf_free(&new_server);
+        read_own_pef(in, "PowerServer.pef", POWERSERVER_OWN_SHA256, &new_server);
+    }
+    if (plugin.len > disk->d_py_len || new_server.len > server->d_py_len || rec + 52 > ct->len)
+        ch_die("the disk rest files do not fit where they go");
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    folder = system ? ch_hcopy_child_folder(ct, system, "System Libraries") : 0;
+    if (folder == 0)
+        ch_die("the disk has no \"Mac OS Folder:System Libraries\"");
+
+    ch_hfs_read_fork_buf(v, work, disk->d_exts, disk->d_lg_len, &data);
+    ch_hfs_read_fork_buf(v, work, disk->r_exts, disk->r_lg_len, &rsrc);
+    disk_apple_rsrc(&rsrc, &moved);
+    need = ((uint32_t)data.len + block - 1) / block + ((uint32_t)moved.len + block - 1) / block;
+    if (ch_rd16(work->p + v->hfs_base + 1024 + 34) < need) /* drFreeBks */
+        ch_die("no room on the disk for \"" DISK_APPLE_NAME "\" (%u free blocks needed)", (unsigned)need);
+
+    memset(&f, 0, sizeof f);
+    f.folder_id = folder;
+    f.name = DISK_APPLE_NAME;
+    f.type = (const uint8_t *)"maxb";
+    f.creator = (const uint8_t *)"maxx";
+    f.data = data.p;
+    f.data_len = data.len;
+    f.rsrc = moved.p;
+    f.rsrc_len = moved.len;
+    f.cr_dat = ch_rd32(ct->p + rec + 44); /* filCrDat / filMdDat of BSSCSIDisk */
+    f.md_dat = ch_rd32(ct->p + rec + 48);
+    f.label = DISK_APPLE_NAME;
+    ch_hcopy_add_file(work, v, &f);
+
+    /* the new catalog record may have moved the others */
+    ch_buf_init(&now);
+    ch_hfs_read_fork_buf(v, work, v->ct_exts, v->ct_fl_sz, &now);
+    now_n = ch_hfs_parse_catalog(now.p, now.len, &now_files);
+    install_d_fork(work, v, ch_hfs_find(now_files, now_n, BSSCSIDISK_PATH), "BSSCSIDisk", &plugin, &now);
+    if (upgrade)
+        install_d_fork(work, v, ch_hfs_find(now_files, now_n, POWERSERVER_PATH), "PowerServer", &new_server, &now);
+
+    ch_hfs_free_catalog(now_files, now_n);
+    ch_buf_free(&now);
+    ch_buf_free(&data);
+    ch_buf_free(&rsrc);
+    ch_buf_free(&moved);
+    ch_buf_free(&plugin);
+    ch_buf_free(&new_server);
+}
+
+/* ------------------------------------------------------------------ hfsfs_busy_unmount_mark (F-54).
+ * After the privilege changes above. At Shut Down open files keep VolumeUnmount from closing the start-up disk, so
+ * HFS never sets drAtrb's "unmounted cleanly" bit, although it has just flushed the disk. DEVIATION from D11E4: that
+ * busy exit (code+0xDAB8) writes the bit to the MDB on the disk (vcb+142 stays without it), and the next block
+ * written to that volume first takes it off again, because catalog and bitmap reach the disk without an MDB merge.
+ * No mark: locked or read-only volume, volume with a "No Copland Mount" marker, any error on the way. The volumes
+ * that carry the mark are kept in 8 new data words; with all in use a further volume gets no mark. */
+#define HFSUM_IN_SHA256 "af786f5470512f48afb19b81567dd6ec3a8c4e41571e7612dd9e2ba6888ff6dc"
+#define HFSUM_OUT_SHA256 "104437786d44c99986e89fb6867e344f27f2493d6271b1ae86e9e05bcaedf534"
+#define HFSUM_BUSY_SITE 0xDAB8u   /* b 0xDCD0: IsVolumeQuiescent failed, after a good VolumeFlush_Cache */
+#define HFSUM_BUSY_EXIT 0xDCD0u
+#define HFSUM_WRITE_PROC 0x1C48Cu /* HFSWriteBlockSGProc: mflr r0; the cache writes every volume block here */
+#define HFSUM_WRITE_ASYNC 0x1C5A0u
+#define HFSUM_CB_FIELDS 0x1E448u  /* VolumeFlush_CBFields: merges the MDB into the cache */
+#define HFSUM_FLUSH_CACHE 0x1E79Cu
+#define HFSUM_READ_MDB 0xD4A4u    /* ReadMDBRaw(vol, buffer): from the device */
+#define HFSUM_CONN_WRITE 0x21BFCu /* glue BSStoreConnWrite: past the cache */
+#define HFSUM_CONN_FLUSH 0x220ACu
+#define HFSUM_TOC 0x270u          /* data-section offset of the TOC */
+#define HFSUM_SLOTS 8u
+
+static void um_mr(ch_hfsfs_asm *a, unsigned d, unsigned s) { a_i(a, 0x7C000378u | (s << 21) | (d << 16) | (s << 11)); }
+static void um_lhz(ch_hfsfs_asm *a, unsigned d, unsigned disp, unsigned r)
+{ a_i(a, 0xA0000000u | (d << 21) | (r << 16) | disp); }
+static void um_call(ch_hfsfs_asm *a, uint32_t target) { a_b(a, 0, 0, target, 1); }
+static void um_bdnz(ch_hfsfs_asm *a, uint32_t to) { a_bc(a, 16u, 0u, 0, 0, to); }
+
+/* Write the 512 bytes at 0x40(r1) over the primary MDB of the volume at vol_at(r1), then flush; on any error go to
+ * `fail`. */
+static void um_write_mdb(ch_hfsfs_asm *a, unsigned vol_at, int fail)
+{
+    a_lwz(a, 5, vol_at, 1);
+    a_lwz(a, 3, 116, 5);                       /* the store connection */
+    a_addi(a, 4, 0, 0);
+    a_lwz(a, 5, 104, 5);                       /* block size */
+    a_i(a, 0x54A5083Cu);                       /* slwi r5,r5,1: block 2, as ReadMDBRaw */
+    a_addi(a, 6, 0, 512);
+    a_addi(a, 7, 1, 0x40);
+    um_call(a, HFSUM_CONN_WRITE);
+    a_lwz(a, 2, 20, 1);
+    a_cmpwi(a, 3, 0);
+    a_bne(a, 1, fail, 0, 0);
+    a_lwz(a, 5, vol_at, 1);
+    a_lwz(a, 3, 116, 5);
+    um_call(a, HFSUM_CONN_FLUSH);
+    a_lwz(a, 2, 20, 1);
+    a_cmpwi(a, 3, 0);
+    a_bne(a, 1, fail, 0, 0);
+}
+
+/* Read the MDB into 0x40(r1) for the volume in r3; on an error or a wrong signature go to `fail`. */
+static void um_read_mdb(ch_hfsfs_asm *a, int fail)
+{
+    a_addi(a, 4, 1, 0x40);
+    um_call(a, HFSUM_READ_MDB);
+    a_cmpwi(a, 3, 0);
+    a_bne(a, 1, fail, 0, 0);
+    um_lhz(a, 0, 0x40, 1);
+    a_cmpwi(a, 0, 0x4244);                     /* 'BD' */
+    a_bne(a, 1, fail, 0, 0);
+}
+
+/* The busy exit's code (entry[0]) and the guard of the two write procs (entry[1], entry[2]); slots = the data words,
+ * relative to r2. */
+static void hfsum_stubs(ch_hfsfs_asm *a, uint32_t slots, uint32_t entry[3])
+{
+    static const uint32_t proc[2] = { HFSUM_WRITE_PROC, HFSUM_WRITE_ASYNC };
+    uint32_t loop;
+    unsigned k;
+
+    entry[0] = a_pc(a);                        /* frame: 56 flags, 68 volume, 76 VCB, 80 the error */
+    a_lwz(a, 3, 56, 1);
+    a_andis_(a, 0, 3, 0x1000);                 /* IsMaxwellVolume */
+    a_beq(a, 1, L_UM_OUT, 0, 0);
+    a_lwz(a, 4, 76, 1);
+    um_lhz(a, 0, 142, 4);
+    a_i(a, 0x70008080u);                       /* andi. r0,r0,0x8080: locked */
+    a_bne(a, 1, L_UM_OUT, 0, 0);
+    a_lwz(a, 5, 68, 1);
+    a_lwz(a, 0, 44, 5);
+    a_andis_(a, 0, 0, 0x2000);                 /* read-only */
+    a_bne(a, 1, L_UM_OUT, 0, 0);
+    a_i(a, 0x94210000u | (0x10000u - 0x260u)); /* stwu r1,-0x260(r1) */
+    a_stw(a, 5, 0x240, 1);
+    a_addi(a, 7, 2, slots);                    /* a slot: the volume's own, else a free one */
+    a_addi(a, 0, 0, HFSUM_SLOTS);
+    a_i(a, 0x7C0903A6u);                       /* mtctr r0 */
+    loop = a_pc(a);
+    a_lwz(a, 8, 0, 7);
+    a_cmplw(a, 0, 8, 5);
+    a_beq(a, 1, L_UM_SLOT, 0, 0);
+    a_addi(a, 7, 7, 4);
+    um_bdnz(a, loop);
+    a_addi(a, 7, 2, slots);
+    a_i(a, 0x7C0903A6u);
+    a_label(a, L_UM_FREE);
+    a_lwz(a, 8, 0, 7);
+    a_cmpwi(a, 8, 0);
+    a_beq(a, 1, L_UM_SLOT, 0, 0);
+    a_addi(a, 7, 7, 4);
+    um_bdnz(a, a->lab[L_UM_FREE]);
+    a_b(a, 1, L_UM_POP, 0, 0);
+    a_label(a, L_UM_SLOT);
+    a_stw(a, 7, 0x244, 1);
+    um_mr(a, 3, 5);
+    um_call(a, HFSUM_CB_FIELDS);
+    a_cmpwi(a, 3, 0);
+    a_bne(a, 1, L_UM_POP, 0, 0);
+    a_lwz(a, 3, 0x240, 1);
+    um_call(a, HFSUM_FLUSH_CACHE);
+    a_cmpwi(a, 3, 0);
+    a_bne(a, 1, L_UM_POP, 0, 0);
+    a_lwz(a, 3, 0x240, 1);
+    um_read_mdb(a, L_UM_POP);
+    um_lhz(a, 0, 0x4A, 1);
+    a_i(a, 0x60000100u);                       /* ori r0,r0,0x100 */
+    a_i(a, 0xB001004Au);                       /* sth r0,0x4A(r1) */
+    a_lwz(a, 7, 0x244, 1);                     /* remembered before the write */
+    a_lwz(a, 5, 0x240, 1);
+    a_stw(a, 5, 0, 7);
+    um_write_mdb(a, 0x240, L_UM_POP);
+    a_label(a, L_UM_POP);
+    a_addi(a, 1, 1, 0x260);
+    a_label(a, L_UM_OUT);
+    a_b(a, 0, 0, HFSUM_BUSY_EXIT, 0);
+
+    for (k = 0; k < 2u; k++) {                 /* r3 = the volume; r3..r6 are the proc's arguments */
+        entry[1 + k] = a_pc(a);
+        a_addi(a, 11, 2, slots);
+        a_addi(a, 0, 0, HFSUM_SLOTS);
+        a_i(a, 0x7C0903A6u);
+        loop = a_pc(a);
+        a_lwz(a, 12, 0, 11);
+        a_cmplw(a, 0, 12, 3);
+        a_i(a, 0x41820000u | 20u);             /* beq: 5 words on */
+        a_addi(a, 11, 11, 4);
+        um_bdnz(a, loop);
+        a_i(a, 0x7C0802A6u);                   /* mflr r0: the word the branch replaced */
+        a_b(a, 0, 0, proc[k] + 4u, 0);
+        a_i(a, 0x7C0802A6u);                   /* marked */
+        a_stw(a, 0, 8, 1);
+        a_i(a, 0x94210000u | (0x10000u - 0x280u));
+        a_stw(a, 3, 0x240, 1);
+        a_stw(a, 4, 0x244, 1);
+        a_stw(a, 5, 0x248, 1);
+        a_stw(a, 6, 0x24C, 1);
+        a_stw(a, 11, 0x260, 1);
+        a_b(a, 1, L_UM_HIT, 0, 1);
+        a_lwz(a, 3, 0x240, 1);
+        a_lwz(a, 4, 0x244, 1);
+        a_lwz(a, 5, 0x248, 1);
+        a_lwz(a, 6, 0x24C, 1);
+        a_addi(a, 1, 1, 0x280);
+        a_lwz(a, 0, 8, 1);
+        a_i(a, 0x7C0803A6u);                   /* mtlr r0; r0 stays the return address */
+        a_b(a, 0, 0, proc[k] + 4u, 0);
+    }
+
+    /* called by both guards, on their frame: take the mark off the disk, then forget the volume */
+    a_label(a, L_UM_HIT);
+    a_i(a, 0x7C0802A6u);
+    a_stw(a, 0, 0x264, 1);
+    um_read_mdb(a, L_UM_DONE);
+    um_lhz(a, 0, 0x4A, 1);
+    a_i(a, 0x700C0100u);                       /* andi. r12,r0,0x100 */
+    a_beq(a, 1, L_UM_FORGET, 0, 0);
+    a_i(a, 0x5400062Cu);                       /* rlwinm r0,r0,0,24,22 */
+    a_i(a, 0xB001004Au);
+    um_write_mdb(a, 0x240, L_UM_DONE);
+    a_label(a, L_UM_FORGET);
+    a_lwz(a, 11, 0x260, 1);
+    a_addi(a, 0, 0, 0);
+    a_stw(a, 0, 0, 11);
+    a_label(a, L_UM_DONE);
+    a_lwz(a, 0, 0x264, 1);
+    a_i(a, 0x7C0803A6u);
+    a_i(a, 0x4E800020u);
+}
+
+static void hfsum_patch(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const uint32_t site[3] = { HFSUM_BUSY_SITE, HFSUM_WRITE_PROC, HFSUM_WRITE_ASYNC };
+    static const uint32_t word[3] = { 0x48000218u, 0x7C0802A6u, 0x7C0802A6u };
+    ch_buf grown, data, zeros;
+    ch_hfsfs_asm a;
+    char sha[65];
+    uint32_t code_off, stub, slot, entry[3];
+    size_t nw, k;
+
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("HFSFileSystem is not the known input; refusing the busy unmount mark (sha256 %s)", sha);
+    code_off = ch_rd32(fork->p + 40 + 20);
+    for (k = 0; k < 3u; k++)
+        if (code_off + site[k] + 4u > fork->len || ch_rd32(fork->p + code_off + site[k]) != word[k])
+            ch_die("unexpected HFSFileSystem bytes; refusing the busy unmount mark");
+    memset(&a, 0, sizeof a);
+    hfsum_stubs(&a, 0, entry); /* for the length only */
+    nw = a.nw;
+    ch_buf_init(&zeros);
+    ch_buf_zero(&zeros, 4u * (uint32_t)nw);
+    ch_pef_grow_code_section(fork->p, fork->len, zeros.p, zeros.len, &grown, &stub);
+    ch_buf_free(&zeros);
+    pef_grow_data_zero_fill(grown.p, grown.len, 4u * HFSUM_SLOTS, &data, &slot);
+    ch_buf_free(&grown);
+    if (slot < HFSUM_TOC || slot - HFSUM_TOC >= 0x8000u - 4u * HFSUM_SLOTS)
+        ch_die("HFSFileSystem data words are out of the TOC's reach");
+    memset(&a, 0, sizeof a);
+    a.base = stub;
+    hfsum_stubs(&a, slot - HFSUM_TOC, entry);
+    if (a_bytes(&a) != nw || code_off + stub + 4u * (uint32_t)nw > data.len)
+        ch_die("HFSFileSystem stub length changed");
+    for (k = 0; k < nw; k++)
+        ch_wr32(data.p + code_off + stub + 4u * (uint32_t)k, a.w[k]);
+    for (k = 0; k < 3u; k++)
+        ch_wr32(data.p + code_off + site[k], ch_ppc_branch(site[k], entry[k], 0));
+    ch_buf_free(fork);
+    *fork = data;
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("HFSFileSystem after the busy unmount mark is not the expected bytes (sha256 %s)", sha);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_hfs_unmount_mark(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    hfsum_patch(fork, sha_in_override ? sha_in_override : HFSUM_IN_SHA256,
+                sha_out_override ? sha_out_override : HFSUM_OUT_SHA256);
+}
+#endif
+
+static void apply_hfsfs_busy_unmount_mark(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, HFSFS_PATH);
+    ch_buf fork;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    hfsum_patch(&fork, HFSUM_IN_SHA256, HFSUM_OUT_SHA256);
+    install_d_fork(work, v, ent, "HFSFileSystem", &fork, ct);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ resources_map_changed (F-66).
+ * D11E4's Resources never sets mapChanged (0x20) in the file record's attributes (+24), so CloseResFile and
+ * the end of a program write every change, also one the program has withdrawn by clearing the bit, and
+ * GetResFileAttrs never shows it (measured on 7.5.5: set by ChangedResource, SetResInfo and SetResAttrs;
+ * AddResource and RemoveResource set 0x60; also on a read-only file, as long as the call succeeds).
+ * ChangedResource after a size change gives 0x60 on 7.5.5; here it stays 0x20.
+ * RsrcFile_Update keeps 0x60 out of the container's attributes and clears it after a good
+ * RMCUpdateResFile; NewFile masks it on load. CloseResFile and RsrcFile_TermNormal call the update only
+ * while 0x20 is set; otherwise nothing is marshalled from the changes. What WriteResource has already
+ * taken (the entry's committed data, +20; not added, not removed) is still written, with the committed
+ * bytes, and the container is flushed. A read-only file (RsrcFile_IsReadOnly) is left alone. An explicit
+ * UpdateResFile is not gated. */
+#define RMC_IN_SHA256 RDL_OUT_SHA256
+#define RMC_OUT_SHA256 "303652bd93c006e2aafe2b1bd9b521a4b03b4204b0eba47aa445cf6944e8977e"
+#define RMC_CHANGED_SITE 0x1E30u  /* _eRMChangedResource: lwz r3,64(r1), after all paths */
+#define RMC_ATTRS_SITE 0x1490u    /* _eRMSetResAttributes: lwz r3,56(r1), after all paths */
+#define RMC_INFO_SITE 0x1F08u     /* _eRMSetResInfo: sth r3,64(r1), RsrcDir_SetInfo's result */
+#define RMC_ADD_SITE 0x1D64u      /* _eRMAddResource: lwz r3,104(r1), success only */
+#define RMC_REMOVE_SITE 0x1FF0u   /* _eRMRemoveResource: stw r3,56(r1), RsrcDir_RemoveEntry's result */
+#define RMC_SETATTR_SITE 0xA410u  /* RsrcFile_Update: bl RMCSetFileAttributes */
+#define RMC_UPDATED_SITE 0xA434u  /* RsrcFile_Update: sth r3,56(r1), RMCUpdateResFile's result */
+#define RMC_NEWFILE_SITE 0xA78Cu  /* NewFile: lwz r3,88(r1), after RMCGetFileAttributes */
+#define RMC_CLOSE_SITE 0x292Cu    /* _eRMCloseResFile: bl UpdateResFile (own export) */
+#define RMC_TERM_SITE 0x99B8u     /* RsrcFile_TermNormal: bl RsrcFile_Update */
+#define RMC_WRITE_ENTRY 0x8834u   /* WriteResourceToContain(directory, entry) */
+#define RMC_FILE_UPDATE 0xA394u
+#define RMC_IS_READONLY 0xA610u
+#define RMC_GLUE_UPDATE 0x11310u  /* RMCUpdateResFile */
+#define RMC_GLUE_SETATTR 0x11478u /* RMCSetFileAttributes */
+#define RMC_GLUE_EXPORT 0x11460u  /* UpdateResFile */
+#define RMC_NSITES 10u
+
+static const ch_word_patch rmc_sites[RMC_NSITES] = { /* new_w unused: each becomes a bl to its stub */
+    { RMC_CHANGED_SITE, 0x80610040u, 0u }, { RMC_ATTRS_SITE, 0x80610038u, 0u },
+    { RMC_INFO_SITE, 0xB0610040u, 0u },    { RMC_ADD_SITE, 0x80610068u, 0u },
+    { RMC_REMOVE_SITE, 0x90610038u, 0u },  { RMC_SETATTR_SITE, 0x48007069u, 0u },
+    { RMC_UPDATED_SITE, 0xB0610038u, 0u }, { RMC_NEWFILE_SITE, 0x80610058u, 0u },
+    { RMC_CLOSE_SITE, 0x4800EB35u, 0u },   { RMC_TERM_SITE, 0x480009DDu, 0u },
+};
+
+/* set `bits` in the attributes of the record in r4, return */
+static void rmc_mark(ch_hfsfs_asm *a, unsigned bits)
+{
+    a_i(a, 0x88040018u);        /* lbz r0,24(r4) */
+    a_i(a, 0x60000000u | bits); /* ori r0,r0,bits */
+    a_i(a, 0x98040018u);        /* stb r0,24(r4) */
+    a_i(a, 0x4E800020u);
+}
+
+static void rmc_stubs(ch_hfsfs_asm *a, uint32_t entry[RMC_NSITES])
+{
+    const uint32_t bnelr = 0x4C820020u, blr = 0x4E800020u, mask = 0x540006F0u; /* rlwinm r0,r0,0,27,24: ~0x60 */
+
+    entry[0] = a_pc(a); /* ChangedResource */
+    a_lwz(a, 3, 64, 1); a_cmpwi(a, 3, 0); a_i(a, bnelr); a_lwz(a, 4, 56, 1); rmc_mark(a, 0x20u);
+    entry[1] = a_pc(a); /* SetResAttrs */
+    a_lwz(a, 3, 56, 1); a_cmpwi(a, 3, 0); a_i(a, bnelr); a_lwz(a, 4, 60, 1); rmc_mark(a, 0x20u);
+    entry[2] = a_pc(a); /* SetResInfo */
+    a_i(a, 0xB0610040u); a_i(a, 0x7C600735u) /* extsh. r0,r3 */; a_i(a, bnelr); a_lwz(a, 4, 56, 1);
+    rmc_mark(a, 0x20u);
+    entry[3] = a_pc(a); /* AddResource, success path */
+    a_lwz(a, 4, 60, 1); a_lwz(a, 3, 104, 1); rmc_mark(a, 0x60u);
+    entry[4] = a_pc(a); /* RemoveResource */
+    a_stw(a, 3, 56, 1); a_cmpwi(a, 3, 0); a_i(a, bnelr); a_lwz(a, 4, 60, 1); rmc_mark(a, 0x60u);
+    entry[5] = a_pc(a); /* RsrcFile_Update: the container does not get 0x60 */
+    a_i(a, 0x548406F0u); /* rlwinm r4,r4,0,27,24 */
+    a_b(a, 0, 0, RMC_GLUE_SETATTR, 0);
+    entry[6] = a_pc(a); /* RsrcFile_Update: written, so no longer changed */
+    a_i(a, 0xB0610038u); a_i(a, 0x7C600735u); a_i(a, bnelr); a_lwz(a, 4, 88, 1);
+    a_i(a, 0x88040018u); a_i(a, mask); a_i(a, 0x98040018u); a_i(a, blr);
+    entry[7] = a_pc(a); /* NewFile */
+    a_lwz(a, 4, 56, 1); a_i(a, 0x88040018u); a_i(a, mask); a_i(a, 0x98040018u); a_lwz(a, 3, 88, 1);
+    a_i(a, blr);
+    entry[8] = a_pc(a); /* CloseResFile: r3 = refnum, the record is at 56(r1) */
+    a_lwz(a, 11, 56, 1);
+    a_i(a, 0x898B0018u); /* lbz r12,24(r11) */
+    a_i(a, 0x71800020u); /* andi. r0,r12,0x20 */
+    a_beq(a, 1, L_RM_CLOSE, 0, 0);
+    a_b(a, 0, 0, RMC_GLUE_EXPORT, 0);
+    a_label(a, L_RM_CLOSE);
+    a_stw(a, 2, 20, 1);  /* the caller reloads r2 from here */
+    a_i(a, 0x7D635B78u); /* mr r3,r11 */
+    a_b(a, 1, L_RM_FLUSH, 0, 0);
+    entry[9] = a_pc(a); /* RsrcFile_TermNormal: r3 = record */
+    a_i(a, 0x89830018u); /* lbz r12,24(r3) */
+    a_i(a, 0x71800020u);
+    a_beq(a, 1, L_RM_FLUSH, 0, 0);
+    a_b(a, 0, 0, RMC_FILE_UPDATE, 0);
+
+    /* flush(record): committed data only, then the container. r31 record, r30 directory, r29 type,
+     * r28 entry; 56(r1) the entry's attributes. */
+    a_label(a, L_RM_FLUSH);
+    a_i(a, 0x7C0802A6u); a_stw(a, 0, 8, 1); a_i(a, 0x9421FFB0u); /* stwu r1,-80(r1) */
+    a_stw(a, 2, 20, 1);
+    a_stw(a, 28, 64, 1); a_stw(a, 29, 68, 1); a_stw(a, 30, 72, 1); a_stw(a, 31, 76, 1);
+    a_i(a, 0x7C7F1B78u); /* mr r31,r3 */
+    a_b(a, 0, 0, RMC_IS_READONLY, 1);
+    a_cmpwi(a, 3, 0);
+    a_bne(a, 1, L_RM_OUT, 0, 0);
+    a_lwz(a, 30, 20, 31); a_lwz(a, 29, 4, 30);
+    a_label(a, L_RM_TYPE);
+    a_cmplwi(a, 0, 29, 0); a_beq(a, 1, L_RM_UPDATE, 0, 0);
+    a_lwz(a, 28, 4, 29);
+    a_label(a, L_RM_ENTRY);
+    a_cmplwi(a, 0, 28, 0); a_beq(a, 1, L_RM_NEXTTYPE, 0, 0);
+    a_lwz(a, 0, 20, 28); a_cmpwi(a, 0, 0); a_beq(a, 1, L_RM_NEXT, 0, 0);   /* nothing committed */
+    a_i(a, 0x881C001Du); a_cmpwi(a, 0, 0); a_bne(a, 1, L_RM_NEXT, 0, 0);   /* lbz r0,29(r28): removed */
+    a_i(a, 0x881C001Eu); a_cmpwi(a, 0, 0); a_bne(a, 1, L_RM_NEXT, 0, 0);   /* lbz r0,30(r28): added */
+    a_i(a, 0xA81C0006u); a_stw(a, 0, 56, 1);                               /* lha r0,6(r28) */
+    a_i(a, 0x540007FAu); a_i(a, 0xB01C0006u);                              /* clear resChanged: */
+    a_i(a, 0x7FC3F378u); a_i(a, 0x7F84E378u);                              /* mr r3,r30; mr r4,r28 */
+    a_b(a, 0, 0, RMC_WRITE_ENTRY, 1);                                      /* writes the committed bytes */
+    a_i(a, 0xA81C0006u); a_lwz(a, 4, 56, 1);
+    a_i(a, 0x508007BCu); a_i(a, 0xB01C0006u);                              /* and give the flag back */
+    a_label(a, L_RM_NEXT);
+    a_lwz(a, 28, 32, 28); a_b(a, 1, L_RM_ENTRY, 0, 0);
+    a_label(a, L_RM_NEXTTYPE);
+    a_lwz(a, 29, 12, 29); a_b(a, 1, L_RM_TYPE, 0, 0);
+    a_label(a, L_RM_UPDATE);
+    a_lwz(a, 3, 4, 31);
+    a_b(a, 0, 0, RMC_GLUE_UPDATE, 1);
+    a_lwz(a, 2, 20, 1);
+    a_label(a, L_RM_OUT);
+    a_lwz(a, 28, 64, 1); a_lwz(a, 29, 68, 1); a_lwz(a, 30, 72, 1); a_lwz(a, 31, 76, 1);
+    a_addi(a, 1, 1, 80); a_lwz(a, 0, 8, 1); a_i(a, 0x7C0803A6u); a_i(a, blr);
+}
+
+static void rmc_patch(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    ch_buf grown, zeros;
+    ch_hfsfs_asm a;
+    char sha[65];
+    uint32_t code_off, stub, entry[RMC_NSITES];
+    size_t nw, k;
+
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("Resources is not the known input; refusing the F-66 patch (sha256 %s)", sha);
+    code_off = ch_rd32(fork->p + 40 + 20);
+    for (k = 0; k < RMC_NSITES; k++)
+        if (code_off + rmc_sites[k].off + 4u > fork->len ||
+            ch_rd32(fork->p + code_off + rmc_sites[k].off) != rmc_sites[k].old_w)
+            ch_die("unexpected Resources bytes; refusing the F-66 patch");
+    memset(&a, 0, sizeof a);
+    rmc_stubs(&a, entry); /* for the length only */
+    nw = a.nw;
+    ch_buf_init(&zeros);
+    ch_buf_zero(&zeros, 4u * (uint32_t)nw);
+    ch_pef_grow_code_section(fork->p, fork->len, zeros.p, zeros.len, &grown, &stub);
+    ch_buf_free(&zeros);
+    memset(&a, 0, sizeof a);
+    a.base = stub;
+    rmc_stubs(&a, entry);
+    if (a_bytes(&a) != nw || code_off + stub + 4u * (uint32_t)nw > grown.len)
+        ch_die("Resources stub length changed");
+    for (k = 0; k < nw; k++)
+        ch_wr32(grown.p + code_off + stub + 4u * (uint32_t)k, a.w[k]);
+    for (k = 0; k < RMC_NSITES; k++)
+        ch_wr32(grown.p + code_off + rmc_sites[k].off, ch_ppc_branch(rmc_sites[k].off, entry[k], 1));
+    ch_buf_free(fork);
+    *fork = grown;
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-66 Resources result is not the expected bytes (sha256 %s)", sha);
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_map_changed(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    rmc_patch(fork, sha_in_override ? sha_in_override : RMC_IN_SHA256,
+              sha_out_override ? sha_out_override : RMC_OUT_SHA256);
+}
+#endif
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_grow_data_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct)
+{
+    grow_data_fork(work, v, ent, len, ct);
+}
+#endif
+
+static void apply_resources_map_changed(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, RESOURCES_PATH);
+    ch_hfs_file grown = *ent; /* the stubs do not fit in the fork's allocation blocks */
+    ch_buf fork;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    rmc_patch(&fork, RMC_IN_SHA256, RMC_OUT_SHA256);
+    grow_data_fork(work, v, &grown, fork.len, ct);
+    install_d_fork(work, v, &grown, "Resources", &fork, ct);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ coreresources_tree_links (part of F-68).
+ * D11E4 defect: TBinaryTree::Delete (code+0x129B0) takes a node out of the tree but leaves its own left (+4)
+ * and right (+8) links, TRecord::SetRecordID writes the ID only, and TBinaryTree::Insert (code+0x12CE8) hangs
+ * a node in as a leaf without touching them. A record moved by TModernContainer::SetResourceInfo (Delete,
+ * SetRecordID, Insert) therefore comes back with its old children, and the tree gets a loop that the next walk
+ * never leaves. No new ID reached the container before resources_renamed_lookup.
+ * Delete's common exit now clears both links of the node it returns; the two branches into the middle of that
+ * exit go to its start. No caller uses the links of a deleted node: they take the next one first. */
+#define CRTL_IN_SHA256 CORERES_MAP_OUT_SHA256
+#define CRTL_OUT_SHA256 "42355f6db1fc42914a51487c2bf36d667386ba1220b8d50a23b44a1a5444844b"
+#define CRTL_NWORDS 5u
+
+static const struct { uint32_t off, old_w, new_w; } crtl_words[CRTL_NWORDS] = {
+    { 0x12AA4u, 0x480001E8u, 0x480001E0u }, /* b 0x12C84 */
+    { 0x12B84u, 0x48000108u, 0x48000100u }, /* b 0x12C84 */
+    { 0x12C88u, 0x90610048u, 0x38000000u }, /* li r0,0 (r3 = the node, loaded at 0x12C84) */
+    { 0x12C8Cu, 0x80610048u, 0x90030004u }, /* stw r0,4(r3) */
+    { 0x12C90u, 0x48000004u, 0x90030008u }, /* stw r0,8(r3) */
+};
+
+static void crtl_patch(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    char sha[65];
+    uint32_t code_off;
+    unsigned k;
+
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("CoreResources is not the known input; refusing the tree-link patch (sha256 %s)", sha);
+    code_off = ch_rd32(fork->p + 40 + 20);
+    for (k = 0; k < CRTL_NWORDS; k++)
+        if (code_off + crtl_words[k].off + 4u > fork->len
+            || ch_rd32(fork->p + code_off + crtl_words[k].off) != crtl_words[k].old_w)
+            ch_die("unexpected CoreResources bytes; refusing the tree-link patch");
+    for (k = 0; k < CRTL_NWORDS; k++)
+        ch_wr32(fork->p + code_off + crtl_words[k].off, crtl_words[k].new_w);
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the tree-link CoreResources result is not the expected bytes (sha256 %s)", sha);
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_tree_links(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    crtl_patch(fork, sha_in_override ? sha_in_override : CRTL_IN_SHA256,
+               sha_out_override ? sha_out_override : CRTL_OUT_SHA256);
+}
+#endif
+
+static void apply_coreresources_tree_links(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, CORERES_PATH);
+    ch_buf fork;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    crtl_patch(&fork, CRTL_IN_SHA256, CRTL_OUT_SHA256);
+    install_d_fork(work, v, ent, "CoreResources", &fork, ct);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ resources_renamed_lookup (F-68).
+ * RsrcDir_SetInfo writes a new ID over the old one in the directory entry; the container learns it only at
+ * UpdateResFile. Every lookup until then, and the update itself, asked the container for the new ID: the
+ * rename was never saved, data written after it was lost, and a RemoveResource after it removed nothing.
+ * The entry grows from 36 to 44 bytes: +36 the ID the container has, +38 a flag (not 0: they differ), +40 the
+ * ID the container had when this update began. SetInfo remembers the first one; renaming back to it clears the
+ * flag; the container lookups use +36 while the flag is set, the information pass's new ID included. A
+ * CloseResFile with mapChanged cleared (F-66) does not run RsrcDir_Update, so the new ID is dropped.
+ * The container keys its records by type and ID in a binary tree that silently does not insert a second record
+ * of one key, and a record outside the tree is not written. So no two records may ever get the same ID:
+ * RsrcDir_Update, before it adds or writes anything, gives all renamed resources their new IDs itself.
+ *  1. Each goes to a free ID from 16384 up (two can then swap IDs, or pass one along).
+ *  2. A new ID that stays taken is refused: it belongs to a resource that is not renamed away, to a resource
+ *     being added, or to an earlier renamed one (directory order) wanting the same ID. A refused resource goes
+ *     back to the ID it had, which can refuse another in turn; this repeats until nothing changes.
+ *     If that old ID was meanwhile given to an added resource, it keeps the free ID from step 1 in the file.
+ *  3. The others get their new IDs.
+ * A refused resource keeps the program's ID in memory and its flag: its data and other changes are saved where
+ * the container has it, and a later update saves the new ID once it is free. (Before this operation the
+ * rename was ignored; System 7.5.5, which works on map entries, keeps two resources with one ID.)
+ * A failing step puts every ID back and RsrcFile_Update answers the error. */
+#define RN_IN_SHA256 RMC_OUT_SHA256
+#define RN_OUT_SHA256 "6ff7306ef82a286e0a92317bae6e5ad5517c597cd597f0262c22f2452580bff5"
+#define RN_SIZE_OLD 0x38C00024u  /* li r6,36 */
+#define RN_SIZE_NEW 0x38C0002Cu  /* li r6,44 */
+#define RN_NEWENTRY_SIZE 0x7858u
+#define RN_DISPOSE_SIZE 0x7A80u
+#define RN_INIT_SITE 0x78DCu     /* NewResourceEntry: stw r6,12(r11), r6 = 0 */
+#define RN_SETINFO_SITE 0x4FBCu  /* RsrcDir_SetInfo: sth r5,4(r6) */
+#define RN_MOVE_SITE 0x4CE0u     /* RsrcDir_Update: bl AddMarkedResourcesToContainer */
+#define RN_ERR_SITE 0xA3FCu      /* RsrcFile_Update: the nop after bl RsrcDir_Update */
+#define RN_ADD_MARKED 0x8DA0u
+#define RN_TEMP_FIRST 0x4000u    /* the first ID tried in step 1 */
+#define RN_UPDATE_EXIT 0x4D04u   /* RsrcDir_Update's epilogue */
+#define RN_GLUE_FIND 0x112E0u    /* RMCFindResourceByID(container, type, id, &ref) */
+#define RN_GLUE_SETINFO 0x11748u /* RMCSetResourceInfo(container, ref, id, name); no name keeps the name */
+#define RN_NLOOK 11u
+#define RN_NSTUBS 8u             /* init, SetInfo, error, move, then the lookup stubs for r6..r9 */
+#define RN_NSITES (RN_NLOOK + 6u)
+
+/* the ten container lookups by an entry's ID and the ID the information pass sets: lha r5,4(rX) */
+static const uint32_t rn_look_at[RN_NLOOK] = { 0x50ECu, 0x5334u, 0x56C8u, 0x57FCu, 0x5934u,
+                                              0x5BD8u, 0x5F14u, 0x886Cu, 0x8CB4u, 0x8FC0u, 0x9020u };
+static const uint32_t rn_look_reg[RN_NLOOK] = { 8u, 7u, 8u, 7u, 8u, 9u, 6u, 6u, 9u, 6u, 6u };
+
+enum { RN_INIT, RN_SETINFO, RN_ERR, RN_MOVE, RN_LOOK6 };
+
+/* _lwz-like forms the small assembler does not have */
+static void rn_d(ch_hfsfs_asm *a, uint32_t op, unsigned d, unsigned disp, unsigned r)
+{
+    a_i(a, (op << 26) | (d << 21) | (r << 16) | (disp & 0xFFFFu));
+}
+#define RN_LBZ(d, o, r) rn_d(a, 34u, d, o, r)
+#define RN_STB(d, o, r) rn_d(a, 38u, d, o, r)
+#define RN_LHA(d, o, r) rn_d(a, 42u, d, o, r)
+#define RN_STH(d, o, r) rn_d(a, 44u, d, o, r)
+#define RN_LI(d, v) a_addi(a, d, 0, v)
+#define RN_MR(d, s) a_i(a, 0x7C000378u | ((s) << 21) | ((d) << 16) | ((s) << 11))
+#define RN_EXTSH(r) a_i(a, 0x7C000734u | ((r) << 21) | ((r) << 16))
+#define RN_CMPW(x, y) a_i(a, 0x7C000000u | ((x) << 16) | ((y) << 11))
+
+/* a frame that keeps r2 at 20(r1) for the glue; 64(r1) up holds r25..r31 of the move */
+static void rn_enter(ch_hfsfs_asm *a, unsigned size)
+{
+    a_i(a, 0x7C0802A6u); a_stw(a, 0, 8, 1); a_i(a, 0x94210000u | (0x10000u - size)); /* stwu r1,-size(r1) */
+    a_stw(a, 2, 20, 1);
+}
+
+static void rn_leave(ch_hfsfs_asm *a, unsigned size)
+{
+    a_addi(a, 1, 1, size); a_lwz(a, 0, 8, 1); a_i(a, 0x7C0803A6u);
+}
+
+/* RMCFindResourceByID(*r31, type of the entry r30, id in r5, &56(r1)); r3 = its result, sign-extended */
+static void rn_find(ch_hfsfs_asm *a)
+{
+    a_lwz(a, 3, 0, 31); a_lwz(a, 4, 0, 30); a_addi(a, 6, 1, 56);
+    a_b(a, 0, 0, RN_GLUE_FIND, 1);
+    a_lwz(a, 2, 20, 1); RN_EXTSH(3);
+}
+
+enum { RL_TYPE, RL_ENTRY, RL_NEXT, RL_NEXTTYPE, RL_END, RL_N };
+enum { RS_RETYPE, RS_HELD, RS_TEMP, RS_OUT_RETYPE, RS_HELD_LOOP, RS_HELD_NEXT, RS_HELD_ASK, RS_HELD_YES,
+       RS_HELD_OUT, RS_CAND, RS_SCAN, RS_ASK, RS_TAKEN, RS_OUT_TEMP, RS_REPEAT, RS_SAME, RS_ADV, RS_BLOCK,
+       RS_STORE, RS_KEEP, RS_FAIL, RS_N };
+#define RN_SUB(x) (L_RN_FIRST + (x))
+#define RN_LOOP(n, x) (L_RN_FIRST + RS_N + (n) * RL_N + (x))
+#define RN_BLT(lab) a_bc(a, 12u, 0u, 1, lab, 0)
+#define RN_BGT(lab) a_bc(a, 12u, 1u, 1, lab, 0)
+
+/* for every renamed entry that is not removed: r29 its type node, r30 the entry */
+static void rn_each(ch_hfsfs_asm *a, int n)
+{
+    a_lwz(a, 29, 4, 31);
+    a_label(a, RN_LOOP(n, RL_TYPE));
+    a_cmplwi(a, 0, 29, 0); a_beq(a, 1, RN_LOOP(n, RL_END), 0, 0);
+    a_lwz(a, 30, 4, 29);
+    a_label(a, RN_LOOP(n, RL_ENTRY));
+    a_cmplwi(a, 0, 30, 0); a_beq(a, 1, RN_LOOP(n, RL_NEXTTYPE), 0, 0);
+    RN_LBZ(0, 38, 30); a_cmpwi(a, 0, 0); a_beq(a, 1, RN_LOOP(n, RL_NEXT), 0, 0);
+    RN_LBZ(0, 29, 30); a_cmpwi(a, 0, 0); a_bne(a, 1, RN_LOOP(n, RL_NEXT), 0, 0); /* removed */
+}
+
+static void rn_next(ch_hfsfs_asm *a, int n)
+{
+    a_label(a, RN_LOOP(n, RL_NEXT));
+    a_lwz(a, 30, 32, 30); a_b(a, 1, RN_LOOP(n, RL_ENTRY), 0, 0);
+    a_label(a, RN_LOOP(n, RL_NEXTTYPE));
+    a_lwz(a, 29, 12, 29); a_b(a, 1, RN_LOOP(n, RL_TYPE), 0, 0);
+    a_label(a, RN_LOOP(n, RL_END));
+}
+
+static void rn_call(ch_hfsfs_asm *a, int sub) { a_b(a, 1, RN_SUB(sub), 0, 1); }
+
+static void rn_fail_if_nonzero(ch_hfsfs_asm *a)
+{
+    a_cmpwi(a, 3, 0); a_bne(a, 1, RN_SUB(RS_FAIL), 0, 0);
+}
+
+/* the move's three routines: r31 directory, r30 entry, r29 type node, r28 the next free ID to try */
+static void rn_routines(ch_hfsfs_asm *a)
+{
+    const uint32_t blr = 0x4E800020u;
+
+    a_label(a, RN_SUB(RS_RETYPE)); /* give r30's record the ID r5; r3 = 0 or the error */
+    rn_enter(a, 64u);
+    a_stw(a, 5, 60, 1);
+    RN_LHA(5, 36, 30);
+    rn_find(a);
+    a_cmpwi(a, 3, 0); a_bne(a, 1, RN_SUB(RS_OUT_RETYPE), 0, 0);
+    a_lwz(a, 3, 0, 31); a_lwz(a, 4, 56, 1); a_lwz(a, 5, 60, 1); RN_LI(6, 0);
+    a_b(a, 0, 0, RN_GLUE_SETINFO, 1);
+    a_lwz(a, 2, 20, 1); a_cmpwi(a, 3, 0); a_bne(a, 1, RN_SUB(RS_OUT_RETYPE), 0, 0);
+    a_lwz(a, 0, 60, 1); RN_STH(0, 36, 30);
+    a_label(a, RN_SUB(RS_OUT_RETYPE));
+    rn_leave(a, 64u); a_i(a, blr);
+
+    a_label(a, RN_SUB(RS_HELD)); /* is the ID r5 taken? r3 = 0 no, 1 yes, negative an error */
+    rn_enter(a, 64u);
+    a_stw(a, 5, 60, 1);
+    a_lwz(a, 27, 4, 29); /* an entry being added will take its ID */
+    a_label(a, RN_SUB(RS_HELD_LOOP));
+    a_cmplwi(a, 0, 27, 0); a_beq(a, 1, RN_SUB(RS_HELD_ASK), 0, 0);
+    RN_LBZ(0, 30, 27); a_cmpwi(a, 0, 0); a_beq(a, 1, RN_SUB(RS_HELD_NEXT), 0, 0);
+    RN_LHA(0, 4, 27); RN_CMPW(0, 5); a_beq(a, 1, RN_SUB(RS_HELD_YES), 0, 0);
+    a_label(a, RN_SUB(RS_HELD_NEXT));
+    a_lwz(a, 27, 32, 27); a_b(a, 1, RN_SUB(RS_HELD_LOOP), 0, 0);
+    a_label(a, RN_SUB(RS_HELD_ASK));
+    rn_find(a);
+    a_cmpwi(a, 3, 0); a_beq(a, 1, RN_SUB(RS_HELD_YES), 0, 0);
+    a_cmpwi(a, 3, 0xFF40u); a_bne(a, 1, RN_SUB(RS_HELD_OUT), 0, 0); /* not -192: that error */
+    RN_LI(3, 0); a_b(a, 1, RN_SUB(RS_HELD_OUT), 0, 0);
+    a_label(a, RN_SUB(RS_HELD_YES));
+    RN_LI(3, 1);
+    a_label(a, RN_SUB(RS_HELD_OUT));
+    rn_leave(a, 64u); a_i(a, blr);
+
+    a_label(a, RN_SUB(RS_TEMP)); /* give r30's record a free ID; r3 = 0 or the error */
+    rn_enter(a, 64u);
+    a_label(a, RN_SUB(RS_CAND));
+    a_lwz(a, 27, 4, 29); /* no directory entry may have it, */
+    a_label(a, RN_SUB(RS_SCAN));
+    a_cmplwi(a, 0, 27, 0); a_beq(a, 1, RN_SUB(RS_ASK), 0, 0);
+    RN_LHA(0, 4, 27); RN_CMPW(0, 28); a_beq(a, 1, RN_SUB(RS_TAKEN), 0, 0);
+    a_lwz(a, 27, 32, 27); a_b(a, 1, RN_SUB(RS_SCAN), 0, 0);
+    a_label(a, RN_SUB(RS_ASK)); /* nor the container */
+    RN_MR(5, 28);
+    rn_find(a);
+    a_cmpwi(a, 3, 0); a_beq(a, 1, RN_SUB(RS_TAKEN), 0, 0);
+    a_cmpwi(a, 3, 0xFF40u); a_bne(a, 1, RN_SUB(RS_OUT_TEMP), 0, 0);
+    RN_MR(5, 28); a_addi(a, 28, 28, 1);
+    rn_call(a, RS_RETYPE);
+    a_b(a, 1, RN_SUB(RS_OUT_TEMP), 0, 0);
+    a_label(a, RN_SUB(RS_TAKEN));
+    RN_LI(3, 0xFF3Eu); /* -194 if no ID is left */
+    a_addi(a, 28, 28, 1); a_cmpwi(a, 28, 0x7FFFu); a_bne(a, 1, RN_SUB(RS_CAND), 0, 0);
+    a_label(a, RN_SUB(RS_OUT_TEMP));
+    rn_leave(a, 64u); a_i(a, blr);
+}
+
+/* RsrcDir_Update's bl AddMarkedResourcesToContainer, r3 = directory: all renamed resources get their IDs.
+ * Flag while here: 1 untouched, 2 at a free ID and undecided, 3 refused, 4 at its new ID. */
+static void rn_move(ch_hfsfs_asm *a)
+{
+    unsigned r;
+
+    rn_enter(a, 112u);
+    for (r = 25u; r < 32u; r++)
+        a_stw(a, r, 64u + 4u * (r - 25u), 1);
+    RN_MR(31, 3); RN_LI(28, RN_TEMP_FIRST);
+    rn_each(a, 0); /* remember where each one is */
+    RN_LHA(0, 36, 30); RN_STH(0, 40, 30); RN_LI(0, 1); RN_STB(0, 38, 30);
+    rn_next(a, 0);
+    rn_each(a, 1); /* step 1 */
+    rn_call(a, RS_TEMP); rn_fail_if_nonzero(a);
+    RN_LI(0, 2); RN_STB(0, 38, 30);
+    rn_next(a, 1);
+    a_label(a, RN_SUB(RS_REPEAT)); /* step 2 */
+    RN_LI(26, 0);
+    rn_each(a, 2);
+    RN_LBZ(0, 38, 30); a_cmpwi(a, 0, 2); a_bne(a, 1, RN_LOOP(2, RL_NEXT), 0, 0);
+    RN_LHA(5, 4, 30); rn_call(a, RS_HELD);
+    a_cmpwi(a, 3, 0); RN_BLT(RN_SUB(RS_FAIL)); RN_BGT(RN_SUB(RS_BLOCK));
+    a_lwz(a, 27, 4, 29); /* an earlier undecided one wants the same ID? */
+    a_label(a, RN_SUB(RS_SAME));
+    a_cmplw(a, 0, 27, 30); a_beq(a, 1, RN_LOOP(2, RL_NEXT), 0, 0);
+    RN_LBZ(0, 38, 27); a_cmpwi(a, 0, 2); a_bne(a, 1, RN_SUB(RS_ADV), 0, 0);
+    RN_LBZ(0, 29, 27); a_cmpwi(a, 0, 0); a_bne(a, 1, RN_SUB(RS_ADV), 0, 0);
+    RN_LHA(0, 4, 27); RN_LHA(5, 4, 30); RN_CMPW(0, 5); a_beq(a, 1, RN_SUB(RS_BLOCK), 0, 0);
+    a_label(a, RN_SUB(RS_ADV));
+    a_lwz(a, 27, 32, 27); a_b(a, 1, RN_SUB(RS_SAME), 0, 0);
+    a_label(a, RN_SUB(RS_BLOCK)); /* refused: back to the old ID if that is still free */
+    RN_LI(0, 3); RN_STB(0, 38, 30); RN_LI(26, 1);
+    RN_LHA(5, 40, 30); rn_call(a, RS_HELD);
+    a_cmpwi(a, 3, 0); RN_BLT(RN_SUB(RS_FAIL)); a_bne(a, 1, RN_LOOP(2, RL_NEXT), 0, 0);
+    RN_LHA(5, 40, 30); rn_call(a, RS_RETYPE); rn_fail_if_nonzero(a);
+    rn_next(a, 2);
+    a_cmpwi(a, 26, 0); a_bne(a, 1, RN_SUB(RS_REPEAT), 0, 0);
+    rn_each(a, 3); /* step 3 */
+    RN_LBZ(0, 38, 30); a_cmpwi(a, 0, 2); a_bne(a, 1, RN_LOOP(3, RL_NEXT), 0, 0);
+    RN_LHA(5, 4, 30); rn_call(a, RS_RETYPE); rn_fail_if_nonzero(a);
+    RN_LI(0, 4); RN_STB(0, 38, 30);
+    rn_next(a, 3);
+    rn_each(a, 4); /* at its new ID: the flag goes; refused: it stays */
+    RN_LBZ(0, 38, 30); a_cmpwi(a, 0, 4); RN_LI(0, 0); a_beq(a, 1, RN_SUB(RS_STORE), 0, 0);
+    RN_LI(0, 1);
+    a_label(a, RN_SUB(RS_STORE));
+    RN_STB(0, 38, 30);
+    rn_next(a, 4);
+    RN_MR(3, 31);
+    for (r = 25u; r < 32u; r++)
+        a_lwz(a, r, 64u + 4u * (r - 25u), 1);
+    rn_leave(a, 112u);
+    a_b(a, 0, 0, RN_ADD_MARKED, 0);
+
+    a_label(a, RN_SUB(RS_FAIL)); /* every ID back where it was; RsrcDir_Update ends with the error */
+    RN_MR(26, 3);
+    rn_each(a, 5);
+    RN_LHA(0, 36, 30); RN_LHA(5, 40, 30); RN_CMPW(0, 5); a_beq(a, 1, RN_LOOP(5, RL_NEXT), 0, 0);
+    rn_call(a, RS_TEMP);
+    rn_next(a, 5);
+    rn_each(a, 6);
+    RN_LHA(0, 36, 30); RN_LHA(5, 40, 30); RN_CMPW(0, 5); a_beq(a, 1, RN_SUB(RS_KEEP), 0, 0);
+    rn_call(a, RS_RETYPE);
+    a_label(a, RN_SUB(RS_KEEP));
+    RN_LI(0, 1); RN_STB(0, 38, 30);
+    rn_next(a, 6);
+    RN_MR(3, 26);
+    for (r = 25u; r < 32u; r++)
+        a_lwz(a, r, 64u + 4u * (r - 25u), 1);
+    rn_leave(a, 112u);
+    a_b(a, 0, 0, RN_UPDATE_EXIT, 0);
+}
+
+static void rn_stubs(ch_hfsfs_asm *a, uint32_t entry[RN_NSTUBS])
+{
+    const uint32_t blr = 0x4E800020u;
+    unsigned k;
+
+    entry[RN_INIT] = a_pc(a); /* NewResourceEntry, r6 = 0 */
+    a_stw(a, 6, 12, 11); a_stw(a, 6, 36, 11); a_stw(a, 6, 40, 11); a_i(a, blr);
+
+    entry[RN_SETINFO] = a_pc(a); /* r6 entry, r5 new ID */
+    RN_LBZ(0, 30, 6); a_cmpwi(a, 0, 0); a_bne(a, 1, L_RN_FIRST + 60, 0, 0); /* not in the container yet */
+    RN_LBZ(0, 38, 6); a_cmpwi(a, 0, 0); a_bne(a, 1, L_RN_FIRST + 61, 0, 0);
+    RN_LHA(0, 4, 6); RN_CMPW(0, 5); a_beq(a, 1, L_RN_FIRST + 60, 0, 0);
+    RN_STH(0, 36, 6); RN_LI(0, 1); RN_STB(0, 38, 6);
+    a_b(a, 1, L_RN_FIRST + 60, 0, 0);
+    a_label(a, L_RN_FIRST + 61);
+    RN_LHA(0, 36, 6); RN_CMPW(0, 5); a_bne(a, 1, L_RN_FIRST + 60, 0, 0);
+    RN_LI(0, 0); RN_STB(0, 38, 6); /* back to the container's ID */
+    a_label(a, L_RN_FIRST + 60);
+    RN_STH(5, 4, 6); a_i(a, blr);
+
+    entry[RN_ERR] = a_pc(a); /* RsrcFile_Update: an error of the move is the update's result */
+    a_cmpwi(a, 3, 0); a_beqlr(a, 0); RN_STH(3, 56, 1); a_i(a, blr);
+
+    entry[RN_MOVE] = a_pc(a);
+    rn_move(a);
+    rn_routines(a);
+
+    for (k = 0; k < 4u; k++) { /* the lookups: r5 = the ID the container has for the entry in r6..r9 */
+        entry[RN_LOOK6 + k] = a_pc(a);
+        RN_LBZ(0, 38, 6u + k); a_cmpwi(a, 0, 0); RN_LHA(5, 4, 6u + k); a_beqlr(a, 0);
+        RN_LHA(5, 36, 6u + k); a_i(a, blr);
+    }
+}
+
+static void rn_patch(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    uint32_t at[RN_NSITES], old[RN_NSITES], new_w[RN_NSITES];
+    ch_buf grown, zeros;
+    ch_hfsfs_asm a;
+    char sha[65];
+    uint32_t code_off, stub, entry[RN_NSTUBS];
+    size_t nw, k;
+
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("Resources is not the known input; refusing the F-68 patch (sha256 %s)", sha);
+    at[0] = RN_NEWENTRY_SIZE; old[0] = RN_SIZE_OLD;
+    at[1] = RN_DISPOSE_SIZE;  old[1] = RN_SIZE_OLD;
+    at[2] = RN_INIT_SITE;     old[2] = 0x90CB000Cu;
+    at[3] = RN_SETINFO_SITE;  old[3] = 0xB0A60004u;
+    at[4] = RN_MOVE_SITE;     old[4] = 0x480040C1u;
+    at[5] = RN_ERR_SITE;      old[5] = 0x60000000u;
+    for (k = 0; k < RN_NLOOK; k++) {
+        at[6u + k] = rn_look_at[k];
+        old[6u + k] = 0xA8A00004u | (rn_look_reg[k] << 16); /* lha r5,4(rX) */
+    }
+    code_off = ch_rd32(fork->p + 40 + 20);
+    for (k = 0; k < RN_NSITES; k++)
+        if (code_off + at[k] + 4u > fork->len || ch_rd32(fork->p + code_off + at[k]) != old[k])
+            ch_die("unexpected Resources bytes; refusing the F-68 patch");
+    memset(&a, 0, sizeof a);
+    rn_stubs(&a, entry); /* for the length only */
+    nw = a.nw;
+    ch_buf_init(&zeros);
+    ch_buf_zero(&zeros, 4u * (uint32_t)nw);
+    ch_pef_grow_code_section(fork->p, fork->len, zeros.p, zeros.len, &grown, &stub);
+    ch_buf_free(&zeros);
+    memset(&a, 0, sizeof a);
+    a.base = stub;
+    rn_stubs(&a, entry);
+    if (a_bytes(&a) != nw || code_off + stub + 4u * (uint32_t)nw > grown.len)
+        ch_die("Resources stub length changed");
+    for (k = 0; k < nw; k++)
+        ch_wr32(grown.p + code_off + stub + 4u * (uint32_t)k, a.w[k]);
+    new_w[0] = new_w[1] = RN_SIZE_NEW;
+    new_w[2] = ch_ppc_branch(at[2], entry[RN_INIT], 1);
+    new_w[3] = ch_ppc_branch(at[3], entry[RN_SETINFO], 1);
+    new_w[4] = ch_ppc_branch(at[4], entry[RN_MOVE], 1);
+    new_w[5] = ch_ppc_branch(at[5], entry[RN_ERR], 1);
+    for (k = 0; k < RN_NLOOK; k++)
+        new_w[6u + k] = ch_ppc_branch(rn_look_at[k], entry[RN_LOOK6 + rn_look_reg[k] - 6u], 1);
+    for (k = 0; k < RN_NSITES; k++)
+        ch_wr32(grown.p + code_off + at[k], new_w[k]);
+    ch_buf_free(fork);
+    *fork = grown;
+    if (sha_out) {
+        ch_sha256_hex(fork->p, fork->len, sha);
+        if (strcmp(sha, sha_out) != 0)
+            ch_die("the F-68 Resources result is not the expected bytes (sha256 %s)", sha);
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_renamed_lookup(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    rn_patch(fork, sha_in_override ? sha_in_override : RN_IN_SHA256,
+             sha_out_override ? sha_out_override : RN_OUT_SHA256);
+}
+#endif
+
+static void apply_resources_renamed_lookup(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, RESOURCES_PATH);
+    ch_hfs_file grown = *ent;
+    ch_buf fork;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    rn_patch(&fork, RN_IN_SHA256, RN_OUT_SHA256);
+    grow_data_fork(work, v, &grown, fork.len, ct);
+    install_d_fork(work, v, &grown, "Resources", &fork, ct);
+    ch_buf_free(&fork);
+}
+
 /* Reference order: golden_ops_ref_pm7500.txt ops 16-50; the gossamer list is the same with
  * gossamer_identity inserted after the b2s ops (golden_ops_ref_gossamer.txt ops 28-63). */
 static const ch_stage4b_op ch_stage4b_ops[] = {
@@ -9108,6 +11358,21 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "quickdraw_16to32_left_out_dots", 0, apply_quickdraw_16to32_left_out_dots },
     { "shutdown_helper_install", 0, apply_shutdown_helper_install },
     { "finder_shutdown_asks", 0, apply_finder_shutdown_asks },
+    { "disk_rest", 0, apply_disk_rest },
+    { "files_allocate_count", 0, apply_files_allocate_count },
+    { "components_connection_list", 0, apply_components_connection_list },
+    { "sound_shared_output", 0, apply_sound_shared_output },
+    { "sound_output_rate", 0, apply_sound_output_rate },
+    { "sleep_helper_install", 0, apply_sleep_helper_install },
+    { "finder_sleep_item", 0, apply_finder_sleep_item },
+    { "energy_install", 0, apply_energy_install },
+    { "hfsfs_busy_unmount_mark", 0, apply_hfsfs_busy_unmount_mark },
+    { "lists_missing_cell_length", 0, apply_lists_missing_cell_length },
+    { "resources_map_changed", 0, apply_resources_map_changed },
+    { "coreresources_tree_links", 0, apply_coreresources_tree_links },
+    { "resources_renamed_lookup", 0, apply_resources_renamed_lookup },
+    { "lists_last_click_glue", 0, apply_lists_last_click_glue },
+    { "intermediatelibs_struct_results", 0, apply_intermediatelibs_struct_results },
 };
 static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b_ops[0];
 
@@ -9204,8 +11469,10 @@ const char *const ch_stage4b_test_added_files[] = {
     ":Mac OS Folder:Preferences:ColorSync\xE2\x84\xA2 Profiles:" KEEPSAKE_NAME,
     ":Mac OS Folder:Control Panels:" PANEL_NAME,
     ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME,
+    ":Mac OS Folder:Control Panels:" ENERGY_NAME,
     ":Mac OS Folder:" SHUTDOWN_HELPER_NAME,
     ":Mac OS Folder:" RESTART_HELPER_NAME,
+    ":Mac OS Folder:" SLEEP_HELPER_NAME,
 };
 const size_t ch_stage4b_test_n_added_files =
     sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];

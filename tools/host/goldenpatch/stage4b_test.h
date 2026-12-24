@@ -181,6 +181,27 @@ void ch_stage4b_test_gx_reset_entry_patch(ch_buf *fork, const char *sha_in_overr
 void ch_stage4b_test_nvram_heathrow_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* files_async_record_release: 171 words of section 0; arguments as the batch 11 hooks above. */
 void ch_stage4b_test_files_async_record_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* files_allocate_count: two words of Files after files_async_record_release; a fork that already has them is
+ * left as it is. */
+void ch_stage4b_test_files_allocate_count_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_lists_cell_length_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* lists_last_click_glue: one word of Lists; a fork that already has it is left as it is. */
+void ch_stage4b_test_lists_last_click_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* intermediatelibs_struct_results: both forks of IntermediateLibsBundle. An empty data_out skips the check of
+ * the result; forks that already are the result are left as they are. */
+void ch_stage4b_test_struct_results_patch(ch_buf *data, ch_buf *rsrc, const char *data_in, const char *data_out,
+                                          const char *rsrc_in, const char *rsrc_out);
+/* components_connection_list: six words of Components; a fork that already has them is left as it is. */
+void ch_stage4b_test_component_list_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* sound_shared_output: both forks of SoundBundle, patched in place; forks that already have the patch are left
+ * as they are. NULL overrides = the real pins. */
+void ch_stage4b_test_sound_shared_patch(ch_buf *data, ch_buf *rsrc, const char *sha_in_override,
+                                        const char *sha_out_override, const char *rsha_in_override,
+                                        const char *rsha_out_override);
+/* sound_output_rate on copies of SoundBundle's forks. */
+void ch_stage4b_test_sound_rate_patch(ch_buf *data, ch_buf *rsrc, const char *sha_in_override,
+                                      const char *sha_out_override, const char *rsha_in_override,
+                                      const char *rsha_out_override);
 /* displays_apply_saved_prefs: the transform on a data fork holding a DisplayLib-like PEF member at
  * [m_off, m_off+m_len); *out receives the patched copy. NULL overrides = the real pins. */
 void ch_stage4b_test_displays_prefs_patch(const ch_buf *fork, size_t m_off, size_t m_len,
@@ -195,9 +216,15 @@ void ch_stage4b_test_frame_patch(const ch_buf *fork, const char *sha_in_override
                                  ch_buf *out);
 void ch_stage4b_test_clip_row_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_qd1632_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* hfsfs_busy_unmount_mark (F-54) on a copy of HFSFileSystem's data fork. */
+void ch_stage4b_test_hfs_unmount_mark(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* finder_shutdown_asks (F-58): the Finder data fork with the new code appended. */
 void ch_stage4b_test_finder_shutdown(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                      ch_buf *out);
+
+/* finder_sleep_item on a copy of the Finder's data fork as finder_shutdown_asks leaves it (same arguments). */
+void ch_stage4b_test_finder_sleep(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                  ch_buf *out);
 /* privateinterfacelib_fragregisterfilelibs (F-43): adds the re-export to the loader-only fork; max_len = the fork's
  * allocation. ch_die on a wrong hash, a result that is not the expected one, or too little room. */
 void ch_stage4b_test_privateif_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
@@ -263,5 +290,17 @@ void ch_stage4b_test_one_finder_patch(const ch_buf *fork, const char *sha_in_ove
 
 /* Run one operation of the table by name on the image in *work, as the apply loop does. */
 void ch_stage4b_test_run_op(const char *name, ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in);
+
+/* resources_map_changed (F-66): the Resources data fork in place; NULL overrides = the real pins. */
+void ch_stage4b_test_map_changed(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* coreresources_tree_links (F-68): the CoreResources data fork in place; NULL overrides = the real pins. */
+void ch_stage4b_test_tree_links(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* resources_renamed_lookup (F-68): the Resources data fork in place; NULL overrides = the real pins. */
+void ch_stage4b_test_renamed_lookup(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* The enlargement of a data fork's allocation, on *work, *ent and the catalog fork *ct. */
+void ch_stage4b_test_grow_data_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct);
 
 #endif /* COPLANDHOST_STAGE4B_TEST_H */

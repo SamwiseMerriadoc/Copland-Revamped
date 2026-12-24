@@ -9,7 +9,7 @@
  *     both outputs muted, is silent. Here Init unmutes and sets both outputs to attenuation 2 (-3 dB),
  *     which is what D11E4's Power Mac 7100 driver writes for full volume;
  *   - SoundPlugInSetInfo (a debugger stop in D11E4) answers the selectors that D11E4's Power Mac 7100
- *     driver answers, and SoundPlugInGetInfo returns the kept volume and mute;
+ *     driver answers (and 'crat', see there), and SoundPlugInGetInfo returns the kept volume and mute;
  *   - a failed initialisation step is reported and ends the initialisation with its error.
  * Byte and halfword selectors read the first byte or halfword at the pointer, like the 7100 driver.
  * ------------------------------------------------------------------------------------------------- */
@@ -384,6 +384,8 @@ OSStatus SoundPlugInSetInfo(uint32_t selector, const void *info, uint32_t size)
         s_hp_mute = *byte != 0;
         break;
     case 0x73726174u: /* 'srat' */
+    case 0x63726174u: /* 'crat': as 'srat', and only this plug-in knows it. D11E4's Power Mac 7100 driver takes
+                       * 'srat' without changing the chip's rate, so SoundBundle asks with 'crat'. */
         if (*word != 0x56220000u && *word != 0xAC440000u) {
             return kBadRate;
         }

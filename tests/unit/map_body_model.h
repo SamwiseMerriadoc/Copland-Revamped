@@ -181,6 +181,11 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             break;
         }
         case 19:
+            if (w == 0x4E800421u && c->call) {                          /* bctrl, out of the code */
+                c->lr = pc + 4u;
+                c->call(c, c->ctr);
+                break;
+            }
             if (w != 0x4E800020u)
                 return 0xFFFFFFFFu;
             next = c->lr;                                               /* blr */
@@ -210,7 +215,16 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             case 40: c->r[d] = c->r[b] - c->r[a]; break;                /* subf */
             case 444: c->r[a] = c->r[d] | c->r[b]; break;               /* or / mr */
             case 922: c->r[a] = ((c->r[d] & 0xFFFFu) ^ 0x8000u) - 0x8000u; break; /* extsh */
-            case 467:                                                   /* mtctr */
+            case 339:                                                   /* mflr */
+                if (a != 8u || b != 0u)
+                    return 0xFFFFFFFFu;
+                c->r[d] = c->lr;
+                break;
+            case 467:                                                   /* mtlr, mtctr */
+                if (a == 8u && b == 0u) {
+                    c->lr = c->r[d];
+                    break;
+                }
                 if (a != 9u || b != 0u)
                     return 0xFFFFFFFFu;
                 c->ctr = c->r[d];

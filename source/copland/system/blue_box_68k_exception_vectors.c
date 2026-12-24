@@ -83,6 +83,7 @@ static volatile uintptr_t gLowMemoryBase = 0;
 
 static void HideApplicationLayer(void);   /* FBB-6, see the end of this file */
 static void MarkReleasedStackForWindows(void);   /* FBB-11, see the end of this file */
+static void LeaveDeadStackPort(void);   /* FBB-11 addendum, see the end of this file */
 static void RepaintDeadStackWindows(uintptr_t layer);   /* FBB-13, see the end of this file */
 static void DisposeProcessGXClients(void); /* D13, see below */
 static void ForgetProcessWindows(void);    /* FBB-4 Windows lookups, see CallWindows1 */
@@ -157,6 +158,7 @@ static void BlueBox68KExceptionExit(OSStatus errorNumber)
     *(volatile int16_t *)(gLowMemoryBase + kDSErrCode) = (int16_t)errorNumber;
     if (FirstTimeForProcess(&gExceptionExitProcesses)) {
         MarkReleasedStackForWindows();
+        LeaveDeadStackPort();
         HideApplicationLayer();
         DisposeProcessGXClients();
         ForgetProcessWindows();
@@ -1130,6 +1132,7 @@ static void InstallExitToShellCleanup(void)
 void BlueBox68K_ExitToShellCleanup(void)
 {
     MarkReleasedStackForWindows();   /* FBB-11: before any Windows walk of the quitting application */
+    LeaveDeadStackPort();     /* FBB-11 addendum: the current port may lie in that stack too */
     HideApplicationLayer();   /* FBB-6: before GX is cleaned up, while the application's A5 is valid */
     DisposeProcessGXClients();
     ForgetProcessWindows();   /* the process's cached Windows lookups (see CallWindows1) */
@@ -1450,6 +1453,7 @@ enum {
     kWinLayerWindowList,                /* Windows:GetLayerWindowList */
     kWinHideLayer,                      /* Windows:HideLayer */
     kWinRedrawAll,                      /* Windows:RedrawAll (FBB-13); optional, see WindowsRoutine */
+    kWinGetWMgrPort,                    /* Windows:GetWMgrPort (FBB-11 addendum); optional too */
     kWinRoutineCount,
     kWinRequiredCount = kWinHideLayer + 1   /* the routines whose absence disables the cache */
 };
@@ -1480,6 +1484,7 @@ __attribute__((noinline)) static const void *WindowsRoutine(int which)
     static const uint8_t kGetLayerWindowList[] = "\x12" "GetLayerWindowList";
     static const uint8_t kHideLayer[] = "\x09" "HideLayer";
     static const uint8_t kRedrawAll[] = "\x09" "RedrawAll";
+    static const uint8_t kGetWMgrPort[] = "\x0B" "GetWMgrPort";
     uint32_t process = CurrentKernelProcessID();
     uint32_t slot = kWindowsCacheSlots;
     for (uint32_t i = 0; process != 0 && i < kWindowsCacheSlots; i++) {
@@ -1499,8 +1504,9 @@ __attribute__((noinline)) static const void *WindowsRoutine(int which)
         for (int r = 0; r < kWinRoutineCount; r++) {
             tv[r] = LookUp(conn, r == kWinPrimaryLayer ? kGetContextPrimaryLayer
                                  : r == kWinLayerWindowList ? kGetLayerWindowList
-                                 : r == kWinHideLayer ? kHideLayer : kRedrawAll);
-            if (r < kWinRequiredCount) {   /* FBB-13: a missing RedrawAll must not disable the others */
+                                 : r == kWinHideLayer ? kHideLayer
+                                 : r == kWinRedrawAll ? kRedrawAll : kGetWMgrPort);
+            if (r < kWinRequiredCount) {   /* a missing optional export must not disable the others */
                 complete &= tv[r] != 0;
             }
         }
@@ -1524,6 +1530,12 @@ __attribute__((noinline)) static uint32_t CallWindows1(int which, uint32_t arg)
 {
     const void *tv = WindowsRoutine(which);
     return tv == 0 ? 0 : (uint32_t)CallTVector1(tv, arg);
+}
+
+/* A routine whose one parameter is a result pointer (GetPort, GetWMgrPort). */
+__attribute__((noinline)) static void CallForPort(const void *tv, uint32_t *port)
+{
+    (void)CallTVector1(tv, (uint32_t)(uintptr_t)port);
 }
 
 void *BlueBox68K_GetCurLayer(void)
@@ -1775,6 +1787,60 @@ __attribute__((noinline)) static void RepaintDeadStackWindows(uintptr_t layer)
     }
     (void)CallWindows1(kWinRedrawAll, 0);
     FBB13_LOG("FBB13 RedrawAll returned\n");
+}
+
+/* ===================================================================================================
+ * FBB-11 addendum (2026-12-23): the current port can lie in the released stack too.
+ *
+ * MacDraw Pro's dead dialog is not only in the window list: it is also still the current port (thePort)
+ * at ExitToShell. The hide below activates the next, live window (ShowHideLayer ->
+ * AdjustToNewWindowActivation -> ActivatePalette -> FindIntersectingDevices -> EachWindow), and
+ * LocalToGlobal there reads &thePort->portBits -- reused stack. LocalToGlobal saves its TOC pointer in
+ * that memory, so the port's rowBytes can be the TOC's low half; when that has bits 15 and 14 set the
+ * port looks like a colour port and QuickDraw follows a garbage handle (data access exception).
+ * Otherwise LocalToGlobal only computes garbage, which nothing shows.
+ *
+ * So before any window walk: if thePort lies in the range MarkReleasedStackForWindows stored (the one
+ * source of truth, DeadStackRange), make the Window Manager port current. GetPort and SetPort are
+ * QuickDraw's own, so this reads and writes the word LocalToGlobal reads (*(*A5), qd.thePort). The
+ * Window Manager port because: it exists already (nothing is allocated, unlike OpenPort, so a full heap
+ * cannot make it fail), it is not the program's and TERM_Windows does not close it, INIT_Windows and
+ * Windows' own drawing (GetSetWMgrPort) make it current, and it does not depend on a live window of the
+ * program. Windows' routines that save and restore the current port (FBB-13's RedrawAll among them) then
+ * restore this one, not the dead one. SetPort only stores the new pointer; the old port is not read.
+ * A current port outside the range, or an unknown range: nothing happens.
+ * =================================================================================================== */
+__attribute__((noinline)) static void LeaveDeadStackPort(void)
+{
+    static const uint8_t kQuickdraw[] = "\x09" "Quickdraw";
+    static const uint8_t kGetPort[] = "\x07" "GetPort";
+    static const uint8_t kSetPort[] = "\x07" "SetPort";
+    uint32_t low = 0, high = 0;
+    if (!DeadStackRange(&low, &high) || high <= low) {
+        return;
+    }
+    ConnectionID conn = 0;
+    void *mainAddr = 0;
+    if ((int16_t)GetSharedLibrary(kQuickdraw, kPowerPCCFragArch, kReferenceCFrag, &conn, &mainAddr, 0) != 0) {
+        return;
+    }
+    const void *getPort = LookUp(conn, kGetPort);
+    const void *setPort = LookUp(conn, kSetPort);
+    const void *getWMgrPort = WindowsRoutine(kWinGetWMgrPort);
+    if (getPort == 0 || setPort == 0 || getWMgrPort == 0) {
+        return;
+    }
+    uint32_t port = 0;
+    CallForPort(getPort, &port);
+    if (port < low || port >= high) {
+        return;
+    }
+    uint32_t live = 0;
+    CallForPort(getWMgrPort, &live);
+    if (live == 0 || (live >= low && live < high)) {
+        return;
+    }
+    (void)CallTVector1(setPort, live);
 }
 
 /* ===================================================================================================

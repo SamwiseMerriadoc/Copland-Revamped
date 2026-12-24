@@ -9,6 +9,8 @@
  * Three more (2026-12-22, v3.6) load the data section by interpreting the loader's relocation
  * instructions with made-up section addresses and compare every word: internal TVects that do not
  * follow the exported ones, and the two inputs the final self-check must refuse.
+ * Two more (2026-12-23) cover the C99-only "import_names" key: a renamed function import and a renamed
+ * data import, and the refusal of a name that "imports" does not have.
  *
  * usage: test_elf2pef_synthetic <path to elf2pef> <scratch directory>
  */
@@ -423,6 +425,62 @@ static void test_data_import(void)
     uint32_t word = ch_pef_u32(&p, p.lo + 56 + 24 * (size_t)p.n_libs);
     CHECK(p.n_imps == 1 && (word >> 24) == 2);
     ch_pef_close(&p);
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+}
+
+/* The only imported symbol of a PEF has this name and symbol class (the top byte of its table word). */
+static void check_only_import(const ch_buf *pef, const char *name, unsigned symbol_class)
+{
+    ch_pef p;
+    ch_pef_open(pef->p, pef->len, 0, &p);
+    CHECK(p.n_imps == 1);
+    uint32_t word = ch_pef_u32(&p, p.lo + 56 + 24 * (size_t)p.n_libs);
+    CHECK((word >> 24) == symbol_class);
+    CHECK(strcmp((const char *)p.data + p.lo + p.str_off + (word & 0xFFFFFFu), name) == 0);
+    ch_pef_close(&p);
+}
+
+/* "import_names": the PEF imports the other name. A renamed data import gets the data symbol class;
+ * a renamed function import stays a TVect. */
+static void test_import_names(void)
+{
+    g_case = "import_names";
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]",
+                "\"import_names\": {\"ImportedFn\": \"MovedFn\"}", &r);
+    CHECK(r.ok);
+    if (r.ok)
+        check_only_import(&r.pef, "MovedFn", CH_PEF_TVECT_SYMBOL);
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+
+    static const uint32_t words[4] = {0x3D200000u, 0x80690000u, 0x4E800020u, 0x60000000u};
+    static const syn_sym syms[2] = {{"Fn", 0, 16, 1, -1}, {"var", 0, 0, 0, -1}};
+    static const syn_rel rel[2] = {{2, 2, R_PPC_ADDR16_HA, 0}, {6, 2, R_PPC_ADDR16_LO, 0}};
+    ch_buf data_elf;
+    run_result d;
+    build_elf(words, 4, syms, 2, rel, 2, NULL, 0, NULL, 0, &data_elf);
+    run_elf2pef(&data_elf, "{\"var\": \"OtherLib\"}", "[\"Fn\"]",
+                "\"data_imports\": [\"var\"], \"import_names\": {\"var\": \"Fn\"}", &d);
+    CHECK(d.ok);
+    if (d.ok)
+        check_only_import(&d.pef, "Fn", CH_PEF_DATA_SYMBOL);   /* the name of one of its own exports */
+    ch_buf_free(&data_elf);
+    ch_buf_free(&d.pef);
+}
+
+static void test_import_names_unknown_symbol_rejected(void)
+{
+    g_case = "import_names_unknown_symbol_rejected";
+    ch_buf elf;
+    run_result r;
+    nonleaf_elf(NULL, 0, &elf);
+    run_elf2pef(&elf, "{\"ImportedFn\": \"Kernel\"}", "[\"Exported_Fn\"]",
+                "\"import_names\": {\"NoSuchSymbol\": \"Other\"}", &r);
+    CHECK(!r.ok && strstr(r.err, "import_names names symbols not in imports"));
     ch_buf_free(&elf);
     ch_buf_free(&r.pef);
 }
@@ -882,7 +940,8 @@ int main(int argc, char **argv)
         test_entry_point_gets_thunk,               test_reexports,
         test_reexport_conflicts_rejected,          test_import_runs_split_at_512,
         test_internal_tvects_apart_from_exported,  test_same_named_static_functions_rejected,
-        test_relocation_of_dropped_section_rejected};
+        test_relocation_of_dropped_section_rejected, test_import_names,
+        test_import_names_unknown_symbol_rejected};
     size_t n = sizeof cases / sizeof cases[0];
     for (size_t i = 0; i < n; i++)
         cases[i]();

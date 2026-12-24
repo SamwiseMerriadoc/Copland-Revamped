@@ -1,0 +1,150 @@
+/* ---------------------------------------------------------------------------------------------------
+ * "Control Panels Startup": the one start-up program of the project's control panels, a background program
+ * in "Mac OS Folder:Extensions" (type 'appe'). It sets again what the system does not keep over a restart,
+ * from the panels' preferences files, and then ends:
+ *  1. Black & White on a display without a 1-bit mode ("bw=1" of "Sounds & Monitors Preferences", and only
+ *     when the display is at 256 grays: D11E4 keeps depth and grays or colours, but not a colour table);
+ *  2. main volume, balance, mute and the output rate ("main=", "balance=", "mute=", "rate=" of the same file),
+ *     only for keys that are there, through the calls the panel uses;
+ *  3. the three Energy times, through our Power library: the starting times (screen 15 minutes, disk 30
+ *     minutes, sleep never), each replaced by its line of "Energy Preferences".
+ * For 1 and 2 a missing file or key means that nothing is done; without a library that part is left out. It
+ * never sounds or shows an error.
+ *
+ * It always waits for the desktop before anything else, also with nothing to do:
+ *  - a display change while the system was still starting left the Power Mac 7500 on a gray screen with
+ *    no desktop (SetDepth, emulator run 20261222_203209_c75_2_pm7500);
+ *  - a background program that ends at once during the start crashes the Finder on the G3 and the Power
+ *    Mac 7100: see F-55.
+ * --------------------------------------------------------------------------------------------------- */
+#include <stdint.h>
+
+#define PK_FN static inline
+#define SM_FN static inline
+#include "display_bw.h"
+#define PANEL_KIT_TOOLBOX
+#include "energy_settings.h"
+#define ENERGY_POWER
+#include "energy_settings.h"
+#include "sounds_monitors_shared.h"
+#define SM_SHARED_PREFS
+#include "sounds_monitors_shared.h"
+
+typedef struct {
+    uint32_t hi, lo;
+} ProcessSerialNumber;
+
+/* ProcessInfoRec, 60 bytes: length 0, name 4, ..., signature 20 (as in debugger_switch.c). */
+typedef struct {
+    uint32_t length;
+    uint8_t *name;
+    uint32_t rest[13];
+} ProcessInfoRec;
+
+enum { kWaitMostSeconds = 180, kSettleSeconds = 5 };
+
+extern OSErr GetNextProcess(ProcessSerialNumber *psn);
+extern OSErr GetProcessInformation(const ProcessSerialNumber *psn, ProcessInfoRec *info);
+extern void *DMGetFirstScreenDevice(Boolean activeOnly);
+extern OSErr GetDefaultOutputVolume(uint32_t *level);
+extern OSErr SetDefaultOutputVolume(uint32_t level);
+extern OSErr SetSoundOutputInfo(void *device, uint32_t selector, const void *info);
+
+static UniversalProcPtr g_family_set, g_family_get; /* 0 where SoundFPI has no such calls */
+
+#define SM_SHARED_SOUND
+#include "sounds_monitors_shared.h"
+
+/* The bytes of a preferences file in the Preferences folder, at most 128; 0 without one. */
+static int32_t load(const char *name, char *out)
+{
+    FSSpec spec;
+    int16_t vref, ref;
+    int32_t dir, n = 0;
+    char buf[128];
+    if (FindFolder(kOnSystemDisk, FOURCC('p', 'r', 'e', 'f'), 0, &vref, &dir) != noErr)
+        return 0;
+    PK_PREFS_READ(FSMakeFSSpec(vref, dir, (const uint8_t *)name, &spec), spec, ref, buf, n);
+    for (volatile int32_t i = 0; i < n; i++) /* volatile: keep GCC from calling memcpy */
+        out[i] = buf[i];
+    return n;
+}
+
+static void sleep_seconds(int seconds)
+{
+    EventRecord ev;
+    for (int i = 0; i < seconds; i++)
+        (void)WaitNextEvent(0, &ev, 60, 0); /* null events only */
+}
+
+static int finder_runs(void)
+{
+    ProcessSerialNumber psn = {0, 0};
+    while (GetNextProcess(&psn) == 0) {
+        ProcessInfoRec info;
+        info.length = 60;
+        info.name = 0;
+        for (volatile int i = 0; i < 13; i++)
+            info.rest[i] = 0;
+        if (GetProcessInformation(&psn, &info) == 0 && info.rest[3] == 0x4D414353u /* 'MACS' */)
+            return 1;
+    }
+    return 0;
+}
+
+/* Black & White and the sound output, from the panel's preferences. */
+static void sounds_and_monitors(void)
+{
+    char buf[128];
+    int32_t n = load(DBW_PREFS_NAME, buf);
+    SMPrefs prefs;
+    sm_prefs_parse(buf, (int)n, &prefs);
+    if (prefs.bw == 1) {
+        void *gd = DMGetFirstScreenDevice(1);
+        if (gd && dbw_bits(gd) == 8 && !dbw_colour(gd) && !dbw_is_on(gd))
+            dbw_set_two(gd);
+    }
+    if (prefs.main < 0 && prefs.balance < 0 && prefs.mute < 0 && prefs.rate < 0)
+        return;
+    snd_open();
+    if (prefs.rate == 44 || prefs.rate == 22) {
+        uint32_t rate = prefs.rate == 44 ? RATE_44K : RATE_22K;
+        if (snd_chip_rate(rate)) /* never on a driver that cannot: the Sound Manager stops in the debugger */
+            (void)SetSoundOutputInfo(0, SELECTOR_RATE, (const void *)(uintptr_t)rate);
+    }
+    if (prefs.main < 0 && prefs.balance < 0 && prefs.mute < 0)
+        return;
+    /* what the preferences do not say stays as it is */
+    int percent = kPercentMax, balance = kBalanceMiddle;
+    sm_volume_unpack(snd_level(), &percent, &balance);
+    uint32_t volume = sm_volume_pack(prefs.main >= 0 ? prefs.main : percent,
+                                     prefs.balance >= 0 ? prefs.balance : balance);
+    if (prefs.main >= 0 || prefs.balance >= 0)
+        snd_set_level(volume);
+    if (prefs.mute == 1 || (prefs.mute == 0 && snd_family()))
+        snd_set_mute(prefs.mute, volume);
+}
+
+static void energy(void)
+{
+    char buf[128];
+    int32_t n = load(EN_PREFS_NAME, buf);
+    EnTimes t;
+    EnPower power;
+    en_start_times(buf, (int)n, &t);
+    if (!en_power_open(&power))
+        return;
+    en_write(&power, &t, (1 << kEnTimes) - 1); /* all three; no file is written here */
+}
+
+void ControlPanelsStartupMain(void)
+{
+    for (int i = 0; !finder_runs(); i++) {
+        if (i >= kWaitMostSeconds)
+            return;
+        sleep_seconds(1);
+    }
+    sleep_seconds(kSettleSeconds); /* the desktop is drawn just after the Finder appears */
+    sounds_and_monitors();
+    energy();
+}

@@ -1,0 +1,37 @@
+{
+  "elf": "build/pef/bs_disk_rest.ppc.o",
+  "out_pef": "build/pef/BSDiskRest.pef",
+  "exports": [
+    "BlockStorageMappingPIOps",
+    "TheDriverDescription"
+  ],
+  "imports": {
+    "RDAppleOps": "BSSCSIDiskApple",
+    "BSStoreGetComponent": "BlockStorageServer",
+    "BSGetMappingPIPrivateData": "BlockStorageServer",
+    "PoolAllocateResident": "DriverSupport",
+    "PoolDeallocate": "DriverSupport",
+    "CreatePort": "Kernel",
+    "DeletePort": "Kernel",
+    "CreateObject": "Kernel",
+    "ReceiveMessageSync": "Kernel",
+    "ReplyToMessage": "Kernel",
+    "SendMessageSync": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "PMManageDeviceState": "Power",
+    "PMStopManaging": "Power",
+    "SCSIExecIOSyncCmd": "SCSIKernel"
+  },
+  "data_imports": [
+    "RDAppleOps"
+  ],
+  "import_names": {
+    "RDAppleOps": "BlockStorageMappingPIOps"
+  },
+  "import_stack_words": {
+    "CreateTask": 1,
+    "SCSIExecIOSyncCmd": 5
+  }
+}

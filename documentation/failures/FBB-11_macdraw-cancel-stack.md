@@ -129,3 +129,41 @@ A scratch R1 without the `ExitToShell` hide still faults. D11E4's own `TERM_Wind
 - **Not done (owner's option 3, not investigated):** a gap between the 68K stack pointer and the native frames at the 68K-to-native switch would keep stack-resident records alive through `ExitToShell`, as on 7.5.5. That would be a wider change.
 - **Open (`UNKNOWN`):** with the range set, the dead window stays linked until the layer is torn down, and no area is repainted for it. In the tested runs nothing was left on screen, because the dialog's area was already redrawn by the Finder. Other programs that quit with stack-resident windows have not been surveyed.
 - **Seen 2026-12-19 (`VERIFIED`):** a test program (WinCrash) whose `WindowRecord` is on its stack, crashing with an unhandled bus error, leaves that window's pixels on screen after the "unexpectedly quit" alert. This happens on `pm7500`, `pmg3dt` and `pm7100`, on the first crash of a boot as well as the second. The System 7.5.5 PowerPC reference leaves nothing. Runs and the FBB-12 two-crash test: [FBB-12 deep dive](FBB-12_exception-exit-cleanup.md) §5. Possible fixes: repaint the dead window's area when the layer is hidden, or option 3 above. Not numbered (owner's call).
+
+## 6. Addendum 2026-12-23: the current port also lies in the released stack (repaired)
+
+**What was missed.** MacDraw's dialog is not only in the window list. It is also still the **current port** (`qd.thePort`) when `ExitToShell` runs. The FBB-11 repair covers Windows' walks over window records; it does not cover the current port.
+
+**Evidence (`VERIFIED` unless marked).**
+- On the new disk of 2026-12-23 X-MDPC crashed in 4 of 4 runs on `pm7500`, with the same registers each time. 22 earlier runs on older disks passed.
+- Call chain: `ExitToShell` hook → `HideApplicationLayer` → `HideLayer` → `ShowHideLayer` → `AdjustToNewWindowActivation` → `ActivatePalette` → `ActivatePaletteCore` → `FindIntersectingDevices` → `EachWindow` → `IntersectingDevicesEachWindow` → `LocalToGlobal` → `BitsToMap(&thePort->portBits)`. The window visited is a live one.
+- The current port is the dead dialog at `0x01FC54E0`, in the released stack. Its `rowBytes` word is by then the low half of a TOC pointer that `LocalToGlobal` saved in its own frame (`0x029BCB64` → `0xCB64`). `BitsToMap` takes a colour port to be one whose `rowBytes` has bits 15 and 14 set, so it follows a garbage handle: data access exception at QuickDraw code `+0x1774`.
+
+**Why the passing runs were luck (`STRONGLY SUPPORTED`; the TOC of the passing disks is still to be measured).** With another load address of QuickDraw's data the half word has other top bits. `LocalToGlobal` then computes garbage and nothing is seen. The same memory was read on every one of those runs, so a passing run alone proves nothing.
+
+**Repair.** `LeaveDeadStackPort()` in R1, called on both ways out (the `ExitToShell` hook and the 68K exception exit) after `MarkReleasedStackForWindows()` and before any window walk. If `GetPort` lies in the range stored in Windows (the same range the window walks use), it makes the Window Manager port current (`GetWMgrPort`, `SetPort`). Otherwise, or without a range, nothing happens.
+- That port exists already (nothing is allocated, so a full heap cannot make it fail), `TERM_Windows` does not close it, and `INIT_Windows` and Windows' own drawing (`GetSetWMgrPort`) make it current themselves (`VERIFIED`, disassembly).
+- `GetPort` and `SetPort` use the word native QuickDraw reads: `_eGetQDGlobals` returns `*A5 - 202`, so `thePort` at `+202` is `*(*A5)`, the 68K program's `qd.thePort` (`VERIFIED`, disassembly).
+- `SetPort` only stores the new pointer; it does not read the old port. Windows' routines that save and restore the current port (also FBB-13's `RedrawAll`) now restore the live one.
+
+**Other state that could point into that stack (read, not run).**
+- Current `GDevice`: a handle, not stack memory; the path walks the device list. Safe (`STRONGLY SUPPORTED`).
+- `visRgn` and `clipRgn` of the old port: not read once another port is current.
+- The dead window record itself: `EachWindow` is not one of the six patched walks. For every window, `IntersectingDevicesEachWindow` first calls `WhatPal`, which reads `rowBytes` in the record itself (`VERIFIED`, disassembly). In the crash run the walk had already passed the first window of the list, very likely the dead dialog, without a fault before it stopped at a live one (`STRONGLY SUPPORTED`); the repaired runs pass the same walk.
+- Palettes' `UpdateDevices` follows the window chain through the records (`nextWindow` at `+144`) only if a screen's colour table changed. A program that has its own palette and also quits with a window on its stack could still fault there (`HYPOTHESIS`; no such program tested). Taking the dead windows out of the layer's list before the hide would cover every such read.
+- The layer's active window, used by `AdjustToNewWindowActivation` for the deactivate event: the search reads the dead record's `visible` byte, which is mapped stack and cannot fault. `CurActivate` and `CurDeactive` have no caller on this path (`VERIFIED`).
+- Dialog Manager and TextEdit current records: no call of either is on this path.
+
+**Tests.** Host test `unit_r1_exit` (both exits from the library source: order of the calls, port inside and outside the range, nil port, no range).
+
+**Live verification (pm7500, MacDraw Pro first launch, Cancel, quit; the same disk layout each time):**
+
+| Run | Disk | Port at quit → after the repair | QuickDraw TOC | Result |
+|---|---|---|---|---|
+| `20261223_173658` | old R1 | `01FC54E0`, not changed | `029BCB64` (bits 15, 14 = 11) | crash, as before |
+| `20261223_173700` | old R1, batch 13 sound files | `01F8F4E0`, not changed | `02986B64` (bits 01) | PASS by luck: the port is just as dead |
+| `20261223_173702` | repaired R1 | `01FC54E0` → `6B6FF3A0` | `029BCB64` (bits 11) | PASS |
+| `20261223_174146` | repaired R1 without the test's log lines | not logged | not logged | PASS |
+
+The second run shows why the failure appeared only now: the port was always dead, and the larger sound files moved QuickDraw to an address whose low half looks like a colour port (`VERIFIED`).
+

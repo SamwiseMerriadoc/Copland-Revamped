@@ -22,7 +22,7 @@ static PMAPIMessage gMessage;
 static int          gCount, gTables, gFailAt = -1;
 static uint32_t     gReplyValue, gReplyRoom, gTableSize;
 static uint32_t     gSettings[kPMSettingCount];
-static int          gEmulateSettings;
+static int          gEmulateSettings, gHung;
 
 PMStatus SendMessageSync(PMObjectID object, uint32_t type, const void *contents, uint32_t size, void *reply,
                          uint32_t *replySize, uint32_t options, int32_t timeOut)
@@ -39,14 +39,19 @@ PMStatus SendMessageSync(PMObjectID object, uint32_t type, const void *contents,
     }
     CHECK(type == kPMTypeAPI && size == 0x24 && options == 0);
     memcpy(&gMessage, contents, sizeof gMessage);
-    gReplyRoom = replySize ? *replySize : 0;
+    gReplyRoom = reply && replySize ? *replySize : 0;
+    /* The server answers these with a word; the kernel would refuse it and the caller never return (F-65). */
+    if (PM_SELECTOR_HAS_DATA(gMessage.selector) && gReplyRoom < 4) {
+        gHung++;
+        return -1;
+    }
     if (gEmulateSettings) {
         if (gMessage.selector == kPMSelSetSetting)
             gSettings[gMessage.u.value[0]] = gMessage.u.value[1];
         if (gMessage.selector == kPMSelGetSetting)
             gReplyValue = gSettings[gMessage.u.value[0]];
     }
-    if (reply)
+    if (PM_SELECTOR_HAS_DATA(gMessage.selector))
         *(uint32_t *)reply = gReplyValue;
     return 0;
 }
@@ -91,7 +96,7 @@ int main(void)
     CHECK(gMessage.object == 9 && gMessage.refCon == 8 && !memcmp(&gMessage.u.device, &device, 16));
     CHECK(PMStopMonitoring(ref) == 0);
     SENT(1, 0x500);
-    CHECK(gReplyRoom == 0);
+    CHECK(PMMonitorUsage(&device, 9, PTR(8), 0) == 0);      /* no reference wanted: still room for it */
     CHECK(PMNotifyStateChange(&device, 9, 0xC0000007u, PTR(8), &ref) == 0 && ref == PTR(0x500));
     SENT(2, 1);
     CHECK(gMessage.notifyFlags == 0xC0000007u);
@@ -186,6 +191,8 @@ int main(void)
     CHECK(PMgrStateQInstall(&b) == 0 && PMgrStateQRemove(&b) == 0 && PMgrStateQRemove(&b) == -1);
     CHECK(PMgrStateQInstall(0) == -1);
     CHECK(gCount == before);
+
+    CHECK(gHung == 0);
 
     printf("power_library: %d checks, %d failures\n", gChecks, gFailures);
     return gFailures != 0;

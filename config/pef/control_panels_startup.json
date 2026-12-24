@@ -1,0 +1,27 @@
+{
+  "elf": "build/pef/control_panels_startup.ppc.o",
+  "out_pef": "build/pef/ControlPanelsStartup.pef",
+  "main": "ControlPanelsStartupMain",
+  "imports": {
+    "WaitNextEvent": "InterfaceLib",
+    "NewRoutineDescriptor": "InterfaceLib",
+    "FindFolder": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "GetSharedLibrary": "InterfaceLib",
+    "FindSymbol": "InterfaceLib",
+    "CallUniversalProc": "InterfaceLib",
+    "DMGetFirstScreenDevice": "InterfaceLib",
+    "GetDefaultOutputVolume": "Sound",
+    "SetDefaultOutputVolume": "Sound",
+    "SetSoundOutputInfo": "Sound",
+    "SetEntries": "InterfaceLib",
+    "GetGDevice": "InterfaceLib",
+    "SetGDevice": "InterfaceLib",
+    "GetNextProcess": "InterfaceLib",
+    "GetProcessInformation": "InterfaceLib"
+  },
+  "exports": []
+}

@@ -7,13 +7,18 @@
  * messages to families, the order of notices around a state change, and the platform plug-in.
  *
  * New: the settings (selectors 0x100..0x103), a display that is dimmed after a time without user
- * activity, disk usage counts that are asked for only while a disk time is set, and the "user-activity"
- * queue ID in the registry entry.
+ * activity, disk usage counts that are asked for only while a disk time is set, a disk that is rested
+ * when its count stays the same for that time and woken before a restart or shutdown, light sleep, and
+ * the "user-activity" queue ID in the registry entry.
+ *
+ * Light sleep is "the whole machine sleeps" for desktop Macs: every display goes to its lowest state and
+ * every disk rests, everything else goes on, and no processor state is changed. It begins after the idle
+ * time or with PMEnterIdleState, and activity ends it.
  *
  * Not carried over: D11E4's power domains. Its only domain plug-ins accept one level, "off", and do
  * nothing with it, so this server leaves them unloaded.
  *
- * One task does everything from one kernel queue (messages, replies, two timers), so there are no locks.
+ * One task does everything from one kernel queue (messages, replies, three timers), so there are no locks.
  */
 #include "power_management.h"
 
@@ -134,9 +139,11 @@ __asm__(
 #define PM_FAMILY    PM_FOURCC('p', 'g', 'm', 't')
 #define PM_POLL_MS   10000
 #define PM_MAX_TABLE 4096u
+#define PM_WAKE_HOLD_MS 2000     /* after a sleep request: the mouse button that chose it is still coming up */
 
-enum { PM_MONITORED = 1, PM_MANAGED = 2, PM_POLLABLE = 4, PM_PENDING = 8, PM_IDLE = 16, PM_DIMMED = 32,
-       PM_DISPLAY = 64 };
+enum { PM_MONITORED = 1, PM_MANAGED = 2, PM_POLLABLE = 4, PM_PENDING = 8, PM_RESTING = 16, PM_DIMMED = 32,
+       PM_DISPLAY = 64,
+       PM_SLOW = 128 };   /* asleep: this disk rests only after a minute of quiet, not after one poll */
 
 typedef struct PMNotifyee {
     struct PMNotifyee *next;
@@ -155,13 +162,15 @@ typedef struct PMDevice {
     int32_t              disabled;
     uint32_t             bits;
     uint32_t             previousCount, count;
+    uint32_t             idlePolls;      /* polls in a row that found the usage count unchanged */
     PMFamilyMessage      usage;          /* stays valid while the asynchronous request is out */
 } PMDevice;
 
 typedef struct PMTimer { uint32_t id, generation; uint32_t armed; PMTime due; } PMTimer;
 
-enum { PM_EV_ADMIN = 1, PM_EV_API, PM_EV_OTHER, PM_EV_USAGE, PM_EV_POLL, PM_EV_DISPLAY };
-typedef char pm_event_tags_check[(uint32_t)PM_EV_DISPLAY < (uint32_t)kPMUserActivityNotice ? 1 : -1]; /* must not collide */
+enum { PM_EV_ADMIN = 1, PM_EV_API, PM_EV_OTHER, PM_EV_USAGE, PM_EV_POLL, PM_EV_DISPLAY, PM_EV_IDLE = 8 };
+typedef char pm_event_tags_check[(uint32_t)PM_EV_DISPLAY < (uint32_t)kPMUserActivityNotice &&
+                                 (uint32_t)PM_EV_IDLE > (uint32_t)kPMUserActivityNotice ? 1 : -1]; /* must not collide */
 
 typedef struct PMReceiver {
     uint32_t       event, types;
@@ -177,9 +186,13 @@ static struct {
     uint32_t     settings[kPMSettingCount];
     PMTime       lastActivity[kPMActivityKinds];
     PMTime       periodStart;            /* the display time counts from here */
-    PMTimer      poll, display;
+    PMTime       idleStart;              /* the idle time counts from here */
+    PMTime       holdUntil;              /* asleep: activity before this does not wake */
+    PMTimer      poll, display, idle;
     PMReceiver   admin, api, other;
     PMAPIMessage apiBuffer;
+    int          halting;                /* a restart or shutdown has been asked for: no more rest */
+    int          asleep;                 /* light sleep */
 } g;
 
 /* TheFamilyDescription: signature, version 0, low-level family, 'pgmt' 1.0.0, load option 4, name. */
@@ -262,9 +275,25 @@ static PMDeviceState *pm_below(const PMDevice *d, uint32_t consumption)
     return best;
 }
 
-/* Notices before, the change, notices after. With stepDown, a refused state is followed at once by the
- * next one below it; the notices are sent once around all the attempts. True if a state was accepted. */
-static int pm_change_state(PMDevice *d, PMDeviceState *state, int stepDown)
+/* The lowest state below the current one that lies above `after` (0: the lowest of all), or 0. */
+static PMDeviceState *pm_upward(const PMDevice *d, const PMDeviceState *after)
+{
+    PMDeviceState *best = 0;
+    uint32_t i;
+    for (i = 0; i < d->table->numberOfStates; i++) {
+        PMDeviceState *s = &d->table->states[i];
+        if (s->relativeConsumption < d->current->relativeConsumption &&
+            (!after || s->relativeConsumption > after->relativeConsumption) &&
+            (!best || s->relativeConsumption < best->relativeConsumption))
+            best = s;
+    }
+    return best;
+}
+
+/* Notices before, the change, notices after. A refused state is followed at once by the next one below
+ * it (step > 0) or above it (step < 0, from pm_upward); the notices are sent once around all the
+ * attempts. True if a state was accepted. */
+static int pm_change_state(PMDevice *d, PMDeviceState *state, int step)
 {
     int accepted = 0;
     pm_notify(d, kPMNotifyBeforeMask);
@@ -273,7 +302,8 @@ static int pm_change_state(PMDevice *d, PMDeviceState *state, int stepDown)
         if (accepted)
             d->current = state;
         else
-            state = stepDown ? pm_below(d, state->relativeConsumption) : 0;
+            state = step > 0 ? pm_below(d, state->relativeConsumption)
+                             : step < 0 ? pm_upward(d, state) : 0;
     }
     pm_notify(d, kPMNotifyAfterMask);
     return accepted;
@@ -315,7 +345,7 @@ static PMTime pm_dim_due(void)
 static void pm_display_schedule(void)
 {
     const PMDevice *d;
-    if (pm_dimming_on())
+    if (!g.asleep && pm_dimming_on())
         for (d = g.devices; d; d = d->next)
             if (pm_dim_step(d)) {
                 PMTime due = pm_dim_due();
@@ -346,12 +376,12 @@ static void pm_display_expired(void)
     pm_display_schedule();
 }
 
-/* Back to the highest state. A refusal leaves the display marked, so the next activity tries again. */
+/* Back to the highest state. A refusal leaves the device marked, so that it is tried again. */
 static void pm_wake(PMDevice *d)
 {
     PMDeviceState *s = pm_highest(d);
     if (!s || pm_change_state(d, s, 0))
-        d->bits &= ~(uint32_t)PM_DIMMED;
+        d->bits &= ~(uint32_t)(PM_DIMMED | PM_RESTING);
 }
 
 static void pm_restore_displays(void)
@@ -371,19 +401,6 @@ static void pm_display_restart(void)
     pm_display_schedule();
 }
 
-/* Activity of one System 7 kind. Runs about once a second while the Mac is in use: unless a display is
- * dimmed it makes no timer call and sends nothing (the armed timer notices the later period when it
- * fires). */
-static void pm_user_activity(uint32_t kind)
-{
-    UpTime(&g.lastActivity[kind]);
-    if (kind == kPMOverallActivity || kind == kPMUserActivity) {
-        g.periodStart = g.lastActivity[kind];
-        pm_restore_displays();
-        pm_display_schedule();
-    }
-}
-
 /* ---- disk usage counts ---------------------------------------------------------------------------- */
 static int pm_polled(const PMDevice *d)
 {
@@ -393,7 +410,7 @@ static int pm_polled(const PMDevice *d)
 static void pm_poll_schedule(void)
 {
     PMDevice *d;
-    if (g.settings[kPMSettingDiskSeconds] != 0 && !g.settings[kPMSettingSpindownDisabled])
+    if ((g.asleep || g.settings[kPMSettingDiskSeconds] != 0) && !g.settings[kPMSettingSpindownDisabled])
         for (d = g.devices; d; d = d->next)
             if (pm_polled(d)) {
                 if (!g.poll.armed) {
@@ -406,7 +423,7 @@ static void pm_poll_schedule(void)
             }
     pm_disarm(&g.poll);
     for (d = g.devices; d; d = d->next)
-        d->bits &= ~(uint32_t)PM_IDLE;
+        d->idlePolls = 0;
 }
 
 static void pm_poll_expired(void)
@@ -432,6 +449,103 @@ static void pm_poll_expired(void)
             PM_ASSERT_FAILED("usage request failed");
     }
     pm_poll_schedule();
+}
+
+/* ---- light sleep ---------------------------------------------------------------------------------- */
+/* The idle time acts only with the kind "sleep". A shutdown after an idle time is stored and never done:
+ * it would lose open documents. */
+static int pm_idle_on(void)
+{
+    return g.settings[kPMSettingIdleSeconds] != 0 && g.settings[kPMSettingIdleKind] == kPMIdleStateKindSleep &&
+           !g.settings[kPMSettingAutoSleepDisabled] && !g.halting && !g.asleep;
+}
+
+static PMTime pm_idle_due(void)
+{
+    PMTime due;
+    AddDurationToAbsolute(&due, (int32_t)(g.settings[kPMSettingIdleSeconds] * 1000u),
+                          g.idleStart.hi, g.idleStart.lo);
+    return due;
+}
+
+static void pm_idle_schedule(void)
+{
+    if (pm_idle_on()) {
+        PMTime due = pm_idle_due();
+        if (!g.idle.armed || pm_before(due, g.idle.due))
+            pm_arm(&g.idle, due, PM_EV_IDLE);
+    } else {
+        pm_disarm(&g.idle);
+    }
+}
+
+/* Every display to its lowest state at once, whatever the display time says, and the disks are polled
+ * even without a disk time. Activity before holdMs have passed does not wake. */
+static void pm_sleep(int32_t holdMs)
+{
+    PMTime now;
+    PMDevice *d;
+    UpTime(&now);
+    AddDurationToAbsolute(&g.holdUntil, holdMs, now.hi, now.lo);
+    g.asleep = 1;
+    pm_disarm(&g.idle);
+    pm_disarm(&g.display);
+    for (d = g.devices; d; d = d->next) {
+        d->idlePolls = 0;
+        d->bits &= ~(uint32_t)PM_SLOW;
+        /* Resting under a disk time: the mark is true, so a start from now on is a start in the sleep.
+         * Without one the disk was not watched, and the first poll may still find an older start. */
+        if ((d->bits & PM_RESTING) && g.settings[kPMSettingDiskSeconds] != 0)
+            d->bits |= PM_SLOW;
+        if ((d->bits & PM_DISPLAY) && d->disabled == 0 && d->current) {
+            PMDeviceState *s = pm_upward(d, 0);
+            if (s && pm_change_state(d, s, -1))
+                d->bits |= PM_DIMMED;
+        }
+    }
+    pm_poll_schedule();
+}
+
+/* The disks go back to the disk time; none is started. The caller restores the displays. */
+static void pm_end_sleep(void)
+{
+    PMDevice *d;
+    g.asleep = 0;
+    for (d = g.devices; d; d = d->next)
+        d->idlePolls = 0;
+    pm_poll_schedule();
+    UpTime(&g.idleStart);
+    pm_idle_schedule();
+}
+
+static void pm_idle_expired(void)
+{
+    PMTime now;
+    if (!pm_idle_on())
+        return;
+    UpTime(&now);
+    if (pm_before(now, pm_idle_due()))   /* there was activity since the timer was set */
+        pm_idle_schedule();
+    else
+        pm_sleep(0);
+}
+
+/* Activity of one System 7 kind. Runs about once a second while the Mac is in use: unless a display is
+ * dimmed or the Mac asleep it makes no timer call and sends nothing (an armed timer notices the later
+ * period when it fires). */
+static void pm_user_activity(uint32_t kind)
+{
+    UpTime(&g.lastActivity[kind]);
+    if (kind == kPMOverallActivity || kind == kPMUserActivity) {
+        g.periodStart = g.idleStart = g.lastActivity[kind];
+        if (g.asleep) {
+            if (pm_before(g.lastActivity[kind], g.holdUntil))
+                return;
+            pm_end_sleep();
+        }
+        pm_restore_displays();
+        pm_display_schedule();
+    }
 }
 
 /* ---- device records ------------------------------------------------------------------------------- */
@@ -490,11 +604,31 @@ static void pm_destroy_if_dead(PMDevice *d)
         }
 }
 
+/* A disk whose count stood still for the disk time goes one state down; one that refuses is asked again
+ * after another such time. A count that moved means that the disk has started itself for a request.
+ * Asleep the time is one poll, and a minute once the disk has been asked to rest (so that a short burst
+ * of writes does not start and stop it, and one that refuses is not asked at every poll). */
 static void pm_usage_reply(PMDevice *d, PMStatus status)
 {
-    d->bits &= ~(uint32_t)(PM_PENDING | PM_IDLE);
-    if (status == 0 && d->count == d->previousCount)
-        d->bits |= PM_IDLE;
+    uint32_t quiet = g.settings[kPMSettingDiskSeconds];
+    if (g.asleep)
+        quiet = (d->bits & PM_SLOW) ? (uint32_t)kPMMinimumSeconds : PM_POLL_MS / 1000u;
+    d->bits &= ~(uint32_t)PM_PENDING;
+    if (status != 0 || d->count != d->previousCount) {
+        d->idlePolls = 0;
+        if (status == 0 && (d->bits & PM_RESTING))
+            pm_wake(d);
+    } else if (quiet != 0 && !g.settings[kPMSettingSpindownDisabled] && !g.halting &&
+               ++d->idlePolls >= quiet / (PM_POLL_MS / 1000u)) {
+        d->idlePolls = 0;
+        if (!(d->bits & (PM_DISPLAY | PM_RESTING)) && d->disabled == 0 && d->current) {
+            PMDeviceState *s = pm_below(d, d->current->relativeConsumption);
+            if (s && g.asleep)
+                d->bits |= PM_SLOW;
+            if (s && pm_change_state(d, s, 1))
+                d->bits |= PM_RESTING;
+        }
+    }
     pm_destroy_if_dead(d);
 }
 
@@ -515,7 +649,7 @@ static PMStatus pm_new_device_state(const PMAPIMessage *a, PMControlBlock *mcb)
     if (d->table)
         (void)PoolDeallocate(d->table);
     d->current = 0;
-    d->bits &= ~(uint32_t)(PM_DISPLAY | PM_DIMMED);
+    d->bits &= ~(uint32_t)(PM_DISPLAY | PM_DIMMED | PM_RESTING);
     d->table = (PMDeviceDescription *)PoolAllocateDefault(size, 1);
     if (!d->table) {
         PM_ASSERT_FAILED("alloc_state");
@@ -529,8 +663,8 @@ static PMStatus pm_new_device_state(const PMAPIMessage *a, PMControlBlock *mcb)
         if (d->table->numberOfStates <= (size - sizeof(PMDeviceDescription)) / sizeof(PMDeviceState))
             for (i = 0; i < d->table->numberOfStates; i++) {
                 uint32_t id = d->table->states[i].id;
-                if (id == PM_FOURCC('s', 't', 'a', 'n') || id == PM_FOURCC('s', 'u', 's', 'p'))
-                    d->bits |= PM_DISPLAY;       /* VESA power states: a display */
+                if (id == PM_FOURCC('s', 'u', 's', 'p'))
+                    d->bits |= PM_DISPLAY;       /* a VESA power state that a disk does not have */
                 if (id == wanted) {
                     d->current = &d->table->states[i];
                     err = kPMNoErr;
@@ -576,11 +710,13 @@ static PMStatus pm_set_setting(uint32_t which, uint32_t value)
     s[kPMSettingIdleSeconds] = pm_at_least(s[kPMSettingIdleSeconds],
                                            floor > kPMMinimumSeconds ? floor : kPMMinimumSeconds);
     if (which == kPMSettingDisplaySeconds || which == kPMSettingDimmingDisabled) {
-        if (!pm_dimming_on())
+        if (!pm_dimming_on() && !g.asleep)
             pm_restore_displays();
         pm_display_restart();
     }
     pm_poll_schedule();
+    UpTime(&g.idleStart);
+    pm_idle_schedule();
     return kPMNoErr;
 }
 
@@ -591,10 +727,28 @@ static PMStatus pm_platform_call(uint32_t slot)
     return PMCallPlatform((const void *)(uintptr_t)g.platform[slot], 0, 0);
 }
 
-enum { PM_PLATFORM_SLEEP = 4, PM_PLATFORM_SHUTDOWN = 6, PM_PLATFORM_RESTART = 7 };
+/* The plug-ins' sleep routine (slot 4) is empty in D11E4 and is not called. */
+enum { PM_PLATFORM_SHUTDOWN = 6, PM_PLATFORM_RESTART = 7 };
 
-/* One request. *reply is left at *hasReply == 0 unless there is a value to return. */
-static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t *reply, int *hasReply)
+/* A disk that was stopped by command is not started by a reset, and firmware may not start it. */
+static PMStatus pm_halt(uint32_t platformCall)
+{
+    PMDevice *d;
+    if (g.platform)
+        g.halting = 1;
+    if (g.asleep) {
+        pm_end_sleep();
+        pm_restore_displays();
+        pm_display_restart();
+    }
+    for (d = g.devices; d; d = d->next)
+        if (d->bits & PM_RESTING)
+            pm_wake(d);
+    return pm_platform_call(platformCall);
+}
+
+/* One request. The selectors of PM_SELECTOR_HAS_DATA set *reply when they answer kPMNoErr. */
+static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t *reply)
 {
     PMDevice *d;
     PMNotifyee *n, **link;
@@ -613,7 +767,6 @@ static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t 
         d->monitorObject = a->object;
         d->monitorRefCon = a->refCon;
         *reply = PM_REF(d);
-        *hasReply = 1;
         pm_poll_schedule();
         return kPMNoErr;
 
@@ -621,7 +774,7 @@ static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t 
         d = pm_from_ref(arg);
         if (!d)
             break;
-        d->bits &= ~(uint32_t)(PM_MONITORED | PM_IDLE);
+        d->bits &= ~(uint32_t)PM_MONITORED;
         pm_destroy_if_dead(d);
         pm_poll_schedule();
         return kPMNoErr;
@@ -643,7 +796,6 @@ static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t 
             ;
         *link = n;
         *reply = PM_REF(n);
-        *hasReply = 1;
         return kPMNoErr;
 
     case kPMSelStopNotification:
@@ -669,7 +821,6 @@ static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t 
         d->managerObject = a->object;
         d->managerRefCon = a->refCon;
         *reply = PM_REF(d);
-        *hasReply = 1;
         return kPMNoErr;
 
     case kPMSelNewDeviceState:
@@ -679,7 +830,7 @@ static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t 
         d = pm_from_ref(arg);
         if (!d)
             break;
-        d->bits &= ~(uint32_t)(PM_MANAGED | PM_DISPLAY | PM_DIMMED);
+        d->bits &= ~(uint32_t)(PM_MANAGED | PM_DISPLAY | PM_DIMMED | PM_RESTING);
         if (d->table)
             (void)PoolDeallocate(d->table);
         d->table = 0;
@@ -697,7 +848,7 @@ static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t 
             return kPMNoDeviceErr;
         }
         if (a->selector == kPMSelMakeUsable) {
-            d->bits &= ~(uint32_t)PM_IDLE;
+            d->idlePolls = 0;
             pm_wake(d);
             pm_display_restart();
         } else if (a->selector == kPMSelDisable) {
@@ -713,38 +864,38 @@ static PMStatus pm_request(const PMAPIMessage *a, PMControlBlock *mcb, uint32_t 
         return kPMNoErr;
 
     case kPMSelRestart:
-        return pm_platform_call(PM_PLATFORM_RESTART);
+        return pm_halt(PM_PLATFORM_RESTART);
 
     case kPMSelEnterIdleState:
         if (arg == kPMIdleStateKindShutdown)
-            return pm_platform_call(PM_PLATFORM_SHUTDOWN);
-        if (arg == kPMIdleStateKindSleep)
-            return pm_platform_call(PM_PLATFORM_SLEEP);
+            return pm_halt(PM_PLATFORM_SHUTDOWN);
+        if (arg == kPMIdleStateKindSleep) {
+            if (!g.asleep)
+                pm_sleep(PM_WAKE_HOLD_MS);
+            return kPMNoErr;
+        }
         return arg == kPMIdleStateKindHibernate ? kPMUnimpErr : kPMParamErr;
 
     case kPMSelGetSetting:
         if (arg >= kPMSettingCount)
             return kPMParamErr;
         *reply = g.settings[arg];
-        *hasReply = 1;
         return kPMNoErr;
 
     case kPMSelSetSetting:
         return pm_set_setting(arg, a->u.value[1]);
 
-    case kPMSelUserActivity:
+    case kPMSelUserActivity: /* F-65: answers with data */
         if (arg >= kPMActivityKinds)
             return kPMParamErr;
         pm_user_activity(arg);
         *reply = AbsoluteToTicks(g.lastActivity[arg].hi, g.lastActivity[arg].lo);
-        *hasReply = 1;
         return kPMNoErr;
 
     case kPMSelGetLastActivity:
         if (arg >= kPMActivityKinds)
             return kPMParamErr;
         *reply = AbsoluteToTicks(g.lastActivity[arg].hi, g.lastActivity[arg].lo);
-        *hasReply = 1;
         return kPMNoErr;
 
     default:
@@ -824,13 +975,18 @@ static void pm_admin_message(PMControlBlock *mcb)
 static void pm_api_message(PMControlBlock *mcb)
 {
     PMStatus result = -1;
-    uint32_t reply = 0;
-    int hasReply = 0;
-    if (mcb->contentsSize == sizeof(PMAPIMessage))
-        result = pm_request((const PMAPIMessage *)mcb->contents, mcb, &reply, &hasReply);
-    else
+    uint32_t reply = 0, selector = 0;
+    if (mcb->contentsSize == sizeof(PMAPIMessage)) {
+        const PMAPIMessage *a = (const PMAPIMessage *)mcb->contents;
+        selector = a->selector;          /* read first: a state table is received over the request */
+        result = pm_request(a, mcb, &reply);
+    } else {
         PM_ASSERT_FAILED("sizeof(APIMessage) == mcb->messageContentsSize");
-    (void)ReplyToMessage(mcb->message, result, hasReply ? &reply : 0, hasReply ? 4u : 0u);
+    }
+    /* A client is never left waiting: if it has no room for the word, the kernel refuses the reply and the
+     * status goes alone. */
+    if (result != 0 || !PM_SELECTOR_HAS_DATA(selector) || ReplyToMessage(mcb->message, result, &reply, 4u) != 0)
+        (void)ReplyToMessage(mcb->message, result, 0, 0);
 }
 
 /* ---- the server task ------------------------------------------------------------------------------ */
@@ -880,6 +1036,12 @@ static void pm_event(uint32_t event, void *object, PMStatus status)
             pm_display_expired();
         }
         break;
+    case PM_EV_IDLE:
+        if ((uint32_t)(uintptr_t)object == g.idle.generation) {
+            g.idle.armed = 0;
+            pm_idle_expired();
+        }
+        break;
     case kPMUserActivityNotice:          /* from InputDevices, straight to the queue */
         pm_user_activity(kPMUserActivity);
         break;
@@ -892,6 +1054,7 @@ static void pm_start_receiving(void)
 {
     g.settings[kPMSettingIdleKind] = kPMIdleStateKindSleep;
     UpTime(&g.periodStart);
+    g.idleStart = g.periodStart;
     g.admin.event = PM_EV_ADMIN;
     g.admin.types = kPMAMPMessageType;
     g.api.event = PM_EV_API;

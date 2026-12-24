@@ -72,6 +72,8 @@ A first version of the helper gave up after two minutes with the Finder's messag
 - **`goldenpatch` op `shutdown_helper_install`:** the two files in "Mac OS Folder".
 - **Unit tests:** `unit_shutdown_helper_host` (made-up list of programs and Apple event calls) and `shutfnd_*` (the new Finder code, run under `qemu-ppc`).
 
+**Changed 2026-12-23 (B4 batch 15, not yet tried on a machine):** Cancel now ends the request completely, for Shut Down and Restart: the Mac stays on, and quitting the last program later no longer switches it off. This differs from System 7.5.5 (section 2.5) on purpose (owner decision). The helper pings the asked program and watches its dialog windows ([development log](../history/development-log/2026-12.md)). The text above and the runs below describe batch 13's helper.
+
 **Not covered.** A program that switches the Mac off by itself (`ShutDwnStart`, `ShutDwnPower`), for example the Restart button of an installer, still does so at once.
 
 ## 4. Verification Matrix

@@ -184,13 +184,17 @@ static void test_prefs(void)
     CHECK(n < (int)sizeof text);
     sm_prefs_parse(text, n, &q);
     CHECK(q.page == 2 && q.show == 0 && q.main == 100 && q.balance == 50 && q.mute == 0 && q.alert == 100);
-    CHECK(q.depth == -1 && q.bw == -1);
-    p.depth = 32, p.bw = 1; /* the longest file */
+    CHECK(q.depth == -1 && q.bw == -1 && q.rate == -1); /* a file from before "rate=" */
+    p.depth = 32, p.bw = 1, p.rate = 44; /* the longest file */
     p.page = kPages - 1, p.show = 1, p.main = p.balance = p.alert = 100, p.mute = 1;
     n = sm_prefs_format(text, &p);
     CHECK(n < (int)sizeof text);
     sm_prefs_parse(text, n, &q);
-    CHECK(q.depth == 32 && q.bw == 1);
+    CHECK(q.depth == 32 && q.bw == 1 && q.rate == 44);
+    parse("rate=22\r", &p);
+    CHECK(p.rate == 22);
+    parse("rate=45\r", &p);
+    CHECK(p.rate == -1);
     parse("depth=33\rbw=2\r", &p);
     CHECK(p.depth == -1 && p.bw == -1);
 }

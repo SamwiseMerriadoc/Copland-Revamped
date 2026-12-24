@@ -1,0 +1,9 @@
+{
+  "elf": "build/pef/sleep_helper.ppc.o",
+  "out_pef": "build/pef/SleepHelper.pef",
+  "main": "SleepHelperMain",
+  "imports": {
+    "PMEnterIdleState": "Power"
+  },
+  "exports": []
+}

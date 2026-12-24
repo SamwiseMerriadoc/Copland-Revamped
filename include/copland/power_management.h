@@ -59,6 +59,13 @@ enum {
     kPMSelGetLastActivity               /* u.value[0] = activity kind; 4-byte reply, in ticks */
 };
 
+/* The selectors the server answers with a word of data when it succeeds; every other answer is a status
+ * alone. A sender must give room for the word: the kernel refuses a longer reply and the sender waits for
+ * ever. The server replies by this list and both host tests read it. */
+#define PM_SELECTOR_HAS_DATA(s) \
+    ((s) == kPMSelMonitorUsage || (s) == kPMSelNotifyStateChange || (s) == kPMSelManageDeviceState || \
+     (s) == kPMSelGetSetting || (s) == kPMSelUserActivity || (s) == kPMSelGetLastActivity)
+
 typedef struct PMAPIMessage {
     uint32_t selector;                  /* +0 */
     union {

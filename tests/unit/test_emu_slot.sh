@@ -65,10 +65,10 @@ rc=$?
 check "command exit status passes through" 7 "$rc"
 check "free tool takes slot 1 / :51" "1 :51" "$out"
 
-# 3. four concurrent holders, three slots
+# 3. four concurrent holders, three slots (--slots 3)
 n=1
 while [ "$n" -le 4 ]; do
-    sh "$TOOL" -- sh -c "$HOLD" sh "$T/h$n" >/dev/null 2>"$T/h$n.err" &
+    sh "$TOOL" --slots 3 -- sh -c "$HOLD" sh "$T/h$n" >/dev/null 2>"$T/h$n.err" &
     eval "P$n=\$!"
     PIDS="$PIDS $!"
     n=$((n + 1))
@@ -102,16 +102,16 @@ for n in 1 2 3 4; do
 done
 kill -9 "$VICTIM"
 sleep 0.5
-got=$(sh "$TOOL" -- sh -c 'echo $COPLAND_EMU_SLOT' 2>/dev/null)
+got=$(sh "$TOOL" --slots 3 -- sh -c 'echo $COPLAND_EMU_SLOT' 2>/dev/null)
 check "after kill -9 of the slot-2 holder the next run gets slot 2" 2 "$got"
 
 # 5. --wait picks up a slot when one frees
-sh "$TOOL" -- sh -c "$HOLD" sh "$T/h5" >/dev/null 2>&1 &     # takes the freed slot 2 again: all three held
+sh "$TOOL" --slots 3 -- sh -c "$HOLD" sh "$T/h5" >/dev/null 2>&1 &     # takes the freed slot 2 again: all three held
 PIDS="$PIDS $!"
 wait_for "$T/h5" 5 || fail "wait: filler holder did not start"
 sh "$TOOL" --status 2>&1 | grep -c HELD >"$T/held.n"
 check "all three slots held before the waiter starts" 3 "$(cat "$T/held.n")"
-sh "$TOOL" --wait 20 -- sh -c 'echo $COPLAND_EMU_SLOT' >"$T/w.out" 2>/dev/null &
+sh "$TOOL" --slots 3 --wait 20 -- sh -c 'echo $COPLAND_EMU_SLOT' >"$T/w.out" 2>/dev/null &
 WP=$!
 PIDS="$PIDS $WP"
 sleep 2
@@ -124,6 +124,22 @@ wait "$WP"
 wrc=$?
 check "--wait: waiter ran after a slot freed (exit 0)" 0 "$wrc"
 check "--wait: waiter got the freed slot 3" 3 "$(cat "$T/w.out")"
+for p in $PIDS; do kill -9 "$p" 2>/dev/null; done
+PIDS=
+sleep 0.5
+
+# 5b. the default is six slots, on :51 to :56; a seventh holder gets exit 3
+n=1
+while [ "$n" -le 6 ]; do
+    sh "$TOOL" -- sh -c "$HOLD" sh "$T/d$n" >/dev/null 2>&1 &
+    PIDS="$PIDS $!"
+    wait_for "$T/d$n" 5 || fail "default: holder $n did not start"
+    n=$((n + 1))
+done
+slots=$(cat "$T"/d[1-6] 2>/dev/null | sort | tr '\n' ',')
+check "default: six holders on :51 to :56" "1 :51,2 :52,3 :53,4 :54,5 :55,6 :56," "$slots"
+sh "$TOOL" -- true >/dev/null 2>&1
+check "default: the seventh holder gets exit 3" 3 $?
 for p in $PIDS; do kill -9 "$p" 2>/dev/null; done
 PIDS=
 sleep 0.5
@@ -165,7 +181,7 @@ sleep 1
 sh "$TOOL" --status >"$T/status2.txt" 2>&1
 check "unmanaged: two slots held" 2 "$(grep -c HELD "$T/status2.txt")"
 check "--status lists the unmanaged emulator" 1 "$(grep -c 'pid 4242  dingusppc' "$T/status2.txt")"
-sh "$TOOL" -- true >"$T/u.out" 2>&1
+sh "$TOOL" --slots 3 -- true >"$T/u.out" 2>&1
 check "unmanaged dingusppc + 2 held with --slots 3: third holder gets exit 3" 3 $?
 grep -q 4242 "$T/u.out" && pass "the refusal names the unmanaged PID" || fail "refusal does not name PID 4242" "$(cat "$T/u.out")"
 for p in $PIDS; do kill -9 "$p" 2>/dev/null; done

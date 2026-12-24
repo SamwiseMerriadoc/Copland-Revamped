@@ -233,11 +233,11 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
  * 999 / 1001 / 2756 @ 6899163). Golden-path validation refuses a non-canonical PEF
  * before any work runs. */
 #define CANONICAL_68K_VECTORS_SHA256 \
-    "56a4289b192ca850f8a76f732df50f6be035244f2e4fdc8fff1bbf0b82f8c1ee"
+    "46e56501af4dd71d1d887951e07a6483ef31b167abe51bee7172439ce8616b1e"
 #define CANONICAL_GESTALT_HW_SHA256 \
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \
-    "6432923d6dec8ae44ee3430b4d6ff2bd2b0a1af33ce2ca2fdd5ceaf31ae88bc6"
+    "bf25a6c1bf7c1b7c2d7e32f674e2fe2f634efbb8fde3a83a78bd3434753ca022"
 
 /* Rule 15 for end-user builds: their output must never land among the goldens (as enduserpatch). */
 static void refuse_golden_dir(const char *dst)

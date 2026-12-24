@@ -117,6 +117,7 @@ extern char      *CStrNCopy(char *dst, const char *src, uint32_t max);
 extern uint32_t   DFMReportInitStatus(uint32_t serviceCategory, uint32_t status);
 extern void       AMPGetMessageType(void *messageContents, uint32_t *messageType);
 extern BSOSStatus PMMonitorUsage(BSRegEntryID *device, BSObjectID adminObject, void *refCon, uint32_t *newRef);
+extern BSOSStatus PMStopMonitoring(void *ref);      /* not among D11E4's 60: a device that goes away */
 
 /* ------------------------------------------------------------------------------------------------
  * Helpers
@@ -155,8 +156,13 @@ static void BSDebugMsg(const char *msg)
 
 /* Call a CFM TVector (another fragment's routine) with up to seven argument words: r2 is switched
  * to the callee's TOC and restored. 64-byte frame: linkage 0..23, parameter area 24..55, LR at 56. */
-uint32_t BSCallTVector(const void *tv, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f,
-                       uint32_t g);
+#ifdef BS_HOST_TEST
+typedef uintptr_t BSWord;              /* the host test calls its made-up plug-ins with host pointers */
+#else
+typedef uint32_t BSWord;
+#endif
+uint32_t BSCallTVector(const void *tv, BSWord a, BSWord b, BSWord c, BSWord d, BSWord e, BSWord f, BSWord g);
+#ifndef BS_HOST_TEST
 __asm__(
     "    .text\n"
     "    .align 2\n"
@@ -185,8 +191,9 @@ __asm__(
     "    mtlr  0\n"
     "    blr\n"
     "    .size BSCallTVector,.-BSCallTVector\n");
+#endif
 
-#define BS_W(x) ((uint32_t)(uintptr_t)(x))
+#define BS_W(x) ((BSWord)(uintptr_t)(x))
 #define BSCALL0(tv)                      BSCallTVector((tv), 0, 0, 0, 0, 0, 0, 0)
 #define BSCALL1(tv, a)                   BSCallTVector((tv), BS_W(a), 0, 0, 0, 0, 0, 0)
 #define BSCALL2(tv, a, b)                BSCallTVector((tv), BS_W(a), BS_W(b), 0, 0, 0, 0, 0)
@@ -220,6 +227,11 @@ static uint32_t         gBSStoreCount;         /* data+0x311C */
 static uint32_t         gBSStoreIDCounter;     /* data+0x3120 */
 static BSConnListHead   gBSConnections;        /* data+0x3128 BSMasterStoreConnectionList */
 static uint32_t         gBSConnectionCount;    /* data+0x3138 */
+/* A device that goes away (DEVIATION, plug and play: D11E4 has no handler for "removed"). */
+static uint32_t         gBSActive;             /* tasks inside a connection request; atomic, no lock */
+static uint32_t         gBSSweeper;            /* 1 while the 'BSGN' task runs */
+static uint32_t         gBSGoneCount;          /* gone Stores whose record is still on the master list */
+static BSStore         *gBSDead;               /* deleted records; the family server frees them */
 static struct {                                /* data+0x3140 BSSC receive buffer */
     BSMessageControlBlock mcb;
     uint8_t               body[0x100];
@@ -243,6 +255,31 @@ const BSFamilyDescription TheFamilyDescription = {
     0U, { 0 }
 };
 
+/* DevN event word and answers (Apple's DeviceNotify.h), and our bits in BSStore.flags. */
+#define kBSEventRemoved     0x00000001U
+#define kBSEventSoftRequest 0x80000000U
+#define kBSAnswerGranted    0U
+#define kBSAnswerDenied     2U
+#define kBSStoreGone        0x01U      /* the device has left: no I/O, no plug-in call except Cleanup */
+#define kBSStoreInNR        0x02U      /* regEntry is a live Name Registry entry */
+#define kBSStoreMapped      0x04U      /* the mapping plug-in's Init succeeded */
+#define kBSStoreDying       0x08U      /* one task has claimed the record for deletion */
+#define kBSStoreAsked       0x10U      /* scratch mark while answering "may I remove this?" */
+#define kBSStoreIdleSeen    0x20U      /* gone and idle at the last sweep */
+#define kBSTimeoutErr       (-2415)    /* kernelTimeoutErr (Errors.h of the DDK 0.4) */
+#define kBSTickMs           1000       /* how often a waiting request looks for a gone device */
+#define kBSGoneTicks        10U        /* ticks the real completion still has before we give up on it */
+
+/* Who meets whom: the expert alone sets kBSStoreGone; one 'BSGN' task alone deletes gone records; the
+ * family server frees their memory (only it uses iterators). gBSStores.lock guards flags, numConnections,
+ * busy and the Store lists. The accept proc path takes no lock (page-ins come through it: a lock holder
+ * that faults would wait for ever; D11E4 locks nothing there): gBSActive is atomic, raised first. A client
+ * connection is counted off only after DeleteObject, so no new message can arrive for it. An accept proc
+ * entered before that and not yet counted is waited out: a record is deleted only when two sweeps, a
+ * DelayFor(1000) apart, both find it idle with gBSActive 0. This rests on an accept proc needing less than
+ * a second from its entry to raising the count. Completions have no task of their own: each waiting task
+ * runs its own queue. */
+
 /* Forward declarations (internal routines keep D11E4's names). */
 static BSOSStatus      BSMPIStartTask(void *param);
 static BSOSStatus      ExpertHandleStoreStateChange(void *param);
@@ -252,6 +289,17 @@ static void            ReinitializeStore(BSStore *store);
 static BSStore        *CreateStore(const char *storeID);
 static BSStore        *FindStoreByID(const char *storeID);
 static BSStore        *FindStoreByRef(const BSRegEntryID *ref);
+static void            BSSetStoreFlags(BSStore *store, uint32_t set);
+static uint32_t        BSStoreGone(const BSStore *store);
+static void            BSAdd(uint32_t *count, uint32_t delta);
+static void            BSActiveAdd(uint32_t delta);
+static BSOSStatus      BSSweeperTask(void *param);
+static void            BSStartSweeper(void);
+static void            BSStopMonitoringStore(BSStore *store, uint32_t onlyIfGone);
+static void            BSSweepGoneStores(void);
+static void            BSReapDeadStores(void);
+static BSOSStatus      RemoveMappingPlugIn(BSStore *store);
+static void            RemoveChildFromParents(BSStore *store);
 static BSOSStatus      RemoveStore(BSStore *store);
 static void            BSCreateStoreID(char *outID);
 static BSOSStatus      BSNameRegistryStoreInsert(BSStore *store);
@@ -280,10 +328,11 @@ const void *BSD11E4EntryPoints[] = {
     (const void *)DoFamilyServer,               /* 4 'BSFS' */
     (const void *)DoStoreConnServer,            /* 5 'BSSC' */
     (const void *)BSStoreConnAccept,            /* 6 accept proc */
-    (const void *)BSStoreConnAcceptException    /* 7 accept exception handler */
+    (const void *)BSStoreConnAcceptException,   /* 7 accept exception handler */
+    (const void *)BSSweeperTask                 /* 8 'BSGN' (ours) */
 };
 enum { kTV_MPIStartTask, kTV_StoreStateChange, kTV_ExpertTask, kTV_SetupStoreTask, kTV_FamilyServer,
-       kTV_StoreConnServer, kTV_StoreConnAccept, kTV_StoreConnAcceptException };
+       kTV_StoreConnServer, kTV_StoreConnAccept, kTV_StoreConnAcceptException, kTV_SweepTask };
 
 /* ================================================================================================
  * BSExpert.c (code+0x0000..0x2128)
@@ -330,7 +379,7 @@ static BSPlugInList *GetPlugInList(BSRegEntryID *device)
         /* DEVIATION: D11E4 then branches to a cleanup that frees the not-yet-allocated list. */
         return 0;
     }
-    count = size / 8U;
+    count = size / (uint32_t)sizeof(BSDriverPtr);     /* 8, as D11E4 divides (more on a test host) */
     list = (BSPlugInList *)PoolAllocateDefault(sizeof(BSPlugInList), 1);
     if (list == 0) {
         BSAssert("thePlugInList != 0", 0, kBSExpertFile, 181);
@@ -420,6 +469,7 @@ static BSOSStatus AttachMappingPlugIn(BSStore *store, BSMappingPlugIn *plugIn)
     BlockMoveData(&plugIn->ops, &store->mappingOps, sizeof(BSStoreMappingOps));
     err = (BSOSStatus)BSCALL1(store->mappingOps.Init, store);
     if (err == 0) {
+        BSSetStoreFlags(store, kBSStoreMapped);
         ReinitializeStore(store);
         err = 0;
     }
@@ -554,9 +604,11 @@ static BSOSStatus ExpertHandleInternalNode(BSRegEntryID *device, BSPlugInList *p
             parent->children[parent->numChildren] = child;
             parent->numChildren++;
         }
+        BSAdd(&child->busy, 1U);
         err = CreateTask(BS_FOURCC('B', 'S', 'D', 'X'), CurrentKernelProcessID(), BSD11E4EntryPoints[kTV_SetupStoreTask],
                          p, 0, 0x2000U, 0, 0U, &task);
         if (err != 0) {
+            BSAdd(&child->busy, 0xFFFFFFFFU);
             BSAssert(kBSNoErr, 0, kBSExpertFile, 0x239);
             BSAssert(kBSNoErr, "failed_CreateTask", kBSExpertFile, 0x239);
             return err;
@@ -591,9 +643,11 @@ static BSOSStatus ExpertHandleNewDeviceNode(BSRegEntryID *device, BSPlugInList *
     p->store = store;
     p->plugIns = plugIns;
     p->device = *device;
+    BSAdd(&store->busy, 1U);
     err = CreateTask(BS_FOURCC('B', 'S', 'D', 'X'), CurrentKernelProcessID(), BSD11E4EntryPoints[kTV_SetupStoreTask],
                      p, 0, 0x2000U, 0, 0U, &task);
     if (err != 0) {
+        BSAdd(&store->busy, 0xFFFFFFFFU);
         BSAssert(kBSNoErr, 0, kBSExpertFile, 0x270);
         BSAssert(kBSNoErr, "failed_CreateTask", kBSExpertFile, 0x270);
     }
@@ -608,13 +662,15 @@ static BSOSStatus ExpertHandleStoreStateChange(void *param)
     BSStore        *store = msg->store;
     uint32_t        ref = 0, result;
 
-    if (store->curState == kBSStateOffline && msg->state != 0) {
+    if (store->curState == kBSStateOffline && msg->state != 0 && !BSStoreGone(store)) {
         ReinitializeStore(store);
         BSNameRegistryStoreInsert(store);
-        if (store->isFilesystem) {
+        if (BSStoreGone(store)) {
+            BSNameRegistryStoreRemove(store);
+        } else if (store->isFilesystem) {
             result = DevNNotifyThatThisChanged(BS_FOURCC('f', 'i', 'l', 'e'), 0U, &store->regEntry,
                                                gBSNotificationObject, &ref, 0);
-            while (result == 1U) {
+            while (result == 1U && !BSStoreGone(store)) {
                 DelayFor(1000);
                 result = DevNNotifyThatThisChanged(BS_FOURCC('f', 'i', 'l', 'e'), 0U, &store->regEntry,
                                                    gBSNotificationObject, &ref, 0);
@@ -624,6 +680,7 @@ static BSOSStatus ExpertHandleStoreStateChange(void *param)
         }
     }
     PoolDeallocate(msg);
+    BSAdd(&store->busy, 0xFFFFFFFFU);
     return 0;
 }
 
@@ -642,6 +699,181 @@ typedef struct BSAdminMessage {
     uint32_t      pad[2];
     uint32_t      result;       /* +28 cleared before the reply */
 } BSAdminMessage;
+
+/* The record of a live (not gone) Store that is on the master list; lock held. */
+static BSStore *BSLiveStoreLocked(const BSStore *store)
+{
+    BSStore *s;
+
+    for (s = gBSStores.head; s != 0; s = s->next) {
+        if (s == store) {
+            return (s->flags & kBSStoreGone) == 0U ? s : 0;
+        }
+    }
+    return 0;
+}
+
+/* Is this the Name Registry entry of a Store that has gone? */
+static BSBoolean BSEntryGone(const BSRegEntryID *device)
+{
+    BSStore  *s;
+    BSBoolean gone = 0;
+
+    if (BeginLockedSection(&gBSStores.lock) == 0) {
+        for (s = gBSStores.head; s != 0; s = s->next) {
+            if ((s->flags & kBSStoreGone) != 0U && RegEntryRefIsEqual(&s->regEntry, device) == 1) {
+                gone = 1;
+            }
+        }
+        EndLockedSection(&gBSStores.lock);
+    }
+    return gone;
+}
+
+/* The live Store a DevN event names: its own Name Registry entry, or (a hardware node, as "added" names
+ * one) the physical Store built on it. Lock held. */
+static BSStore *BSFindDeviceLocked(const BSRegEntryID *device)
+{
+    BSStore *s;
+
+    for (s = gBSStores.head; s != 0; s = s->next) {
+        if ((s->flags & kBSStoreGone) == 0U && RegEntryRefIsEqual(&s->regEntry, device) == 1) {
+            return s;
+        }
+    }
+    for (s = gBSStores.head; s != 0; s = s->next) {
+        if ((s->flags & kBSStoreGone) == 0U && s->isPhysical && s->numComponents != 0U &&
+            RegEntryRefIsEqual(&s->components[0]->sourceNode, device) == 1) {
+            return s;
+        }
+    }
+    return 0;
+}
+
+/* Set `bit` on a Store and on every Store that has a parent with it. The master list and parents[] are
+ * used, not children[]: a Store that still waits for a component is in no child list. Lock held. */
+static void BSSpreadLocked(BSStore *top, uint32_t bit)
+{
+    BSStore *s;
+    uint32_t i, changed = 1;
+
+    top->flags |= bit;
+    while (changed != 0U) {
+        changed = 0;
+        for (s = gBSStores.head; s != 0; s = s->next) {
+            for (i = 0; i < s->numParents && (s->flags & bit) == 0U; i++) {
+                if ((s->parents[i]->flags & bit) != 0U) {
+                    s->flags |= bit;
+                    changed = 1;
+                }
+            }
+        }
+    }
+}
+
+/* "May I remove this?": denied while the Store or a descendant has a client. */
+static uint32_t ExpertHandleRemovalQuestion(const BSRegEntryID *device)
+{
+    BSStore *store, *s;
+    uint32_t answer = kBSAnswerGranted;
+
+    if (BeginLockedSection(&gBSStores.lock) != 0) {
+        return kBSAnswerDenied;
+    }
+    store = BSFindDeviceLocked(device);
+    if (store != 0) {
+        BSSpreadLocked(store, kBSStoreAsked);
+        for (s = gBSStores.head; s != 0; s = s->next) {
+            if ((s->flags & kBSStoreAsked) != 0U) {
+                if (s->numConnections > (s->partitioned ? 1U : 0U)) {
+                    answer = kBSAnswerDenied;
+                }
+                s->flags &= ~kBSStoreAsked;
+            }
+        }
+    }
+    EndLockedSection(&gBSStores.lock);
+    return answer;
+}
+
+static void BSUnlinkGoneLocked(BSStore *store)
+{
+    BSStore **link;
+    uint32_t  p, c;
+
+    for (link = &gBSStores.nrHead; *link != 0; link = &(*link)->nrNext) {
+        if (*link == store) {
+            *link = store->nrNext;
+            store->nrNext = 0;
+            break;
+        }
+    }
+    for (p = 0; p < store->numParents; p++) {
+        BSStore *parent = store->parents[p];
+        if ((parent->flags & kBSStoreGone) != 0U) {
+            continue;                              /* goes with it */
+        }
+        for (c = 0; c < parent->numChildren; c++) {
+            if (parent->children[c] == store) {
+                parent->numChildren--;
+                for (; c < parent->numChildren; c++) {
+                    parent->children[c] = parent->children[c + 1U];
+                }
+                parent->children[c] = 0;
+                break;
+            }
+        }
+    }
+}
+
+/* "Removed": the device is gone. Nothing is sent to the file system ('file'): D11E4's FileManagerCore
+ * only understands "added". */
+static void ExpertHandleRemoval(const BSRegEntryID *device)
+{
+    BSStore     *store, *s;
+    BSRegEntryID entry;
+
+    if (BeginLockedSection(&gBSStores.lock) != 0) {
+        return;
+    }
+    store = BSFindDeviceLocked(device);
+    if (store != 0) {
+        BSSpreadLocked(store, kBSStoreGone);
+        gBSGoneCount = 0;
+        for (s = gBSStores.head; s != 0; s = s->next) {
+            if ((s->flags & kBSStoreGone) != 0U) {
+                gBSGoneCount++;
+                BSUnlinkGoneLocked(s);
+            }
+        }
+    }
+    EndLockedSection(&gBSStores.lock);
+    if (store == 0) {
+        BSStartSweeper();                          /* unknown, or removed before */
+        return;
+    }
+    /* Out of the Name Registry at once. No record pointer is used outside the lock: a record may be
+     * deleted by another task meanwhile. A setup task that is still inserting removes its own entry. */
+    for (;;) {
+        if (BeginLockedSection(&gBSStores.lock) != 0) {
+            break;
+        }
+        for (s = gBSStores.head; s != 0; s = s->next) {
+            if ((s->flags & (kBSStoreGone | kBSStoreInNR)) == (kBSStoreGone | kBSStoreInNR)) {
+                s->flags &= ~kBSStoreInNR;
+                BlockMoveData(&s->regEntry, &entry, sizeof(BSRegEntryID));
+                break;
+            }
+        }
+        EndLockedSection(&gBSStores.lock);
+        if (s == 0) {
+            break;
+        }
+        RegDeleteEntry(0U, &entry, 0U);
+    }
+    BSStopMonitoringStore(0, 1U);
+    BSStartSweeper();
+}
 
 static BSOSStatus BSExpertTask(void *param)
 {
@@ -662,7 +894,9 @@ static BSOSStatus BSExpertTask(void *param)
                 continue;
             }
             if (type == 1U) {
-                if (am->event == 0U) {
+                /* DEVIATION (plug and play): a Store's own "added" may be handled after its device has
+                 * gone; its entry is no longer there to be read. */
+                if (am->event == 0U && !BSEntryGone(am->device)) {
                     BSPlugInList *plugIns = GetPlugInList(am->device);
                     if (plugIns != 0) {
                         if (plugIns->numPartitioning == 0U) {
@@ -672,13 +906,34 @@ static BSOSStatus BSExpertTask(void *param)
                         }
                     }
                 }
+                /* DEVIATION (plug and play): D11E4 and the rebuild until now answered "granted" to
+                 * everything and did nothing on "removed". */
                 am->result = 0;
+                if (am->event == (kBSEventRemoved | kBSEventSoftRequest)) {
+                    am->result = ExpertHandleRemovalQuestion(am->device);
+                } else if (am->event == kBSEventRemoved) {
+                    ExpertHandleRemoval(am->device);
+                }
                 ReplyToMessage(mcb.message, 0, 0, 0);
                 DFMReportInitStatus(BS_FOURCC('b', 'l', 'o', 'k'), 0U);
             } else if (type == 2U) {
                 if (am->subType == 1U) {
                     BSStore *store = (BSStore *)am->refCon;
-                    ReplyToMessage(mcb.message, 0, &store->ioRequestCount, 4U);
+                    BSStore *live = 0;
+                    uint32_t count = 0;
+                    /* DEVIATION (plug and play): a poll may name a record that has been deleted. */
+                    if (BeginLockedSection(&gBSStores.lock) == 0) {
+                        live = BSLiveStoreLocked(store);
+                        if (live != 0) {
+                            count = live->ioRequestCount;
+                        }
+                        EndLockedSection(&gBSStores.lock);
+                    }
+                    if (live != 0) {
+                        ReplyToMessage(mcb.message, 0, &count, 4U);
+                    } else {
+                        ReplyToMessage(mcb.message, kBSErrIOFailed, 0, 0);
+                    }
                 }
             }
         } else {
@@ -688,8 +943,22 @@ static BSOSStatus BSExpertTask(void *param)
             if (copy->selector == 1U) {
                 ExpertHandleStoreStateChangeRequest(copy);
             } else if (copy->selector == 2U) {
-                CreateTask(BS_FOURCC('B', 'S', 'S', 'T'), CurrentKernelProcessID(),
-                           BSD11E4EntryPoints[kTV_StoreStateChange], copy, 0, 0x2000U, 0, 0U, &task);
+                BSStore *live = 0;
+                /* DEVIATION (plug and play): no task for a Store that is gone; hold it for the task. */
+                if (BeginLockedSection(&gBSStores.lock) == 0) {
+                    live = BSLiveStoreLocked(copy->store);
+                    if (live != 0) {
+                        live->busy++;
+                    }
+                    EndLockedSection(&gBSStores.lock);
+                }
+                if (live == 0) {
+                    PoolDeallocate(copy);
+                } else if (CreateTask(BS_FOURCC('B', 'S', 'S', 'T'), CurrentKernelProcessID(),
+                                      BSD11E4EntryPoints[kTV_StoreStateChange], copy, 0, 0x2000U, 0, 0U,
+                                      &task) != 0) {
+                    BSAdd(&live->busy, 0xFFFFFFFFU);
+                }
             }
         }
     }
@@ -761,16 +1030,32 @@ static BSOSStatus SelectAndAttachPartitioningPlugIn(BSRegEntryID *device, BSPart
     return err;
 }
 
+static BSOSStatus SetupStore(BSSetupStoreParam *p);
+
 static BSOSStatus SetupStoreTask(void *param)
 {
     BSSetupStoreParam *p = (BSSetupStoreParam *)param;
+    BSStore           *store = p->store;
+    BSOSStatus         err = SetupStore(p);
+
+    BSStopMonitoringStore(store, 1U);          /* gone while it was being registered */
+    BSAdd(&store->busy, 0xFFFFFFFFU);
+    return err;
+}
+
+/* D11E4's SetupStoreTask, which now also gives up when the device goes. */
+static BSOSStatus SetupStore(BSSetupStoreParam *p)
+{
     BSStore           *store = p->store;
     BSMappingPlugIn   *plugIn;
     uint32_t           ref = 0, result, i;
     BSOSStatus         err = 0;
 
+    if (BSStoreGone(store)) {
+        return 0;
+    }
     plugIn = SelectMappingPlugIn(store, p->plugIns->mapping);
-    if (plugIn == 0) {
+    if (plugIn == 0 || BSStoreGone(store)) {
         return 0;
     }
     if (AttachMappingPlugIn(store, plugIn) != 0) {
@@ -778,14 +1063,18 @@ static BSOSStatus SetupStoreTask(void *param)
         BSAssert(kBSNoErr, "failed_AttachMappingPlugIn", kBSExpertFile, 0x447);
         return 0;
     }
-    if (p->store->curState == kBSStateOffline) {
+    if (p->store->curState == kBSStateOffline || BSStoreGone(store)) {
         return 0;
     }
     BSNameRegistryStoreInsert(p->store);
+    if (BSStoreGone(store)) {
+        BSNameRegistryStoreRemove(store);
+        return 0;
+    }
     if (p->store->isFilesystem) {
         result = DevNNotifyThatThisChanged(BS_FOURCC('f', 'i', 'l', 'e'), 0U, &p->store->regEntry,
                                            gBSNotificationObject, &ref, 0);
-        while (result == 1U) {
+        while (result == 1U && !BSStoreGone(store)) {
             DelayFor(1000);
             result = DevNNotifyThatThisChanged(BS_FOURCC('f', 'i', 'l', 'e'), 0U, &p->store->regEntry,
                                                gBSNotificationObject, &ref, 0);
@@ -793,7 +1082,7 @@ static BSOSStatus SetupStoreTask(void *param)
     } else {
         DevNNotifyEvents(0U, &p->store->regEntry, gBSNotificationObject, &ref, 0);
     }
-    if (store->isPhysical) {
+    if (store->isPhysical && !BSStoreGone(store)) {
         for (i = 0; i < p->store->numComponents; i++) {
             err = PMMonitorUsage(&p->store->components[i]->sourceNode, gBSNotificationObject, p->store,
                                  &p->store->pmMonitorRef);
@@ -809,6 +1098,9 @@ static void ReinitializeStore(BSStore *store)
 {
     BSStoreMPIInfo info;
 
+    if (BSStoreGone(store)) {
+        return;
+    }
     BSCALL2(store->mappingOps.GetInfo, store, &info);
     store->curState = info.curState;
     BlockMoveData(&info.storeSize, store->storeSize, 8);
@@ -944,7 +1236,8 @@ static BSOSStatus BSStoreIteratorNextChildFunc(BSStoreIterator *it, BSRegEntryID
         it->child = it->store->children[it->childIndex];
     }
     *done = 0;
-    if (it->child == 0) {
+    if (it->child == 0 || BSStoreGone(it->child)) {
+        it->child = 0;
         return kBSIterNoMore;
     }
     BlockMoveData(&it->child->regEntry, out, sizeof(BSRegEntryID));
@@ -969,6 +1262,9 @@ static BSOSStatus BSStoreIteratorNextParentFunc(BSStoreIterator *it, BSRegEntryI
         it->parentIndex++;
         it->parent = it->store->parents[it->parentIndex];
     }
+    if (BSStoreGone(it->parent)) {
+        return kBSIterNoMore;
+    }
     BSIteratorStamp(it);
     BlockMoveData(&it->parent->regEntry, out, sizeof(BSRegEntryID));
     for (f = it->stack; f != 0; f = nf) {
@@ -984,7 +1280,7 @@ static BSOSStatus BSStoreIteratorEnterFunc(BSStoreIterator *it, BSRegEntryID *ou
     BSIteratorFrame *f;
     uint32_t         i;
 
-    if (it->child == 0 || it->child->numChildren == 0) {
+    if (it->child == 0 || it->child->numChildren == 0 || BSStoreGone(it->child)) {
         return kBSIterNoMore;
     }
     f = (BSIteratorFrame *)PoolAllocateDefault(sizeof(BSIteratorFrame), 0);
@@ -1041,6 +1337,10 @@ static BSOSStatus BSStoreIteratorRestartChildrenFunc(BSStoreIterator *it, BSRegE
         it->child = it->store->children[0];
         it->childIndex = 0;
     }
+    if (it->child == 0 || BSStoreGone(it->child)) {
+        it->child = 0;
+        return kBSIterNoMore;
+    }
     BlockMoveData(&it->child->regEntry, out, sizeof(BSRegEntryID));
     return 0;
 }
@@ -1052,6 +1352,9 @@ static BSOSStatus BSStoreIteratorRestartParentsFunc(BSStoreIterator *it, BSRegEn
     }
     it->parent = it->store->parents[0];
     it->parentIndex = 0;
+    if (BSStoreGone(it->parent)) {
+        return kBSIterNoMore;
+    }
     BlockMoveData(&it->parent->regEntry, out, sizeof(BSRegEntryID));
     return 0;
 }
@@ -1177,8 +1480,10 @@ static BSOSStatus BSWaitForNotification(BSNotifyQueue *q, int32_t timeout, BSIOR
     if (q->doneHead == 0) {
         void      *p1 = 0, *p2 = 0, *p3 = 0;
         BSOSStatus err = WaitOnKernelQueue(q->kernelQueue, &p1, &p2, &p3, timeout);
-        if (err == -2401 && timeout != kBSForever) {       /* -0x961: kernelTimeoutErr */
-            return -2401;
+        /* DEVIATION (plug and play): D11E4 compares -0x961 (-2401), which is kernelIncompleteErr ("the
+         * queue was deleted"), not the time-out; it never passes a time-out, so it did not matter there. */
+        if (err == kBSTimeoutErr && timeout != kBSForever) {
+            return kBSTimeoutErr;
         }
         if (err != 0) {
             BSAssert(kBSNoErr, 0, kBSNotificationFile, 0x14E);
@@ -1187,6 +1492,18 @@ static BSOSStatus BSWaitForNotification(BSNotifyQueue *q, int32_t timeout, BSIOR
             return err;
         }
         req = (BSIORequestBlock *)p1;
+        /* DEVIATION (plug and play): a completion may still arrive for a request that was finished
+         * with an error because its device had gone (BSAbandonGone). Only a request that is still
+         * pending on this queue is taken; a late one counts as a tick. */
+        {
+            BSIORequestBlock *b = q->head;
+            while (b != 0 && b != req) {
+                b = b->next;
+            }
+            if (b == 0) {
+                return kBSTimeoutErr;
+            }
+        }
         if (status != 0) {
             *status = (BSOSStatus)(uintptr_t)p3;
         }
@@ -1407,6 +1724,53 @@ static void DispatchFamilyMessage(BSMessageControlBlock *mcb)
     }
 }
 
+/* Free the records deleted by BSDestroyGoneStore. Only this task uses iterators, and it does so between
+ * two calls of this: an iterator that stood in a freed record goes back to the root. */
+static void BSReapDeadStores(void)
+{
+    BSStore *dead, *next;
+
+    if (gBSDead == 0 || BeginLockedSection(&gBSStores.lock) != 0) {
+        return;
+    }
+    dead = gBSDead;
+    gBSDead = 0;
+    EndLockedSection(&gBSStores.lock);
+    for (; dead != 0; dead = next) {
+        BSStoreIterator *it;
+        uint32_t         i;
+
+        next = dead->next;
+        for (it = gBSIterators; it != 0; it = it->next) {
+            BSIteratorFrame *f;
+            BSBoolean        inside = (BSBoolean)(it->store == dead || it->parent == dead);
+
+            for (f = it->stack; f != 0; f = f->prev) {
+                if (f->parent == dead) {
+                    inside = 1;
+                }
+            }
+            if (inside) {
+                while (it->stack != 0) {
+                    f = it->stack;
+                    it->stack = f->prev;
+                    PoolDeallocate(f);
+                }
+                it->store = 0;
+                it->parent = 0;
+                it->child = 0;
+                it->parentIndex = 0xFFFFFFFFU;
+            } else if (it->child == dead) {
+                it->child = 0;
+            }
+        }
+        for (i = 0; i < dead->numComponents; i++) {
+            PoolDeallocate(dead->components[i]);
+        }
+        PoolDeallocate(dead);
+    }
+}
+
 static BSOSStatus DoFamilyServer(void *param)
 {
     BSMessageControlBlock mcb;
@@ -1422,6 +1786,7 @@ static BSOSStatus DoFamilyServer(void *param)
              * after a failed receive. We skip it, as BSExpertTask does. */
             continue;
         }
+        BSReapDeadStores();
         DispatchFamilyMessage(&mcb);
     }
     return 0;
@@ -1436,6 +1801,9 @@ static BSOSStatus ServerBSStoreConnGetPartition(BSStore *store, uint32_t targetS
     BSPartitionDescriptor desc;
     BSOSStatus            err;
 
+    if (BSStoreGone(store)) {
+        return kBSErrIOFailed;
+    }
     if (store->partitioned != 1) {
         return kBSErrNotPartitioned;
     }
@@ -1448,6 +1816,9 @@ static BSOSStatus ServerBSStoreConnGetPartition(BSStore *store, uint32_t targetS
 
 static BSOSStatus ServerBSStoreConnSetPartitionInfo(BSStore *store, uint32_t entryNum, BSPartitionDescriptor *desc)
 {
+    if (BSStoreGone(store)) {
+        return kBSErrIOFailed;
+    }
     if (store->partitioned != 1) {
         return kBSErrNotPartitioned;
     }
@@ -1460,7 +1831,7 @@ static BSOSStatus ServerBSStoreConnClose(BSStoreConnection *conn)
 
     DeleteObject(conn->object);
     store = conn->store;
-    store->numConnections--;
+    BSAdd(&store->numConnections, 0xFFFFFFFFU);
     store->openMode = 0;
     RemoveStoreConnection(conn);
     ServerBSStoreConnFlush(store);
@@ -1474,6 +1845,9 @@ static BSOSStatus ServerBSStoreConnDeleteAndClose(BSStoreConnection *conn)
     BSStore *store = conn->store;
     uint32_t allowed = store->partitioned ? 2U : 1U;
 
+    if (BSStoreGone(store)) {
+        return kBSErrIOFailed;
+    }
     if (store->numChildren != 0) {
         return kBSErrStoreInUse;
     }
@@ -1494,6 +1868,9 @@ static BSOSStatus ServerBSStoreConnGetInfo(BSStoreConnection *conn, uint8_t *out
     BSUInt64       v;
     uint32_t       i;
 
+    if (BSStoreGone(store)) {
+        return kBSErrIOFailed;
+    }
     BlockZero(&info, sizeof(info));
     BSCALL2(store->mappingOps.GetInfo, store, &info);
     BlockMoveData(store->storeID, out, 12);
@@ -1536,6 +1913,9 @@ static BSOSStatus ServerBSStoreConnGoToAccessibilityState(BSStoreConnection *con
 {
     BSAccessibilityState cur = conn->store->curState;
 
+    if (BSStoreGone(conn->store)) {
+        return kBSErrIOFailed;
+    }
     if (state == kBSStateOffline) {
         return (cur == kBSStateOffline) ? 0 : DoOffline(conn);
     }
@@ -1631,6 +2011,7 @@ static void RemoveChildFromParents(BSStore *store)
 static BSOSStatus BSNameRegistryStoreRemove(BSStore *store)
 {
     BSOSStatus err = BeginLockedSection(&gBSStores.lock);
+    BSBoolean  registered;
 
     if (err != 0) {
         BSAssert(kBSNoErr, 0, kBSStoreLibFile, 0xE1);
@@ -1652,8 +2033,11 @@ static BSOSStatus BSNameRegistryStoreRemove(BSStore *store)
         }
     }
     store->nrNext = 0;
+    /* DEVIATION (plug and play): D11E4 deletes the entry whether or not the Store has one. */
+    registered = (BSBoolean)((store->flags & kBSStoreInNR) != 0U);
+    store->flags &= ~kBSStoreInNR;
     EndLockedSection(&gBSStores.lock);
-    return RegDeleteEntry(0U, &store->regEntry, 0U);
+    return registered ? RegDeleteEntry(0U, &store->regEntry, 0U) : 0;
 }
 
 static void OfflineParent(BSStore *store)
@@ -1675,13 +2059,20 @@ static BSBoolean OfflineStore(BSStore *store)
     uint32_t  i;
     BSBoolean physical;
 
-    if (store->numChildren != 0) {
-        for (i = 0; i < store->numChildren; i++) {
-            OfflineStore(store->children[i]);
+    /* DEVIATION (plug and play): D11E4 (code+0x5848..0x589C) does i++ after every child although
+     * deleting a logical child moves the next one down, so every second partition was skipped. */
+    i = 0;
+    while (i < store->numChildren) {
+        uint32_t before = store->numChildren;
+        OfflineStore(store->children[i]);
+        if (store->numChildren == before) {
+            i++;
         }
     }
     QuiesceStore(store);
-    BSCALL2(store->mappingOps.GotoState, store, 0);
+    if (!BSStoreGone(store)) {
+        BSCALL2(store->mappingOps.GotoState, store, 0);
+    }
     store->curState = kBSStateOffline;
     physical = (BSBoolean)(store->isPhysical != 0);
     if (physical) {
@@ -1746,6 +2137,209 @@ static void DeleteQuiescentStore(BSStore *store)
     RemoveStore(store);
 }
 
+/* ---- a device that has gone (DEVIATION, plug and play) ----------------------------------------- */
+static uint32_t BSStoreGone(const BSStore *store)
+{
+    return store->flags & kBSStoreGone;
+}
+
+/* Add to a count that several tasks change (delta 0xFFFFFFFF takes one away). */
+static void BSAdd(uint32_t *count, uint32_t delta)
+{
+    if (BeginLockedSection(&gBSStores.lock) == 0) {
+        *count += delta;
+        EndLockedSection(&gBSStores.lock);
+    }
+}
+
+/* gBSActive without a lock: the accept proc may not take one. */
+static void BSActiveAdd(uint32_t delta)
+{
+#ifdef BS_HOST_TEST
+    gBSActive += delta;
+#else
+    uint32_t sum;
+    __asm__ volatile("    sync\n"
+                     "1:  lwarx  %0,0,%2\n"
+                     "    add    %0,%0,%3\n"
+                     "    stwcx. %0,0,%2\n"
+                     "    bne-   1b\n"
+                     "    isync"
+                     : "=&r"(sum), "+m"(gBSActive)
+                     : "r"(&gBSActive), "r"(delta)
+                     : "cc");
+#endif
+}
+
+static void BSSetStoreFlags(BSStore *store, uint32_t set)
+{
+    if (BeginLockedSection(&gBSStores.lock) == 0) {
+        store->flags |= set;
+        EndLockedSection(&gBSStores.lock);
+    }
+}
+
+/* The PowerServer stops asking for the usage count: of one Store, or (store 0) of every gone one. A new
+ * device at the same node can then be monitored. */
+static void BSStopMonitoringStore(BSStore *store, uint32_t onlyIfGone)
+{
+    BSStore *s;
+    uint32_t ref;
+
+    for (;;) {
+        ref = 0;
+        if (BeginLockedSection(&gBSStores.lock) != 0) {
+            return;
+        }
+        for (s = gBSStores.head; s != 0; s = s->next) {
+            if ((store == 0 || s == store) && (onlyIfGone == 0U || (s->flags & kBSStoreGone) != 0U) &&
+                s->pmMonitorRef != 0U) {
+                ref = s->pmMonitorRef;
+                s->pmMonitorRef = 0;
+                break;
+            }
+        }
+        EndLockedSection(&gBSStores.lock);
+        if (ref == 0U) {
+            return;
+        }
+        PMStopMonitoring((void *)(uintptr_t)ref);
+    }
+}
+
+/* May the gone record be deleted now? Lock held. */
+static BSBoolean BSGoneStoreIdle(const BSStore *store)
+{
+    const BSStore *s;
+    uint32_t       i;
+
+    if ((store->flags & (kBSStoreGone | kBSStoreDying)) != kBSStoreGone || store->busy != 0U ||
+        store->numConnections != (store->partitioned ? 1U : 0U)) {
+        return 0;
+    }
+    for (s = gBSStores.head; s != 0; s = s->next) {
+        for (i = 0; i < s->numParents; i++) {
+            if (s->parents[i] == store) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Delete one claimed record. The plug-ins' Cleanup is the one call still made into them: it frees their
+ * memory and ends their tasks, which would otherwise keep a pointer to a deleted Store. */
+static BSBoolean BSDestroyGoneStore(BSStore *store)
+{
+    BSPortID  port;
+    void     *refcon = 0;
+    BSStore **link;
+
+    BSStopMonitoringStore(store, 1U);          /* if the expert has not yet */
+    if (store->partitioned != 0) {
+        BSCALL1(store->partitioningOps.Cleanup, store);
+        store->partitioned = 0;
+        if (GetObjectInformation(store->ppiConnection, &port, &refcon) == 0 && refcon != 0) {
+            ServerBSStoreConnClose((BSStoreConnection *)refcon);
+        }
+    }
+    if ((store->flags & kBSStoreMapped) != 0U) {
+        RemoveMappingPlugIn(store);
+    }
+    BSNameRegistryStoreRemove(store);
+    if (BeginLockedSection(&gBSStores.lock) != 0) {
+        return 0;
+    }
+    RemoveChildFromParents(store);
+    for (link = &gBSStores.head; *link != 0; link = &(*link)->next) {
+        if (*link == store) {
+            *link = store->next;
+            break;
+        }
+    }
+    gBSGoneCount--;
+    store->next = gBSDead;
+    gBSDead = store;
+    EndLockedSection(&gBSStores.lock);
+    return 1;
+}
+
+/* One sweep, the sweeper's only: delete the gone records that were idle at the last sweep and still are,
+ * and mark those idle for the first time. A record that another one names as parent is not idle, so
+ * descendants go first, a sweep or two before their parent. */
+static void BSSweepGoneStores(void)
+{
+    BSStore *s;
+
+    if (BeginLockedSection(&gBSStores.lock) != 0) {
+        return;
+    }
+    for (s = gBSStores.head; s != 0; s = s->next) {
+        if (gBSActive != 0U || !BSGoneStoreIdle(s)) {
+            s->flags &= ~kBSStoreIdleSeen;
+        } else if ((s->flags & kBSStoreIdleSeen) == 0U) {
+            s->flags |= kBSStoreIdleSeen;
+        } else {
+            s->flags |= kBSStoreDying;
+        }
+    }
+    EndLockedSection(&gBSStores.lock);
+    /* the claimed ones; each leaves the list as it is deleted */
+    for (;;) {
+        if (BeginLockedSection(&gBSStores.lock) != 0) {
+            return;
+        }
+        s = gBSStores.head;
+        while (s != 0 && (s->flags & kBSStoreDying) == 0U) {
+            s = s->next;
+        }
+        EndLockedSection(&gBSStores.lock);
+        if (s == 0 || !BSDestroyGoneStore(s)) {
+            return;
+        }
+    }
+}
+
+/* The one task that deletes gone records, so that a slow plug-in Cleanup (a resting disk: up to about
+ * 30 s) holds up neither the expert nor a client. It ends when none is left; the flag is cleared in the
+ * same locked section that sees the count 0, so a removal marked after it starts a new task. */
+static BSOSStatus BSSweeperTask(void *param)
+{
+    (void)param;
+    for (;;) {
+        BSSweepGoneStores();
+        if (BeginLockedSection(&gBSStores.lock) == 0) {
+            if (gBSGoneCount == 0U) {
+                gBSSweeper = 0;
+                EndLockedSection(&gBSStores.lock);
+                return 0;
+            }
+            EndLockedSection(&gBSStores.lock);
+        }
+        DelayFor(1000);
+    }
+}
+
+/* If CreateTask fails, the gone records stay until the next "removed". */
+static void BSStartSweeper(void)
+{
+    BSTaskID  task;
+    BSBoolean start = 0;
+
+    if (BeginLockedSection(&gBSStores.lock) != 0) {
+        return;
+    }
+    if (gBSGoneCount != 0U && gBSSweeper == 0U) {
+        gBSSweeper = 1;
+        start = 1;
+    }
+    EndLockedSection(&gBSStores.lock);
+    if (start && CreateTask(BS_FOURCC('B', 'S', 'G', 'N'), CurrentKernelProcessID(),
+                            BSD11E4EntryPoints[kTV_SweepTask], 0, 0, 0x2000U, 0, 0U, &task) != 0) {
+        BSAdd(&gBSSweeper, 0xFFFFFFFFU);
+    }
+}
+
 /* ================================================================================================
  * BSServerStoreConnRW.c (code+0x5C20..0x6568)
  * ============================================================================================== */
@@ -1758,6 +2352,9 @@ static BSOSStatus ServerBSStoreConnRW(BSStore *store, void *blocks, void *memory
     uint32_t          mapped = 0;
     BSOSStatus        result = 0;
 
+    if (BSStoreGone(store)) {
+        return kBSErrIOFailed;
+    }
     BSInitNotifyQueue(&q);
     req = BSAllocateRequestBlock();
     if (req == 0) {
@@ -1790,7 +2387,7 @@ static BSOSStatus ServerBSStoreConnRW(BSStore *store, void *blocks, void *memory
     }
     BSDeallocateRequestBlock(req);
     BSCleanupNotifyQueue(&q);
-    return result;
+    return BSStoreGone(store) ? kBSErrIOFailed : result;
 }
 
 static BSOSStatus ServerBSStoreConnFlush(BSStore *store)
@@ -1800,6 +2397,9 @@ static BSOSStatus ServerBSStoreConnFlush(BSStore *store)
     BSErrorList      *errors = 0;
     BSOSStatus        result = 0;
 
+    if (BSStoreGone(store)) {
+        return kBSErrIOFailed;
+    }
     BSInitNotifyQueue(&q);
     req = BSAllocateRequestBlock();
     if (req == 0) {
@@ -1817,7 +2417,7 @@ static BSOSStatus ServerBSStoreConnFlush(BSStore *store)
     }
     BSDeallocateRequestBlock(req);
     BSCleanupNotifyQueue(&q);
-    return result;
+    return BSStoreGone(store) ? kBSErrIOFailed : result;
 }
 
 static void DisposeErrorList(BSErrorList *list)
@@ -1872,6 +2472,51 @@ static void BSCascadeNotification(BSIORequestBlock **reqPtr, BSErrorList **error
     *reqPtr = master;
 }
 
+static BSErrorList *BSGoneError(void)
+{
+    BSErrorList *e = (BSErrorList *)PoolAllocateResident(sizeof(BSErrorList), 1);
+
+    if (e != 0) {
+        e->status = kBSIOStatusError;
+        e->error = kBSErrIOFailed;
+    }
+    return e;
+}
+
+/* Is a pending request of this queue for a gone device? */
+static BSBoolean BSRequestGone(const BSIORequestBlock *b)
+{
+    return (BSBoolean)((b->store != 0 && BSStoreGone(b->store)) ||
+                       (b->parentStore != 0 && BSStoreGone(b->parentStore)));
+}
+
+static BSBoolean BSQueueHasGone(const BSNotifyQueue *q)
+{
+    const BSIORequestBlock *b;
+
+    for (b = q->head; b != 0; b = b->next) {
+        if (BSRequestGone(b)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Finish, with the error, every request for a gone device that waits for a completion (the ones with no
+ * request below them). Each moves to the done list, so it is finished once. */
+static void BSAbandonGone(BSNotifyQueue *q)
+{
+    BSIORequestBlock *b = q->head, *next;
+
+    while (b != 0) {
+        next = b->next;
+        if (b->outstanding == 0U && BSRequestGone(b)) {
+            BSReqFinished(b, kBSErrIOFailed, BSGoneError());
+        }
+        b = next;
+    }
+}
+
 static BSOSStatus BSProcessQueue(BSNotifyQueue *q)
 {
     BSOSStatus        err = 0;
@@ -1879,9 +2524,18 @@ static BSOSStatus BSProcessQueue(BSNotifyQueue *q)
     BSIORequestBlock *req;
     BSOSStatus        status;
     BSErrorList      *errors;
+    uint32_t          goneTicks = 0;
 
     while (q->count != 0) {
-        BSOSStatus w = BSWaitForNotification(q, kBSForever, &req, &status);
+        /* DEVIATION (plug and play): D11E4 waits for ever, and a device that has gone may never
+         * complete. We look once a second; the real completion still has kBSGoneTicks to arrive. */
+        BSOSStatus w = BSWaitForNotification(q, kBSTickMs, &req, &status);
+        if (w == kBSTimeoutErr) {
+            if (BSQueueHasGone(q) && ++goneTicks >= kBSGoneTicks) {
+                BSAbandonGone(q);
+            }
+            continue;
+        }
         if (w != 0) {
             BSAssert(kBSNoErr, 0, kBSConnRWFile, 0x108);
             return w;
@@ -1908,8 +2562,13 @@ static BSOSStatus BSProcessQueue(BSNotifyQueue *q)
                 q->count--;
                 break;
             }
-            result = BSCALL5(req->parentStore->mappingOps.ioCompletion, req->parentStore, req->privateData,
-                             errors, status, &newErrors);
+            if (BSStoreGone(req->parentStore)) {   /* no call into its plug-in any more */
+                newErrors = BSGoneError();
+                result = kBSIOStatusError;
+            } else {
+                result = BSCALL5(req->parentStore->mappingOps.ioCompletion, req->parentStore,
+                                 req->privateData, errors, status, &newErrors);
+            }
             DisposeErrorList(errors);
             finished = req;
             if (result == kBSIOStatusPending) {
@@ -1981,7 +2640,7 @@ static BSStore *FindStoreByID(const char *storeID)
         return 0;
     }
     for (s = gBSStores.head; s != 0; s = s->next) {
-        if (BSIDCompare(s->storeID, storeID) == 0) {
+        if (BSIDCompare(s->storeID, storeID) == 0 && !BSStoreGone(s)) {
             if (EndLockedSection(&gBSStores.lock) != 0) {
                 BSAssert(kBSNoErr, 0, kBSStoreLibFile, 0xCD);
             }
@@ -2002,7 +2661,7 @@ static BSStore *FindStoreByRef(const BSRegEntryID *ref)
         return 0;
     }
     for (s = gBSStores.head; s != 0; s = s->next) {
-        if (RegEntryRefIsEqual(&s->regEntry, ref) == 1) {
+        if (!BSStoreGone(s) && RegEntryRefIsEqual(&s->regEntry, ref) == 1) {
             if (EndLockedSection(&gBSStores.lock) != 0) {
                 BSAssert(kBSNoErr, 0, kBSStoreLibFile, 0xFF);
             }
@@ -2015,13 +2674,12 @@ static BSStore *FindStoreByRef(const BSRegEntryID *ref)
 
 static BSOSStatus RemoveStore(BSStore *store)
 {
-    BSStore   *s = FindStoreByID(store->storeID);
+    /* DEVIATION (plug and play): D11E4 looks the record up by its ID again; a gone Store and its
+     * successor may carry the same ID, so the record itself is used. */
+    BSStore   *s = store;
     BSOSStatus err;
     uint32_t   i;
 
-    if (s == 0) {
-        return kBSErrStoreNotFound;
-    }
     if (s->numConnections != 0 || s->numChildren != 0) {
         return kBSErrStoreBusy;
     }
@@ -2035,10 +2693,10 @@ static BSOSStatus RemoveStore(BSStore *store)
         gBSStores.head = s->next;
     } else {
         BSStore *cur = gBSStores.head;
-        while (cur->next != s && cur->next != 0) {
+        while (cur != 0 && cur->next != s && cur->next != 0) {
             cur = cur->next;
         }
-        if (cur->next != s) {
+        if (cur == 0 || cur->next != s) {
             EndLockedSection(&gBSStores.lock);
             return kBSErrStoreNotFound;
         }
@@ -2139,6 +2797,7 @@ static BSOSStatus BSNameRegistryStoreInsert(BSStore *store)
         }
     }
     BlockMove(&entry, &store->regEntry, sizeof(BSRegEntryID));
+    BSSetStoreFlags(store, kBSStoreInNR);
     return err;
 }
 
@@ -2219,23 +2878,40 @@ typedef struct BSOpenMessage { uint32_t selector; BSRegEntryID store; uint32_t o
 static BSOSStatus ServerBSStoreOpen(BSMessageControlBlock *mcb, void *reply, uint32_t *replySize)
 {
     BSOpenMessage     *m = (BSOpenMessage *)mcb->messageContents;
-    BSStore           *store = FindStoreByRef(&m->store);
+    BSStore           *store = 0, *s;
     BSStoreConnection *conn;
-    BSOSStatus         err;
+    BSOSStatus         err = 0;
 
-    if (store == 0) {
+    /* DEVIATION (plug and play): found, checked and counted in one locked section, so that the record
+     * cannot be deleted between the lookup and the new connection. D11E4 counts after CreateObject. */
+    if (BeginLockedSection(&gBSStores.lock) != 0) {
         return kBSErrStoreNotFound;
     }
-    if (store->openMode != 0) {
-        if ((m->options & 0x20U) && (store->openMode & 8U)) {
-            return kBSErrStoreBusy;
+    for (s = gBSStores.head; s != 0; s = s->next) {
+        if (RegEntryRefIsEqual(&s->regEntry, &m->store) == 1) {
+            store = s;
+            if (!BSStoreGone(s)) {
+                break;
+            }
         }
-        if ((m->options & 0x02U) && (store->openMode & 4U)) {
-            return kBSErrStoreBusy;
-        }
+    }
+    if (store == 0) {
+        err = kBSErrStoreNotFound;
+    } else if (BSStoreGone(store)) {
+        err = kBSErrIOFailed;
+    } else if (store->openMode != 0 && (((m->options & 0x20U) && (store->openMode & 8U)) ||
+                                        ((m->options & 0x02U) && (store->openMode & 4U)))) {
+        err = kBSErrStoreBusy;
+    } else {
+        store->numConnections++;
+    }
+    EndLockedSection(&gBSStores.lock);
+    if (err != 0) {
+        return err;
     }
     conn = AllocateStoreConnection();
     if (conn == 0) {
+        BSAdd(&store->numConnections, 0xFFFFFFFFU);
         return kBSErrNoMemory;
     }
     conn->store = store;
@@ -2245,8 +2921,9 @@ static BSOSStatus ServerBSStoreOpen(BSMessageControlBlock *mcb, void *reply, uin
     if (err == 0) {
         *(BSObjectID *)reply = conn->object;
         *replySize = 4;
-        store->numConnections++;
         err = 0;
+    } else {
+        BSAdd(&store->numConnections, 0xFFFFFFFFU);
     }
     return err;
 }
@@ -2291,6 +2968,9 @@ BSIOStatus BSStoreRW(BSStore *rwStore, void *blocks, void *memory, BSIORequestBl
         return kBSErrNoMemory;
     }
     *errors = 0;
+    if (BSStoreGone(rwStore)) {                  /* finished at once, the plug-in is not called */
+        return BSCompleteSync(req, kBSIOStatusError, errors);
+    }
     result = BSCALL6(rwStore->mappingOps.IO, rwStore, blocks, memory, req, options, errors);
     if (result != kBSIOStatusPending) {
         result = BSCompleteSync(req, result, errors);
@@ -2312,6 +2992,9 @@ BSIOStatus BSStoreFlush(BSStore *flushStore, BSIORequestBlock *parentRequest, vo
         return kBSErrNoMemory;
     }
     *errors = 0;
+    if (BSStoreGone(flushStore)) {
+        return BSCompleteSync(req, kBSIOStatusError, errors);
+    }
     result = BSCALL3(flushStore->mappingOps.Flush, flushStore, req, errors);
     if (result != kBSIOStatusPending) {
         result = BSCompleteSync(req, result, errors);
@@ -2421,6 +3104,9 @@ void BSStoreSetAccessibilityState(BSStore *accessStore, BSAccessibilityState set
 BSOSStatus BSStoreGetMPIInfo(BSStore *accessStore, BSStoreMPIInfo *info)
 {
     BS_ACCESS_CHECK(accessStore, 0x10D);
+    if (BSStoreGone(accessStore)) {
+        return kBSErrIOFailed;
+    }
     return (BSOSStatus)BSCALL2(accessStore->mappingOps.GetInfo, accessStore, info);
 }
 
@@ -2441,7 +3127,9 @@ static BSOSStatus DoStoreConnServer(void *param)
         if (err != 0) {
             continue;
         }
+        BSActiveAdd(1U);
         DispatchStoreConnMessage(&gBSStoreConnMessage.mcb);
+        BSActiveAdd(0xFFFFFFFFU);
     }
     return 0;
 }
@@ -2454,6 +3142,7 @@ static BSOSStatus BSStoreConnAccept(BSMessageControlBlock *mcb, void *acceptRefc
     BSOSStatus result = 0;
 
     (void)acceptRefcon;
+    BSActiveAdd(1U);                           /* before the connection or its Store is touched */
     if (mcb->messageContentsSize > 3U) {
         uint32_t           sel = *(uint32_t *)mcb->messageContents;
         BSStoreConnection *conn = (BSStoreConnection *)mcb->refcon;
@@ -2480,6 +3169,7 @@ static BSOSStatus BSStoreConnAccept(BSMessageControlBlock *mcb, void *acceptRefc
         }
     }
     ReplyToMessage(mcb->message, result, 0, 0);
+    BSActiveAdd(0xFFFFFFFFU);
     return result;
 }
 

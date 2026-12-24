@@ -453,6 +453,11 @@ class Copland(Machine):
             subprocess.run(["cp", "--reflink=auto", str(self.image), str(src)], check=True)
             self._install_into(src)
         self.s.cfg.golden_img = src
+        if self.colors256:
+            self.panel, old_panel = self.find_panels(src)
+            if not self.panel and not old_panel:
+                raise RuntimeError('the disk has neither "Sounds & Monitors" nor Apple\'s Monitors panel: '
+                                   "cannot set 256 colours")
         booted = self.s.start_and_boot_desktop()
         self.s.drain(5.0, handle_llnub=True)
         self.note(step="boot", image=str(self.image), booted=booted, stress_run=str(self.s.run_dir),
@@ -460,23 +465,78 @@ class Copland(Machine):
         if self.colors256:
             self.set_256_colors()
 
+    PANEL_PATH = "Mac OS Folder:Control Panels:Sounds & Monitors"
+    OLD_PANEL_PATH = "Mac OS 8 Applications:MonitorsCP.ppc"
+
+    @staticmethod
+    def find_panels(image: Path) -> tuple[bool, bool]:
+        """(our panel, Apple's) on the disk, read without writing it. Only the leaf nodes the catalog still
+        chains together count: a freed node keeps the records of files deleted since."""
+        sys.path.insert(0, str(REPO / "tools/image-analysis"))
+        import b2s_golden_patcher as gp  # noqa: E402
+
+        img = Path(image).read_bytes()
+        vol = gp.parse_hfs_volume(img)
+        ct = bytearray(gp.read_fork(img, vol, vol.ct_exts, vol.ct_fl_sz))
+        used, node = set(), int.from_bytes(ct[24:28], "big")
+        while node and node < len(ct) // 512 and node not in used:
+            used.add(node)
+            node = int.from_bytes(ct[512 * node:512 * node + 4], "big")
+        for i in range(1, len(ct) // 512):
+            if i not in used:
+                ct[512 * i + 8] = 0
+        _, files = gp._parse_catalog_raw(ct)
+        below = {f.path.split(":", 1)[-1] for f in files}
+        return Copland.PANEL_PATH in below, Copland.OLD_PANEL_PATH in below
+
+    @staticmethod
+    def strip_levels(png: Path) -> tuple[list[int], bool]:
+        """Distinct values in the panel's red, green and blue ramps, and whether the first is coloured."""
+        from PIL import Image
+
+        im = Image.open(png).convert("RGB")
+        levels, red = [], False
+        for band in range(3):
+            row = [im.getpixel((143 + x, 60 + 162 + 1 + band * 5 + 2)) for x in range(140)]
+            levels.append(len(set(row)))
+            if band == 0:
+                red = any(p[0] > p[1] + 40 for p in row)
+        return levels, red
+
     def set_256_colors(self) -> None:
-        """Plan §6.4: Copland at 256 colours for 68K comparison runs (the golden stays untouched).
-        Monitors CP in Mac OS 8 Applications; Colors radio (116,145), list row 256 (190,127): the
-        STRESS-07 coordinates."""
+        """Plan §6.4: Copland at 256 colours for 68K comparison runs (the golden stays untouched), set in our
+        "Sounds & Monitors" panel; Apple's Monitors panel only on disks from before it. Positions from
+        source/copland/system/sounds_monitors.c: content at 104,60; kDepthList rows of 12 from 85, the first
+        "Black & White"; the 7100 (PDM) also has 4 and 16 colours, so 256 is its row 3, elsewhere row 1."""
         s = self.s
-        s.open_by_name("copland", 4.0)
-        s.open_by_name("mac os 8", 4.0)
-        s.open_by_name("mon", 10.0)
-        s.seek_click(116, 145, wait=3.0)
-        s.seek_click(190, 127, wait=3.0)
-        self.shot("00_monitors_256")
+        if not self.panel:
+            print('no "Sounds & Monitors" on this disk: using Apple\'s Monitors panel (for old disks only)')
+            if self.machine in ("pm6100", "pm7100", "pm8100"):
+                print("WARNING: on a Power Mac 7100 that panel's click gives Black & White, not 256 colours")
+            s.open_by_name("copland", 4.0)
+            s.open_by_name("mac os 8", 4.0)
+            s.open_by_name("mon", 10.0)
+            s.seek_click(116, 145, wait=3.0)
+            s.seek_click(190, 127, wait=3.0)
+            self.shot("00_monitors_256")
+        else:
+            row = 3 if self.machine in ("pm6100", "pm7100", "pm8100") else 1
+            s.open_by_name("copland", 4.0)
+            s.open_by_name("mac os f", 4.0)
+            s.open_by_name("control p", 4.0)
+            s.open_by_name("sounds", 10.0)
+            s.seek_click(104 + 140, 60 + 85 + 1 + row * 12 + 6, wait=3.0)
+            levels, red = self.strip_levels(self.shot("00_monitors_256"))
+            if not red or not all(10 <= n <= 24 for n in levels):
+                raise RuntimeError("the screen is not at 256 colours: the panel's colour strip shows "
+                                   f"{'/'.join(map(str, levels))} levels{'' if red else ', not in colour'} "
+                                   "(16 expected; see 00_monitors_256.png)")
         s.cmd_key("w")
         s.drain(2.0, handle_llnub=True)
         for _ in range(4):
             s.cmd_key("w")
             s.drain(0.6, handle_llnub=True)
-        self.note(step="set_256_colors")
+        self.note(step="set_256_colors", panel="Sounds & Monitors" if self.panel else "Monitors")
 
     def shutdown(self) -> None:
         if self.s:

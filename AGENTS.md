@@ -54,10 +54,12 @@ make debug      # Verify Debug configuration
    - **Before committing:** `make docs` must report 0 broken links, and the privacy grep must be clean.
    - **Commit:** `README.md` alone (`git commit … README.md`, so nothing else that is staged is included), only when it changed.
    - **Push** to `develop` and the feature branch the same night, but only if no other local commits are waiting to be published. If some are, the README commit waits and goes out with them. The nightly update never publishes other work early.
-10. **Emulator runs (owner decisions, 2026-12-14 and 2026-12-21).** The rule covers every emulator run, DingusPPC and QEMU.
+10. **Emulator runs (owner decisions, 2026-12-14, 2026-12-21 and 2026-12-23).** The rule covers every emulator run, DingusPPC and QEMU.
    - **Memory first (2026-12-14):** an emulator boots only if memory is available and the boot does not put the host at risk of the Linux kernel closing other programs. Every emulator runs under a memory cap. A run stopped by its cap is "memory cap hit"; it is not a Copland failure.
-   - **Up to three emulators at once (2026-12-21),** each started through the slot tool: `tools/scripts/emu_slot.sh -- <command>`. The tool takes one of three slots shared by every checkout on the machine, checks memory for each new emulator, gives the run its own hidden display (`:51` to `:53`, through `COPLAND_EMU_DISPLAY`) and runs it under the cap. It refuses when no slot is free or memory is short. `emu_slot.sh --status` shows the slots.
-   - **A script that starts an emulator without the slot tool is exclusive:** it runs only when no other emulator is running. The slot tool counts such an emulator against the three.
+   - **Up to six emulators at once (2026-12-23; three from 2026-12-21 until then),** each started through the slot tool: `tools/scripts/emu_slot.sh -- <command>`. The tool takes one of six slots shared by every checkout on the machine, checks memory for each new emulator, gives the run its own hidden display (`:51` to `:56`, through `COPLAND_EMU_DISPLAY`) and runs it under the cap. It refuses when no slot is free or memory is short. `emu_slot.sh --status` shows the slots.
+   - **Why six:** a trial of CST and WS-R on all current builds, three at once and then twice six at once, gave the same results and run times.
+   - **Limits of six:** System 7.5.5 reference runs still run alone. A test that fails with more than three emulators running is repeated with at most three before it counts as a Copland failure.
+   - **A script that starts an emulator without the slot tool is exclusive:** it runs only when no other emulator is running. The slot tool counts such an emulator against the six.
    - **Before the change this was "one emulator at a time".** Dated records that say so describe how those runs were made.
    - A pause on emulation ordered by the owner overrides this rule.
 11. **Discord screenshots (owner decision, 2026-12-22).** At most one screenshot per run goes to Discord, and only if it shows software running (an installer or an installed program) or system info with both the amount of RAM and the exact machine.
