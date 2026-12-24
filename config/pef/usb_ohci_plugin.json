@@ -1,0 +1,29 @@
+{
+  "elf": "build/pef/usb_ohci_plugin.ppc.o",
+  "out_pef": "build/pef/USBOHCIPlugIn.pef",
+  "code_addresses": true,
+  "import_stack_words": {
+    "CreateArea": 2
+  },
+  "imports": {
+    "AdjustKernelQueueSIHLimit": "Kernel",
+    "CheckpointIO": "Kernel",
+    "CreateArea": "Kernel",
+    "CurrentAddressSpaceID": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "DeleteArea": "Kernel",
+    "NotifyKernelQueue": "Kernel",
+    "PrepareMemoryForIO": "Kernel",
+    "QueueSecondaryInterruptHandler": "Kernel",
+    "ExpMgrConfigReadWord": "PCILib",
+    "ExpMgrConfigWriteWord": "PCILib",
+    "GetInterruptFunctions": "Interrupts",
+    "InstallInterruptFunctions": "Interrupts",
+    "RegGetProperty": "NameRegistryLib"
+  },
+  "exports": [
+    "TheDriverDescription",
+    "ThePluginDispatchTable"
+  ]
+}

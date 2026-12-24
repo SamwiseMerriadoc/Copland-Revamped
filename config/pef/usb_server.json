@@ -1,0 +1,45 @@
+{
+  "elf": "build/pef/usb_server_link.ppc.o",
+  "out_pef": "build/pef/USBServer.pef",
+  "main": "USBServerMain",
+  "code_addresses": true,
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "imports": {
+    "CreateKernelQueue": "Kernel",
+    "CreateObject": "Kernel",
+    "CreatePort": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "GetObjectInformation": "Kernel",
+    "GetPortInformation": "Kernel",
+    "ReceiveMessageAsync": "Kernel",
+    "ReplyToMessage": "Kernel",
+    "WaitOnKernelQueue": "Kernel",
+    "AbsoluteDeltaToDuration": "Timing",
+    "UpTime": "Timing",
+    "AMPGetMessageType": "AdminMessagePort",
+    "CFragFindNamedSymbol": "CodeFragments",
+    "CFragPrepareFragment": "CodeFragments",
+    "DevNNotifyEvents": "DeviceNotification",
+    "DevNRegisterInterestIn": "DeviceNotification",
+    "DFMReportInitStatus": "DriverFamilyMatching",
+    "PoolAllocateResident": "Pools",
+    "PoolDeallocate": "Pools",
+    "RegCreateEntry": "NameRegistryLib",
+    "RegCreateProperty": "NameRegistryLib",
+    "RegDeleteEntry": "NameRegistryLib",
+    "RegEntryRefIsEqual": "NameRegistryLib",
+    "RegGetProperty": "NameRegistryLib",
+    "RegLookupEntry": "NameRegistryLib",
+    "SNSConsumeAsync": "SystemNotification",
+    "SNSCreateConsumer": "SystemNotification",
+    "SNSSubscribe": "SystemNotification",
+    "SNSUnsubscribe": "SystemNotification"
+  },
+  "exports": [
+    "TheFamilyDescription"
+  ]
+}

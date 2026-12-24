@@ -148,6 +148,19 @@ release:
 debug:
 	$(MAKE) -C $(CURDIR) BUILD_TYPE=Debug build
 
+# USB family: the OpenHCI plug-in, the server and USBLib, plus the test program. Three fragments; each is
+# one relocatable object linked from its sources. -fno-schedule-insns: elf2pef needs the "lis" of a function
+# address to stay next to its "addi" ("code_addresses").
+USB_DIR  := source/copland/drivers/usb
+USB_HDRS := $(wildcard include/copland/usb*.h $(USB_DIR)/*.h)
+USB_PLUGIN_OBJS := $(addprefix $(PEF_DIR)/,ohci_core.ppc.o usb_ohci_table.ppc.o usb_ohci_d11e4.ppc.o usb_tvector.ppc.o)
+USB_SERVER_OBJS := $(addprefix $(PEF_DIR)/,usb_core.ppc.o usb_proxy.ppc.o usb_server.ppc.o usb_server_d11e4.ppc.o usb_tvector.ppc.o)
+USB_LIB_OBJS    := $(addprefix $(PEF_DIR)/,usb_lib.ppc.o usb_lib_d11e4.ppc.o)
+USB_STORAGE_OBJS := $(addprefix $(PEF_DIR)/,usb_msc.ppc.o usb_msc_d11e4.ppc.o)
+USB_OBJS := $(sort $(USB_PLUGIN_OBJS) $(USB_SERVER_OBJS) $(USB_LIB_OBJS) $(USB_STORAGE_OBJS) $(PEF_DIR)/usb_hid.ppc.o $(PEF_DIR)/usb_hid_d11e4.ppc.o)
+PPC_LD ?= $(subst gcc,ld,$(PPC_CC))
+PEF_TARGETS += $(PEF_DIR)/USBOHCIPlugIn.pef $(PEF_DIR)/USBServer.pef $(PEF_DIR)/USBLib.pef $(PEF_DIR)/USBTest.pef $(PEF_DIR)/USBStorage.pef $(PEF_DIR)/USBKeyboard.pef $(PEF_DIR)/USBMouse.pef
+
 pef: $(PEF_TARGETS)
 	@echo "All $(words $(PEF_TARGETS)) PowerPC 601 CFM PEF binaries built in $(PEF_DIR)/."
 ifeq ($(M68K_TOOLS),)
@@ -161,6 +174,40 @@ endif
 $(PEF_DIR):
 	mkdir -p $(CURDIR)/$(PEF_DIR)
 
+$(PEF_DIR)/usb_msc_d11e4.ppc.o: include/copland/block_storage_server_d11e4.h
+$(USB_OBJS): $(PEF_DIR)/%.ppc.o: $(USB_DIR)/%.c $(USB_HDRS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -fno-schedule-insns -fno-merge-constants -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/usb_ohci_plugin.ppc.o: $(USB_PLUGIN_OBJS)
+	$(PPC_LD) -r -m elf32ppc $^ -o $@
+$(PEF_DIR)/usb_server_link.ppc.o: $(USB_SERVER_OBJS)
+	$(PPC_LD) -r -m elf32ppc $^ -o $@
+$(PEF_DIR)/usb_lib_link.ppc.o: $(USB_LIB_OBJS)
+	$(PPC_LD) -r -m elf32ppc $^ -o $@
+# the Input Devices plug-in is one source built twice
+$(PEF_DIR)/usb_hid_mouse.ppc.o: $(USB_DIR)/usb_hid_d11e4.c $(USB_HDRS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -DUSB_HID_MOUSE -fno-jump-tables -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -fno-schedule-insns -fno-merge-constants -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/usb_keyboard_link.ppc.o: $(PEF_DIR)/usb_hid.ppc.o $(PEF_DIR)/usb_hid_d11e4.ppc.o
+	$(PPC_LD) -r -m elf32ppc $^ -o $@
+$(PEF_DIR)/usb_mouse_link.ppc.o: $(PEF_DIR)/usb_hid.ppc.o $(PEF_DIR)/usb_hid_mouse.ppc.o
+	$(PPC_LD) -r -m elf32ppc $^ -o $@
+$(PEF_DIR)/USBKeyboard.pef: $(PEF_DIR)/usb_keyboard_link.ppc.o config/pef/usb_keyboard.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_keyboard.json
+$(PEF_DIR)/USBMouse.pef: $(PEF_DIR)/usb_mouse_link.ppc.o config/pef/usb_mouse.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_mouse.json
+$(PEF_DIR)/usb_storage_link.ppc.o: $(USB_STORAGE_OBJS)
+	$(PPC_LD) -r -m elf32ppc $^ -o $@
+$(PEF_DIR)/usbtest.ppc.o: $(USB_DIR)/usbtest_program.c $(USB_HDRS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-builtin -fno-jump-tables -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/USBOHCIPlugIn.pef: $(PEF_DIR)/usb_ohci_plugin.ppc.o config/pef/usb_ohci_plugin.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_ohci_plugin.json
+$(PEF_DIR)/USBServer.pef: $(PEF_DIR)/usb_server_link.ppc.o config/pef/usb_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_server.json
+$(PEF_DIR)/USBLib.pef: $(PEF_DIR)/usb_lib_link.ppc.o config/pef/usb_lib.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_lib.json
+$(PEF_DIR)/USBStorage.pef: $(PEF_DIR)/usb_storage_link.ppc.o config/pef/usb_storage.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_storage.json
+$(PEF_DIR)/USBTest.pef: $(PEF_DIR)/usbtest.ppc.o config/pef/usbtest.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usbtest.json
 $(PEF_DIR)/page_allocator.ppc.o: source/copland/kernel/page_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/PageAllocator.pef: $(PEF_DIR)/page_allocator.ppc.o config/pef/page_allocator.json $(ELF2PEF)

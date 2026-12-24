@@ -1,0 +1,35 @@
+{
+  "elf": "build/pef/usb_keyboard_link.ppc.o",
+  "out_pef": "build/pef/USBKeyboard.pef",
+  "term": "usb_hid_unload",
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "imports": {
+    "USBGetDeviceInfo": "USBLib",
+    "USBGetDeviceList": "USBLib",
+    "USBGetConfiguration": "USBLib",
+    "USBOpen": "USBLib",
+    "USBClose": "USBLib",
+    "USBControl": "USBLib",
+    "USBClearStall": "USBLib",
+    "USBTransfer": "USBLib",
+    "CreateKernelQueue": "Kernel",
+    "DeleteKernelQueue": "Kernel",
+    "WaitOnKernelQueue": "Kernel",
+    "NotifyKernelQueue": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "CreateLock": "Synchronization",
+    "DeleteLock": "Synchronization",
+    "BeginLockedSection": "Synchronization",
+    "EndLockedSection": "Synchronization",
+    "UpTime": "Timing",
+    "RegGetProperty": "NameRegistryLib"
+  },
+  "exports": [
+    "TheDriverDescription",
+    "ThePluginDispatchTable"
+  ]
+}

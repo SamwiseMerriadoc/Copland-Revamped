@@ -92,6 +92,98 @@ if(COPLAND_BUILD_TESTS)
     target_include_directories(test_block_storage_server_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/copland)
     add_test(NAME unit_block_storage_server_host COMMAND test_block_storage_server_host)
 
+    # USB core: the OpenHCI controller core and the bus logic, compiled as they are against a model card
+    # written for the test (tests/unit/usb_test_model.h). Asset-free. Where a PowerPC cross compiler and
+    # qemu-ppc are present the same test also runs freestanding as PowerPC code, the big-endian case.
+    set(usb_sources
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb/ohci_core.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb/usb_core.c)
+    set(usb_includes
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/copland
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb)
+    add_executable(test_usb_host tests/unit/test_usb_host.c ${usb_sources})
+    target_include_directories(test_usb_host PRIVATE ${usb_includes})
+    add_test(NAME unit_usb_host COMMAND test_usb_host)
+    set_tests_properties(unit_usb_host PROPERTIES TIMEOUT 120)
+    # The whole path above the card: USBLib, the messages, USBServer, the plug-in boundary.
+    set(usb_server_sources
+        ${usb_sources}
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb/usb_proxy.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb/usb_server.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb/usb_lib.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb/usb_ohci_table.c)
+    add_executable(test_usb_msc tests/unit/test_usb_msc.c source/copland/drivers/usb/usb_msc.c)
+    target_include_directories(test_usb_msc PRIVATE ${usb_includes})
+    add_test(NAME unit_usb_msc COMMAND test_usb_msc)
+    add_executable(test_usb_msc_plugin tests/unit/test_usb_msc_plugin.c)
+    target_include_directories(test_usb_msc_plugin PRIVATE ${usb_includes} source/copland/drivers/usb)
+    add_test(NAME unit_usb_msc_plugin COMMAND test_usb_msc_plugin)
+    add_executable(test_usb_msc_stop tests/unit/test_usb_msc_stop.c source/copland/drivers/usb/usb_msc.c)
+    target_include_directories(test_usb_msc_stop PRIVATE ${usb_includes} source/copland/drivers/usb)
+    add_test(NAME unit_usb_msc_stop COMMAND test_usb_msc_stop)
+    add_executable(test_usb_hid tests/unit/test_usb_hid.c source/copland/drivers/usb/usb_hid.c)
+    target_include_directories(test_usb_hid PRIVATE ${usb_includes})
+    add_test(NAME unit_usb_hid COMMAND test_usb_hid)
+    add_executable(test_usb_hid_plugin tests/unit/test_usb_hid_plugin.c source/copland/drivers/usb/usb_hid.c)
+    target_include_directories(test_usb_hid_plugin PRIVATE ${usb_includes} source/copland/drivers/usb)
+    add_test(NAME unit_usb_hid_plugin COMMAND test_usb_hid_plugin)
+    add_executable(test_usb_mailbox tests/unit/test_usb_mailbox.c)
+    target_include_directories(test_usb_mailbox PRIVATE ${usb_includes})
+    add_test(NAME unit_usb_mailbox COMMAND test_usb_mailbox)
+    add_executable(test_usb_server tests/unit/test_usb_server.c ${usb_server_sources})
+    target_include_directories(test_usb_server PRIVATE ${usb_includes})
+    target_compile_definitions(test_usb_server PRIVATE USB_HOST)
+    add_test(NAME unit_usb_server COMMAND test_usb_server)
+    set_tests_properties(unit_usb_server PROPERTIES TIMEOUT 300)
+    find_program(COPLAND_PPC_CC NAMES powerpc-linux-gnu-gcc powerpc64-linux-gnu-gcc)
+    find_program(COPLAND_QEMU_PPC NAMES qemu-ppc-static qemu-ppc)
+    if(COPLAND_PPC_CC AND COPLAND_QEMU_PPC)
+        file(GLOB usb_headers ${CMAKE_CURRENT_SOURCE_DIR}/include/copland/usb*.h
+             ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb/*.h)
+        set(usb_drivers ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb)
+        foreach(usb_test host server msc msc_plugin msc_stop hid hid_plugin mailbox)
+            set(usb_ppc ${CMAKE_CURRENT_BINARY_DIR}/test_usb_${usb_test}_ppc)
+            set(usb_ppc_name unit_usb_${usb_test}_ppc_bigendian)
+            set(usb_ppc_defines)
+            set(usb_ppc_sources)
+            if(usb_test STREQUAL "host")
+                set(usb_ppc ${CMAKE_CURRENT_BINARY_DIR}/test_usb_ppc)
+                set(usb_ppc_name unit_usb_ppc_bigendian)
+                set(usb_ppc_sources ${usb_sources})
+            elseif(usb_test STREQUAL "server")
+                set(usb_ppc_sources ${usb_server_sources})
+                set(usb_ppc_defines -DUSB_HOST)
+            elseif(usb_test MATCHES "^msc(_stop)?$")
+                set(usb_ppc_sources ${usb_drivers}/usb_msc.c)
+            elseif(usb_test MATCHES "^hid")
+                set(usb_ppc_sources ${usb_drivers}/usb_hid.c)
+            endif()
+            if(usb_test MATCHES "plugin")
+                # the plug-ins are included by their tests
+                file(GLOB usb_plugins ${usb_drivers}/*_d11e4.c)
+            else()
+                set(usb_plugins)
+            endif()
+            add_custom_command(
+                OUTPUT ${usb_ppc}
+                COMMAND ${COPLAND_PPC_CC} -m32 -mbig-endian -mcpu=601 -msoft-float -msdata=none -ffreestanding
+                        -fno-pic -fno-tree-loop-distribute-patterns -O2 -std=c99 -Wall -Wextra -Werror
+                        -DUSB_TEST_BARE ${usb_ppc_defines} -nostdlib -static
+                        -I${CMAKE_CURRENT_SOURCE_DIR}/include/copland
+                        -I${CMAKE_CURRENT_SOURCE_DIR}/source/copland/drivers/usb
+                        ${usb_ppc_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_usb_${usb_test}.c
+                        -o ${usb_ppc}
+                DEPENDS ${usb_ppc_sources} ${usb_plugins} tests/unit/test_usb_${usb_test}.c tests/unit/usb_test_model.h
+                        tests/unit/usb_test_bare.h ${usb_headers}
+                VERBATIM)
+            add_custom_target(test_usb_${usb_test}_ppc_bin ALL DEPENDS ${usb_ppc})
+            add_test(NAME ${usb_ppc_name} COMMAND ${COPLAND_QEMU_PPC} ${usb_ppc})
+            set_tests_properties(${usb_ppc_name} PROPERTIES TIMEOUT 300)
+        endforeach()
+    else()
+        message(STATUS "SKIP: the big-endian USB tests need a PowerPC cross compiler and qemu-ppc")
+    endif()
+
     # InputDevices library, compiled as it is against a fake kernel.
     add_executable(test_input_devices_library_host tests/unit/test_input_devices_library_host.c)
     target_include_directories(test_input_devices_library_host PRIVATE

@@ -1,0 +1,27 @@
+{
+  "elf": "build/pef/usb_lib_link.ppc.o",
+  "out_pef": "build/pef/USBLib.pef",
+  "import_stack_words": {
+    "SendMessageAsync": 2
+  },
+  "imports": {
+    "SendMessageAsync": "Kernel",
+    "SendMessageSync": "Kernel",
+    "RegGetProperty": "NameRegistryLib",
+    "RegLookupEntry": "NameRegistryLib"
+  },
+  "exports": [
+    "USBAbort",
+    "USBClearStall",
+    "USBClose",
+    "USBControl",
+    "USBGetConfiguration",
+    "USBGetDeviceInfo",
+    "USBGetDeviceList",
+    "USBOpen",
+    "USBQuiesce",
+    "USBResult",
+    "USBSubmit",
+    "USBTransfer"
+  ]
+}

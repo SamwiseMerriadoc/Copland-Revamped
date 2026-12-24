@@ -1,0 +1,38 @@
+{
+  "elf": "build/pef/usb_storage_link.ppc.o",
+  "out_pef": "build/pef/USBStorage.pef",
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "imports": {
+    "USBGetDeviceInfo": "USBLib",
+    "USBOpen": "USBLib",
+    "USBClose": "USBLib",
+    "USBControl": "USBLib",
+    "USBClearStall": "USBLib",
+    "USBTransfer": "USBLib",
+    "BSStoreGetNumComponents": "BlockStorageServer",
+    "BSStoreGetComponent": "BlockStorageServer",
+    "BSGetMappingPIPrivateData": "BlockStorageServer",
+    "BSSetMappingPIPrivateData": "BlockStorageServer",
+    "BSTrackOtherFamilyRequest": "BlockStorageServer",
+    "BSBlockListDescriptorGetExtent": "BlockStorage",
+    "MemListDescriptorDataCopyToMemory": "IOMemoryLists",
+    "MemListDescriptorDataCopyFromMemory": "IOMemoryLists",
+    "CreateKernelQueue": "Kernel",
+    "DeleteKernelQueue": "Kernel",
+    "WaitOnKernelQueue": "Kernel",
+    "NotifyKernelQueue": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "RegGetProperty": "NameRegistryLib",
+    "RegCreateProperty": "NameRegistryLib",
+    "PoolAllocateResident": "Pools",
+    "PoolDeallocate": "Pools"
+  },
+  "exports": [
+    "BlockStorageMappingPIOps",
+    "TheDriverDescription"
+  ]
+}
