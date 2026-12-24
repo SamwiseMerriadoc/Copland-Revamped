@@ -4,6 +4,10 @@
  * slider, and the check that tells our Power library from D11E4's before anything in it is called. With the
  * path of the canonical Power.pef as argument, that check is also tried on the real file.
  */
+#ifdef _MSC_VER
+/* fopen */
+#pragma warning(disable : 4996)
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

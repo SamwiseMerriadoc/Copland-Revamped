@@ -31,8 +31,8 @@ static volatile uintptr_t gLowMemoryBase;
 
 static void Log(const char *what)
 {
-    strncat(gLog, what, sizeof gLog - strlen(gLog) - 1);
-    strncat(gLog, " ", sizeof gLog - strlen(gLog) - 1);
+    size_t used = strlen(gLog); /* snprintf, not strncat: MSVC's C4996 */
+    snprintf(gLog + used, sizeof gLog - used, "%s ", what);
 }
 
 static uint32_t CurrentKernelProcessID(void) { return 0x10004; }

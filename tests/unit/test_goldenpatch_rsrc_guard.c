@@ -5433,11 +5433,12 @@ static uint32_t ssh_word(uint32_t at)
 {
     size_t k;
 
-    for (k = 0; k < sizeof ssh_code / sizeof ssh_code[0]; k++)
+    for (k = 0;; k++) {
+        if (k == sizeof ssh_code / sizeof ssh_code[0])
+            ssh_fail("ran out of the routine", at);
         if (ssh_code[k][0] == at)
             return ssh_code[k][2];
-    ssh_fail("ran out of the routine", at);
-    return 0;
+    }
 }
 
 static uint32_t ssh_load(const uint8_t *mem, uint32_t at)
@@ -6083,8 +6084,11 @@ static uint32_t rm_exec(rm_world *w, const ch_buf *f, uint32_t pc)
     int eq = 0, lt = 0, gt = 0;
     unsigned steps, k;
 
-    for (steps = 0; steps < 100000u; steps++) {
+    for (steps = 0;; steps++) {
         uint32_t i, op, rd, ra, rb, simm, uimm, xo, next = pc + 4u;
+
+        if (steps == 100000u)
+            rm_fail("no end", pc);
 
         if (pc == RM_LR || pc == 0x11460u || pc == 0x11478u || pc == 0xA394u || pc == 0x8DA0u || pc == 0x4D04u)
             return pc;
@@ -6232,8 +6236,6 @@ static uint32_t rm_exec(rm_world *w, const ch_buf *f, uint32_t pc)
         }
         pc = next;
     }
-    rm_fail("no end", pc);
-    return 0;
 }
 
 static void rm_reset(rm_world *w, uint8_t attrs)
@@ -7271,8 +7273,11 @@ static uint32_t um_exec(um_world *w, const ch_buf *f, uint32_t pc, uint32_t *r, 
     int eq = 0;
     unsigned steps, k;
 
-    for (steps = 0; steps < 4000u; steps++) {
+    for (steps = 0;; steps++) {
         uint32_t i, op, rd, ra, rb, simm, uimm, next = pc + 4u;
+
+        if (steps == 4000u)
+            um_fail("no end", pc);
 
         if (pc == 0xDCD0u || pc == 0x1C490u || pc == 0x1C5A4u) {
             *lr_io = lr;
@@ -7392,8 +7397,6 @@ static uint32_t um_exec(um_world *w, const ch_buf *f, uint32_t pc, uint32_t *r, 
         }
         pc = next;
     }
-    um_fail("no end", pc);
-    return 0;
 }
 
 static void um_reset(um_world *w)

@@ -141,7 +141,7 @@ BSBoolean RegEntryRefIsEqual(const BSRegEntryID *a, const BSRegEntryID *b)
 }
 BSBoolean RegistryEntryIDCompare(const BSRegEntryID *a, const BSRegEntryID *b)
 {
-    static const BSRegEntryID none;
+    static const BSRegEntryID none = {0};
     return RegEntryRefIsEqual(a ? a : &none, b ? b : &none);
 }
 BSOSStatus RegCreateEntry(uint32_t txn, const BSRegEntryID *parent, const char *path, uint32_t options,
