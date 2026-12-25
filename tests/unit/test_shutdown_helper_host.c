@@ -80,6 +80,79 @@ static int injected(void)
             return fail_err; \
     } while (0)
 
+static void check_name(const uint8_t *name)
+{
+    if (name[0] != 15 || memcmp(name + 1, "Shut Down State", 15) != 0)
+        printf("FAIL: an unexpected file name\n"), failures++;
+}
+#define CHECK_NAME(n) check_name(n)
+
+/* The session's state file (shutdown_state.h): one file, the last text written to it. */
+static char state_text[40];
+static int state_writes, state_written_after_answers, state_flushed, state_open;
+
+OSErr FindFolder(int16_t vRefNum, uint32_t type, Boolean create, int16_t *vref, int32_t *dir)
+{
+    (void)vRefNum, (void)type, (void)create;
+    *vref = -1;
+    *dir = 42;
+    return noErr;
+}
+OSErr FSMakeFSSpec(int16_t vref, int32_t dir, const uint8_t *name, FSSpec *spec)
+{
+    (void)dir;
+    CHECK_NAME(name);
+    spec->vRefNum = vref;
+    return noErr;
+}
+OSErr FSpCreate(const FSSpec *spec, uint32_t creator, uint32_t type, int16_t script)
+{
+    (void)spec, (void)creator, (void)type, (void)script;
+    return dupFNErr;
+}
+OSErr FSpOpenDF(const FSSpec *spec, int8_t permission, int16_t *ref)
+{
+    (void)spec, (void)permission;
+    *ref = 7;
+    state_open++;
+    return noErr;
+}
+OSErr FSRead(int16_t ref, int32_t *count, void *buffer)
+{
+    (void)ref, (void)buffer;
+    *count = 0;
+    return noErr;
+}
+OSErr SetEOF(int16_t ref, int32_t eof)
+{
+    (void)ref;
+    state_text[eof] = 0;
+    return noErr;
+}
+OSErr FSWrite(int16_t ref, int32_t *count, const void *buffer)
+{
+    (void)ref;
+    if (*count >= (int32_t)sizeof state_text)
+        return -34;
+    memcpy(state_text, buffer, (size_t)*count);
+    state_text[*count] = 0;
+    state_writes++;
+    state_written_after_answers = answers;
+    return noErr;
+}
+OSErr FSClose(int16_t ref)
+{
+    (void)ref;
+    state_open--;
+    return noErr;
+}
+OSErr FlushVol(const uint8_t *name, int16_t vref)
+{
+    (void)name, (void)vref;
+    state_flushed++;
+    return noErr;
+}
+
 static int add(const char *name, const char *sig, uint32_t mode, int does, uint32_t after)
 {
     Proc *p = &proc[nproc];
@@ -100,6 +173,11 @@ static int add(const char *name, const char *sig, uint32_t mode, int does, uint3
     return nproc++;
 }
 
+static void strcpy_state(const char *text)
+{
+    memcpy(state_text, text, strlen(text) + 1);
+}
+
 static void reset(void)
 {
     nproc = norder = answers = 0;
@@ -111,6 +189,8 @@ static void reset(void)
     send_err = -609;
     call_no = fail_from = fail_n = 0;
     reply_id = handled = pings = replies_taken = 0;
+    strcpy_state("running=1\n");
+    state_writes = state_written_after_answers = state_flushed = state_open = 0;
     handler = 0;
     add("SystemProcess", "proc", 0x5CE0, STAYS, 0);
     add("NotificationServer", "noti", 0x1480, STAYS, 0);
@@ -675,11 +755,13 @@ static void test_cancel(void)
         run(helper("Shut Down Helper"));
         waited = ticks - t0 - LONG_WAIT;
         CHECK(answers == 0 && norder == 1 && proc[a].alive && !finder_fronted);
+        CHECK(state_writes == 0 && !strcmp(state_text, "running=1\n")); /* cancelled: not ended */
         CHECK(kind == 2 ? waited >= 10 * 60 && waited < 11 * 60 : waited >= 60 && waited < 100);
         /* and a second Shut Down asks again */
         proc[a].last_answer = DONT_SAVE;
         run(helper("Shut Down Helper"));
         CHECK(!proc[a].alive && answers == 1 && ans_errn == 0 && norder == 3);
+        CHECK(state_writes == 1 && !strcmp(state_text, "running=0\n"));
     }
 }
 
@@ -744,6 +826,9 @@ static void test_nothing_open(void)
     reset();
     run(helper("Shut Down Helper"));
     CHECK(norder == 0 && answers == 1 && ans_rtid == FOUR('s', 'h', 'u', 't') && ans_errn == 0);
+    /* the state is written and flushed before the Finder is answered, and the file is closed */
+    CHECK(state_writes == 1 && state_written_after_answers == 0 && state_flushed == 1 && state_open == 0);
+    CHECK(!strcmp(state_text, "running=0\n"));
     reset();
     run(helper("Restart Helper"));
     CHECK(norder == 0 && answers == 1 && ans_rtid == FOUR('r', 'e', 's', 't') && ans_errn == 0);

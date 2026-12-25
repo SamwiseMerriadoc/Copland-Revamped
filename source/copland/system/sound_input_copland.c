@@ -57,6 +57,8 @@ extern int32_t DelayFor(int32_t duration); /* Kernel: a positive duration is mil
 extern OSErr GetCurrentProcess(SIProgram *program);
 extern OSErr GetProcessInformation(const SIProgram *program, void *information);
 extern uint32_t CurrentTaskID(void);
+extern OSErr Gestalt(uint32_t selector, int32_t *response);        /* Gestalt */
+extern OSErr SetGestaltValue(uint32_t selector, int32_t value);    /* Gestalt */
 /* Processes and MixedMode, as SoundBundle calls them. */
 typedef void (*SIEntry)(void);
 typedef void (*SIHandler)(void *refcon, uint32_t events);
@@ -597,6 +599,17 @@ OSErr SPBRecordToFile(int16_t fRefNum, SPB *inParamPtr, uint8_t asynchFlag)
     return leave(si_record_to_file(enter(), fRefNum, inParamPtr, asynchFlag));
 }
 
+/* The recording window's own two (sound_input_core.h: si_record_ring); no program reaches them. */
+OSErr SoundInputRecordRing(SPB *inParamPtr)
+{
+    return leave(si_record_ring(enter(), inParamPtr));
+}
+
+OSErr SoundInputTakeRing(int32_t inRefNum, uint32_t bytes)
+{
+    return leave(si_ring_take(enter(), inRefNum, bytes));
+}
+
 OSErr SPBPauseRecording(int32_t inRefNum)
 {
     return leave(si_pause(enter(), inRefNum));
@@ -701,15 +714,34 @@ void SoundInput_Term(void)
     }
 }
 
+/* SoundBundle sets Gestalt 'snd ' to a constant that names no sound input, and programs ask it before they offer
+ * to record (SimpleText 1.3 enables "Record..." only with gestaltHasSoundInputDevice). SoundBundle's init routine
+ * calls this once, after it has started the sound output. Where the driver finds an input, the bits this library
+ * makes true are added: built-in input (4), input device (5), stereo input (8). System 7.5.5 sets all three on the
+ * Power Mac 7500. "Play and record" (6) and "line level input" (9), which it sets too, are not shown to work here.
+ * Without an input nothing is changed. */
+#define SI_SOUND_SELECTOR 0x736E6420u /* 'snd ' */
+#define SI_INPUT_ATTRIBUTES ((1 << 4) | (1 << 5) | (1 << 8))
+
+void SoundInputAnnounce(void)
+{
+    int32_t attributes;
+
+    if (SoundFamilyRecord(SOUND_RECORD_PROBE, 0, 0, 0) != 0 || Gestalt(SI_SOUND_SELECTOR, &attributes) != noErr) {
+        return;
+    }
+    (void)SetGestaltValue(SI_SOUND_SELECTOR, attributes | SI_INPUT_ATTRIBUTES);
+}
+
 /* What SoundBundle imports. The order is SoundBundle's (goldenpatch operation sound_input_install); add at
  * the end only. */
 #define SI_ENTRY(name) (SIEntry)name
 
 struct {
     uint32_t count;
-    SIEntry entry[22];
+    SIEntry entry[23];
 } SoundInputTable = {
-    22,
+    23,
     {
         SI_ENTRY(SPBSignInDevice), SI_ENTRY(SPBSignOutDevice), SI_ENTRY(SPBGetIndexedDevice),
         SI_ENTRY(SPBOpenDevice), SI_ENTRY(SPBCloseDevice), SI_ENTRY(SPBRecord), SI_ENTRY(SPBRecordToFile),
@@ -717,6 +749,6 @@ struct {
         SI_ENTRY(SPBGetRecordingStatus), SI_ENTRY(SPBGetDeviceInfo), SI_ENTRY(SPBSetDeviceInfo),
         SI_ENTRY(SPBMillisecondsToBytes), SI_ENTRY(SPBBytesToMilliseconds), SI_ENTRY(SPBGetDefaultDevice),
         SI_ENTRY(SPBSetDefaultDevice), SI_ENTRY(SPBVersion), SI_ENTRY(SPBVersionTrap), SI_ENTRY(SndRecord),
-        SI_ENTRY(SndRecordToFile), SI_ENTRY(SetupAIFFHeader),
+        SI_ENTRY(SndRecordToFile), SI_ENTRY(SetupAIFFHeader), SI_ENTRY(SoundInputAnnounce),
     }
 };

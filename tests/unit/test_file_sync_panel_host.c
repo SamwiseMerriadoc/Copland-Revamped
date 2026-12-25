@@ -18,7 +18,7 @@
 enum { kNodes = 256, kForkBytes = 24 };
 
 typedef struct {
-    int used, parent, kind, invisible, locked, marked;
+    int used, parent, kind, invisible, locked, marked, open;
     char name[32];
     uint32_t mdate, cdate, info;
     char data[kForkBytes], rsrc[kForkBytes];
@@ -26,7 +26,7 @@ typedef struct {
 
 typedef struct {
     Node node[kNodes]; /* a folder's ID is its index; 1 and 2 are the two roots */
-    const char *fail_copy, *fail_exchange, *fail_info, *fail_folder;
+    const char *fail_copy, *fail_exchange, *fail_info, *fail_folder, *fail_remove;
     int removed_other; /* removals of anything but the temporary file */
     int removed_temp;
     int locks, locked_after_info;
@@ -119,6 +119,7 @@ static void item_of(int i, FsItem *item)
     item->invisible = (uint8_t)n->invisible;
     item->locked = (uint8_t)n->locked;
     item->marked = (uint8_t)n->marked;
+    item->open = (uint8_t)n->open;
     item->mdate = n->mdate;
     item->dir = n->kind == kFsFolder ? i : 0;
 }
@@ -212,6 +213,8 @@ static int f_remove(void *ctx, FsFolder dir, const uint8_t *name)
     int i = find(dir.dir, c_name(name));
     if (!i)
         return -43;
+    if (gDisk.fail_remove && same_name(c_name(name), gDisk.fail_remove))
+        return -47;
     if (gDisk.node[i].marked && strncmp(gDisk.node[i].name, "~sync temp", 10) == 0)
         gDisk.removed_temp++;
     else
@@ -499,6 +502,42 @@ static void test_locked(void)
     gDisk.node[file(1, "new", 5, "n")].locked = 1;
     strcpy(gDisk.fail_lock, "new");
     CHECK(counts_are(sync_roots(kFsArenaItems), 0, 0, 0, 0, 1) && holds(2, "new", 5, "n"));
+}
+
+/* An older file that a program has open is not replaced: what the program saves later would go into the
+ * temporary file, which is deleted. Counted as a conflict, as a locked one is. */
+static void test_open(void)
+{
+    for (int side = 1; side <= 2; side++) {
+        int other = 3 - side;
+        disk_reset();
+        gDisk.node[file(side, "doc", 10, "old")].open = 1;
+        file(other, "doc", 20, "new");
+        CHECK(counts_are(sync_roots(kFsArenaItems), 0, 0, 0, 1, 0));
+        CHECK(holds(side, "doc", 10, "old") && holds(other, "doc", 20, "new") && nodes() == 2);
+        gDisk.node[find(side, "doc")].open = 0; /* closed: the next run copies it */
+        CHECK(counts_are(sync_roots(kFsArenaItems), side == 2, side == 1, 0, 0, 0));
+        CHECK(holds(side, "doc", 20, "new") && nodes() == 2);
+    }
+
+    disk_reset(); /* an open source is read and copied, and the copy is not marked open or locked */
+    gDisk.node[file(1, "doc", 20, "new")].open = 1;
+    file(2, "doc", 10, "old");
+    gDisk.node[file(1, "alone", 5, "a")].open = 1;
+    CHECK(counts_are(sync_roots(kFsArenaItems), 2, 0, 0, 0, 0));
+    CHECK(holds(2, "doc", 20, "new") && holds(2, "alone", 5, "a") && gDisk.locks == 0);
+}
+
+/* The old contents cannot be removed after the exchange: an error, and the replaced file still gets the
+ * source's date, or the next run would copy it back over the source. */
+static void test_remove_after_exchange(void)
+{
+    disk_reset();
+    file(1, "doc", 20, "new");
+    file(2, "doc", 10, "old");
+    gDisk.fail_remove = "~sync temp";
+    CHECK(counts_are(sync_roots(kFsArenaItems), 0, 0, 0, 0, 1));
+    CHECK(holds(2, "doc", 20, "new") && holds(1, "doc", 20, "new"));
 }
 
 static void test_made_folders(void)
@@ -837,6 +876,8 @@ int main(int argc, char **argv)
     test_failures();
     test_temp_name();
     test_locked();
+    test_open();
+    test_remove_after_exchange();
     test_made_folders();
     test_finder_info();
     test_prefs_read();

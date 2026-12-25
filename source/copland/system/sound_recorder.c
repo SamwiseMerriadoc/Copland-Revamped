@@ -4,6 +4,7 @@
  * documentation/research/findings/Sound_Recording_Window.md
  */
 #include "sound_recorder.h"
+#include "sound_ima.h"
 #include "sound_input_core.h"
 
 enum { SR_DSK_FUL = -34 };
@@ -17,16 +18,21 @@ int sr_format(uint32_t quality, int to_file, SRFormat *format)
     format->channels = 1;
     format->size = 8;
     format->twos = to_file != 0; /* AIFF's 8-bit samples are signed, those of a 'snd ' are not */
+    format->compress = 0;
     if (quality == SI_FOURCC('c', 'd', ' ', ' ')) {
         format->rate = 44100;
         format->channels = 2;
         format->size = 16;
         return 1;
     }
-    /* 'betr' and 'good' are compressed on 7.5.5 (MACE 3:1 and 6:1). We have no MACE compressor: they record as
-     * 'best' does, which programs can play. */
-    return quality == SI_FOURCC('b', 'e', 's', 't') || quality == SI_FOURCC('b', 'e', 't', 'r') ||
-           quality == SI_FOURCC('g', 'o', 'o', 'd');
+    /* 'betr' and 'good' are compressed on 7.5.5 (MACE 3:1 and 6:1). We have no MACE compressor: they ask for our
+     * IMA 4:1, which is made from 16-bit samples. */
+    if (quality == SI_FOURCC('b', 'e', 't', 'r') || quality == SI_FOURCC('g', 'o', 'o', 'd')) {
+        format->size = 16;
+        format->compress = 1;
+        return 1;
+    }
+    return quality == SI_FOURCC('b', 'e', 's', 't');
 }
 
 static uint32_t frame_bytes(const SRWindow *w)
@@ -49,18 +55,14 @@ static void clear(SRWindow *w, void *context, int to_file)
     w->handle = 0;
     w->own_handle = 0;
     w->header = w->capacity = w->done = w->played = 0;
+    w->ring = 0;
+    w->ring_size = w->packed = w->packets = 0;
+    w->ima[0].predictor = w->ima[0].index = w->ima[1].predictor = w->ima[1].index = 0;
+    w->format.compress = 0;
     w->mark = w->end = 0;
     w->state = SR_EMPTY;
     w->meter = 0;
     w->result = userCanceledErr;
-}
-
-static int16_t open_input(SRWindow *w, uint32_t quality)
-{
-    if (!sr_format(quality, w->to_file, &w->format)) {
-        return siUnknownQuality;
-    }
-    return sr_host_open(w->context, &w->format);
 }
 
 static int gives(void *context, uint32_t bytes)
@@ -98,6 +100,65 @@ uint32_t sr_room(void *context)
     return got;
 }
 
+static void ring_free(SRWindow *w)
+{
+    if (w->ring != 0) {
+        sr_host_dispose_handle(w->context, w->ring);
+        w->ring = 0;
+    }
+}
+
+/* The ring, taken before the sound's own room so that there is memory for it. Without one the recording is not
+ * compressed: 8-bit sound, as 'best'. */
+static void ring_prepare(SRWindow *w)
+{
+    uint32_t room = sr_room(w->context), size = SR_RING_MOST;
+    /* where the sound's handle also comes from this heap, it must still get what the window asks for */
+    int made = !w->to_file && *w->handle_out == 0;
+
+    room = room > SR_HEAP_RESERVE ? room - SR_HEAP_RESERVE : 0u;
+    while (size > SR_RING_LEAST && size > room / 4u) {
+        size /= 2u;
+    }
+    while (room >= SR_RING_LEAST + (made ? SR_LEAST + SI_IMA_SND_BYTES : 0u)) {
+        w->ring = sr_host_new_handle(w->context, size);
+        if (w->ring != 0 || size <= SR_RING_LEAST) {
+            break;
+        }
+        size /= 2u;
+    }
+    if (w->ring == 0) {
+        w->format.size = 8;
+        w->format.compress = 0;
+        return;
+    }
+    w->ring_size = size;
+    sr_host_lock(w->context, w->ring); /* gone with the window: never unlocked */
+}
+
+static int16_t open_input(SRWindow *w, uint32_t quality)
+{
+    int16_t err;
+
+    if (!sr_format(quality, w->to_file, &w->format)) {
+        return siUnknownQuality;
+    }
+    if (w->format.compress) {
+        ring_prepare(w);
+    }
+    err = sr_host_open(w->context, &w->format);
+    if (err != noErr) {
+        ring_free(w);
+    }
+    return err;
+}
+
+/* 16-bit sample bytes whose packets fit into 'room' bytes. */
+static uint32_t packed_room(const SRWindow *w, uint32_t room)
+{
+    return room / (SI_IMA_PACKET * (uint32_t)w->format.channels) * (SI_IMA_FRAMES * frame_bytes(w));
+}
+
 static int16_t memory_room(SRWindow *w)
 {
     int16_t length = 0;
@@ -105,12 +166,12 @@ static int16_t memory_room(SRWindow *w)
 
     (void)si_snd_header(0, 0, w->format.channels, w->format.rate << 16, w->format.size, SR_NONE, SR_MIDDLE_C, 0,
                         &length);
-    w->header = (uint32_t)length;
+    w->header = w->format.compress ? SI_IMA_SND_BYTES : (uint32_t)length;
     if (*w->handle_out != 0) {
         /* the program's own handle: its size is the limit */
         w->handle = *w->handle_out;
         size = sr_host_handle_size(w->context, w->handle);
-        if (size < w->header + frame_bytes(w)) {
+        if (size < w->header + (w->format.compress ? SI_IMA_PACKET * (uint32_t)w->format.channels : frame_bytes(w))) {
             return memFullErr; /* HYPOTHESIS */
         }
     } else {
@@ -125,7 +186,8 @@ static int16_t memory_room(SRWindow *w)
         }
         w->own_handle = 1;
     }
-    w->capacity = (size - w->header) - (size - w->header) % frame_bytes(w);
+    w->capacity = w->format.compress ? packed_room(w, size - w->header)
+                                     : (size - w->header) - (size - w->header) % frame_bytes(w);
     sr_host_lock(w->context, w->handle);
     return noErr;
 }
@@ -145,6 +207,7 @@ int16_t sr_begin_memory(SRWindow *w, void *context, uint32_t quality, void ***sn
     }
     err = memory_room(w);
     if (err != noErr) {
+        ring_free(w);
         sr_host_close(context);
     }
     return err;
@@ -160,7 +223,7 @@ static void restore_file(const SRWindow *w)
 
 static int16_t file_room(SRWindow *w)
 {
-    uint8_t blank[SI_AIFF_HEADER_BYTES];
+    uint8_t blank[SI_IMA_AIFC_BYTES]; /* the longer of the two headers */
     uint32_t room = 0, i;
     int16_t err;
 
@@ -174,19 +237,20 @@ static int16_t file_room(SRWindow *w)
     if (err != noErr) {
         return err;
     }
-    w->header = SI_AIFF_HEADER_BYTES;
+    w->header = w->format.compress ? SI_IMA_AIFC_BYTES : SI_AIFF_HEADER_BYTES;
     if (room > 0x7FFF0000u) {
         room = 0x7FFF0000u;
     }
-    if (room < w->header + second_bytes(w)) {
+    if (room < w->header + (w->format.compress ? second_bytes(w) / 3u : second_bytes(w))) {
         return SR_DSK_FUL; /* HYPOTHESIS */
     }
-    w->capacity = (room - w->header) - (room - w->header) % frame_bytes(w);
-    for (i = 0; i < SI_AIFF_HEADER_BYTES; i++) {
+    w->capacity = w->format.compress ? packed_room(w, room - w->header)
+                                     : (room - w->header) - (room - w->header) % frame_bytes(w);
+    for (i = 0; i < w->header; i++) {
         blank[i] = 0;
     }
     /* the header's place; a file that cannot be written says so here, before any window */
-    err = sr_host_write(w->context, w->file, blank, SI_AIFF_HEADER_BYTES);
+    err = sr_host_write(w->context, w->file, blank, w->header);
     if (err != noErr) {
         restore_file(w);
     }
@@ -208,6 +272,7 @@ int16_t sr_begin_file(SRWindow *w, void *context, uint32_t quality, int16_t fRef
     }
     err = file_room(w);
     if (err != noErr) {
+        ring_free(w);
         sr_host_close(context);
     }
     return err;
@@ -284,18 +349,82 @@ static int follow_recording(SRWindow *w)
     return running;
 }
 
+/* Makes packets of what the ring holds, into the handle or the file, and gives that part of the ring back. Runs in
+ * the program's task only. all: also a last packet that is not full, at the end of a recording. A file is written
+ * a chunk at a time. An error: the write's; what was packed before it is kept. */
+static int16_t pack(SRWindow *w, int all)
+{
+    uint32_t block, least;
+
+    if (!w->format.compress) {
+        return noErr;
+    }
+    block = SI_IMA_FRAMES * frame_bytes(w);
+    least = w->to_file ? SR_PACK_CHUNK : block;
+    while (w->done > w->packed && (all || w->done - w->packed >= least)) {
+        uint8_t out[SR_PACK_CHUNK / 128u * SI_IMA_PACKET]; /* a mono block of 128 bytes becomes 34 */
+        uint32_t n = w->done - w->packed, at = w->packed % w->ring_size, bytes;
+        const uint8_t *from = (const uint8_t *)*w->ring + at;
+
+        if (n > w->ring_size - at) {
+            n = w->ring_size - at;
+        }
+        if (n > SR_PACK_CHUNK) {
+            n = SR_PACK_CHUNK;
+        }
+        if (!all || n != w->done - w->packed) {
+            n -= n % block;
+        }
+        if (w->to_file) {
+            int16_t err = sr_host_set_position(w->context, w->file, w->mark + (int32_t)(w->header + w->packets));
+
+            bytes = si_ima_encode(w->ima, from, n / frame_bytes(w), (uint32_t)w->format.channels, out);
+            if (err == noErr) {
+                err = sr_host_write(w->context, w->file, out, bytes);
+            }
+            if (err != noErr) {
+                return err;
+            }
+        } else {
+            bytes = si_ima_encode(w->ima, from, n / frame_bytes(w), (uint32_t)w->format.channels,
+                                  (uint8_t *)*w->handle + w->header + w->packets);
+        }
+        w->packets += bytes;
+        w->packed += n;
+        sr_host_take(w->context, n);
+    }
+    return noErr;
+}
+
 static void recording_over(SRWindow *w)
 {
     w->state = w->done != 0 ? SR_STOPPED : SR_EMPTY;
     w->meter = 0;
 }
 
+/* The file takes no more: the sound is what is in it. */
+static void write_failed(SRWindow *w)
+{
+    w->done = w->packed;
+    sr_host_beep(w->context);
+    recording_over(w);
+}
+
 static void stop(SRWindow *w)
 {
     if (w->state == SR_RECORDING || w->state == SR_RECORD_HELD) {
+        int16_t err = pack(w, 0); /* room in the ring for what the driver still has */
+
         sr_host_stop(w->context);
         (void)follow_recording(w);
-        recording_over(w);
+        if (err == noErr) {
+            err = pack(w, 1);
+        }
+        if (err != noErr) {
+            write_failed(w);
+        } else {
+            recording_over(w);
+        }
     } else {
         /* also when the playing seems over: the channel goes before the sound may be moved or freed */
         sr_host_play_stop(w->context);
@@ -316,7 +445,9 @@ static void record(SRWindow *w)
     uint8_t *buffer = 0;
 
     sr_host_play_stop(w->context); /* nothing plays from a buffer that is about to be overwritten */
-    if (w->to_file) {
+    if (w->format.compress) {
+        /* the sound goes through the ring: what was recorded before stays until the first packet */
+    } else if (w->to_file) {
         err = sr_host_set_position(w->context, w->file, w->mark + (int32_t)w->header);
     } else {
         buffer = (uint8_t *)*w->handle + w->header;
@@ -324,15 +455,51 @@ static void record(SRWindow *w)
     w->done = 0;
     w->state = SR_EMPTY;
     if (err == noErr) {
-        err = sr_host_record(w->context, buffer, w->file, w->capacity);
+        err = w->format.compress
+                  ? sr_host_record_ring(w->context, (uint8_t *)*w->ring, w->ring_size, w->capacity)
+                  : sr_host_record(w->context, buffer, w->file, w->capacity);
     }
     if (err == noErr) {
+        w->packed = w->packets = 0;
+        w->ima[0].predictor = w->ima[0].index = w->ima[1].predictor = w->ima[1].index = 0;
         w->state = SR_RECORDING;
     } else {
         w->done = had;
         w->state = was;
         sr_host_beep(w->context);
     }
+}
+
+/* A compressed recording is in its place already: only its header is written. */
+static int16_t keep_packed(SRWindow *w)
+{
+    uint32_t channels = (uint32_t)w->format.channels, packets = w->packets / (SI_IMA_PACKET * channels);
+    int16_t err;
+
+    if (w->to_file) {
+        uint8_t header[SI_IMA_AIFC_BYTES];
+        int32_t end = w->mark + (int32_t)(w->header + w->packets); /* packets are of even length: no pad byte */
+
+        si_ima_aifc_header(header, channels, w->format.rate << 16, packets);
+        err = sr_host_set_position(w->context, w->file, w->mark);
+        if (err == noErr) {
+            err = sr_host_write(w->context, w->file, header, SI_IMA_AIFC_BYTES);
+        }
+        if (err == noErr) {
+            err = sr_host_set_end(w->context, w->file, end);
+        }
+        if (err == noErr) {
+            err = sr_host_set_position(w->context, w->file, end);
+        }
+        return err;
+    }
+    si_ima_snd_header((uint8_t *)*w->handle, channels, w->format.rate << 16, SR_MIDDLE_C, packets);
+    sr_host_unlock(w->context, w->handle);
+    err = sr_host_set_handle_size(w->context, w->handle, w->header + w->packets);
+    if (err == noErr && w->own_handle) {
+        *w->handle_out = w->handle;
+    }
+    return err;
 }
 
 /* Writes the header and keeps the sound. */
@@ -342,6 +509,9 @@ static int16_t keep(SRWindow *w)
     int16_t length = 0;
     int16_t err;
 
+    if (w->format.compress) {
+        return keep_packed(w);
+    }
     if (!w->to_file) {
         err = si_snd_header((uint8_t *)*w->handle, w->header, w->format.channels, rate, w->format.size, SR_NONE,
                             SR_MIDDLE_C, w->done, &length);
@@ -428,7 +598,11 @@ static void play(SRWindow *w)
         w->state = SR_PLAYING;
         return;
     }
-    if (!w->to_file) {
+    if (!w->to_file && w->format.compress) {
+        si_ima_snd_header((uint8_t *)*w->handle, (uint32_t)w->format.channels, w->format.rate << 16, SR_MIDDLE_C,
+                          w->packets / (SI_IMA_PACKET * (uint32_t)w->format.channels));
+        err = sr_host_play(w->context, w, w->handle, 0);
+    } else if (!w->to_file) {
         int16_t length = 0;
 
         /* the header as it would be saved, in front of the samples */
@@ -507,7 +681,12 @@ SRItem sr_key(const SRWindow *w, int character, int command)
 void sr_tick(SRWindow *w)
 {
     if (w->state == SR_RECORDING || w->state == SR_RECORD_HELD) {
-        if (!follow_recording(w)) {
+        int running = follow_recording(w);
+
+        if (pack(w, !running) != noErr) {
+            sr_host_stop(w->context);
+            write_failed(w);
+        } else if (!running) {
             if (w->done < w->capacity) {
                 sr_host_beep(w->context); /* it ended by itself and there was room left: the input failed */
             }
@@ -525,6 +704,7 @@ int16_t sr_finish(SRWindow *w)
     if (w->state != SR_DONE) {
         cancel(w);
     }
+    ring_free(w);
     sr_host_close(w->context);
     return w->result;
 }

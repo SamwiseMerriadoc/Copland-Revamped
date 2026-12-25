@@ -7,6 +7,10 @@ BUILD_TYPE   ?= Release
 JOBS         ?= $(shell nproc 2>/dev/null || echo 4)
 
 CMAKE        := cmake
+# Every cmake call that touches the build tree takes this lock (where flock exists): with make -j the host-tool rule, `build`,
+# `configure` and the other targets would otherwise run cmake in the same tree at once, and one of them then failed with
+# "No rule to make target tools/host/libcoplandhost.a" (cst-guest) or without elf2pef (toolchain-eq).
+CMAKE_LOCK   = $(if $(shell command -v flock 2>/dev/null),flock $(CURDIR)/$(BUILD_DIR)/.cmake.lock )
 CTEST        := ctest
 PYTHON       := python3
 ifneq ($(shell command -v powerpc-linux-gnu-gcc 2>/dev/null),)
@@ -90,6 +94,7 @@ ifneq ($(M68K_TOOLS),)
 PEF_TARGETS  += $(PEF_DIR)/68kExceptionVectors.pef
 endif
 PEF_TARGETS  += $(PEF_DIR)/MousePanel.pef $(PEF_DIR)/GeneralControls.pef
+PEF_TARGETS  += $(PEF_DIR)/ShutdownWarning.pef
 PEF_TARGETS  += $(PEF_DIR)/LauncherPanel.pef $(PEF_DIR)/ColorSyncPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/DateTimePanel.pef $(PEF_DIR)/KeyboardPanel.pef $(PEF_DIR)/MemoryPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/FileSyncPanel.pef
@@ -114,7 +119,9 @@ help:
 	@echo "  make format            Check formatting tool availability (clang-format)"
 	@echo "  make lint              Python syntax check (py_compile); MSVC C4310 casts in C (check_msvc_casts.sh)"
 	@echo "  make toolchain-eq      ADR-0009 gate: C99 elf2pef/mkcfmapp/pefdump vs the Python, identical"
-	@echo "  make check             Run configure, build, test-unit, lint, check68k, cst-guest, m68k-rt, toolchain-eq, docs"
+	@echo "  make check             Run configure, build, test-unit, enduser-check, lint, check68k, cst-guest, m68k-rt,"
+	@echo "                         toolchain-eq, sdk-templates, docs"
+	@echo "  make enduser-check     End-user disks by the Power Patcher's own route (loud SKIP without local files)"
 	@echo "  make check-min         Reduced gate for non-reference hosts: build, test-unit, lint, check68k, docs"
 	@echo "                         (cst-guest and toolchain-eq are reported as a loud SKIP, not run)"
 	@echo "  make pack-runs         Pack disk images + big logs of runs >= PACK_DAYS (3) days old, verified, lossless"
@@ -139,10 +146,11 @@ info:
 
 configure:
 	@command -v $(CMAKE) >/dev/null 2>&1 || { echo "ERROR: cmake not found"; exit 1; }
-	$(CMAKE) -S $(CURDIR) -B $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
+	@mkdir -p $(CURDIR)/$(BUILD_DIR)
+	$(CMAKE_LOCK)$(CMAKE) -S $(CURDIR) -B $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
 
 build: configure
-	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS)
+	$(CMAKE_LOCK)$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS)
 	@if command -v $(PPC_CC) >/dev/null 2>&1; then \
 		$(MAKE) -C $(CURDIR) pef; \
 	else \
@@ -285,10 +293,10 @@ $(PEF_DIR)/ResourceDecompressLimits.bin: $(PEF_DIR)/resource_decompress_limits.p
 # SoundInput: the sound input library (Sound Input Manager) that SoundBundle's calls reach, with the window of
 # SndRecord and SndRecordToFile.
 SOUND_INPUT_OBJECTS := $(PEF_DIR)/sound_input_core.ppc.o $(PEF_DIR)/sound_input_copland.ppc.o \
-	$(PEF_DIR)/sound_recorder.ppc.o $(PEF_DIR)/sound_recorder_mac.ppc.o
+	$(PEF_DIR)/sound_recorder.ppc.o $(PEF_DIR)/sound_recorder_mac.ppc.o $(PEF_DIR)/sound_ima.ppc.o
 $(SOUND_INPUT_OBJECTS): $(PEF_DIR)/%.ppc.o: source/copland/system/%.c include/copland/sound_input.h \
 		include/copland/sound_input_core.h include/copland/sound_input_driver.h \
-		include/copland/sound_recorder.h include/copland/sound_family.h | $(PEF_DIR)
+		include/copland/sound_recorder.h include/copland/sound_ima.h include/copland/sound_family.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/sound_input.ppc.o: $(SOUND_INPUT_OBJECTS)
 	$(PPC_CC) -m32 -mbig-endian -nostdlib -r -o $(CURDIR)/$@ $(addprefix $(CURDIR)/,$^)
@@ -390,6 +398,13 @@ $(PEF_DIR)/MousePanel.pef: $(PEF_DIR)/mouse_panel.ppc.o config/pef/mouse_panel.j
 	cd $(CURDIR) && $(ELF2PEF) config/pef/mouse_panel.json
 $(PEF_DIR)/general_controls.ppc.o: source/copland/system/general_controls.c source/copland/system/general_controls_logic.h $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/shutdown_warning.ppc.o: source/copland/system/shutdown_warning.c $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ShutdownWarning.pef: $(PEF_DIR)/shutdown_warning.ppc.o config/pef/shutdown_warning.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/shutdown_warning.json
+STATE_HEADERS = source/copland/system/shutdown_state.h source/copland/system/settings_files.h \
+                source/copland/system/small_panel_rules.h
+$(PEF_DIR)/control_panels_startup.ppc.o $(PEF_DIR)/shutdown_helper.ppc.o: $(STATE_HEADERS)
 $(PEF_DIR)/GeneralControls.pef: $(PEF_DIR)/general_controls.ppc.o config/pef/general_controls.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/general_controls.json
 # Control Panels Startup reads both panels' preferences with their own parsers.
@@ -447,7 +462,7 @@ $(PEF_DIR)/FileSyncPanel.pef: $(PEF_DIR)/file_sync_panel.ppc.o config/pef/file_s
 PP_DIR       = $(PEF_DIR)/pp
 .PHONY: placeholder-cppd
 placeholder-cppd: configure
-	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --target test_placeholder_panels_host
+	$(CMAKE_LOCK)$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --target test_placeholder_panels_host
 	mkdir -p $(CURDIR)/$(PP_DIR)
 	$(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE)/test_placeholder_panels_host --emit $(CURDIR)/$(PP_DIR)
 
@@ -581,7 +596,7 @@ $(PEF_DIR)/CodeFragmentServer.pef: $(PEF_DIR)/code_fragment_server.ppc.o config/
 # so going through it recursed without end under `make -B`.
 $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP) $(STUB2H): $(wildcard tools/host/libcoplandhost/src/*.c tools/host/libcoplandhost/include/coplandhost/*.h tools/host/*/*.c) tools/host/CMakeLists.txt
 	$(MAKE) configure
-	$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS) --target elf2pef mkcfmapp pefdump stub2h
+	$(CMAKE_LOCK)$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) -j$(JOBS) --target elf2pef mkcfmapp pefdump stub2h
 
 # ADR-0009 Phase 2 gate: the C99 elf2pef/mkcfmapp/pefdump and elf2pef.py/make_cfm_app.py/pef_dump.py must give
 # byte-identical output for every manifest whose ELF is built (PEF timestamp bytes 16..19 masked).
@@ -595,7 +610,7 @@ pack-runs:
 		sh $(CURDIR)/tools/scripts/pack_old_runs.sh --days $(PACK_DAYS) $(CURDIR)/build/compare/runs $(CURDIR)/build/compare/runs_archive; \
 	fi
 
-toolchain-eq: $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
+toolchain-eq: build $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
 	cd $(CURDIR) && sh tools/host/check_toolchain_equivalence.sh $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
 
 test: test-unit
@@ -683,7 +698,13 @@ cst-guest:
 		echo "SKIP cst-guest: no powerpc(64)-linux-gnu-gcc cross compiler found"; \
 	fi
 
-check: build test-unit lint check68k cst-guest m68k-rt toolchain-eq sdk-templates docs
+# The Power Patcher's own route to an end-user disk, for every machine; a loud SKIP without the local
+# D11E4 release, libhfs or gio-2.0 (no network, no emulator).
+.PHONY: enduser-check
+enduser-check: build
+	@sh tests/integration/enduser_build.sh $(BUILD_DIR)/$(BUILD_TYPE)
+
+check: build test-unit enduser-check lint check68k cst-guest m68k-rt toolchain-eq sdk-templates docs
 
 # The 68K run-time pieces (tools/mac68k/rt: crt0, Pascal thunks, A-trap words) and the assembler-only probe
 # that uses them (68K toolchain Phase 3 preparation). Skipped loudly without the m68k binutils.

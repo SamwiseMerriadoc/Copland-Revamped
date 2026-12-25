@@ -404,6 +404,25 @@ static int rec_msg_alive(uint32_t process)
     return 1;
 }
 
+/* Gestalt: one selector, the sound attributes SoundBundle set. */
+static int32_t g_attributes;
+static int g_gestalt_fails, g_gestalt_sets;
+
+int16_t Gestalt(uint32_t selector, int32_t *response)
+{
+    CHECK(selector == 0x736E6420u);
+    *response = g_attributes;
+    return (int16_t)(g_gestalt_fails ? -5551 : 0);
+}
+
+int16_t SetGestaltValue(uint32_t selector, int32_t value)
+{
+    CHECK(selector == 0x736E6420u);
+    g_attributes = value;
+    g_gestalt_sets++;
+    return 0;
+}
+
 int32_t SoundFamilyRecord(uint32_t request, const uint32_t *parameters, void *reply, uint32_t *replySize)
 {
     uint32_t message[SOUND_RECORD_WORDS] = { SOUND_RECORD_MESSAGE, 0, 0, 0, 0, 0, 0 };
@@ -630,7 +649,7 @@ static void test_table(void)
         SI_ENTRY(SndRecordToFile), SI_ENTRY(SetupAIFFHeader) };
     int i;
 
-    CHECK(SoundInputTable.count == 22);
+    CHECK(SoundInputTable.count == 23);
     for (i = 0; i < 22; i++) {
         CHECK(SoundInputTable.entry[i] == order[i]);
     }
@@ -1067,8 +1086,31 @@ static void test_window_calls(void)
     CHECK(g_window.corner == 0x00640046u && g_window.quality == 0x63642020u && s_busy == 0);
 }
 
+/* SoundBundle's 0x1C8F gets the input's three bits where the driver finds an input, and only there. */
+static void test_announce(void)
+{
+    fresh(0);
+    g_attributes = 0x1C8F;
+    g_gestalt_sets = g_gestalt_fails = 0;
+    SoundInputAnnounce();
+    CHECK(g_gestalt_sets == 1 && g_attributes == 0x1DBF && !s_ready); /* nothing kept by the question */
+    SoundInput_Term();
+    fresh(38); /* no input: the pm7100 */
+    g_attributes = 0x1C8F;
+    SoundInputAnnounce();
+    CHECK(g_gestalt_sets == 1 && g_attributes == 0x1C8F);
+    SoundInput_Term();
+    fresh(0);
+    g_gestalt_fails = 1;
+    SoundInputAnnounce();
+    CHECK(g_gestalt_sets == 1);
+    g_gestalt_fails = 0;
+    SoundInput_Term();
+}
+
 int main(void)
 {
+    test_announce();
     test_window_calls();
     test_table();
     test_file_from_the_interrupt();

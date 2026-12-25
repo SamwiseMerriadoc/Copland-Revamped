@@ -96,6 +96,8 @@ extern int16_t SPBOpenDevice(const uint8_t *name, int16_t permission, int32_t *r
 extern int16_t SPBCloseDevice(int32_t refnum);
 extern int16_t SPBRecord(SPB *spb, uint8_t async);
 extern int16_t SPBRecordToFile(int16_t file, SPB *spb, uint8_t async);
+extern int16_t SoundInputRecordRing(SPB *spb);
+extern int16_t SoundInputTakeRing(int32_t refnum, uint32_t bytes);
 extern int16_t SPBPauseRecording(int32_t refnum);
 extern int16_t SPBResumeRecording(int32_t refnum);
 extern int16_t SPBStopRecording(int32_t refnum);
@@ -186,6 +188,22 @@ int16_t sr_host_record(void *context, uint8_t *buffer, int16_t file, uint32_t by
     return buffer != 0 ? SPBRecord(&m->spb, 1) : SPBRecordToFile(file, &m->spb, 1);
 }
 
+int16_t sr_host_record_ring(void *context, uint8_t *ring, uint32_t size, uint32_t limit)
+{
+    Mac *m = context;
+
+    m->spb.inRefNum = m->ref;
+    m->spb.count = limit;
+    m->spb.milliseconds = 0;
+    m->spb.bufferLength = size;
+    m->spb.bufferPtr = ring;
+    m->spb.completionRoutine = 0;
+    m->spb.interruptRoutine = 0;
+    return SoundInputRecordRing(&m->spb);
+}
+
+void sr_host_take(void *context, uint32_t bytes) { (void)SoundInputTakeRing(((Mac *)context)->ref, bytes); }
+
 void sr_host_pause(void *context) { (void)SPBPauseRecording(((Mac *)context)->ref); }
 void sr_host_resume(void *context) { (void)SPBResumeRecording(((Mac *)context)->ref); }
 void sr_host_stop(void *context) { (void)SPBStopRecording(((Mac *)context)->ref); }
@@ -215,8 +233,13 @@ static int16_t load(Mac *m, const SRWindow *w, int32_t from)
     uint32_t i;
     int16_t err;
 
-    (void)si_snd_header(0, 0, w->format.channels, w->format.rate << 16, w->format.size, SEL('N', 'O', 'N', 'E'), 60,
-                        0, &length);
+    if (w->format.compress) {
+        length = (int16_t)SI_IMA_SND_BYTES;
+        bytes = w->packets; /* what is in the file is packets */
+    } else {
+        (void)si_snd_header(0, 0, w->format.channels, w->format.rate << 16, w->format.size, SEL('N', 'O', 'N', 'E'),
+                            60, 0, &length);
+    }
     room = sr_room(m);
     room = room > SR_HEAP_RESERVE ? room - SR_HEAP_RESERVE : 0u;
     if (room <= (uint32_t)length + 4u) {
@@ -224,6 +247,9 @@ static int16_t load(Mac *m, const SRWindow *w, int32_t from)
     }
     if (bytes > room - (uint32_t)length) {
         bytes = (room - (uint32_t)length) & ~3u;
+    }
+    if (w->format.compress) {
+        bytes -= bytes % (SI_IMA_PACKET * (uint32_t)w->format.channels);
     }
     m->play = NewHandle((int32_t)((uint32_t)length + bytes));
     if (m->play == 0) {
@@ -243,7 +269,10 @@ static int16_t load(Mac *m, const SRWindow *w, int32_t from)
             p[(uint32_t)length + i] ^= 0x80u; /* the file's samples are signed, a 'snd ' wants them offset */
         }
     }
-    if (err == noErr) {
+    if (err == noErr && w->format.compress) {
+        si_ima_snd_header(p, (uint32_t)w->format.channels, w->format.rate << 16, 60,
+                          bytes / (SI_IMA_PACKET * (uint32_t)w->format.channels));
+    } else if (err == noErr) {
         err = si_snd_header(p, (uint32_t)length, w->format.channels, w->format.rate << 16, w->format.size,
                             SEL('N', 'O', 'N', 'E'), 60, bytes, &length);
     }
@@ -497,12 +526,13 @@ static uint32_t shown(const SRWindow *w)
 }
 
 /* 1: released inside the control it was pressed on. */
-static int track(SRItem item)
+static int track(SRWindow *w, SRItem item)
 {
     uint32_t p = 0;
     int inside = 1;
 
     while (StillDown()) {
+        sr_tick(w); /* a recording goes on while the button is held */
         GetMouse(&p);
         inside = sr_hit((int16_t)p, (int16_t)(p >> 16)) == item;
     }
@@ -561,7 +591,7 @@ static int16_t run(SRWindow *w, void *filter, uint32_t corner)
                 SetPort(dialog);
                 GlobalToLocal(&p);
                 pressed = sr_hit((int16_t)p, (int16_t)(p >> 16));
-                if (pressed != SR_NOTHING && sr_enabled(w, pressed) && track(pressed)) {
+                if (pressed != SR_NOTHING && sr_enabled(w, pressed) && track(w, pressed)) {
                     sr_item(w, pressed);
                 }
             }

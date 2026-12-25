@@ -811,6 +811,7 @@ static void pump_ref(SICore *core, SIRef *r, int callbacks)
             break;
         }
         if (r->state == SI_PAUSED) {
+            r->lost = read.dropped + read.stalls; /* what was lost in a pause is not missed */
             continue; /* thrown away, so that nothing old comes after the pause */
         }
         /* asked here, after the message to the driver and before the buffer, the file and the routine */
@@ -828,6 +829,19 @@ static void pump_ref(SICore *core, SIRef *r, int callbacks)
             if (r->write_error != noErr) {
                 continue; /* ends at the top */
             }
+        } else if (r->looped) {
+            /* a gap is never recorded over: the recording ends with what came before it */
+            uint32_t at = r->done % spb->bufferLength, first = spb->bufferLength - at;
+
+            if (read.dropped + read.stalls > r->lost || bytes > spb->bufferLength - (r->done - r->taken)) {
+                finish(core, r, SI_OVERFLOW_ERR);
+                break;
+            }
+            if (first > bytes) {
+                first = bytes;
+            }
+            copy_bytes(spb->bufferPtr + at, r->stage, first);
+            copy_bytes(spb->bufferPtr, r->stage + first, bytes - first);
         } else if (spb->bufferPtr != 0) {
             copy_bytes(spb->bufferPtr + r->done, r->stage, bytes);
         }
@@ -886,7 +900,7 @@ static int16_t not_started(SPB *spb, int16_t error)
     return spb->error = error;
 }
 
-static int16_t record(SICore *core, SPB *spb, int async, int to_file, int16_t file)
+static int16_t record(SICore *core, SPB *spb, int async, int to_file, int16_t file, int looped)
 {
     const SIDevice *d;
     SIRef *r;
@@ -916,7 +930,7 @@ static int16_t record(SICore *core, SPB *spb, int async, int to_file, int16_t fi
     }
     /* HYPOTHESIS: 'count' goes before 'milliseconds'; neither = the whole buffer, or until stopped */
     target = spb->count != 0 ? spb->count : spb->milliseconds != 0 ? ms_to_bytes(d, spb->milliseconds) : 0;
-    if (!to_file && spb->bufferPtr != 0 && (target == 0 || target > spb->bufferLength)) {
+    if (!to_file && !looped && spb->bufferPtr != 0 && (target == 0 || target > spb->bufferLength)) {
         target = spb->bufferLength;
     }
     if (target == 0 || target > SI_UNLIMITED) {
@@ -949,6 +963,8 @@ static int16_t record(SICore *core, SPB *spb, int async, int to_file, int16_t fi
     r->file = file;
     r->target = target;
     r->done = 0;
+    r->looped = looped;
+    r->taken = r->lost = 0;
     r->heard = si_host_ticks(core->context);
     r->meter = 0;
     r->last_error = noErr;
@@ -981,7 +997,7 @@ static int16_t record(SICore *core, SPB *spb, int async, int to_file, int16_t fi
 
 int16_t si_record(SICore *core, SPB *spb, int async)
 {
-    return record(core, spb, async != 0, 0, 0);
+    return record(core, spb, async != 0, 0, 0, 0);
 }
 
 int16_t si_record_to_file(SICore *core, int16_t file, SPB *spb, int async)
@@ -989,7 +1005,26 @@ int16_t si_record_to_file(SICore *core, int16_t file, SPB *spb, int async)
     if (file == 0 && spb != 0) {
         return rfNumErr; /* measured on 7.5.5 (with a bad reference number): the block is not written */
     }
-    return record(core, spb, async != 0, 1, file);
+    return record(core, spb, async != 0, 1, file, 0);
+}
+
+int16_t si_record_ring(SICore *core, SPB *spb)
+{
+    if (spb != 0 && (spb->bufferPtr == 0 || spb->bufferLength == 0)) {
+        return siNoBufferSpecified;
+    }
+    return record(core, spb, 1, 0, 0, 1);
+}
+
+int16_t si_ring_take(SICore *core, int32_t refnum, uint32_t bytes)
+{
+    SIRef *r = find_ref(core, refnum);
+
+    if (r == 0) {
+        return bad_ref();
+    }
+    r->taken += bytes < r->done - r->taken ? bytes : r->done - r->taken;
+    return noErr;
 }
 
 int16_t si_pause(SICore *core, int32_t refnum)

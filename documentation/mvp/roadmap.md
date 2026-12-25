@@ -48,6 +48,8 @@ Alongside the milestones, the repository restructuring (`copland-os/` with CMake
 
 ## Stages after Beta (owner decision, 2026-12-20)
 
+**The Fix-Up Edition** (owner decision, 2026-12-24): a mini-stage between Beta B4 and GD1 for fixing bugs. The Finder menu shows its name from its first disk image on ([AGENTS.md](../../AGENTS.md) Rule 23).
+
 Beta B4 is followed by two stages:
 
 1. **Gamma Dev.** This was called the "Golden Master stage" until 2026-12-20. It is renamed because the work it holds is still development, not release. Like Beta, it is divided into sub-stages with their own internal codenames. **Codename scheme (owner, 2026-12-20): major cities of North Carolina**, as Beta's codenames are North Carolina regions. The four stages and their names were set by the owner on 2026-12-23 ([below](#gamma-dev-stage)). Older records that say "Golden Master stage", "GM first leg" or "pre-GM" mean this stage.
@@ -59,7 +61,7 @@ Under [AGENTS.md](../../AGENTS.md) rule 6 the F-series is Beta's failure series,
 
 ## Gamma Dev stage
 
-**Owner decision, 2026-12-23:** Gamma Dev has four stages, GD1 to GD4, named after cities of North Carolina. Like Beta's names, they run from the coast to the mountains. The menu in Copland's Finder reads the name of the current stage: "Appalachia" in B4, "Wilmington" in GD1 ([AGENTS.md](../../AGENTS.md) Rule 23).
+**Owner decision, 2026-12-23:** Gamma Dev has four stages, GD1 to GD4, named after cities of North Carolina. Like Beta's names, they run from the coast to the mountains. The menu in Copland's Finder reads the name of the current stage: "Appalachia" in B4, "The Fix-Up Edition" in the mini-stage after it, "Wilmington" in GD1 ([AGENTS.md](../../AGENTS.md) Rule 23).
 
 | Stage | Codename | Work |
 | --- | --- | --- |

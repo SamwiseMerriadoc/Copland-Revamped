@@ -95,8 +95,8 @@ make debug      # Verify Debug configuration
 
 **Rule 21 — Milestone-Close Adversarial Stress Test Reevaluation.** At the close of every Milestone, reevaluate and update all stress tests to force failures of the OS by any means necessary, find weak points in code, document failures and debug codes, and design/execute new tests whenever deemed necessary.
 
-**Rule 23 — The Menu Names the Stage (owner decision, 2026-12-23).** The milestone menu in Copland's Finder must read the codename of the stage the project is in. In Beta B4 it reads "Appalachia"; in GD1 it reads "Wilmington".
-- **The names** are the owner's, in the [roadmap](documentation/mvp/roadmap.md): B4 Appalachia, GD1 Wilmington, GD2 Durham, GD3 Charlotte, GD4 Asheville, release 2.0 Williams. The Golden Master has no codename; ask the owner before its first image is built.
+**Rule 23 — The Menu Names the Stage (owner decision, 2026-12-23).** The milestone menu in Copland's Finder must read the codename of the stage the project is in. In Beta B4 it reads "Appalachia"; in the bug-fixing mini-stage between B4 and GD1 it reads "The Fix-Up Edition" (owner, 2026-12-24), from that stage's first disk image on; in GD1 it reads "Wilmington".
+- **The names** are the owner's, in the [roadmap](documentation/mvp/roadmap.md): B4 Appalachia, the mini-stage after it The Fix-Up Edition, GD1 Wilmington, GD2 Durham, GD3 Charlotte, GD4 Asheville, release 2.0 Williams. The Golden Master has no codename; ask the owner before its first image is built.
 - **When it changes:** with the first images built after a stage opens, golden and end-user alike, on all current builds. No image of a new stage is promoted or released with the old name. Images of earlier stages keep theirs.
 - **Where it is set:** `--finder-menu-title` of `goldenpatch`, which accepts only the current stage's name (`tools/host/goldenpatch/goldenpatch.c`), and the same option in the Power Patcher (`tools/power-patcher/gp_core.c`). The stage name in the play package (`tools/scripts/make_play_package.sh`) changes with them.
 - **Check:** a screenshot of the menu on each current build, before promotion.

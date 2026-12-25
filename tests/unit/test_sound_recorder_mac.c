@@ -137,6 +137,9 @@ int16_t SPBCloseDevice(int32_t refnum) { (void)refnum; return 0; }
 int16_t SPBRecord(SPB *spb, uint8_t async) { (void)async; uint32_t most = t.limit != 0 ? t.limit : 1000u;
   t.recorded = spb->count < most ? spb->count : most; return 0; }
 int16_t SPBRecordToFile(int16_t file, SPB *spb, uint8_t async) { (void)file; (void)spb; (void)async; return 0; }
+int16_t SoundInputRecordRing(SPB *spb) { uint32_t most = t.limit != 0 ? t.limit : 1000u;
+  t.recorded = spb->count < most ? spb->count : most; return 0; }
+int16_t SoundInputTakeRing(int32_t refnum, uint32_t bytes) { (void)refnum; (void)bytes; return 0; }
 int16_t SPBPauseRecording(int32_t refnum) { (void)refnum; return 0; }
 int16_t SPBResumeRecording(int32_t refnum) { (void)refnum; return 0; }
 int16_t SPBStopRecording(int32_t refnum) { (void)refnum; return 0; }

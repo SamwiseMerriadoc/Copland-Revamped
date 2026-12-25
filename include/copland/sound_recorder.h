@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 
+#include "sound_ima.h"
 #include "sound_input.h"
 
 /* The content of the window. SndRecord's corner is its top left, in global coordinates. */
@@ -20,6 +21,10 @@
 #define SR_LEAST        22050u     /* sample bytes: a shorter room opens no window (a second of 'best') */
 #define SR_ROOM_MOST    0x800000u  /* a heap that says it can grow further is not asked for more */
 #define SR_ROOM_STEP    1024u
+/* Compressed recording: the input fills a ring of 16-bit sound, from which the window makes packets. */
+#define SR_RING_MOST    0x20000u   /* 3 s of mono at 22,050 Hz */
+#define SR_RING_LEAST   0x8000u    /* 0.7 s: with less memory than that, the sound is not compressed */
+#define SR_PACK_CHUNK   8192u      /* sample bytes made into packets in one go; a file is written that often */
 #define SR_HEIGHT 100
 
 /* The controls. The numbers are also the item numbers a filter procedure sees (HYPOTHESIS: 1 and 2 as in any
@@ -49,6 +54,7 @@ typedef struct {
     uint32_t rate; /* whole Hertz */
     int16_t channels, size;
     int twos;      /* 8-bit samples in two's complement (a file) instead of offset binary ('snd ') */
+    int compress;  /* recorded as 16-bit and made IMA 4:1 (sound_ima.h) while it is recorded */
 } SRFormat;
 
 typedef struct {
@@ -65,6 +71,12 @@ typedef struct {
     SRFormat format;
     SRState state;
     uint32_t played;     /* sample bytes played */
+    /* compressed recording only; 'capacity', 'done' and 'played' stay in 16-bit sample bytes */
+    void **ring;
+    uint32_t ring_size;
+    uint32_t packed;     /* sample bytes made into packets */
+    uint32_t packets;    /* bytes of packets in the handle or the file */
+    SIImaState ima[2];
     uint8_t meter;
     int16_t result;
 } SRWindow;
@@ -87,7 +99,7 @@ SRItem sr_hit(int h, int v); /* the control at a point of the content */
 int sr_enabled(const SRWindow *w, SRItem item);
 void sr_item(SRWindow *w, SRItem item); /* a control was used; one that is not enabled does nothing */
 SRItem sr_key(const SRWindow *w, int character, int command); /* the control a key stands for */
-void sr_tick(SRWindow *w);              /* follow the recording or the playing: often */
+void sr_tick(SRWindow *w);              /* follow the recording or the playing, and compress: often */
 
 /* The time line. 'out' takes 16 bytes. */
 void sr_elapsed_text(const SRWindow *w, char *out);
@@ -107,6 +119,10 @@ int16_t sr_host_open(void *context, const SRFormat *format);
 void sr_host_close(void *context); /* restores the input's settings */
 /* Starts an asynchronous recording of at most 'bytes': into 'buffer', or with buffer 0 into 'file' at its mark. */
 int16_t sr_host_record(void *context, uint8_t *buffer, int16_t file, uint32_t bytes);
+/* The same into a ring used again and again, at most 'limit' bytes in all; sr_host_take says how many more bytes of
+ * it have been used (sound_input_core.h: si_record_ring). */
+int16_t sr_host_record_ring(void *context, uint8_t *ring, uint32_t size, uint32_t limit);
+void sr_host_take(void *context, uint32_t bytes);
 void sr_host_pause(void *context);
 void sr_host_resume(void *context);
 void sr_host_stop(void *context);

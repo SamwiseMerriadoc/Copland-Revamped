@@ -69,6 +69,7 @@ A stage is added only when the stage or the overall state changes, for example a
 | 61 | B4 Batch 16 Promoted — Movies, Sound Recording, Removal of Disks and Input Devices, 23 Placeholder Control Panels, the Apple Menu (F-70), Grand Central Closed to Programs on the G3 (F-69) (2026-12-24) | [F-69](../failures/F-69_beige-g3-grand-central-user-access.md), [F-70](../failures/F-70_apple-menu-open-does-nothing.md) deep dives · [development log](development-log/2026-12.md#2026-12-24--b4-batch-16-promoted) |
 | 62 | B4 Batch 17 Promoted — "Sounds & Monitors" Arranges Two Monitors and Sets the Sound Input; Nine Control Panels That Work Fully or Partly (2026-12-24) | [development log](development-log/2026-12.md#2026-12-24--b4-batch-17-promoted) |
 | 63 | B4 Batch 18 Promoted — The Apple Menu's "Control Panels" Submenu, the Scroll Arrow, "Appearance" and "Map", the Recording Window, F-71 (2026-12-24) | [F-71](../failures/F-71_stale-sync-timer-on-process-delete.md), [development log](development-log/2026-12.md#2026-12-24--b4-batch-18-promoted) |
+| 64 | B4 Batch 19 Promoted — USB Family, IMA 4:1 Recording, F-72, F-74, F-75, F-76, F-77, File Synchronization Repairs, Settings Behind Four Features (2026-12-25) | [F-76](../failures/F-76_exchange-stale-cache.md), [F-77](../failures/F-77_exchange-overflow-extents.md), [development log](development-log/2026-12.md#2026-12-25--b4-batch-19-promoted-0922) |
 
 ## Other sections of the archived chronology
 

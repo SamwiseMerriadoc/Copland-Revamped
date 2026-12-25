@@ -116,6 +116,7 @@ static void fill_item(FsItem *item, const CInfoPB *pb, const uint8_t *name)
     item->invisible = (finder_flags(pb) & kFinderInvisible) != 0;
     item->mdate = pb->ioFlMdDat;
     item->locked = !dir && (pb->ioFlAttrib & 0x01) != 0;
+    item->open = !dir && (pb->ioFlAttrib & 0x80) != 0; /* kioFlAttribFileOpenMask */
     item->marked = !dir && pb->fdType == kFsTempType && pb->fdCreator == kFsTempCreator;
     item->dir = dir ? pb->ioDirID : 0;
 }

@@ -177,6 +177,9 @@ void ch_stage4b_test_menus_item_title_patch(const ch_buf *fork, size_t m_off, si
                                             const char *sha_in_override, const char *sha_out_override, ch_buf *out);
 /* gx_reset_public_entry_depth: 10 words of section 0; arguments as the batch 11 hooks above. */
 void ch_stage4b_test_gx_reset_entry_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* gx_window_clip_follows_visrgn on a data fork */
+void ch_stage4b_test_gx_window_clip_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_gx_window_clip_code(uint32_t w[124]);
 /* nvram_heathrow_direct: 15 words of section 0; arguments as the batch 11 hooks above. */
 void ch_stage4b_test_nvram_heathrow_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* files_async_record_release: 171 words of section 0; arguments as the batch 11 hooks above. */
@@ -200,6 +203,12 @@ void ch_stage4b_test_struct_results_patch(ch_buf *data, ch_buf *rsrc, const char
                                           const char *rsrc_in, const char *rsrc_out);
 /* components_connection_list: six words of Components; a fork that already has them is left as it is. */
 void ch_stage4b_test_component_list_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* components_moved_table and components_moved_instances (F-75) on a copy of Components' data fork; NULL
+ * overrides = the real pins; a fork that already is the result is left as it is. */
+void ch_stage4b_test_components_moved_table_patch(ch_buf *fork, const char *sha_in_override,
+                                                  const char *sha_out_override);
+void ch_stage4b_test_components_moved_instances_patch(ch_buf *fork, const char *sha_in_override,
+                                                      const char *sha_out_override);
 /* sound_shared_output: both forks of SoundBundle, patched in place; forks that already have the patch are left
  * as they are. NULL overrides = the real pins. */
 void ch_stage4b_test_sound_shared_patch(ch_buf *data, ch_buf *rsrc, const char *sha_in_override,
@@ -225,6 +234,9 @@ void ch_stage4b_test_clip_row_patch(ch_buf *fork, const char *sha_in_override, c
 void ch_stage4b_test_qd1632_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* hfsfs_busy_unmount_mark (F-54) on a copy of HFSFileSystem's data fork. */
 void ch_stage4b_test_hfs_unmount_mark(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* hfsfs_exchange_drops_cache (F-76) on a copy of HFSFileSystem's data fork. */
+void ch_stage4b_test_hfs_exchange(ch_buf *fork);
+void ch_stage4b_test_hfs_extents(ch_buf *fork);
 /* fscommon_failed_read_releases / hfsfs_gone_disk_close on a copy of the file's data fork. */
 void ch_stage4b_test_fs_read_release(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_hfs_gone_close(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
@@ -255,7 +267,7 @@ void ch_stage4b_test_finder_fsub(const ch_buf *fork, const char *sha_in_override
 /* themes_default_menu_scroll_arrows: "Default Theme"'s resource fork through the op. sha_in NULL = the real pins; else
  * sha_in/sha_out are the test fork's own hashes and sha_layo (NULL or two strings) pin its old 'layo' 0x100/0x101. */
 void ch_stage4b_test_theme_arrows(const ch_buf *fork, const char *sha_in, const char *sha_out, const char *const *sha_layo,
-                                  ch_buf *out);
+                                  size_t room, ch_buf *out);
 /* finder_apple_menu_doc_to_finder (F-70): one word; sha_override as for the About patch. */
 void ch_stage4b_test_finder_apmenu_patch(ch_buf *fork, const char *sha_override);
 /* privateinterfacelib_fragregisterfilelibs (F-43): adds the re-export to the loader-only fork; max_len = the fork's
@@ -327,6 +339,10 @@ void ch_stage4b_test_one_finder_patch(const ch_buf *fork, const char *sha_in_ove
  * nothing is written unless every site matches. */
 void ch_stage4b_test_kcore_timer(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
+/* palettes_unlock_ctable (F-74): the one-word Palettes patch; NULL overrides = the real input
+ * and output SHA-256. ch_die (exit 1) on a wrong hash, wrong bytes at the site, or a result with another hash. */
+void ch_stage4b_test_palettes_unlock(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
 /* Run one operation of the table by name on the image in *work, as the apply loop does. */
 void ch_stage4b_test_run_op(const char *name, ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in);
 
@@ -356,5 +372,9 @@ void ch_stage4b_test_qt_install(ch_buf *work, ch_hfs *v, const ch_hfs_file *ent,
 void ch_stage4b_test_sound_input_patch(ch_buf *data, ch_buf *rsrc, const char *sha_in_override,
                                        const char *sha_out_override, const char *rsha_in_override,
                                        const char *rsha_out_override);
+
+/* navigation_documents_folder: the wrapper as the op appends it at code offset `base`; `d8_body` is where it goes
+ * when the setting is off. */
+void ch_stage4b_test_navigation_documents(uint32_t base, uint32_t d8_body, ch_buf *out);
 
 #endif /* COPLANDHOST_STAGE4B_TEST_H */

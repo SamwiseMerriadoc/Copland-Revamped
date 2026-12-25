@@ -16,7 +16,8 @@
 
 /* the resource as the tested disks of 2026-12-22 carry it; a change of the code, of the start script
  * or of the table's layout changes it, and then the disks need their start tests again */
-static const char BOOT2_SHA256[] = "426aa5bfd0b934257498ea8fa17130c465c995b340c3247c5099222cbb55c020";
+/* 2026-12-24: the G3 script changed; this value is NOT yet confirmed by a self-start boot */
+static const char BOOT2_SHA256[] = "8eac58b850a70f618cda6ef917d682d66d675517164f8937f329ea7f2b182c9a";
 
 static int failures;
 
@@ -84,6 +85,34 @@ static void test_boot2(const char *root)
           "code of an odd length is refused");
     free(code);
     free(nv);
+}
+
+/* Both beige G3 scripts give the boot display the geometry of the firmware's ATI node (the
+ * monitor's mode), not only fixed 640 x 480 numbers */
+static void test_boot_display_geometry(const char *root)
+{
+    static const char *const NAMES[3] = {"width", "height", "linebytes"};
+    size_t n;
+    unsigned char *shim = slurp(root, "tools/boot/gossamer_of20f1_powersurge_shim.fs", &n);
+    char *text = calloc(1, n + 1), *self = calloc(1, sizeof GOSSAMER_FS + 1), want[64];
+    int i, typed = 1, stored = 1;
+    if (!text || !self)
+        exit(1);
+    memcpy(text, shim, n);
+    memcpy(self, GOSSAMER_FS, sizeof GOSSAMER_FS);
+    for (i = 0; i < 3; i++) {
+        snprintf(want, sizeof want, "\n  \" %s\" aty-prop\n", NAMES[i]);
+        typed &= strstr(text, want) != NULL;
+        snprintf(want, sizeof want, "\n\" %s\" q\n", NAMES[i]);
+        stored &= strstr(self, want) != NULL;
+    }
+    check(typed && strstr(text, ": aty-prop 2dup screenIH ihandle>phandle get-package-property") != NULL,
+          "the typed G3 shim takes the boot display's size from the ATI node");
+    check(stored && strstr(self, ": q 2dup screenIH ihandle>phandle get-package-property") != NULL,
+          "the stored G3 start script takes the boot display's size from the ATI node");
+    free(shim);
+    free(text);
+    free(self);
 }
 
 static void test_check_code(void)
@@ -160,6 +189,7 @@ int main(int argc, char **argv)
         return 2;
     }
     test_boot2(argv[1]);
+    test_boot_display_geometry(argv[1]);
     test_check_code();
     test_forth_text();
     test_drivers(argv[1]);

@@ -54,13 +54,14 @@ device-end
 " /bandit/gc/mesh/sd@0" open-dev constant bootIH
 " /bandit/ATY,mach64_3DU" open-dev constant screenIH
 " devalias screen /bandit/ATY,mach64_3DU" eval
+: q 2dup screenIH ihandle>phandle get-package-property drop 2swap zy ;
 dev /
 new-device
 " AAPL,boot-display" zn
 " display" zt
-280 ze " width" zy
-1E0 ze " height" zy
-280 ze " linebytes" zy
+" width" q
+" height" q
+" linebytes" q
 8 ze " depth" zy
 frame-buffer-adr ze " address" zy
 : open true ;

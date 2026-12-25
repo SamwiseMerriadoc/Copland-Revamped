@@ -8,7 +8,8 @@
  *
  * One program at a time, the front one first: bring it to the front, send 'aevt' 'quit' without asking
  * for a reply (a reply says nothing about what the user chooses), and watch the list of processes. A
- * program has agreed only when its process is gone. When all are gone, the Finder gets an 'aevt' 'ansr'
+ * program has agreed only when its process is gone. When all are gone, the session's state is written as
+ * ended (shutdown_state.h) and the Finder gets an 'aevt' 'ansr'
  * and switches off by the path it already has. When the user turns to something else, this program ends
  * and nothing happens. A program that takes high-level events and has been in front is waited for without a time
  * limit while its question stands. It never switches the Mac off itself. Background-only programs and the Finder are
@@ -50,6 +51,7 @@
 #include <stdint.h>
 
 typedef int16_t OSErr;
+typedef uint8_t Boolean;
 
 typedef struct {
     uint32_t hi, lo;
@@ -76,6 +78,21 @@ typedef struct {
 } ProcessInfoRec;
 
 #define FOUR(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
+
+/* FSSpec, 70 bytes: only the volume is looked at here (shutdown_state.h). */
+typedef struct {
+    int16_t vRefNum;
+    uint16_t rest[34];
+} FSSpec;
+
+enum { noErr = 0, fnfErr = -43, dupFNErr = -48 };
+enum { fsRdPerm = 1, fsRdWrPerm = 3 };
+enum { kOnSystemDisk = -32768 };
+#define PK_FN static inline
+#define SM_FN static inline
+#define FOURCC(a, b, c, d) FOUR(a, b, c, d)
+#include "shutdown_state.h"
+
 
 enum {
     kModeHighLevelEventAware = 0x40,
@@ -637,6 +654,7 @@ static void run_helper(void *handler)
                 return;
             if (choose(&h, &list_now) >= 0)
                 continue;
+            shutdown_session_end(); /* before the answer: the Finder switches off on it */
             answer_finder(&h, command, 0, &h.self);
             return;
         }

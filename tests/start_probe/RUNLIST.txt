@@ -33,23 +33,19 @@ The "pram" lines, before and after alike: 01=40, 0c=4e754d63, 76..7b=00010000000
 Last: SP restored=yes, then SP END.
 pm7100 has no seed: its own starting values, the same after as before, every status 0, restored=yes.
 
-=== 2. Disk Probe (build/start_probe/DiskProbe.bin): does another chosen disk start the Mac? ===
-Two copies of one image with Disk Probe in Startup Items, on one SCSI bus: the emulator takes "A:B" after
---hdd_img (pm7500, pm7100) or --hdd_img2 (pmg3dt) and gives A SCSI ID 0 and B ID 1. Two boots. The harness
-has no Restart (after one the Mac would wait at the Open Firmware prompt again), so the second boot is a new
-emulator start with the parameter RAM the first one saved (nvram.bin; pram.bin on pm7100), which the emulator
-writes when it is ended with SIGINT. The runner is build/start_work/disk_boot_test.py (scratch).
+=== 2. Disk Probe (build/start_probe/DiskProbe.bin): does the chosen disk start the Mac? ===
+Two copies of one image (with our Start library and the patched NVRAMServer, both put there by goldenpatch) with
+Disk Probe in Startup Items: A has SCSI ID 0, B ID 1. The Open Firmware variables are seeded as Copland sets
+them up (use-nvramrc? true, "nvramrc" as in the 7100 image's Mac OS Loader, boot-command BootMacOS). Three
+emulator starts, each given the variables, parameter RAM and disks the one before left (the emulated 7500 does not
+come back to the firmware prompt after Restart). The 7500 is started with the real word BootMacOS; the G3
+runner asks "printenv boot-device" and types its usual words with that path. The runner is the scratch
+build/start_work/disk_boot_test.py --choose.
 
 What must be seen:
-  boot 1: the results file is on one disk only (that is the disk started from, "F"). It lists two volumes
-          with different "driver" numbers, record=00000000, then "now=0000xxxx" with the OTHER volume's number.
-          The saved parameter RAM holds the same four bytes.
-  boot 2: the results file is on the OTHER disk, with record=0000xxxx. That is the proof.
-Anything else is a result too:
-  one volume only            Copland did not mount the second disk: nothing is written. Try --record.
-  boot 2 on F again          the ROM did not take the record: wrong form of the number, or not honoured.
-                             Try --record 0000ffdf and --record 0000ffde (classic numbers of ID 0 and ID 1),
-                             each against a run without --record.
-  driver numbers not -33/-34 note them: they are what a panel would have to store (bytes 2..3).
-Not known before the run: which disk a zero record starts, whether the ROM's numbers and the ones Copland
-reports are the same, and whether Copland takes two volumes of the same name.
+  start 1 (from A): "can choose status=0", two disks with paths, booted=1 on id 0; "SetDefaultStartup status=0";
+          "now=0000ffde". The results file is on A.
+  start 2: the results file is now on B as well, with booted=1 on id 1; it chooses id 0.
+  start 3: a second block is on A.
+pm7100 and the G3: one start; "can choose status=-101" (kStartNotHereErr), and "boot-device" stays as it was. (Until
+2026-12-24 the G3 offered the choice; the steps above that name it date from then.)

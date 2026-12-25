@@ -76,12 +76,16 @@ typedef struct {
 typedef struct ppc_cpu {
     uint32_t r[32], ctr, lr;
     uint8_t cr[8]; /* LT = 8, GT = 4, EQ = 2 */
-    ppc_region reg[4];
+    ppc_region reg[16];
     size_t n_reg;
     const uint32_t *code; /* the words at guest addresses [code_at, code_at + 4 * n_code) */
     uint32_t code_at, n_code;
     void (*call)(struct ppc_cpu *c, uint32_t target); /* `bl` to an address outside [local_lo, local_hi) */
     uint32_t local_lo, local_hi;                       /* `bl` targets that are executed, not passed to call() */
+    uint32_t local2_lo, local2_hi;                     /* a second such range */
+    ppc_region poison[2];                              /* freed blocks: accesses are counted (base, len) */
+    unsigned poison_loads, poison_stores;
+    unsigned long executed;                            /* instructions run */
     uint32_t stop[2];                                  /* leave when pc reaches one of these (0 = unused) */
     int fault;
 } ppc_cpu;
@@ -97,10 +101,16 @@ static uint8_t *ppc_mem(ppc_cpu *c, uint32_t addr, uint32_t n)
     return NULL;
 }
 
+static int ppc_poisoned(const ppc_cpu *c, uint32_t addr)
+{
+    return (addr - c->poison[0].base < c->poison[0].len) || (addr - c->poison[1].base < c->poison[1].len);
+}
+
 static uint32_t ppc_load(ppc_cpu *c, uint32_t addr, uint32_t n)
 {
     const uint8_t *p = ppc_mem(c, addr, n);
     uint32_t v = 0, i;
+    c->poison_loads += ppc_poisoned(c, addr) ? 1u : 0u;
     for (i = 0; p && i < n; i++)
         v = (v << 8) | p[i];
     return v;
@@ -110,6 +120,7 @@ static void ppc_store_n(ppc_cpu *c, uint32_t addr, uint32_t v, uint32_t n)
 {
     uint8_t *p = ppc_mem(c, addr, n);
     uint32_t i;
+    c->poison_stores += ppc_poisoned(c, addr) ? 1u : 0u;
     for (i = 0; p && i < n; i++)
         p[i] = (uint8_t)(v >> (8u * (n - 1u - i)));
 }
@@ -144,6 +155,7 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             break;
         if (c->fault || ++steps > 20000000ul)
             return 0xFFFFFFFFu;
+        c->executed++;
         switch (op) {
         case 7: c->r[d] = c->r[a] * simm; break;                        /* mulli */
         case 10: ppc_cmp(c, d >> 2, c->r[a], uimm, 0); break;           /* cmplwi */
@@ -151,6 +163,7 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
         case 12: c->r[d] = c->r[a] + simm; break;                       /* addic */
         case 13: c->r[d] = c->r[a] + simm; record = 1; break;           /* addic. */
         case 14: c->r[d] = (a ? c->r[a] : 0u) + simm; break;            /* addi / li */
+        case 15: c->r[d] = (a ? c->r[a] : 0u) + (uimm << 16); break;    /* addis / lis */
         case 16: case 18: {                                             /* bc / b, relative */
             uint32_t disp;
             int take = 1;
@@ -169,7 +182,8 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             }
             if (w & 1u) {
                 c->lr = pc + 4u;
-                if (pc + disp < c->local_lo || pc + disp >= c->local_hi) {
+                if ((pc + disp < c->local_lo || pc + disp >= c->local_hi) &&
+                    (pc + disp < c->local2_lo || pc + disp >= c->local2_hi)) {
                     if (!c->call)
                         return 0xFFFFFFFFu;
                     c->call(c, pc + disp);
@@ -212,7 +226,11 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             case 151: ppc_store(c, x, c->r[d]); break;                  /* stwx */
             case 279: c->r[d] = ppc_load(c, x, 2); break;               /* lhzx */
             case 10: case 266: c->r[d] = c->r[a] + c->r[b]; break;      /* addc, add */
-            case 40: c->r[d] = c->r[b] - c->r[a]; break;                /* subf */
+            case 8: case 40: c->r[d] = c->r[b] - c->r[a]; break;        /* subfc (carry unused), subf */
+            case 124: c->r[a] = ~(c->r[d] | c->r[b]); break;            /* nor / not */
+            case 824:                                                   /* srawi */
+                c->r[a] = (c->r[d] >> b) | ((c->r[d] & 0x80000000u) && b ? ~(0xFFFFFFFFu >> b) : 0u);
+                break;
             case 444: c->r[a] = c->r[d] | c->r[b]; break;               /* or / mr */
             case 922: c->r[a] = ((c->r[d] & 0xFFFFu) ^ 0x8000u) - 0x8000u; break; /* extsh */
             case 339:                                                   /* mflr */

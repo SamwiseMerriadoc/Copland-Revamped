@@ -75,6 +75,10 @@ device-end
 " /bandit/gc/mesh/sd@0" open-dev constant bootIH
 " /bandit/ATY,mach64_3DU" open-dev constant screenIH
 " devalias screen /bandit/ATY,mach64_3DU" eval
+\    The firmware's ATI driver sets the mode of the attached monitor when it opens and publishes it on
+\    its own node. The boot display takes its "width", "height" and "linebytes" from there; the
+\    640 x 480 values below stay only if the node has no such property.
+: aty-prop 2dup screenIH ihandle>phandle get-package-property if 2drop else 2swap property then ;
 dev /
 new-device
   " AAPL,boot-display" device-name
@@ -87,6 +91,9 @@ new-device
   : open true ;
   : close ;
   : set-colors " set-colors" screenIH $call-method ;
+  " width" aty-prop
+  " height" aty-prop
+  " linebytes" aty-prop
 finish-device
 device-end
 

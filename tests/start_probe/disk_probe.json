@@ -10,7 +10,6 @@
     "SetFPos": "InterfaceLib",
     "FSClose": "InterfaceLib",
     "FlushVol": "InterfaceLib",
-    "PBHGetVInfoSync": "InterfaceLib",
     "ExitToShell": "InterfaceLib",
     "InitGraf": "InterfaceLib",
     "InitFonts": "InterfaceLib",
@@ -23,7 +22,9 @@
     "WaitNextEvent": "InterfaceLib",
     "GetDefaultStartup": "InterfaceLib",
     "SetDefaultStartup": "InterfaceLib",
-    "StartStatus": "Start"
+    "StartStatus": "Start",
+    "StartCanChoose": "Start",
+    "StartListDisks": "Start"
   },
   "exports": []
 }

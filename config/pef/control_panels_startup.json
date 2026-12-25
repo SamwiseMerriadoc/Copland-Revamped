@@ -3,6 +3,7 @@
   "out_pef": "build/pef/ControlPanelsStartup.pef",
   "main": "ControlPanelsStartupMain",
   "imports": {
+    "LaunchApplication": "InterfaceLib",
     "WaitNextEvent": "InterfaceLib",
     "NewRoutineDescriptor": "InterfaceLib",
     "FindFolder": "InterfaceLib",

@@ -2,7 +2,17 @@
   "elf": "build/pef/start_library.ppc.o",
   "out_pef": "build/pef/Start.pef",
   "imports": {
-    "NVRAMAccessSync": "NVRAM"
+    "NVRAMAccessSync": "NVRAM",
+    "SendMessageSync": "Kernel",
+    "gNVRAMObjId": "NVRAMGlobals",
+    "PoolAllocateDefault": "Pools",
+    "PoolDeallocate": "Pools",
+    "RegLookupEntry": "NameRegistryLib",
+    "RegCreateEntryIterator": "NameRegistryLib",
+    "RegIterateEntries": "NameRegistryLib",
+    "RegDisposeEntryIterator": "NameRegistryLib",
+    "RegGetProperty": "NameRegistryLib",
+    "RegGetEntryPath": "NameRegistryLib"
   },
   "exports": [
     "GetDefaultStartup",
@@ -13,6 +23,11 @@
     "SetOSDefault",
     "SetTimeout",
     "SetVideoDefault",
-    "StartStatus"
+    "StartStatus",
+    "StartCanChoose",
+    "StartListDisks"
+  ],
+  "data_imports": [
+    "gNVRAMObjId"
   ]
 }

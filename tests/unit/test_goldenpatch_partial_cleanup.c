@@ -187,9 +187,19 @@
  * 2026-12-24: old_monitors_panel_remove, Apple's retired Monitors panel off the disk (one more op; 133 OP lines): the value
  * of batch 18 then.
  * 2026-12-24: SoundInput.pef writes a recording into a file with PBWriteAsync from a buffer (no more ops): the value
- * below, the golden of B4 batch 18, promoted 2026-12-24 (18:06). */
-#define PM7500_GOLDEN_SHA256 "3ca09ba893b8179e0bfc1ea91c2d84cf7b911c564ecedd894a6c9d05f66873f4"
-#define PM7500_OPS 133
+ * then, the golden of B4 batch 18, promoted 2026-12-24 (18:06).
+ * 2026-12-24: B4 batch 19, nine more ops (142 OP lines): usb_family_install, palettes_unlock_ctable (F-74),
+ * start_library_install, shutdown_warning_install, navigation_documents_folder, nvram_server_read_reply and
+ * gx_window_clip_follows_visrgn (F-72),
+ * components_moved_table and components_moved_instances (F-75), with the new ControlPanelsStartup.pef, ShutdownHelper.pef and SoundInput.pef:
+ * (a first value, before the two exchange operations).
+ * 2026-12-25: batch 19 with hfsfs_exchange_drops_cache (F-76), hfsfs_exchange_moves_extents (F-77) and the new
+ * FileSyncPanel.pef (144 OP lines): hash ba7e552f… (before the F-77 review).
+ * 2026-12-25: hfsfs_exchange_moves_extents after its review (flush of the extents file; no more ops): an interim value.
+ * 2026-12-25: F-77 after its review flushes the extents and catalog files (no more ops): the value below, the golden of B4 batch 19,
+ * promoted 2026-12-25 (09:22). */
+#define PM7500_GOLDEN_SHA256 "2ab0ba5cad62bdccb158f000fa03a41671ea48d74f3d8ee6fc00bc80c339b103"
+#define PM7500_OPS 144
 
 static int file_exists(const char *path)
 {

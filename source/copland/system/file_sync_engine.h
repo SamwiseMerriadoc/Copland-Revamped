@@ -8,6 +8,7 @@
  *   on both, different modification date the newer is copied over the older
  *   on both, same date                   nothing
  *   the older of the two is locked       it is left as it is, a conflict
+ *   the older of the two is open         the same: the program that has it would lose what it saves later
  *   a folder on one side only            it is made on the other side and walked; it gets the Finder info,
  *                                        the dates and the folder's own icon file
  *   a folder against a file              skipped, a conflict
@@ -54,6 +55,7 @@ typedef struct {
     uint8_t invisible;
     uint8_t locked;                 /* of a file */
     uint8_t marked;                 /* a file with the temporary file's type and creator */
+    uint8_t open;                   /* of a file: a fork of it is open */
     uint32_t mdate;                 /* of a file */
     int32_t dir;                    /* a folder's own ID */
 } FsItem;
@@ -203,12 +205,12 @@ static inline int fs_copy_file(const FsIo *io, FsFolder from, FsFolder to, const
                                int lock)
 {
     uint8_t temp[kFsNameBytes + 1];
-    int ok;
+    int ok, replaced = 0;
     if (!fs_temp_name(io, to, name, temp) || FSIO_CREATE(io, to, temp) != 0)
         return 0;
     ok = FSIO_COPY_FORKS(io, from, name, to, temp) == 0;
     if (ok && exists) {
-        ok = FSIO_EXCHANGE(io, to, temp, name) == 0;
+        ok = replaced = FSIO_EXCHANGE(io, to, temp, name) == 0;
         /* the temporary file now holds the old forks, or still the copy */
         if (FSIO_REMOVE(io, to, temp) != 0)
             ok = 0;
@@ -219,7 +221,11 @@ static inline int fs_copy_file(const FsIo *io, FsFolder from, FsFolder to, const
     } else {
         (void)FSIO_REMOVE(io, to, temp);
     }
-    if (!ok || FSIO_SET_INFO(io, from, to, name) != 0)
+    /* a replaced file gets the source's dates even after a failure: the exchange has left it the date of the
+     * temporary file, and dated later than its source the next run would copy it back over the source */
+    if (!ok && !replaced)
+        return 0;
+    if (FSIO_SET_INFO(io, from, to, name) != 0 || !ok)
         return 0;
     return !lock || FSIO_LOCK(io, to, name) == 0; /* after everything else */
 }
@@ -317,8 +323,8 @@ static void fs_walk(FsRun *run, FsFolder left, FsFolder right, int depth, int us
                 fs_walk(run, l, rr, depth + 1, used + n);
         } else if (it->mdate != other.mdate) {
             int to_right = it->mdate > other.mdate;
-            if (to_right ? other.locked : it->locked)
-                run->counts->conflicts++; /* the lock is the user's: nothing is replaced */
+            if (to_right ? other.locked || other.open : it->locked || it->open)
+                run->counts->conflicts++; /* locked or open, it is the user's: nothing is replaced */
             else if (fs_copy_file(run->io, to_right ? left : right, to_right ? right : left, it->name, 1,
                                   to_right ? it->locked : other.locked))
                 *(to_right ? &run->counts->left_to_right : &run->counts->right_to_left) += 1;

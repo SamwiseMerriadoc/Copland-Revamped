@@ -113,7 +113,7 @@ Written from memory of the book; there is no copy in the workspace (`HYPOTHESIS`
 | The input in use (by this program or another) | -227 (`siDeviceBusyErr`), no window |
 | Record when there is already a sound | the new recording replaces it (open question below) |
 | Record cannot start | a beep; the sound that was there stays |
-| `'betr'`, `'good'` | recorded uncompressed, as `'best'` (we have no MACE compressor) |
+| `'betr'`, `'good'` | IMA 4:1 (below); 7.5.5 uses MACE, for which we have no compressor |
 | Handle variable 0 | what `NewHandle` grants, the heap's growth included (unlike 7.5.5, on purpose), less 30,720 bytes (7.5.5's figure); less than 22,050 sample bytes: -108; at most 8 MB |
 | The program's own handle too small for the header and one sample | -108 (7.5.5: 84 bytes or less) |
 | File number 0 | -51 (measured for `SPBRecordToFile` only) |
@@ -130,7 +130,7 @@ Written from memory of the book; there is no copy in the workspace (`HYPOTHESIS`
 ## Later
 
 Compressed recording (IMA 4:1) is on B4's list and MP3 saving and playing comes after it in a later stage
-(owner, 2026-12-24; [roadmap](../../mvp/roadmap.md)). The window records uncompressed sound only.
+(owner, 2026-12-24; [roadmap](../../mvp/roadmap.md)). The window compresses with IMA 4:1 (below); MP3 is not started.
 
 ## Open: Record after Stop (for the next 7.5.5 run)
 
@@ -143,3 +143,63 @@ That build calls `MaxApplZone` at its start; without it 7.5.5 answers -108 to th
 size: at 22,050 bytes a second, about 66,000 means "replaced", about 132,000 means "added". The elapsed time in
 the window shows the same before Save. The same run shows the item positions, and, on a set-up without an input,
 what `SndRecord` answers there.
+
+## IMA 4:1 (2026-12-24; run in the emulator; in the images from B4 batch 19)
+
+- **Which calls:** quality `'good'` and `'betr'`. `'best'` and `'cd  '` are uncompressed, as before. The Sound
+  Input Manager's own calls (`SPB...`) are unchanged: they still refuse compression.
+- **Difference from 7.5.5:** 7.5.5 uses MACE 6:1 and 3:1 for these two qualities; we have IMA 4:1 for both.
+- **While recording:** the input writes 16-bit mono at 22,050 Hz into a ring of 128 KB (about 3 s; 64 or 32 KB in
+  a small heap). The window's loop, and the wait while a button is held, encode the finished packets (64 samples in
+  34 bytes) into the handle, or append them to the file, in the program's own task. Nothing is encoded on an
+  interrupt. Save writes only the headers, so it needs no watch cursor.
+- **Time limit:** worked out at the compressed size, about twice that of `'best'` in the same room. Without memory
+  for the ring the window records as `'best'`.
+- **Ring overrun** (the loop not served for the ring's length) or sound the driver reports as lost: the recording
+  ends with the sound up to there and a beep. Nothing after a gap is taken. `SndRecord` then returns `noErr` on
+  Save, so that the program keeps that sound.
+- **Pause:** nothing is taken; recording goes on without a seam. **Stop:** the rest is encoded, the last packet
+  filled with silence. **Record again:** from the beginning; if it cannot start, the old sound stays. **Play:**
+  from memory, or for a file read into memory, as a compressed `'snd '`. **Cancel:** no sound; a made handle is
+  freed, the program's own keeps its size, the file is as long as it was.
+- **Full handle** (made or the program's): recording ends by itself at the limit, without a beep.
+  **Full disk:** the limit is the volume's room. A write that fails ends the recording with what is in the file,
+  and a beep. A header that cannot be written at Save returns the error and leaves the file at its old length.
+- **A program's own handle** (not empty) is compressed too; its size is the limit (84 bytes of header and whole
+  packets). `VERIFIED` by disassembly, not by a run: 7.5.5's recording routine (System `'proc'` -16497, +0x1C2E)
+  sets `'qual'` to the program's quality before and independently of how the handle was obtained. `HYPOTHESIS`: a
+  program that sized its handle for MACE 6:1 gets two thirds of the time it planned; for 3:1, more.
+- **Programs on the disks** (read from their code): SimpleText 1.3 calls `SndRecord` with `'good'` and an empty
+  handle, and plays with `SndPlay`. It is not on the golden disks. "Sounds & Monitors" records no sound (only its
+  level meter uses `SPBRecord`). No program on the three staged disks calls `SndRecord` or `SndRecordToFile`
+  (two resource forks could not be read), so there is no alert recorder.
+- **Cost:** 1,296,059 PowerPC instructions for one second of mono sound (58.8 per sample), counted with
+  `qemu-ppc` on the object the library is linked from, with noise as input. File writes are not in it.
+  `HYPOTHESIS`: at 1 to 2 cycles an instruction that is 16 to 32 ms on the 80 MHz `pm7100`.
+- **Playback** (probe on `pm7500`, run `ima_pm7500_1224_155155`): `bufferCmd` and `SndPlay` of the compressed
+  sounds played (mono and stereo, 22,050 and 44,100 Hz). `SndStartFilePlay` of a compressed AIFF-C file returned
+  -210 and was silent; that was the probe's buffer size of 0. With it set, all 13 cases, compressed files included,
+  are heard in the sound dump on `pm7500`, `pmg3dt` and `pm7100`.
+- **Recording, live** (SimpleText 1.3, `'good'`, tone file as input): saved and played again on `pm7500`
+  (`20261224_194909`) and `pmg3dt` (`20261224_195026`). A rising tone on `pm7500` (`20261224_194829`): 7.86 s equal to
+  the input (31.2 to 43.0 dB in 169 blocks), played back complete (20.8 to 28.3 dB).
+
+## A program must be able to ask for the input (2026-12-24)
+
+**Seen (`VERIFIED`, runs `20261224_181625` `pm7500`, `20261224_181639` `pmg3dt`).** SimpleText 1.3: the whole Sound
+menu is greyed, "Record..." included.
+
+**SimpleText (`VERIFIED` by disassembly).** At its start it calls `Gestalt('snd ')` and keeps bit 5,
+`gestaltHasSoundInputDevice` (`CODE` 4 +0x174..+0x19B). "Record..." is enabled when that bit was set, the document
+is of type `'TEXT'` and it has no sound yet (`CODE` 6 +0x1C2C..+0x1C5D).
+
+**Copland (`VERIFIED` by disassembly; the value also by an earlier probe on `pm7500`).** `INIT_Sound` of
+SoundBundle's fragment "Sound", run by the system's first program only, calls `SetGestaltValue('snd ', 0x1C8F)`
+(+0xF1DC..+0xF1EB). Bits 4 (built-in input), 5 (input device), 6, 8 and 9 are clear.
+
+**7.5.5 (`VERIFIED`, Power Mac 7500 reference with a tone as input):** `0x1FFF`. No reference for the G3.
+
+**Repair (host tests; run on `pm7500` and `pmg3dt`, where "Record..." is then enabled).** `goldenpatch`'s `sound_input_install` routes `INIT_Sound`'s call of
+`InitSoundMgr` (+0xF258) through a routine that then calls `SoundInputAnnounce` of the library. Where the driver
+answers that there is an input, bits 4, 5 and 8 are added (`0x1DBF`); without one (`pm7100`) nothing changes. Bits
+6 ("play and record") and 9 ("line level input") stay clear: not shown to work. The driver can be asked at that moment of the start (`VERIFIED` by those runs).

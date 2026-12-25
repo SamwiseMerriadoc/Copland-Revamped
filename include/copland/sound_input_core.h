@@ -142,6 +142,9 @@ typedef struct {
     SPB *spb;
     int16_t file;
     uint32_t target, done;
+    int looped;          /* into a ring (si_record_ring): 'done' and 'taken' run on, the buffer is used again */
+    uint32_t taken;      /* bytes of a looped recording the caller has used */
+    uint32_t lost;       /* what the driver had counted as lost when it was last looked at */
     uint32_t heard;      /* when the recording began, was resumed or last got bytes */
     int16_t last_error;
     uint8_t meter;
@@ -181,6 +184,13 @@ void si_close_all(SICore *core);
 void si_reap(SICore *core);      /* drop the references of programs that no longer run */
 int16_t si_record(SICore *core, SPB *spb, int async);
 int16_t si_record_to_file(SICore *core, int16_t file, SPB *spb, int async);
+/* The library's own, for the recording window: an asynchronous recording into spb->bufferPtr used as a ring of
+ * spb->bufferLength bytes, a whole number of frames. spb->count: where it ends, 0: until stopped. The status call
+ * counts all bytes so far; the bytes before 'taken' may be written over, the others never are. A ring with no room
+ * left, or sound the driver reports as lost, ends the recording with SI_OVERFLOW_ERR: what is counted is whole up
+ * to there. */
+int16_t si_record_ring(SICore *core, SPB *spb);
+int16_t si_ring_take(SICore *core, int32_t refnum, uint32_t bytes); /* that many more have been used */
 int16_t si_pause(SICore *core, int32_t refnum);
 int16_t si_resume(SICore *core, int32_t refnum);
 int16_t si_stop(SICore *core, int32_t refnum);

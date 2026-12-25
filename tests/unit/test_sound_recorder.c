@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "sound_recorder.h"
+#include "sound_ima.h"
 #include "sound_input_core.h"
 
 static int g_bad;
@@ -23,9 +24,20 @@ typedef struct {
     uint8_t file[FILE_ROOM];
     int32_t position, end;
     int writable;
+    /* a compressed recording: the ring's handle, and what the input has put into it */
+    void *ring_master;
+    uint8_t *ring;
+    uint32_t ring_size, taken;
+    int looped, overrun, ring_locks, no_ring;
 } Fake;
 
 static Fake f;
+
+/* The input's sound in a compressed recording: every byte says where it belongs. */
+static uint8_t stream(uint32_t at)
+{
+    return (uint8_t)(at % 2u == 0 ? (at / 512u) % 64u : at / 2u * 5u);
+}
 
 /* Records `bytes` more, as the input would. */
 static void hear(uint32_t bytes)
@@ -36,7 +48,18 @@ static void hear(uint32_t bytes)
     if (bytes > f.limit - f.got) {
         bytes = f.limit - f.got;
     }
-    if (f.buffer != 0) {
+    if (f.looped) {
+        uint32_t i;
+
+        if (bytes > f.ring_size - (f.got - f.taken)) {
+            f.overrun = 1;
+            f.running = 0; /* what is counted is whole */
+            return;
+        }
+        for (i = 0; i < bytes; i++) {
+            f.ring[(f.got + i) % f.ring_size] = stream(f.got + i);
+        }
+    } else if (f.buffer != 0) {
         memset(f.buffer + f.got, 0x42, bytes);
     } else if ((uint32_t)f.position + bytes <= FILE_ROOM) {
         memset(f.file + f.position, 0x42, bytes);
@@ -76,11 +99,36 @@ int16_t sr_host_record(void *c, uint8_t *buffer, int16_t file, uint32_t bytes)
         return f.record_error;
     }
     f.buffer = buffer;
+    f.looped = 0;
     f.limit = bytes;
     f.got = 0;
     f.running = 1;
     f.held = 0;
     return noErr;
+}
+
+int16_t sr_host_record_ring(void *c, uint8_t *ring, uint32_t size, uint32_t limit)
+{
+    (void)c;
+    CHECK(ring == f.ring_master && size != 0 && size % 128u == 0 && f.ring_locks == 1);
+    if (f.record_error != noErr) {
+        return f.record_error;
+    }
+    f.ring = ring;
+    f.ring_size = size;
+    f.looped = 1;
+    f.limit = limit;
+    f.got = f.taken = 0;
+    f.running = 1;
+    f.held = f.overrun = 0;
+    return noErr;
+}
+
+void sr_host_take(void *c, uint32_t bytes)
+{
+    (void)c;
+    CHECK(bytes <= f.got - f.taken);
+    f.taken += bytes;
 }
 
 void sr_host_pause(void *c) { (void)c; f.held = 1; }
@@ -105,6 +153,7 @@ int16_t sr_host_play(void *c, const SRWindow *w, void **handle, int32_t from)
         CHECK(handle == 0 && from == w->mark + (int32_t)w->header);
     } else {
         CHECK(handle == w->handle && ((uint8_t *)*handle)[1] == 1); /* a format 1 'snd ' is ready */
+        CHECK(((uint8_t *)*handle)[40] == (w->format.compress ? 0xFE : ((uint8_t *)*handle)[40]));
     }
     f.playing = 1;
     f.channel = 1;
@@ -121,6 +170,16 @@ void **sr_host_new_handle(void *c, uint32_t bytes)
     (void)c;
     if (bytes > f.largest + f.growth || (f.refuse_above != 0 && bytes > f.refuse_above)) {
         return 0;
+    }
+    /* the ring is the one handle of exactly one of these sizes */
+    if (bytes == SR_RING_MOST || bytes == SR_RING_MOST / 2u || bytes == SR_RING_LEAST) {
+        if (f.no_ring) {
+            return 0;
+        }
+        CHECK(f.ring_master == 0);
+        f.ring_master = malloc(bytes);
+        f.ring_size = bytes;
+        return f.ring_master != 0 ? &f.ring_master : 0;
     }
     f.master = malloc(bytes);
     if (f.master == 0) {
@@ -148,14 +207,28 @@ int16_t sr_host_set_handle_size(void *c, void **h, uint32_t bytes)
 void sr_host_dispose_handle(void *c, void **h)
 {
     (void)c;
-    (void)h;
+    if (h == &f.ring_master) {
+        CHECK(!f.running); /* never a ring freed while the input writes into it */
+        free(f.ring_master);
+        f.ring_master = 0;
+        f.ring_locks = 0;
+        return;
+    }
     CHECK(!f.channel); /* never a sound freed under a channel */
     free(f.master);
     f.master = 0;
     f.handles--;
 }
 
-void sr_host_lock(void *c, void **h) { (void)c; (void)h; f.locks++; }
+void sr_host_lock(void *c, void **h)
+{
+    (void)c;
+    if (h == &f.ring_master) {
+        f.ring_locks++;
+    } else {
+        f.locks++;
+    }
+}
 void sr_host_unlock(void *c, void **h) { (void)c; (void)h; f.locks--; }
 uint32_t sr_host_largest_block(void *c) { (void)c; return f.largest; }
 uint32_t sr_host_heap_growth(void *c) { (void)c; return f.growth; }
@@ -231,6 +304,10 @@ static void fresh(void)
     if (f.master != 0) {
         free(f.master);
     }
+    if (f.ring_master != 0) {
+        CHECK(0); /* a window left its ring */
+        free(f.ring_master);
+    }
     memset(&f, 0, sizeof f);
     f.largest = 1048576u;
     f.free_space = 200000u;
@@ -251,8 +328,10 @@ static void test_formats(void)
     CHECK(sr_format(BEST, 0, &x) && x.rate == 22050 && x.channels == 1 && x.size == 8 && !x.twos);
     CHECK(sr_format(BEST, 1, &x) && x.twos);
     CHECK(sr_format(SI_FOURCC('c', 'd', ' ', ' '), 0, &x) && x.rate == 44100 && x.channels == 2 && x.size == 16);
-    CHECK(sr_format(SI_FOURCC('g', 'o', 'o', 'd'), 0, &x) && x.size == 8);
-    CHECK(sr_format(SI_FOURCC('b', 'e', 't', 'r'), 0, &x) && x.channels == 1);
+    CHECK(sr_format(SI_FOURCC('g', 'o', 'o', 'd'), 0, &x) && x.size == 16 && x.compress && x.channels == 1);
+    CHECK(sr_format(SI_FOURCC('b', 'e', 't', 'r'), 1, &x) && x.size == 16 && x.compress && x.rate == 22050);
+    CHECK(sr_format(BEST, 0, &x) && !x.compress);
+    CHECK(sr_format(SI_FOURCC('c', 'd', ' ', ' '), 1, &x) && !x.compress);
     CHECK(!sr_format(0, 0, &x));
 }
 
@@ -544,6 +623,301 @@ static void test_small_heap(void)
     CHECK(sr_begin_memory(&w, 0, BEST, &given) == memFullErr && f.handles == 0 && f.open == 0 && given == 0);
 }
 
+/* What the encoder makes of the first 'done' bytes of the input's sound, in one go. */
+static uint8_t g_want[65536];
+
+static uint32_t packed(uint32_t done)
+{
+    static uint8_t pcm[240000];
+    SIImaState state[2] = {{0, 0}, {0, 0}};
+    uint32_t i;
+
+    CHECK(done <= sizeof pcm);
+    for (i = 0; i < done; i++) {
+        pcm[i] = stream(i);
+    }
+    return si_ima_encode(state, pcm, done / 2u, 1, g_want);
+}
+
+#define GOOD SI_FOURCC('g', 'o', 'o', 'd')
+
+/* The window's loop while the input delivers 'bytes' in pieces of 'piece'. */
+static void record_for(SRWindow *w, uint32_t bytes, uint32_t piece)
+{
+    while (bytes != 0) {
+        uint32_t n = bytes < piece ? bytes : piece;
+
+        hear(n);
+        sr_tick(w);
+        bytes -= n;
+    }
+}
+
+static int memory_holds(void **given, uint32_t done)
+{
+    const uint8_t *s = (const uint8_t *)*given;
+    uint32_t n = packed(done);
+
+    return f.handle_bytes == SI_IMA_SND_BYTES + n && s[40] == 0xFE && be32(s + 42) == si_ima_packets(done / 2u) &&
+           memcmp(s + 60, "ima4", 4) == 0 && memcmp(s + SI_IMA_SND_BYTES, g_want, n) == 0;
+}
+
+static int file_holds(uint32_t done)
+{
+    uint32_t n = packed(done);
+
+    return f.end == (int32_t)(SI_IMA_AIFC_BYTES + n) && f.position == f.end && memcmp(f.file + 8, "AIFCFVER", 8) == 0 &&
+           be32(f.file + 4) == (uint32_t)f.end - 8u && be32(f.file + 34) == si_ima_packets(done / 2u) &&
+           be32(f.file + 66) == 8u + n && memcmp(f.file + SI_IMA_AIFC_BYTES, g_want, n) == 0;
+}
+
+static void test_compressed_memory(void)
+{
+    static const uint32_t recorded[] = {2, 100, 128, 40000, 40002, 200000}; /* the last goes round the ring */
+    SRWindow w;
+    void **given = 0;
+    char text[16];
+    const char *unit;
+    uint32_t i;
+
+    for (i = 0; i < sizeof recorded / sizeof recorded[0]; i++) {
+        fresh();
+        given = 0;
+        CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr && w.header == SI_IMA_SND_BYTES && w.format.compress);
+        /* the limit is what the packets allow: 128 sample bytes in 34 */
+        CHECK(w.capacity == (f.handle_bytes - SI_IMA_SND_BYTES) / 34u * 128u);
+        sr_item(&w, SR_RECORD);
+        record_for(&w, recorded[i], 3000);
+        CHECK(w.done - w.packed < 128u); /* made while recording, nothing is left for Save */
+        sr_item(&w, SR_STOP);
+        CHECK(w.state == SR_STOPPED && w.done == recorded[i] && w.packed == recorded[i] && !f.overrun);
+        sr_item(&w, SR_PLAY);
+        CHECK(w.state == SR_PLAYING);
+        sr_item(&w, SR_SAVE);
+        CHECK(sr_finish(&w) == noErr && given == &f.master && memory_holds(given, recorded[i]));
+        CHECK(f.locks == 0 && f.ring_master == 0 && f.open == 0);
+    }
+
+    /* the time shown is the sound's: the ring's 16-bit bytes */
+    fresh();
+    given = 0;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr);
+    sr_limit_text(&w, text, &unit);
+    CHECK(w.capacity / 44100u == 86u && strcmp(text, "00:01:26") == 0); /* 'best' shows 00:00:46 here */
+
+    /* pause: nothing is taken and nothing added; on again, the sound goes on without a seam */
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 5000, 700);
+    sr_item(&w, SR_PAUSE);
+    record_for(&w, 50000, 700);
+    CHECK(w.state == SR_RECORD_HELD && w.done == 5000);
+    sr_item(&w, SR_PAUSE);
+    record_for(&w, 3000, 700);
+    sr_item(&w, SR_PAUSE);
+    sr_item(&w, SR_STOP); /* Stop while paused */
+    CHECK(w.state == SR_STOPPED && w.done == 8000 && w.packed == 8000);
+
+    /* a record that cannot start keeps the sound and its packets */
+    f.record_error = siInputDeviceErr;
+    sr_item(&w, SR_RECORD);
+    CHECK(w.state == SR_STOPPED && w.done == 8000 && w.packed == 8000 && f.beeps == 1);
+    sr_item(&w, SR_PLAY);
+    CHECK(w.state == SR_PLAYING);
+    sr_item(&w, SR_STOP);
+    f.record_error = noErr;
+    /* record again: from the beginning */
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 1000, 300);
+    sr_item(&w, SR_STOP);
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == noErr && memory_holds(given, 1000));
+
+    /* cancel while recording */
+    fresh();
+    given = 0;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 5000, 700);
+    sr_item(&w, SR_CANCEL);
+    CHECK(sr_finish(&w) == userCanceledErr && given == 0 && f.handles == 0 && f.locks == 0 && f.ring_master == 0);
+
+    /* the window was not served for longer than the ring holds: the sound so far, a beep, no gap */
+    fresh();
+    given = 0;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 4000, 4000);
+    for (i = 0; i < 50u; i++) {
+        hear(4096); /* no tick */
+    }
+    CHECK(f.overrun);
+    i = f.got;
+    sr_tick(&w);
+    CHECK(w.state == SR_STOPPED && w.done == i && w.packed == i && f.beeps == 1);
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == noErr && memory_holds(given, i));
+
+    /* a handle that cannot be trimmed */
+    fresh();
+    given = 0;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 1000, 500);
+    sr_item(&w, SR_STOP);
+    f.resize_error = memFullErr;
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == memFullErr && given == 0 && f.handles == 0 && f.locks == 0);
+}
+
+static void test_compressed_own_handle(void)
+{
+    SRWindow w;
+    void **given;
+    void **mine;
+
+    /* its size is the limit, in packets; the last one is filled to the end */
+    fresh();
+    mine = sr_host_new_handle(0, 5000);
+    given = mine;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr && !w.own_handle && w.format.compress);
+    CHECK(w.capacity == (5000u - 84u) / 34u * 128u);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 100000, 3000);
+    CHECK(w.state == SR_STOPPED && w.done == w.capacity && w.packed == w.capacity && f.beeps == 0);
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == noErr && given == mine && f.handle_bytes <= 5000u && memory_holds(given, w.capacity));
+
+    /* cancel: the handle keeps its size */
+    fresh();
+    mine = sr_host_new_handle(0, 5000);
+    given = mine;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 2000, 500);
+    sr_item(&w, SR_CANCEL);
+    CHECK(sr_finish(&w) == userCanceledErr && given == mine && f.handle_bytes == 5000 && f.handles == 1 && f.locks == 0);
+
+    /* too small for one packet */
+    f.handle_bytes = 84u + 33u;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == memFullErr && f.open == 0 && f.ring_master == 0);
+    f.handle_bytes = 84u + 34u;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr && w.capacity == 128u);
+    (void)sr_finish(&w);
+}
+
+static void test_no_ring(void)
+{
+    SRWindow w;
+    void **given = 0;
+
+    /* a window's variable starts with whatever was on the stack */
+    fresh();
+    memset(&w, 0xA5, sizeof w);
+    CHECK(sr_begin_memory(&w, 0, BEST, &given) == noErr && w.ring == 0);
+    CHECK(sr_finish(&w) == userCanceledErr && f.handles == 0);
+    fresh();
+    f.no_ring = 1; /* no memory for it: 8-bit sound, as 'best' */
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr && w.format.size == 8 && !w.format.compress);
+    (void)sr_finish(&w);
+    /* little memory: a shorter ring */
+    fresh();
+    f.largest = 200000u;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr && w.ring_size == SR_RING_LEAST);
+    (void)sr_finish(&w);
+    /* so little that ring and sound do not both fit: the sound is what counts */
+    fresh();
+    f.largest = SR_HEAP_RESERVE + SR_RING_LEAST + 20000u;
+    given = 0;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == noErr && !w.format.compress && w.format.size == 8);
+    (void)sr_finish(&w);
+    fresh();
+    f.open_error = siNoSoundInHardware;
+    CHECK(sr_begin_memory(&w, 0, GOOD, &given) == siNoSoundInHardware && f.ring_master == 0);
+}
+
+static void test_compressed_file(void)
+{
+    static const uint32_t recorded[] = {2, 130, 8192, 40000, 200002};
+    SRWindow w;
+    uint32_t i, kept;
+
+    for (i = 0; i < sizeof recorded / sizeof recorded[0]; i++) {
+        fresh();
+        CHECK(sr_begin_file(&w, 0, GOOD, 3) == noErr && w.header == SI_IMA_AIFC_BYTES);
+        CHECK(w.capacity == (200000u - 78u) / 34u * 128u);
+        sr_item(&w, SR_RECORD);
+        record_for(&w, recorded[i], 3000);
+        CHECK(w.done - w.packed < 8192u);
+        sr_item(&w, SR_STOP);
+        sr_item(&w, SR_PLAY);
+        CHECK(w.state == SR_PLAYING);
+        sr_item(&w, SR_SAVE);
+        CHECK(sr_finish(&w) == noErr && file_holds(recorded[i]) && f.ring_master == 0);
+    }
+
+    /* record again, shorter: no tail of the first; cancel: the file as before */
+    fresh();
+    CHECK(sr_begin_file(&w, 0, GOOD, 3) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 40000, 3000);
+    sr_item(&w, SR_STOP);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 1000, 300);
+    sr_item(&w, SR_STOP);
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == noErr && file_holds(1000));
+    fresh();
+    CHECK(sr_begin_file(&w, 0, GOOD, 3) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 20000, 3000);
+    sr_item(&w, SR_CANCEL);
+    CHECK(sr_finish(&w) == userCanceledErr && f.end == 0 && f.position == 0 && f.ring_master == 0);
+
+    /* the volume's room is the limit: the recording ends there by itself */
+    fresh();
+    f.free_space = 20000;
+    CHECK(sr_begin_file(&w, 0, GOOD, 3) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 100000, 3000);
+    CHECK(w.state == SR_STOPPED && w.done == w.capacity && w.packed == w.capacity && f.beeps == 0);
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == noErr && file_holds(w.capacity) && f.end <= 20000);
+
+    /* the disk takes no more while recording (another writer filled it): the sound is what is in the file */
+    fresh();
+    CHECK(sr_begin_file(&w, 0, GOOD, 3) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 24576, 4096);
+    kept = w.packed;
+    CHECK(kept == 24576);
+    f.write_error = -34;
+    record_for(&w, 16384, 4096);
+    CHECK(w.state == SR_STOPPED && w.done == kept && f.beeps == 1 && !f.running);
+    f.write_error = noErr;
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == noErr && file_holds(kept));
+    /* the same found at Stop, with nothing written yet: nothing to save */
+    fresh();
+    CHECK(sr_begin_file(&w, 0, GOOD, 3) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 4000, 4000);
+    f.write_error = -34;
+    sr_item(&w, SR_STOP);
+    CHECK(w.state == SR_EMPTY && w.done == 0 && !sr_enabled(&w, SR_SAVE));
+    sr_item(&w, SR_CANCEL);
+    CHECK(sr_finish(&w) == userCanceledErr && f.end == 0);
+
+    /* a header that cannot be written at Save: the file as before */
+    fresh();
+    CHECK(sr_begin_file(&w, 0, GOOD, 3) == noErr);
+    sr_item(&w, SR_RECORD);
+    record_for(&w, 1000, 500);
+    sr_item(&w, SR_STOP);
+    f.write_error = -34;
+    sr_item(&w, SR_SAVE);
+    CHECK(sr_finish(&w) == -34 && f.end == 0 && f.ring_master == 0);
+}
+
 int main(void)
 {
     test_small_heap();
@@ -552,6 +926,10 @@ int main(void)
     test_states();
     test_save_memory();
     test_file();
+    test_compressed_memory();
+    test_compressed_own_handle();
+    test_no_ring();
+    test_compressed_file();
     test_time_and_places();
     fresh();
     return g_bad != 0;

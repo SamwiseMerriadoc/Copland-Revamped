@@ -10,6 +10,8 @@
  *     minutes, sleep never), each replaced by its line of "Energy Preferences".
  *  4. double-click time and caret time ("Mouse Preferences", "General Controls Preferences").
  *  5. the theme in use ("Appearance Panel Preferences")
+ * It also keeps the session's state (shutdown_state.h) and, when the setting is on and the last session did
+ * not end with Shut Down or Restart, starts "Shut Down Warning" once.
  * For 1 and 2 a missing file or key means that nothing is done; without a library that part is left out. It
  * never sounds or shows an error.
  *
@@ -168,6 +170,40 @@ static void theme_in_use(void)
     ap_record_start();
 }
 
+#include "shutdown_state.h"
+
+/* LaunchParamBlockRec (Processes.h). All members lie at their natural places (launchAppSpec at 16). */
+typedef struct {
+    uint32_t reserved1;
+    uint16_t reserved2, launchBlockID;
+    uint32_t launchEPBLength;
+    uint16_t launchFileFlags, launchControlFlags;
+    FSSpec *launchAppSpec;
+    uint32_t launchProcessSN[2];
+    uint32_t launchPreferredSize, launchMinimumSize, launchAvailableSize;
+    void *launchAppParameters;
+} LaunchParamBlockRec;
+extern OSErr LaunchApplication(LaunchParamBlockRec *launchParams);
+
+enum { kExtendedBlock = 0x4C43 /* 'LC' */, kLaunchContinue = 0x4000, kLaunchNoFileFlags = 0x0800 };
+
+/* "Shut Down Warning" in the system folder shows the message and quits when the user has read it. */
+static void start_warning(void)
+{
+    static LaunchParamBlockRec block; /* zero, without a memset */
+    FSSpec spec;
+    int16_t vref;
+    int32_t dir;
+    if (FindFolder(kOnSystemDisk, FOURCC('m', 'a', 'c', 's'), 0, &vref, &dir) != noErr ||
+        FSMakeFSSpec(vref, dir, (const uint8_t *)"\x11" "Shut Down Warning", &spec) != noErr)
+        return;
+    block.launchBlockID = kExtendedBlock;
+    block.launchEPBLength = 32;
+    block.launchControlFlags = kLaunchContinue | kLaunchNoFileFlags;
+    block.launchAppSpec = &spec;
+    (void)LaunchApplication(&block);
+}
+
 void ControlPanelsStartupMain(void)
 {
     for (int i = 0; !finder_runs(); i++) {
@@ -175,9 +211,12 @@ void ControlPanelsStartupMain(void)
             return;
         sleep_seconds(1);
     }
+    int unclean = shutdown_session_begin(); /* first, so that a power loss from here on is noticed */
     sleep_seconds(kSettleSeconds); /* the desktop is drawn just after the Finder appears */
     sounds_and_monitors();
     energy();
     mouse_and_general_controls();
     theme_in_use();
+    if (unclean && shutdown_warning_is_on())
+        start_warning();
 }

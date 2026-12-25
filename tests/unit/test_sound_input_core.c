@@ -34,6 +34,7 @@ static struct {
     SoundRecordLevels levels;
     uint8_t queue[1 << 17];
     uint32_t queued, taken;
+    uint32_t dropped, stalls; /* what the driver says it has lost */
     /* program */
     int completions, interrupts, on_completion, on_interrupt;
     SPB *again;
@@ -157,6 +158,8 @@ int32_t si_host_driver(void *context, int device, uint32_t selector, void *param
         memcpy(read->buffer, g.queue + g.taken, n);
         g.taken += n;
         read->got = n;
+        read->dropped = g.dropped;
+        read->stalls = g.stalls;
         return 0;
     case SOUND_RECORD_LEVELS:
         memcpy(&g.levels, parameter, sizeof g.levels);
@@ -792,6 +795,101 @@ static void test_asynchronous(void)
     si_pump(&g_core);
     CHECK(spb.error == noErr && spb.count == 880 && g.completions == 1); /* no completion routine given */
     CHECK(si_close(&g_core, ref) == noErr && g.live == 0);
+}
+
+/* Feeds frames whose two channels both count up from *next: what a ring holds can be checked sample by sample. */
+static void feed_count(uint32_t *next, uint32_t frames)
+{
+    while (frames-- != 0) {
+        feed((int16_t)*next, (int16_t)*next, 1);
+        (*next)++;
+    }
+}
+
+static uint32_t sample(const uint8_t *ring, uint32_t size, uint32_t at)
+{
+    at = at * 2u % size;
+    return (uint32_t)ring[at] << 8 | ring[at + 1u];
+}
+
+static void test_ring(void)
+{
+    static uint8_t ring[1024];
+    SPB spb;
+    int32_t ref;
+    uint32_t next = 0, done = 0, i;
+    int16_t status = 9;
+    int turn;
+
+    fresh(1);
+    ref = open_writer();
+    set16(ref, siNumberChannels, 1);
+    set16(ref, siSampleSize, 16);
+    make_spb(&spb, ref, 0, sizeof ring);
+    CHECK(si_record_ring(&g_core, &spb) == siNoBufferSpecified);
+    make_spb(&spb, ref, ring, sizeof ring);
+    CHECK(si_record_ring(&g_core, &spb) == noErr);
+    /* round the ring several times, as long as it is emptied; no end of its own */
+    for (turn = 0; turn < 10; turn++) {
+        feed_count(&next, 300);
+        si_pump(&g_core);
+        CHECK(si_status(&g_core, ref, &status, 0, 0, &done, 0, 0) == noErr && status == 1 && done == next * 2u);
+        for (i = next - 300u; i < next; i++) {
+            CHECK(sample(ring, sizeof ring, i) == (i & 0xFFFFu));
+        }
+        CHECK(si_ring_take(&g_core, ref, 600) == noErr);
+    }
+    /* not emptied: it ends with what fits, and nothing that was not taken is written over */
+    feed_count(&next, 400);
+    si_pump(&g_core);
+    feed_count(&next, 400);
+    si_pump(&g_core);
+    CHECK(si_status(&g_core, ref, &status, 0, 0, &done, 0, 0) == noErr && status == SI_OVERFLOW_ERR);
+    CHECK(done == (3000u + 400u) * 2u && spb.error == SI_OVERFLOW_ERR && spb.count == done);
+    for (i = 3000; i < done / 2u; i++) {
+        CHECK(sample(ring, sizeof ring, i) == (i & 0xFFFFu));
+    }
+    /* sound the driver lost ends it too, before anything after the gap is taken */
+    for (turn = 0; turn < 2; turn++) {
+        g.dropped = g.stalls = 0;
+        make_spb(&spb, ref, ring, sizeof ring);
+        CHECK(si_record_ring(&g_core, &spb) == noErr);
+        next = 0;
+        feed_count(&next, 100);
+        si_pump(&g_core);
+        if (turn == 0) {
+            g.dropped = 4096;
+        } else {
+            g.stalls = 1;
+        }
+        feed_count(&next, 100);
+        si_pump(&g_core);
+        CHECK(spb.error == SI_OVERFLOW_ERR && spb.count == 200);
+    }
+    g.dropped = g.stalls = 0;
+    /* its own end, a pause, a stop */
+    make_spb(&spb, ref, ring, sizeof ring);
+    spb.count = 5000;
+    CHECK(si_record_ring(&g_core, &spb) == noErr);
+    for (turn = 0; turn < 20; turn++) {
+        feed_count(&next, 200);
+        si_pump(&g_core);
+        CHECK(si_ring_take(&g_core, ref, 100000) == noErr); /* no more than there is */
+    }
+    CHECK(spb.error == noErr && spb.count == 5000);
+    make_spb(&spb, ref, ring, sizeof ring);
+    CHECK(si_record_ring(&g_core, &spb) == noErr);
+    feed_count(&next, 10);
+    CHECK(si_pause(&g_core, ref) == noErr);
+    g.dropped = 4096; /* lost while nothing is wanted */
+    feed_count(&next, 10);
+    si_pump(&g_core);
+    CHECK(si_resume(&g_core, ref) == noErr);
+    feed_count(&next, 10);
+    si_pump(&g_core);
+    CHECK(si_status(&g_core, ref, &status, 0, 0, &done, 0, 0) == noErr && status == 1 && done == 40);
+    CHECK(si_stop(&g_core, ref) == noErr && spb.count == 40);
+    CHECK(si_ring_take(&g_core, -1, 1) != noErr);
 }
 
 static void test_pause_and_stop(void)
@@ -1563,6 +1661,7 @@ int main(void)
     test_synchronous();
     test_refused();
     test_asynchronous();
+    test_ring();
     test_pause_and_stop();
     test_close_while_recording();
     test_calls_from_inside();
