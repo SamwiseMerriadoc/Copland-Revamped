@@ -657,7 +657,7 @@ static int cmv_behavior(const uint32_t *const code[3], const uint32_t n_code[3])
             for (i = 0; i < w.st.nlog; i++)
                 if (w.st.log[i].target == 0x7FE8u && w.st.log[i].arg[0] == CMV_ID(3))
                     killed = 1;
-            if (!w.moved || killed != (v != 0)) {
+            if (!w.moved || killed != (v != 0 ? 1u : 0u)) {
                 printf("KillHeapComponents, op level %u: the next record %s destroyed\n", v,
                        killed ? "is" : "is not");
                 bad = 1;

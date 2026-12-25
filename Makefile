@@ -117,7 +117,7 @@ help:
 	@echo "  make test-integration  Syntax-check integration harness scripts (py_compile)"
 	@echo "  make test-regression   Verify Alpha/Beta regression suite prerequisites"
 	@echo "  make format            Check formatting tool availability (clang-format)"
-	@echo "  make lint              Python syntax check (py_compile); MSVC C4310 casts in C (check_msvc_casts.sh)"
+	@echo "  make lint              Python syntax check (py_compile); MSVC C4310, C4005, C4389 in C (check_msvc_casts.sh)"
 	@echo "  make toolchain-eq      ADR-0009 gate: C99 elf2pef/mkcfmapp/pefdump vs the Python, identical"
 	@echo "  make check             Run configure, build, test-unit, enduser-check, lint, check68k, cst-guest, m68k-rt,"
 	@echo "                         toolchain-eq, sdk-templates, docs"
