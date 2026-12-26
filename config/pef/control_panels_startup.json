@@ -35,7 +35,11 @@
     "SetEOF": "InterfaceLib",
     "FSWrite": "InterfaceLib",
     "FlushVol": "InterfaceLib",
-    "LMSetCaretTime": "InterfaceLib"
+    "LMSetCaretTime": "InterfaceLib",
+    "LMSetKeyThresh": "InterfaceLib",
+    "LMSetKeyRepThresh": "InterfaceLib",
+    "InputDevGetSettings": "InputDevices",
+    "InputDevSetSettings": "InputDevices"
   },
   "exports": []
 }

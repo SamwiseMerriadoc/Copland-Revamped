@@ -370,7 +370,7 @@ static void draw_parts(void)
 {
     SetPort(g_window);
     small_font(0);
-    set_back(0xDD);
+    face_back();
     fs_draw_list(&g_pairs, g_selected, g_top);
     fs_draw_buttons(&g_pairs, g_selected);
     fs_draw_lines(&g_pairs, g_selected, g_status, &g_counts);
@@ -442,7 +442,7 @@ static void draw_chooser(void)
 {
     SetPort(g_chooser);
     small_font(0);
-    set_back(0xDD);
+    face_back();
     fs_draw_choose(g_rows, g_row, g_row_top, g_at_vref ? g_where : 0);
 }
 
@@ -590,7 +590,7 @@ static void chooser_event(EventRecord *ev)
                 uint32_t where = ev->where;
                 SetPort(g_chooser);
                 small_font(0);
-                set_back(0xDD);
+                face_back();
                 GlobalToLocal(&where);
                 chooser_click((int16_t)where, (int16_t)(where >> 16));
             }
@@ -606,7 +606,7 @@ static void chooser_event(EventRecord *ev)
             Rect all = {0, 0, kFsChooseHeight, kSpWidth};
             BeginUpdate(w);
             SetPort(w);
-            set_back(0xDD);
+            face_back();
             EraseRect(&all);
             draw_chooser();
             EndUpdate(w);
@@ -648,7 +648,7 @@ static int choose(const uint8_t *title, const char *other)
     g_chooser = 0;
     SetPort(g_window);
     small_font(0);
-    set_back(0xDD);
+    face_back();
     return g_chosen;
 }
 

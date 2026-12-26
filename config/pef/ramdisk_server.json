@@ -1,0 +1,34 @@
+{
+  "elf": "build/pef/ramdisk_server.ppc.o",
+  "out_pef": "build/pef/RAMDiskServer.pef",
+  "main": "RAMDiskServerMain",
+  "imports": {
+    "AMPGetMessageType": "AdminMessagePort",
+    "CreatePort": "Kernel",
+    "DeletePort": "Kernel",
+    "CreateObject": "Kernel",
+    "CreateKernelQueue": "Kernel",
+    "WaitOnKernelQueue": "Kernel",
+    "ReceiveMessageAsync": "Kernel",
+    "ReplyToMessage": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "RegCreateEntry": "NameRegistryLib",
+    "RegCreateProperty": "NameRegistryLib",
+    "RegistryEntryIDInit": "NameRegistryLib",
+    "RegistryEntryIDDispose": "NameRegistryLib",
+    "RegistryCStrEntryLookup": "NameRegistryLib",
+    "RegistryCStrEntryCreate": "NameRegistryLib",
+    "RegistryEntryDelete": "NameRegistryLib",
+    "RegistryPropertyCreate": "NameRegistryLib",
+    "DevNRegisterInterestIn": "DeviceNotification",
+    "DevNNotifyEvents": "DeviceNotification",
+    "DFMReportInitStatus": "DriverFamilyMatching"
+  },
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "exports": [
+    "TheFamilyDescription"
+  ]
+}

@@ -19,6 +19,7 @@
  * running disk does nothing. The only wait is for the power task's STOP, whose stack is resident.
  */
 #include "block_storage_server_d11e4.h"
+#include "start_disk_info.h"
 #include "power_management.h"
 
 /* The usage count that the server reports to PowerServer (D11E4's place for it, and our rebuild's). */
@@ -60,6 +61,10 @@ extern int32_t  SCSIExecIOSyncCmd(uint32_t connection, uint32_t data, uint32_t d
                                   uint32_t dataTypeAndCount, uint32_t cdb0, uint32_t cdb1, uint32_t cdb2,
                                   uint32_t cdb3, uint32_t cdb4, uint32_t flags, uint32_t ioAndTransfer,
                                   uint32_t *result, uint32_t *tag);
+extern int32_t  RegCreateProperty(uint32_t transaction, const PMRegRef *entry, const char *name,
+                                  const void *value, uint32_t size, uint32_t modifiers, void *instance);
+extern int32_t  RegDeleteProperty(uint32_t transaction, const PMRegRef *entry, const char *name,
+                                  uint32_t instance);
 /* D11E4's plug-in table. */
 extern BSStoreMappingOps RDAppleOps;
 
@@ -119,7 +124,8 @@ enum { RD_ON = 0, RD_STOPPING, RD_RESTING, RD_STARTING, RD_STATE = 3, RD_NEXT = 
 /* SCSIExecIOSyncCmd flags as D11E4's plug-in uses them, and the CDB operation codes. */
 #define RD_FLAGS_NONE 0xC0050000u
 #define RD_FLAGS_IN   0x40018000u
-enum { RD_TEST_UNIT_READY = 0x00, RD_INQUIRY = 0x12, RD_START_STOP = 0x1B };
+enum { RD_TEST_UNIT_READY = 0x00, RD_INQUIRY = 0x12, RD_START_STOP = 0x1B, RD_READ10 = 0x28 };
+enum { RD_SECTOR = 512, RD_MAP_ENTRIES = 64, RD_READ_TRIES = 3, RD_READ_PAUSE_MS = 100 };
 
 typedef struct RDDisk {
     uint32_t    word;                    /* see above */
@@ -130,6 +136,9 @@ typedef struct RDDisk {
     PMRegRef    entry;
     uint32_t    connection, lun, port, object;
     uint8_t     inquiry[36];
+    uint8_t     sector[RD_SECTOR];       /* for rd_identify; resident like the rest of the record */
+    StartDiskInfo info;
+    BSStoreMPIInfo mpi;                  /* D11E4's GetInfo; too big for the stack at set-up */
 } RDDisk;
 
 static RDDisk        *gDisks[RD_DISKS];
@@ -162,6 +171,91 @@ static void rd_start(RDDisk *d)
             return;
         (void)DelayFor(500);
     }
+}
+
+/* ---- what is on the disk (start_disk_info.h) ------------------------------------------------------ */
+/* One block, tried RD_READ_TRIES times: a unit attention or a disk not yet ready fails a single command. */
+static int rd_read(RDDisk *d, uint32_t block)
+{
+    uint32_t tries;
+    for (tries = 0; tries < RD_READ_TRIES; tries++) {
+        uint32_t result[68], tag = 0;
+        int32_t err;
+        if (tries)
+            (void)DelayFor(RD_READ_PAUSE_MS);
+        result[0] = 0;
+        err = SCSIExecIOSyncCmd(d->connection, (uint32_t)RD_WORD(d->sector), RD_SECTOR, 1u,
+                                (10u << 16) | ((uint32_t)RD_READ10 << 8) | (d->lun << 5), block, 0x100u, 0, 0,
+                                RD_FLAGS_IN, 1u, result, &tag);
+        if (!err && !result[0])
+            return 1;
+    }
+    return 0;
+}
+
+static uint32_t rd_be32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* The 32-byte partition type equals this one. */
+static int rd_type_is(const uint8_t *type, const char *name)
+{
+    uint32_t i;
+    for (i = 0; i < 31 && name[i]; i++)
+        if (type[i] != (uint8_t)name[i])
+            return 0;
+    return type[i] == 0;
+}
+
+/* Reads the partition map and the volume's directory block. A disk that was read is published, also when
+ * it has no system or no volume; one with another block size, or with a block that cannot be read, is not.
+ * The first such block ends it. */
+static void rd_identify(RDDisk *d)
+{
+    const uint8_t *s = d->sector;
+    uint32_t count = 0, i, any = 0, boot = 0, prep = 0, instance[3];
+    int volume = 0;
+
+    if (RDCallApple(RDAppleOps.GetInfo, RD_WORD(d->store), RD_WORD(&d->mpi), 0, 0, 0, 0) != 0 ||
+        d->mpi.readBlockSize.hi != 0 || d->mpi.readBlockSize.lo != RD_SECTOR || !rd_read(d, 1))
+        return;
+    if (s[0] != 'P' || s[1] != 'M') {    /* no map: a volume over the whole disk, or neither */
+        if (!rd_read(d, 2))
+            return;
+        volume = s[0] == 'B' && s[1] == 'D';
+    } else {
+        count = rd_be32(s + 4);
+        for (i = 1; i <= count && i <= RD_MAP_ENTRIES; i++) {
+            if (!rd_read(d, i))
+                return;
+            if (s[0] != 'P' || s[1] != 'M')
+                break;
+            if (rd_type_is(s + 48, "Apple_MacOSPrep") && (s[0x5B] & 0x08u))
+                prep = 1;
+            if (rd_type_is(s + 48, "Apple_HFS")) {
+                if (!any)
+                    any = rd_be32(s + 8);
+                if (!boot && (rd_be32(s + 0x58) & 0x37u) == 0x37u)
+                    boot = rd_be32(s + 8);
+            }
+        }
+        if (count > RD_MAP_ENTRIES && !(prep && boot))
+            return;                      /* the rest of the map may hold what is missing */
+        if (any) {
+            if (!rd_read(d, (boot ? boot : any) + 2))
+                return;
+            volume = s[0] == 'B' && s[1] == 'D';
+        }
+    }
+    d->info.version = kStartDiskVersion;
+    if (volume) {
+        d->info.startable = prep && boot && rd_be32(s + 0x70) != 0;
+        if (s[36] != 0 && s[36] <= kStartDiskNameMax)
+            for (i = 0; i <= s[36]; i++)
+                d->info.name[i] = s[36 + i];
+    }
+    (void)RegCreateProperty(0, &d->entry, START_DISK_PROPERTY, &d->info, sizeof d->info, 0, instance);
 }
 
 /* ---- states --------------------------------------------------------------------------------------- */
@@ -297,11 +391,18 @@ static void rd_watch(BSStore *store)
     /* D11E4's private data: the SCSI connection at +0x10, medium present at +0x46, the LUN at +0x4d */
     const uint8_t *priv = (const uint8_t *)BSGetMappingPIPrivateData(store);
     BSStoreMPIComponent component;
+    PMRegRef entry;
     RDDisk *d;
     uint32_t i, task;
 
-    if (!priv || !priv[0x46] || rd_find(store) || BSStoreGetComponent(store, 0, &component) != 0 ||
+    if (!priv || rd_find(store) || BSStoreGetComponent(store, 0, &component) != 0 ||
         component.componentType != kBSComponentPhysical)
+        return;
+    for (i = 0; i < 4; i++)
+        entry.word[i] = ((const uint32_t *)(const void *)&component.sourceNode)[i];
+    /* what an earlier attach of this node found is not true of what is there now */
+    (void)RegDeleteProperty(0, &entry, START_DISK_PROPERTY, 0);
+    if (!priv[0x46])
         return;
     d = (RDDisk *)PoolAllocateResident(sizeof *d, 1);
     if (!d)
@@ -309,14 +410,14 @@ static void rd_watch(BSStore *store)
     d->store = store;
     d->connection = *(const uint32_t *)(const void *)(priv + 0x10);
     d->lun = priv[0x4d] & 7u;
-    for (i = 0; i < 4; i++)
-        d->entry.word[i] = ((const uint32_t *)(const void *)&component.sourceNode)[i];
+    d->entry = entry;
     /* a direct-access device (type 0) without removable medium */
     if (rd_command(d, RD_INQUIRY, sizeof d->inquiry, d->inquiry, sizeof d->inquiry) != 0 ||
         d->inquiry[0] != 0 || (d->inquiry[1] & 0x80u) || CreatePort(0, &d->port) != 0) {
         (void)PoolDeallocate(d);
         return;
     }
+    rd_identify(d);
     for (i = 0; i < RD_DISKS; i++)
         if (RD_CAS(&gUsed[i], 0u, 1u))
             break;

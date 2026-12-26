@@ -95,6 +95,12 @@ static inline int sp_band_height(int lines)
     return 12 + lines * kSpBandLine;
 }
 
+/* Return, Enter and Escape press a button: held down they act once, not again with every autoKey. */
+static inline int sp_key_repeats(uint8_t c)
+{
+    return c != 13 && c != 3 && c != 27;
+}
+
 #endif /* COPLAND_SMALL_PANEL_RULES_H */
 
 /* ---------------------------------------------------------------------------------------------------
@@ -102,11 +108,14 @@ static inline int sp_band_height(int lines)
  * The includer defines, before including this with SP_DRAW_RULES:
  *   sp_set(level)   colour = grey level 0..255 (black or white only on a black-and-white screen)
  *   sp_ink()        colour = that of an inactive control: grey, black on a black-and-white screen
+ *   sp_face_ink()   colour = that of words written straight on the window's face (the theme's)
+ *   sp_face_box(top, left, bottom, right): the window's face shown again there
  *   sp_box(top, left, bottom, right), sp_frame(the same), sp_oval(the same), sp_dot(the same, filled)
  *   sp_text(h, v, string, centre), sp_group(left, top, right, bottom, title)
  *   sp_round(top, left, bottom, right): a rounded frame (greyed push buttons)
  *   sp_art(512 bytes of 4-bit palette indexes, left, top)
- * The system font is set, and the window erased with grey 0xDD. Rectangles are QuickDraw's.
+ * The system font is set, and the window erased with its face: the theme's pattern, in black and white and
+ * without one grey 0xDD. Rectangles are QuickDraw's.
  * --------------------------------------------------------------------------------------------------- */
 #if defined(SP_DRAW_RULES) && !defined(COPLAND_SMALL_PANEL_DRAW_H)
 #define COPLAND_SMALL_PANEL_DRAW_H
@@ -114,7 +123,7 @@ static inline int sp_band_height(int lines)
 static inline void sp_header(const uint8_t *art, const char *name)
 {
     sp_art(art, 12, 6);
-    sp_set(0);
+    sp_face_ink();
     sp_text(52, 27, name, 0);
     sp_ink();
     sp_box(43, 0, 44, kSpWidth);
@@ -132,7 +141,7 @@ static inline void sp_title(const SpControl *c, int greyed)
     if (greyed)
         sp_ink();
     else
-        sp_set(0);
+        sp_face_ink();
     sp_text(c->left + 18, c->mid + 4, c->title, 0);
 }
 
@@ -226,7 +235,7 @@ static inline void sp_band(const char *const *lines, int n, int height)
     sp_box(band, 0, band + 1, kSpWidth);
     sp_set(0xFF);
     sp_box(band + 1, 0, band + 2, kSpWidth);
-    sp_set(0);
+    sp_face_ink();
     for (int i = 0; i < n; i++)
         sp_text(kSpWidth / 2, band + 18 + i * kSpBandLine, lines[i], 1);
 }

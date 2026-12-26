@@ -43,6 +43,7 @@ Alongside the milestones, the repository restructuring (`copland-os/` with CMake
 | **QuickDraw GX, QuickDraw 3D and printing** | Complete QuickDraw GX and QuickDraw 3D. GX printing tested, and made extensible | The GX libraries, four GX printer drivers and the QuickDraw 3D libraries are in D11E4. GX is hardly tested by this project, and no test of QuickDraw 3D is on record, so tests come first: they show what is missing |
 | **Sound input** | Recording, as part of the sound drivers [above](#beta-b4-hardware-systems) | Needed by the voice recorder in GD3 |
 | **Compressed recording (IMA 4:1)** | Owner, 2026-12-24. The recorder can save 16-bit sound at about a quarter of its size, in the IMA 4:1 format of the time | Not started. It follows the plain, uncompressed recorder. Whether Copland plays the format back has to be checked first |
+| **Theming Studio, stage TM-1** | Owner, 2026-12-24. A program that makes a new theme from an installed one in other colors, and control panels that follow the theme | Built and tried on emulated machines; on the disks from batch 20. Later stages: [mini-roadmap](theming-studio-roadmap.md) |
 | **About This Macintosh** | The box names the machine it runs on, and shows "Copland Revamped Project 1.0" before "D11E4" | The box opens since 2026-12-20. The "1.0" text goes in with the 1.0 release |
 | **OpenCarbon Server** | Experimental, as decided the same day. Optional: the user chooses whether to install it | The choice is made in the System Installer (GD4) |
 

@@ -6,6 +6,8 @@
     "AEInstallEventHandler": "InterfaceLib",
     "AEProcessAppleEvent": "InterfaceLib",
     "AppendMenu": "InterfaceLib",
+    "BackPat": "InterfaceLib",
+    "BackPixPat": "InterfaceLib",
     "BeginUpdate": "InterfaceLib",
     "DisableItem": "InterfaceLib",
     "DisposeWindow": "InterfaceLib",
@@ -28,6 +30,8 @@
     "FSpOpenDF": "InterfaceLib",
     "FSWrite": "InterfaceLib",
     "GetMouse": "InterfaceLib",
+    "GetThemeColor": "Appearance",
+    "GetThemePixPat": "Appearance",
     "GlobalToLocal": "InterfaceLib",
     "HiliteMenu": "InterfaceLib",
     "InitCursor": "InterfaceLib",
@@ -60,7 +64,12 @@
     "TextSize": "InterfaceLib",
     "TickCount": "InterfaceLib",
     "TrackGoAway": "InterfaceLib",
-    "WaitNextEvent": "InterfaceLib"
+    "WaitNextEvent": "InterfaceLib",
+    "FSpGetFInfo": "InterfaceLib",
+    "FSpDelete": "InterfaceLib",
+    "FSpDirCreate": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSpSetFInfo": "InterfaceLib"
   },
   "exports": []
 }

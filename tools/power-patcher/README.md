@@ -120,7 +120,9 @@ and copies the documentation ZIP next to the disk image.
    checks);
 5. end-user stages: debugger assert traps off, the hidden "Debugger Switch" in
    `Mac OS Folder:Extensions`, the "Power Debugger" control panel in `Mac OS Folder:Control Panels`
-   (left out with a note when the downloaded files do not hold it);
+   (left out with a note when the downloaded files do not hold it). Both are packaged with
+   `mkcfmapp --require-quit-answer`: a program that says it takes high-level events, is not background
+   only and does not answer them would keep Shut Down waiting, so the build stops instead;
 6. the machine stage, so that the disk starts by itself (see above), all of it from the release and
    our own code;
 7. the output file for the chosen target;
@@ -290,6 +292,9 @@ Linux too. The window also takes `--rom --source --machine --ram --bluescsi --ou
 --details`.
 
 ## What has been checked (2026-12-18 and 2026-12-19)
+
+The Power Debugger was rebuilt on 2026-12-25 so that Shut Down does not wait for it (`fc3af8f5…`): host
+tests only. The rows below that name it were seen with the `f9fbac1a…` build.
 
 | Check | Result |
 |---|---|

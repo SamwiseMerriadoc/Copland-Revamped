@@ -1,0 +1,32 @@
+{
+  "elf": "build/pef/cursor_devices_library.ppc.o",
+  "out_pef": "build/pef/CursorDevices.pef",
+  "main": "CursorDevicesMain",
+  "imports": {
+    "LMGetDoubleTime": "LowMem",
+    "LMSetDoubleTime": "LowMem",
+    "UpdateSystemCursorPosition": "UserInputPreemptive",
+    "RegLookupEntry": "NameRegistryLib",
+    "RegGetProperty": "NameRegistryLib",
+    "RegSetProperty": "NameRegistryLib",
+    "RegCreateProperty": "NameRegistryLib"
+  },
+  "exports": [
+    "CrsrDevMoveTo",
+    "CrsrDevNextDevice",
+    "CursorDeviceButtonDown",
+    "CursorDeviceButtonOp",
+    "CursorDeviceButtonUp",
+    "CursorDeviceButtons",
+    "CursorDeviceDisposeDevice",
+    "CursorDeviceDoubleTime",
+    "CursorDeviceFlush",
+    "CursorDeviceMove",
+    "CursorDeviceMoveTo",
+    "CursorDeviceNewDevice",
+    "CursorDeviceNextDevice",
+    "CursorDeviceSetAcceleration",
+    "CursorDeviceSetButtons",
+    "CursorDeviceUnitsPerInch"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "elf": "build/pef/bs_pc_par.ppc.o",
+  "out_pef": "build/pef/BSPCPar.pef",
+  "exports": [
+    "BlockStoragePartitioningPIOps",
+    "TheDriverDescription"
+  ],
+  "imports": {
+    "BSStoreConnRead": "BlockStorage",
+    "BSStoreConnGetInfo": "BlockStorage",
+    "BSStoreGetPPIConnection": "BlockStorageServer",
+    "BSStoreSetNumPartitions": "BlockStorageServer",
+    "BSGetPartitioningPIPrivateData": "BlockStorageServer",
+    "BSSetPartitioningPIPrivateData": "BlockStorageServer",
+    "PoolAllocateDefault": "Pools",
+    "PoolDeallocate": "Pools"
+  }
+}

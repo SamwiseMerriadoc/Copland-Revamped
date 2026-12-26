@@ -1,6 +1,9 @@
 {
   "elf": "build/pef/input_devices_library.ppc.o",
   "out_pef": "build/pef/InputDevices.pef",
+  "import_stack_words": {
+    "CreateTask": 1
+  },
   "imports": {
     "DebugStr": "Debugger",
     "DebugAssert": "Debugger",
@@ -8,6 +11,18 @@
     "NotifyKernelQueue": "Kernel",
     "RegLookupEntry": "NameRegistryLib",
     "RegGetProperty": "NameRegistryLib",
+    "RegSetProperty": "NameRegistryLib",
+    "RegCreateProperty": "NameRegistryLib",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "CreateKernelQueue": "Kernel",
+    "DeleteKernelQueue": "Kernel",
+    "WaitOnKernelQueue": "Kernel",
+    "CreateLock": "Synchronization",
+    "BeginLockedSection": "Synchronization",
+    "EndLockedSection": "Synchronization",
+    "FixMul": "FixMath",
+    "FixDiv": "FixMath",
     "UpTime": "Timing",
     "AbsoluteToTicks": "Timing"
   },
@@ -16,8 +31,10 @@
     "InputDevGetDeviceData",
     "InputDevGetElements",
     "InputDevGetEvents",
+    "InputDevGetSettings",
     "InputDevOpen",
     "InputDevSetActiveClient",
-    "InputDevSetElements"
+    "InputDevSetElements",
+    "InputDevSetSettings"
   ]
 }

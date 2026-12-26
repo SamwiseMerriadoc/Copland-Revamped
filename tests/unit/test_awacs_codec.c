@@ -50,6 +50,13 @@ int main(void)
     eq("in line", awacs_input_register(3, 8, 8), 0x888);
     eq("in clamped", awacs_input_register(0, 99, 16), 0x0FF);
     /* play through and the speaker: 7100 while status bit 3 is set, 7500 / G3 the whole time */
+    /* a write: one output buffer at most */
+    eq("play 0", (uint32_t)awacs_play_fits(0), 1);
+    eq("play 0xFFF", (uint32_t)awacs_play_fits(0xFFF), 1);
+    eq("play 0x1000", (uint32_t)awacs_play_fits(0x1000), 1);
+    eq("play 0x1001", (uint32_t)awacs_play_fits(0x1001), 0);
+    eq("play 0x80000000", (uint32_t)awacs_play_fits(0x80000000u), 0);
+    eq("play 0xFFFFFFFF", (uint32_t)awacs_play_fits(0xFFFFFFFFu), 0);
     eq("feedback off", awacs_feedback_mute(AWACS_FEEDBACK_AMIC, 0, 0xFF), 0);
     eq("feedback off, 7500", awacs_feedback_mute(AWACS_FEEDBACK_DBDMA, 0, 0xFF), 0);
     eq("feedback 7100, bit 3", awacs_feedback_mute(AWACS_FEEDBACK_AMIC, 1, 0x08), 1);

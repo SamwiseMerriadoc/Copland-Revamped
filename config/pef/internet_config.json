@@ -1,0 +1,41 @@
+{
+  "elf": "build/pef/internet_config.ppc.o",
+  "out_pef": "build/pef/InternetConfig.pef",
+  "exports": [
+    "ICStart",
+    "ICStop",
+    "ICGetVersion",
+    "ICFindConfigFile",
+    "ICGetConfigName",
+    "ICGetSeed",
+    "ICBegin",
+    "ICEnd",
+    "ICGetPref",
+    "ICSetPref",
+    "ICDeletePref",
+    "ICCountPref",
+    "ICGetIndPref",
+    "ICGetPrefHandle",
+    "ICSetPrefHandle",
+    "ICEditPreferences"
+  ],
+  "imports": {
+    "DisposePtr": "InterfaceLib",
+    "FindFolder": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpDelete": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSpRename": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "GetEOF": "InterfaceLib",
+    "GetHandleSize": "InterfaceLib",
+    "LaunchApplication": "InterfaceLib",
+    "NewHandle": "InterfaceLib",
+    "NewPtrClear": "InterfaceLib",
+    "SetEOF": "InterfaceLib"
+  }
+}

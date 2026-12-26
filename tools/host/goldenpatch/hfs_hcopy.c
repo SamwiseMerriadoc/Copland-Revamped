@@ -24,9 +24,18 @@
  *     when it carries the HFS signature).
  */
 #include "hfs_hcopy.h"
+#include "coplandhost/cfmapp.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static unsigned g_quit_failures;
+
+unsigned ch_hcopy_quit_failures(void)
+{
+    return g_quit_failures;
+}
 
 #include "coplandhost/hfs_write.h"
 
@@ -999,6 +1008,10 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
     size_t offs[16], n_offs, last = 0, i, name_len = strlen(f->name);
     uint64_t mdb_off = v->hfs_base + 1024, alt_off;
 
+    if (!ch_cfmapp_answers_quit(f->data, f->data_len, f->rsrc, f->rsrc_len)) {
+        fprintf(stderr, "quit guard: \"%s\" takes high-level events and does not answer them\n", f->name);
+        g_quit_failures++;
+    }
     if (name_len == 0 || name_len > 31 || strchr(f->name, ':'))
         ch_die("%s: invalid HFS file name", f->label);
     if (mdb_off + NODE_SZ > img->len)

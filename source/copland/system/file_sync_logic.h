@@ -445,13 +445,11 @@ static const uint8_t kFileSyncArt[512] = {
 static inline void fs_button(const FsButton *b, const char *title, int active, int pressed)
 {
     if (!active) {
-        sp_set(0xDD);
-        sp_box(b->top, b->left, b->bottom, b->right);
+        sp_face_box(b->top, b->left, b->bottom, b->right);
         sp_button_off(b->top, b->left, b->bottom, b->right, title);
         return;
     }
-    sp_set(0xDD);
-    sp_box(b->top, b->left, b->bottom, b->right);
+    sp_face_box(b->top, b->left, b->bottom, b->right);
     sp_set(pressed ? 0x55 : 0xFF);
     sp_box(b->top + 1, b->left + 1, b->bottom - 1, b->right - 1);
     sp_set(0);
@@ -550,9 +548,8 @@ static inline void fs_draw_buttons(const FsPairs *pairs, int selected)
 static void fs_draw_lines(const FsPairs *pairs, int selected, int status, const FsCounts *counts)
 {
     char words[64];
-    sp_set(0xDD);
-    sp_box(kFsLastMid - 14, 0, kFsHeight, kSpWidth);
-    sp_set(0);
+    sp_face_box(kFsLastMid - 14, 0, kFsHeight, kSpWidth);
+    sp_face_ink();
     sp_text(19, kFsLastMid, "Last synchronized:", 0);
     fs_date_text(words, selected >= 0 && selected < pairs->count ? pairs->pair[selected].last : 0);
     sp_text(172, kFsLastMid, words, 0);
@@ -607,7 +604,7 @@ static void fs_draw_choose(const FsRows *rows, int selected, int top, const uint
     char words[kFsNameBytes + 1];
     sp_small(0);
     fs_button(&kFsPick[kFsUp], "Up", where != 0, 0);
-    sp_set(0);
+    sp_face_ink();
     if (where)
         sp_fit(words, where, 330);
     sp_text(84, 25, where ? words : "Volumes", 0);

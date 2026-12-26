@@ -184,6 +184,8 @@
  * 2026-12-24: finder_apple_menu_folder_alias_submenu, a folder alias in Apple Menu Items is a submenu (one more op; 131 OP lines).
  * 2026-12-24: SoundsMonitors.pef without the start-up screen pop-up (no more ops).
  * 2026-12-24: themes_default_menu_scroll_arrows, the scroll arrow of a long menu in "Default Theme" (one more op; 132 OP lines).
+ * 2026-12-24: appmenu_options_install and finder_recent_items, Recent Items and "Apple Menu Options" (two more ops;
+ *             135 OP lines).
  * 2026-12-24: old_monitors_panel_remove, Apple's retired Monitors panel off the disk (one more op; 133 OP lines): the value
  * of batch 18 then.
  * 2026-12-24: SoundInput.pef writes a recording into a file with PBWriteAsync from a buffer (no more ops): the value
@@ -194,12 +196,17 @@
  * components_moved_table and components_moved_instances (F-75), with the new ControlPanelsStartup.pef, ShutdownHelper.pef and SoundInput.pef:
  * (a first value, before the two exchange operations).
  * 2026-12-25: batch 19 with hfsfs_exchange_drops_cache (F-76), hfsfs_exchange_moves_extents (F-77) and the new
- * FileSyncPanel.pef (144 OP lines): hash ba7e552f… (before the F-77 review).
- * 2026-12-25: hfsfs_exchange_moves_extents after its review (flush of the extents file; no more ops): an interim value.
- * 2026-12-25: F-77 after its review flushes the extents and catalog files (no more ops): the value below, the golden of B4 batch 19,
- * promoted 2026-12-25 (09:22). */
-#define PM7500_GOLDEN_SHA256 "2ab0ba5cad62bdccb158f000fa03a41671ea48d74f3d8ee6fc00bc80c339b103"
-#define PM7500_OPS 144
+ * FileSyncPanel.pef (144 OP lines): the value below; not promoted.
+ * 2026-12-25: B4 batch 20 (batch 19 with F-73, F-78, the F-77 follow-up and the batch 20 settings work; 172 OP
+ * lines); then the fourteen control-panel PEFs that follow the theme (B4 list 2.18; no more ops): the value
+ * below; not promoted. Then "Sounds & Monitors", "Energy" and the placeholder panels answer the quit event
+ * (no more ops); then "Memory" with the restart note (no more ops); then theming_studio_install (173 OP
+ * lines) and the new QuickTimePanel.pef and ControlStripDisplay.pef; then the review repairs (RAM disk server and
+ * library, the mail account, held Return in Theming Studio; no more ops): the value below; not promoted.
+ * 2026-12-25: with appleevents_resend_keeps_reply (174 OP lines) and the Control Strip helper Display Manager
+ * aware (F-81): the value below, the golden of B4 batch 20. */
+#define PM7500_GOLDEN_SHA256 "614148d1aea260de2aa010725b35cbf7ac7c508b89562afd2a439a843605aa72"
+#define PM7500_OPS 174
 
 static int file_exists(const char *path)
 {

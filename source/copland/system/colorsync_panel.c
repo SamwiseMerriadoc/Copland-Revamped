@@ -150,7 +150,7 @@ static void choose(void)
         if (err != noErr || CMSetSystemProfile(&spec) != 0 || read_current())
             SysBeep(1);
     }
-    set_back(0xDD);
+    face_back();
     cs_draw_profile(g_name, 0);
 }
 

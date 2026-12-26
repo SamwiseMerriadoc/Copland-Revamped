@@ -40,6 +40,7 @@ static Handle g_icons; /* the copy's own icon suite, or none */
 
 #define PANEL_KIT_DRAW
 #include "panel_kit.h"
+#include "required_events.h"
 
 /* ---- the primitives of the drawing rules ---- */
 static void pp_set(int level)
@@ -50,6 +51,16 @@ static void pp_set(int level)
 static void pp_ink(void)
 {
     grey(g_mono ? 0 : 0x88);
+}
+
+static void pp_face_ink(void)
+{
+    face_ink();
+}
+
+static void pp_face_box(int top, int left, int bottom, int right)
+{
+    face_box(top, left, bottom, right);
 }
 
 static void pp_box(int top, int left, int bottom, int right)
@@ -182,7 +193,7 @@ static void draw_window(void)
     SetPort(g_window);
     g_one = g_gd && dbw_bits(g_gd) == 1;
     g_mono = g_gd && (dbw_bits(g_gd) < 4 || dbw_is_on(g_gd));
-    set_back(0xDD);
+    face_back();
     EraseRect(&all);
     small_font(0);
     pp_draw_panel(g_panel);
@@ -228,6 +239,8 @@ static void handle(EventRecord *ev)
         BeginUpdate(g_window);
         draw_window();
         EndUpdate(g_window);
+    } else if (ev->what == kHighLevelEvent) {
+        (void)AEProcessAppleEvent(ev);
     }
 }
 
@@ -242,6 +255,8 @@ void PlaceholderPanelMain(void)
     InitDialogs(0);
     InitCursor();
     FlushEvents(0xFFFF, 0);
+    install_handler(FOURCC('o', 'a', 'p', 'p'), open_proc);
+    install_handler(FOURCC('q', 'u', 'i', 't'), quit_proc);
 
     g_panel = load_panel();
     if (g_panel->art) /* only a panel with a header strip shows an icon */

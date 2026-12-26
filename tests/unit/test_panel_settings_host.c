@@ -97,6 +97,13 @@ OSErr FSMakeFSSpec(int16_t vref, int32_t dir, const uint8_t *name, FSSpec *spec)
     return find(dir, spec->name) ? noErr : fnfErr;
 }
 
+OSErr FSpGetFInfo(const FSSpec *spec, void *info)
+{
+    Item *it = find(spec->dir, spec->name);
+    memset(info, 0, 16);
+    return it && !it->folder ? noErr : fnfErr;
+}
+
 OSErr FSpCreate(const FSSpec *spec, uint32_t creator, uint32_t type, int16_t script)
 {
     (void)creator, (void)type, (void)script;
@@ -245,6 +252,16 @@ static void test_documents_folder(void)
     CHECK(documents_folder_set(1)); /* again: both are there */
     CHECK(documents_folder_set(0) && !documents_folder_is_on());
     CHECK(find(kRootFolderID, "Documents") != 0); /* the folder and what is in it stay */
+
+    /* a file of the folder's name at the root: the setting cannot be turned on and does not show as on */
+    memset(items, 0, sizeof items);
+    CHECK(make(kRootFolderID, "Documents", 0) != 0);
+    CHECK(!documents_folder_set(1) && !documents_folder_is_on());
+    CHECK(find(kPrefsFolder, "Documents Folder On") == 0);
+    CHECK(make(kPrefsFolder, "Documents Folder On", 0) != 0); /* left from before the file came */
+    CHECK(!documents_folder_is_on());
+    find(kRootFolderID, "Documents")->folder = 1;
+    CHECK(documents_folder_is_on());
 }
 
 int main(void)

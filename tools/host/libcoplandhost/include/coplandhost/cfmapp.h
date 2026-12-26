@@ -19,6 +19,12 @@ void ch_cfmapp_rsrc_with(const char *name, int library, uint32_t size_kb, uint16
  * size_kb: preferred and minimum partition in KiB; size_flags: the 'SIZE' flags word. */
 void ch_cfmapp_rsrc(const char *name, int library, uint32_t size_kb, uint16_t size_flags, ch_buf *rsrc);
 
+/* 0 when the program (data fork, resource fork) would never end at Shut Down: its 'SIZE' -1 says it takes
+ * high-level events and it is not background only (which the Shut Down Helper does not ask), its data fork
+ * is a PEF, and that does not import both AEInstallEventHandler and AEProcessAppleEvent. Else 1. It reads
+ * the imports only: it cannot see whether every loop of the program passes the events on. */
+int ch_cfmapp_answers_quit(const uint8_t *data, size_t data_len, const uint8_t *rsrc, size_t rsrc_len);
+
 /* The 'srvr' 0 resource of a server in "Server Libraries" (Servers.h CreateServerDescriptor): create
  * options (1 reserves low memory, 2 privileged, 4 found by name, 8 started at start-up), the task's
  * name and options, its stack size in bytes (0: the default) and the server's name. */

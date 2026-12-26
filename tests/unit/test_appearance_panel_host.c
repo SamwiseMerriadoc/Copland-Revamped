@@ -657,6 +657,8 @@ static void test_text_and_window(void)
     reset_drawn(kApHeight);
     ap_draw_window(&gList, 0, 1, 1);
     CHECK(gOutside == 0 && strstr(gWords, "Z Theme\n" AP_RESTART "\nColors\n") != NULL);
+    /* on the face: the name, the note and the disclaimer; the list's rows are on white */
+    CHECK(strcmp(gFaceWords, "Appearance\n" AP_RESTART "\n" AP_DISCLAIMER "\n") == 0 && gFaceBoxes == 0);
     CHECK(strcmp(AP_RESTART, "The new theme requires a restart.") == 0);
     CHECK((int)strlen(AP_RESTART) * kCharWidth <= (int)kApListRight - (int)kApListLeft);
     CHECK(kApNoteBase - 10 >= kApListBottom && kApNoteBase + 3 < kApThemeBottom);

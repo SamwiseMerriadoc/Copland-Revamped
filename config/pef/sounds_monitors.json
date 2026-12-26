@@ -8,6 +8,10 @@
     "NewControl": 1
   },
   "imports": {
+    "AEInstallEventHandler": "InterfaceLib",
+    "AEProcessAppleEvent": "InterfaceLib",
+    "BackPat": "InterfaceLib",
+    "BackPixPat": "InterfaceLib",
     "GetMainDevice": "InterfaceLib",
     "DMGetNextScreenDevice": "InterfaceLib",
     "DMGetGDeviceByDisplayID": "InterfaceLib",
@@ -16,6 +20,8 @@
     "DMMoveDisplay": "InterfaceLib",
     "DMSetMainDisplay": "InterfaceLib",
     "DMIsMirroringOn": "InterfaceLib",
+    "GetThemeColor": "Appearance",
+    "GetThemePixPat": "Appearance",
     "PBStatusSync": "InterfaceLib",
     "PBControlSync": "InterfaceLib",
     "PBGetCatInfoSync": "InterfaceLib",

@@ -26,6 +26,8 @@
  * holds 'srvr' 0, with --server-options (default 0x04: found by name and started when a program first
  * looks for it; 0x0C also starts it at start-up, where a faulty server can stop the whole start),
  * --task-name (default 'srvr'), --task-options and --stack-size (default 0).
+ * --require-quit-answer (C99 only, 2026-12-25) refuses a program that would never end at Shut Down
+ * (cfmapp.h ch_cfmapp_answers_quit). The Power Patcher passes it. Without it nothing changes.
  * Differences from the Python tool, for invalid input only: names must be ASCII (Python encodes
  * MacRoman; every caller passes ASCII), and type/creator must be exactly 4 characters.
  */
@@ -41,6 +43,7 @@ static void usage(void)
 {
     fprintf(stderr, "usage: mkcfmapp PEF --name NAME --out FILE [--type APPL] [--creator CSTS] [--size-kb 2048]"
                     " [--size-flags 0x58E0] [--library] [--file-name NAME] [--resource TYPE ID FILE]...\n"
+                    "       [--require-quit-answer]\n"
                     "       [--server NAME [--server-options 0x04] [--task-name XXXX] [--task-options 0] [--stack-size 0]]\n");
     exit(2);
 }
@@ -98,7 +101,7 @@ int main(int argc, char **argv)
     ch_resource extra[kMostResources];
     size_t n_extra = 0;
     const char *pef_path = NULL, *name = NULL, *out_path = NULL, *type = NULL, *creator = "CSTS", *file_name = NULL;
-    int library = 0;
+    int library = 0, require_quit = 0;
     long size_kb = 2048;
     unsigned long size_flags = 0x58E0u;
     const char *task_name = "srvr";
@@ -111,6 +114,10 @@ int main(int argc, char **argv)
                 usage();
             add_resource(extra, &n_extra, argv[i + 1], argv[i + 2], argv[i + 3]);
             i += 3;
+            continue;
+        }
+        if (strcmp(a, "--require-quit-answer") == 0) {
+            require_quit = 1;
             continue;
         }
         if (strcmp(a, "--library") == 0) {
@@ -213,6 +220,8 @@ int main(int argc, char **argv)
         ch_cfmapp_rsrc_with(name, library, (uint32_t)size_kb, (uint16_t)size_flags, extra, n_extra, &rsrc);
     else
         ch_cfmapp_rsrc(name, library, (uint32_t)size_kb, (uint16_t)size_flags, &rsrc);
+    if (require_quit && !ch_cfmapp_answers_quit(pef.p, pef.len, rsrc.p, rsrc.len))
+        ch_die("%s takes high-level events and does not answer them: Shut Down would wait for it for ever", name);
     if (ch_macbinary2(file_name, type, creator, pef.p, pef.len, rsrc.p, rsrc.len, &mb) != 0)
         ch_die("Mac file name must be 1..31 bytes");
 

@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------------------------------------------------
  * date_time_panel_logic.h: what "Date & Time" decides and draws, apart from the Toolbox: the calendar of
- * the clock's seconds since 1904-01-01 00:00, the six number fields, their arrows and the window. Time
- * zones, the menu bar clock, the network time server and the formats are greyed.
+ * the clock's seconds since 1904-01-01 00:00, the six number fields, their arrows, the menu bar clock's
+ * check box (menu_clock.h) and the window. Time zones, the network time server and the formats are greyed.
  *
  * Plain C99, no Toolbox types (small_panel_rules.h). With SP_DRAW_RULES defined, after the primitives,
  * the drawing rules are compiled as well.
@@ -47,7 +47,8 @@ typedef struct {
 static const DtField kDtBoxes[kDtFields] = {{22, 30, kDtDateMid},  {64, 30, kDtDateMid},  {106, 48, kDtDateMid},
                                             {22, 30, kDtTimeMid},  {64, 30, kDtTimeMid},  {106, 30, kDtTimeMid}};
 
-/* The greyed controls: drawn, and answering to nothing. */
+/* The greyed controls, drawn and answering to nothing; the first is live where the menu bar clock is
+ * there. */
 static const SpControl kDtShowClock = {22, 234, 390, "Show clock in menu bar"};
 static const SpControl kDtUseServer = {22, 280, 390, "Use a Network Time Server"};
 
@@ -154,6 +155,12 @@ static inline int dt_hit(int h, int v)
     return -1;
 }
 
+/* The clock's check box at (h, v), where it is live (state >= 0): 0, or -1. */
+static inline int dt_hit_clock(int h, int v, int state)
+{
+    return state >= 0 ? sp_hit(&kDtShowClock, 1, h, v) : -1;
+}
+
 /* The digits of a field: two for all but the year and the month and day, which have no leading zero. */
 static inline void dt_field_text(char out[16], const DtTime *t, int field)
 {
@@ -227,13 +234,34 @@ static void dt_draw_fields(const DtTime *t, int date, int time)
         dt_draw_field(t, i, i == date || i == time);
 }
 
-static void dt_draw_window(const DtTime *t, int date, int time)
+/* "Show clock in menu bar": greyed for -1, else off or on (a box with a cross). */
+static void dt_draw_clock(int state, int pressed)
+{
+    const SpControl *c = &kDtShowClock;
+    int top = c->mid - kSpMark / 2, left = c->left;
+    if (state < 0) {
+        sp_check_off(c);
+        return;
+    }
+    sp_set(pressed ? 0x88 : 0xFF);
+    sp_box(top, left, top + kSpMark, left + kSpMark);
+    sp_set(0);
+    sp_frame(top, left, top + kSpMark, left + kSpMark);
+    if (state)
+        for (int i = 2; i < kSpMark - 2; i++) {
+            sp_box(top + i, left + i, top + i + 1, left + i + 1);
+            sp_box(top + i, left + kSpMark - 1 - i, top + i + 1, left + kSpMark - i);
+        }
+    sp_title(c, 0);
+}
+
+static void dt_draw_window(const DtTime *t, int date, int time, int clock)
 {
     static const char *const lines[kDtBandLines] = {DT_DISCLAIMER};
     sp_header(kClockArt, "Date & Time");
     sp_group_box(58, 98, "Current Date");
     sp_group_box(112, 152, "Current Time");
-    sp_set(0);
+    sp_face_ink();
     sp_text(58, kDtDateMid + 4, "/", 1);
     sp_text(100, kDtDateMid + 4, "/", 1);
     sp_text(58, kDtTimeMid + 4, ":", 1);
@@ -246,7 +274,7 @@ static void dt_draw_window(const DtTime *t, int date, int time)
     sp_ink();
     sp_text(198, 190, "\xD1", 0); /* em dash */
     sp_group_box(218, 250, "Menu Bar Clock");
-    sp_check_off(&kDtShowClock);
+    dt_draw_clock(clock, 0);
     sp_group_box(264, 296, "Network Time Server");
     sp_check_off(&kDtUseServer);
     sp_group_box(310, 350, "Formats");

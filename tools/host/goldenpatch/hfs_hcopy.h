@@ -71,4 +71,8 @@ uint32_t ch_hcopy_child_folder(const ch_buf *ct, uint32_t parent, const char *na
  * count), else 0. Reads the leaf chain of the catalog *ct. */
 int ch_hcopy_has_child(const ch_buf *ct, uint32_t parent, const char *name);
 
+/* How many files ch_hcopy_add_file has added for which ch_cfmapp_answers_quit (coplandhost/cfmapp.h) is 0;
+ * each was named on stderr. */
+unsigned ch_hcopy_quit_failures(void);
+
 #endif /* COPLANDHOST_GOLDEN_HFS_HCOPY_H */

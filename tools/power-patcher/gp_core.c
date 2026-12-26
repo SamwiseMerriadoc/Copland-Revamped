@@ -106,9 +106,11 @@ const char *gp_version(void) { return GP_VERSION; }
 static const char SIT_SHA256[] = "db93f9bbdf4c68ca870244076cdb51f03d0d246545b7b5022dda4b5d35587ce3";
 /* the Debugger Switch (with the crash log) and Power Debugger builds that passed the tests on pm7500,
  * pmg3dt and pm7100 (2026-12-18, Crash_Log_and_Power_Debugger_2026-12-18.md §5); the Debugger Switch was
- * rebuilt on 2026-12-22 (it waits for the Finder before it ends) and passed start-up tests (development log) */
+ * rebuilt on 2026-12-22 (it waits for the Finder before it ends) and passed start-up tests (development log).
+ * The Power Debugger was rebuilt on 2026-12-25 (it answers the quit event at Shut Down): host tests only,
+ * that build has not run on a machine yet */
 static const char DEBUGGER_SWITCH_SHA256[] = "692de5594d3804eeb7f19323511b4577e42d18ae9145e15bbe2ff5903f000b04";
-static const char POWER_DEBUGGER_SHA256[] = "f9fbac1aa9a275ff9a1821a3abcbeb5ad72476668113b0a84dd839ae563603a8";
+static const char POWER_DEBUGGER_SHA256[] = "fc3af8f5b39e95de09cc533b685e2db58ac8f6b72f55c6947d442418b8befae7";
 /* the self-start parts: our two 68K programs (config/boot/selfstart), and two resources of the release
  * that go on the disk as code, checked before anything is built */
 static const char LOADER_SHA256[] = "7e64e0ec90947ce302bb9d7f886066d25ae23ca323dde076c6e95e29a22d6b04";
@@ -2610,7 +2612,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     snprintf(dswbin, sizeof dswbin, "%s/DebuggerSwitch.bin", work);
     {
         char *argv[] = {mkcfmapp, dswpef, "--name", "Debugger Switch", "--type", "appe", "--creator", "CpDS",
-                        "--size-kb", "256", "--size-flags", "0x1480", "--out", dswbin, NULL};
+                        "--size-kb", "256", "--size-flags", "0x1480", "--require-quit-answer", "--out", dswbin, NULL};
         if (run(&L, argv, NULL, 0) != 0) {
             say(&L, "ERROR: packaging the Debugger Switch failed");
             goto done;
@@ -2622,7 +2624,8 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     if (add_to_system_folder(&L, b3, "Extensions", dswbin) != 0)
         goto done;
     if (have_pd) {
-        char *argv[] = {mkcfmapp, pdpef, "--name", "Power Debugger", "--creator", "CpDP", "--out", pdbin, NULL};
+        char *argv[] = {mkcfmapp, pdpef, "--name", "Power Debugger", "--creator", "CpDP", "--require-quit-answer",
+                        "--out", pdbin, NULL};
         snprintf(pdbin, sizeof pdbin, "%s/PowerDebugger.bin", work);
         if (run(&L, argv, NULL, 0) != 0) {
             say(&L, "ERROR: packaging the Power Debugger failed");

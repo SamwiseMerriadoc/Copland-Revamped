@@ -12,6 +12,8 @@
  * which is called before the window opens, when it is activated and when it is updated. With
  * SP_PANEL_TICK defined it also defines
  *   sp_panel_tick()        called about ten times a second, to draw what changes by itself (a clock)
+ * With SP_PANEL_KEY defined it also defines
+ *   sp_panel_key(c)        a key without Command; held keys repeat, except Return, Enter and Escape
  * The family of "Energy".
  * --------------------------------------------------------------------------------------------------- */
 #ifndef COPLAND_SMALL_PANEL_PROGRAM_H
@@ -21,19 +23,9 @@ extern void *DMGetFirstScreenDevice(Boolean activeOnly);
 extern void FrameOval(const Rect *r);
 extern void PaintOval(const Rect *r);
 
-/* Apple events */
-typedef struct {
-    uint32_t descriptorType;
-    void *dataHandle;
-} AEDesc;
-typedef OSErr (*HandlerProc)(const AEDesc *event, AEDesc *reply, int32_t refcon);
-extern OSErr AEInstallEventHandler(uint32_t eventClass, uint32_t eventID, void *handler, int32_t refcon,
-                                   uint8_t isSysHandler);
-extern OSErr AEProcessAppleEvent(const EventRecord *event);
-
 /* Low on the screen there is no room for a tall panel: the window starts just below its title bar. */
 enum { kFirstTop = 42, kFirstLeft = 104 };
-enum { kHighLevelEvent = 23, kPowerPCISA = 1, kPollTicks = 60 };
+enum { kPollTicks = 60 };
 
 static uint32_t g_qd[52]; /* QDGlobals (206 bytes, thePort at 202) */
 static int g_quit, g_mono, g_one; /* g_mono: fewer than 4 bits, only black and white */
@@ -52,6 +44,16 @@ static void sp_set(int level)
 static void sp_ink(void)
 {
     grey(g_mono ? 0 : 0x88);
+}
+
+static inline void sp_face_ink(void)
+{
+    face_ink();
+}
+
+static inline void sp_face_box(int top, int left, int bottom, int right)
+{
+    face_box(top, left, bottom, right);
 }
 
 static void sp_box(int top, int left, int bottom, int right)
@@ -128,6 +130,9 @@ static int sp_width(const char *s)
 static void sp_panel_draw(void);
 static void sp_panel_click(int h, int v);
 static uint32_t sp_panel_state(void);
+#ifdef SP_PANEL_KEY
+static void sp_panel_key(uint8_t c);
+#endif
 #ifdef SP_PANEL_REFRESH
 static int sp_panel_refresh(void);
 #endif
@@ -143,7 +148,7 @@ static int sp_track(const SpControl *c, int on)
 {
     Point p;
     int inside = 1;
-    set_back(0xDD);
+    face_back();
     sp_radio(c, on, 0, 1);
     while (StillDown()) {
         GetMouse(&p);
@@ -172,33 +177,7 @@ static void sp_write_prefs(const uint8_t *name, const char *buf, int32_t n)
 }
 
 /* ---- the required Apple events ---- */
-static OSErr handle_quit(const AEDesc *event, AEDesc *reply, int32_t refcon)
-{
-    (void)event;
-    (void)reply;
-    (void)refcon;
-    g_quit = 1;
-    return noErr;
-}
-
-static OSErr handle_open(const AEDesc *event, AEDesc *reply, int32_t refcon)
-{
-    (void)event;
-    (void)reply;
-    (void)refcon;
-    return noErr;
-}
-
-/* elf2pef gives a function's address through a data word only (a TVector). */
-static const HandlerProc volatile quit_proc = handle_quit;
-static const HandlerProc volatile open_proc = handle_open;
-
-static void install_handler(uint32_t eventID, HandlerProc proc)
-{
-    void *handler = NewRoutineDescriptor((void *)(uintptr_t)proc, 0x0FE0u /* uppAEEventHandlerProcInfo */, kPowerPCISA);
-    if (handler)
-        (void)AEInstallEventHandler(FOURCC('a', 'e', 'v', 't'), eventID, handler, 0, 0);
-}
+#include "required_events.h"
 
 /* ---- the window ---- */
 static void draw_window(int height)
@@ -207,7 +186,7 @@ static void draw_window(int height)
     SetPort(g_window);
     g_one = g_gd && dbw_bits(g_gd) == 1;
     g_mono = g_gd && (dbw_bits(g_gd) < 4 || dbw_is_on(g_gd));
-    set_back(0xDD);
+    face_back();
     EraseRect(&all);
     small_font(0);
     sp_panel_draw();
@@ -225,7 +204,7 @@ static void click(uint32_t global)
     uint32_t where = global;
     SetPort(g_window);
     small_font(0);
-    set_back(0xDD);
+    face_back();
     GlobalToLocal(&where);
     sp_panel_click((int16_t)where, (int16_t)(where >> 16));
 }
@@ -258,7 +237,16 @@ static void handle(EventRecord *ev, int height)
             if ((MenuKey((uint8_t)ev->message) >> 16) == kFileMenu)
                 g_quit = 1;
             HiliteMenu(0);
+#ifdef SP_PANEL_KEY
+        } else {
+            sp_panel_key((uint8_t)ev->message);
+#endif
         }
+#ifdef SP_PANEL_KEY
+    } else if (ev->what == 5) { /* autoKey */
+        if (!(ev->modifiers & 0x0100u) && sp_key_repeats((uint8_t)ev->message))
+            sp_panel_key((uint8_t)ev->message);
+#endif
     } else if (ev->what == kHighLevelEvent) {
         (void)AEProcessAppleEvent(ev);
 #ifdef SP_PANEL_REFRESH

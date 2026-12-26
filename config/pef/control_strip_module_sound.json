@@ -1,0 +1,19 @@
+{
+  "elf": "build/pef/control_strip_module_sound.ppc.o",
+  "out_pef": "build/pef/ControlStripSound.pef",
+  "imports": {
+    "AppendMenu": "InterfaceLib",
+    "DisposeMenu": "InterfaceLib",
+    "GetDefaultOutputVolume": "InterfaceLib",
+    "NewMenu": "InterfaceLib",
+    "PaintRect": "InterfaceLib",
+    "RGBForeColor": "InterfaceLib",
+    "SBTrackPopupMenu": "ControlStrip",
+    "SetDefaultOutputVolume": "InterfaceLib",
+    "SetItemMark": "InterfaceLib",
+    "SetMenuItemText": "InterfaceLib"
+  },
+  "exports": [
+    "ControlStripModule"
+  ]
+}

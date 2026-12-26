@@ -68,5 +68,6 @@ cst_result iso3(void);
 cst_result iso4(void);
 cst_result iso5(void);
 cst_result iso6(void);
+cst_result iso7(void);       /* iso_srv.c: requests the servers must refuse */
 
 #endif /* ISO_H */

@@ -1,0 +1,19 @@
+{
+  "elf": "build/pef/ramdisk_library.ppc.o",
+  "out_pef": "build/pef/RAMDisk.pef",
+  "exports": [
+    "RDGetInfo",
+    "RDCreate",
+    "RDDelete"
+  ],
+  "imports": {
+    "RegistryEntryIDInit": "NameRegistryLib",
+    "RegistryEntryIDDispose": "NameRegistryLib",
+    "RegistryCStrEntryLookup": "NameRegistryLib",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "SendMessageSync": "Kernel",
+    "Gestalt": "InterfaceLib",
+    "GetDateTime": "InterfaceLib",
+    "PBHGetVInfoSync": "InterfaceLib"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "elf": "build/pef/apple_menu_options.ppc.o",
+  "out_pef": "build/pef/AppleMenuOptions.pef",
+  "imports": {
+    "AECountItems": "InterfaceLib",
+    "AEGetNthPtr": "InterfaceLib",
+    "AddResource": "InterfaceLib",
+    "CloseResFile": "InterfaceLib",
+    "CurResFile": "InterfaceLib",
+    "DirCreate": "InterfaceLib",
+    "DisposeHandle": "InterfaceLib",
+    "FindFolder": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "FollowFinderAlias": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpCreateResFile": "InterfaceLib",
+    "FSpDelete": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSpOpenResFile": "InterfaceLib",
+    "FSRead": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "Get1Resource": "InterfaceLib",
+    "GetDateTime": "InterfaceLib",
+    "NewAlias": "InterfaceLib",
+    "PBGetCatInfoSync": "InterfaceLib",
+    "PBSetCatInfoSync": "InterfaceLib",
+    "ResError": "InterfaceLib",
+    "SetEOF": "InterfaceLib",
+    "UseResFile": "InterfaceLib"
+  },
+  "exports": [
+    "AMOGetOptions",
+    "AMONote",
+    "AMOSetOptions",
+    "AMOSubmenusOn",
+    "AMOTidy"
+  ]
+}

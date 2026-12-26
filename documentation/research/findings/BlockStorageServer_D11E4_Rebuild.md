@@ -107,3 +107,52 @@ Verbatim: "1. Yes, use the rebuild version. 2. The old model can be retired now.
 
 - **Golden builder.** `b2s_golden_patcher.py --block-storage-server PEF` replaces `:Hardware Support:BlockStorageServer`. It refuses unless the file on the image is D11E4's original (`2fceaa22…`) and the replacement is a PowerPC PEF container. The rebuild (37,152 B) is written into the original's allocation (57,344 B) zero-padded, and the catalog's logical length is set to 37,152; the resource fork is untouched. The tracked canonical build is `config/pef/canonical/BlockStorageServer.pef` (`7e58519f…`, gcc 16.2.1 `-m32 -fno-jump-tables`, elf2pef v3.5), and the patcher warns when another file is passed. Unit tests: `BlockStorageServerRebuildTests`. Staged `s38bss`/`g38bss` passed the boot check (A-01 all seven programs and X-RSV equal to the baselines, both machines); with the type-select fix added (`s39`/`g39`) the full CST passed on both machines (runs `20261206_121521`, `20261206_121714`, 0 unexpected) and STRESS-07 survived on both. **Promoted 2026-12-06:** `copland_b3_piedmont_256mb_pm7500.img` `af44b020…`, `copland_b3_piedmont_256mb_gossamer.img` `aa14d268…`.
 - **Retired:** `source/copland/drivers/block_storage_server.c`, `include/copland/block_storage_server.h`, `config/pef/block_storage_server.json`, the `BlockStorageServer.pef` make target and the `copland_block_storage_server` CMake library. `tests/unit/test_usb_storage_os_integration.c` now drives the USB-MSC flash driver directly; its LocalDiag threshold dropped from 6 to 3 events, because the other three came from the retired model. `make check` passes (2026-12-06).
+
+## 9. Request checks (2026-12-24)
+
+Part of F-73, promoted in B4 batch 20. The evidence here is the host test (`test_block_storage_server_host.c`) and disassembly; live ISO-7 runs on test disks are in the F-73 report.
+
+### 9.1 What every legal sender sends (`VERIFIED` by disassembly of the files on the three candidate images)
+
+The only holders of the `:Servers:BlockStorage` path on the `pm7500` candidate are the server and the `BlockStorage` library (`91c2c50a…`, the same file on all three). The library has 20 `SendMessageSync` calls, all with options 0 (send by choice):
+
+| To | Selector, size, message type |
+|---|---|
+| family object | 1 open (0x18); `0x01000001` iterator create (0x14) |
+| iterator object | `0x01000002`–`0x01000008` (4) |
+| store connection | 1, 4, `0x12` (4); `0x13` (8); 8 (0x0C); 9 (0x150), all of type 0 |
+| store connection, type 1 (accept procedure) | 2, 3, 5 (0x0C) |
+
+The other exports of the library that would name other selectors return "unimplemented" without sending. To the expert task: `DeviceNotification` sends 32 bytes (`DevNSendNotMsg`, the `DevNMessage` of `DeviceNotify.h`), the project's `PowerServer` 16 bytes (usage request), the server itself the 12-byte state message.
+
+### 9.2 What the kernel does with a long message (`VERIFIED`, KernelCore `DeliverMessageToReceiver` / `DeliverMessageToRemoteReceiver`)
+
+- Sent by choice: handed over by reference (or, for a remote sender, copied when it is at most 2,048 bytes and fits), never cut.
+- Sent by value and longer than the receive buffer: **delivered cut off, without an error**, `messageContentsSize` unchanged. With no buffer (the expert task) the contents pointer is nil.
+- A failed delivery returns before the control block is written, so the receiver has no message ID and **cannot answer the sender**. The earlier reading that an oversized message fails the receive and leaves its sender waiting is `DISPROVEN`.
+
+### 9.3 The checks
+
+| Where | Check | Answer when it fails |
+|---|---|---|
+| family object, iterator selectors | the object's refcon is on the iterator list | `0x64F00001` |
+| family object and store connections | unknown selector, or fewer than 4 bytes (D11E4: success) | `0x64F00001` |
+| store connection server task | contents in the receive buffer and longer than it (cut off) | `0x64F00001` |
+| accept procedure | size 0x0C for 2, 3 and 5 | `0x64F00001` |
+| selectors 2 and 3, both paths | descriptors not nil; a sender that is not privileged gets copies, and a failed copy ends the request (D11E4's server task passed the pointers on uncopied) | the copy's result, or `0x54F00001` |
+| expert, admin message | contents not nil, at least 12 bytes; a `DevN` notification 32 | `0x64F00001` |
+| expert, other admin type or power message (D11E4: never answered) | | `0x64F00001` |
+| expert, state message | contents not nil, at least 12 bytes, selector 1 or 2 | `0x64F00001` |
+
+The copy routines (`BSBlockListDescriptorCopy`, `MemListDescriptorCopy`) read the sender's descriptor directly and always return 0 when they return (`VERIFIED`), so using their results changes nothing for a legal request and does not protect against a wild pointer.
+
+### 9.4 Not checked: partition writes by other programs
+
+Whoever holds a store connection may write the partition map (selector 9) and write blocks (selector 3); `ownerProcess` is stored and never compared, and the open options are not compared with the operation. No check was added. What one would break:
+
+- **Privileged senders only:** every partition or disk tool running as an ordinary program (Drive Setup and its like, third-party formatters and disk repair tools) could no longer write the map or blocks.
+- **Sender must be the process that opened:** a program that hands its connection to a helper process or server would be refused.
+- **Writes only on a connection opened for writing:** any client that opens with other options and then writes would be refused; which options D11E4's own clients pass has not been surveyed (`UNKNOWN`).
+
+Also still open: a wild descriptor or target pointer is not checked (it faults in the server or the accept procedure), and `SetPartitionInfo`'s entry number is left to the partitioning plug-in.
+

@@ -1,5 +1,6 @@
 /* cfmapp.c — see cfmapp.h (moved out of mkcfmapp.c; same bytes). */
 #include "coplandhost/cfmapp.h"
+#include "coplandhost/pef.h"
 #include "coplandhost/rsrc.h"
 
 #include <stdlib.h>
@@ -86,4 +87,31 @@ void ch_cfmapp_server_rsrc(const char *name, const ch_server_info *server, ch_bu
     ch_rsrc_build(res, 2, rsrc);
     ch_buf_free(&cfrg);
     ch_buf_free(&srvr);
+}
+
+int ch_cfmapp_answers_quit(const uint8_t *data, size_t data_len, const uint8_t *rsrc, size_t rsrc_len)
+{
+    const uint8_t *size = NULL;
+    size_t size_len = 0;
+    ch_pef_linkage linkage;
+    char err[128];
+    uint32_t i;
+    int installs = 0, processes = 0;
+    unsigned flags;
+
+    if (!rsrc || ch_rsrc_get(rsrc, rsrc_len, "SIZE", -1, &size, &size_len) != 1 || size_len < 2)
+        return 1;
+    flags = (unsigned)(size[0] << 8 | size[1]);
+    if (!(flags & 0x0040u) || (flags & 0x0400u)) /* isHighLevelEventAware, onlyBackground */
+        return 1;
+    if (data_len < 8 || memcmp(data, "Joy!peff", 8) != 0)
+        return 1;
+    if (ch_pef_linkage_read(data, data_len, &linkage, err, sizeof err) != 0)
+        return 0;
+    for (i = 0; i < linkage.n_imps; i++) {
+        installs |= strcmp(linkage.imps[i].name, "AEInstallEventHandler") == 0;
+        processes |= strcmp(linkage.imps[i].name, "AEProcessAppleEvent") == 0;
+    }
+    ch_pef_linkage_free(&linkage);
+    return installs && processes;
 }

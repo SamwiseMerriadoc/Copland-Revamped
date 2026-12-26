@@ -1,0 +1,21 @@
+{
+  "elf": "build/pef/bs_pc_substore.ppc.o",
+  "out_pef": "build/pef/BSPCSubStore.pef",
+  "exports": [
+    "BlockStorageMappingPIOps",
+    "TheDriverDescription"
+  ],
+  "imports": {
+    "BSStoreGetNumComponents": "BlockStorageServer",
+    "BSStoreGetComponent": "BlockStorageServer",
+    "BSGetMappingPIPrivateData": "BlockStorageServer",
+    "BSSetMappingPIPrivateData": "BlockStorageServer",
+    "BSStoreRW": "BlockStorageServer",
+    "BSBlockListDescriptorCheckBounds": "BlockStorage",
+    "BSBlockListAddSimpleDescriptor": "BlockStorage",
+    "BSBlockListDescriptorDelete": "BlockStorage",
+    "PoolAllocateResident": "Pools",
+    "PoolDeallocate": "Pools"
+  },
+  "import_stack_words": {}
+}

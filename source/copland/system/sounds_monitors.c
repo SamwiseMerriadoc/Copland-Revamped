@@ -577,6 +577,7 @@ static const uint8_t kArtLoud[288] = {
 static uint32_t g_qd[52]; /* QDGlobals (206 bytes, thePort at 202) */
 static SMPrefs g_prefs;
 static int g_quit, g_mono; /* g_mono: fewer than 4 bits, only black and white */
+#include "required_events.h"
 static int g_one;           /* a real 1-bit screen: our art is drawn in black and white */
 
 static GDHandle g_gd;
@@ -929,7 +930,7 @@ static void draw_tab(int i, int pressed)
     static const char *const name[kPages + 1] = {"Monitor", "Sound", "Alerts", "Arrange"};
     int left = 78 + 48 * i, page = sx_tab_page(i, g_monitors);
     Rect r = {9, (int16_t)left, 45, (int16_t)(left + 36)};
-    set_back(0xDD);
+    face_back();
     EraseRect(&r);
     if (g_mono) {
         grey(255);
@@ -957,7 +958,7 @@ static void draw_tab(int i, int pressed)
     if (pressed && g_mono)
         frame(10, left + 1, 44, left + 35);
     small_font(1);
-    grey(0);
+    face_ink();
     text(left + 18, 56, name[page], 1);
     small_font(0);
 }
@@ -1053,7 +1054,7 @@ static void draw_slider(int k, int old)
     int x = kSliderLeft[k], v = g_value[k], y = kSliderY;
     Rect gone = {(int16_t)(y - 8), (int16_t)(x + (old < 0 ? 0 : old) - 7), (int16_t)(y + 8),
                  (int16_t)(x + (old < 0 ? kPercentMax : old) + 8)};
-    set_back(0xDD);
+    face_back();
     EraseRect(&gone);
     if (k == kBalanceSlider) { /* the middle's tick */
         grey(0x55);
@@ -1093,7 +1094,7 @@ static void draw_page(void)
         group(220, 78, 422, 150, "Balance");
         draw_volume(kMainSlider);
         small_font(1);
-        grey(0);
+        face_ink();
         text(232, kSliderY + 4, "L", 0);
         text(398, kSliderY + 4, "R", 0);
         small_font(0);
@@ -1119,13 +1120,12 @@ static void draw_window(void)
     GDHandle screen = main_device(); /* the panel's own screen */
     g_mono = screen && (dbw_bits(screen) < 4 || dbw_is_on(screen));
     g_one = screen && dbw_bits(screen) == 1;
-    set_back(0xDD);
+    face_back();
     EraseRect(&kAll);
     small_font(0);
     draw_strip();
     draw_page();
-    grey(0);
-    set_back(0xDD); /* the controls fill with the background colour */
+    face_back(); /* the controls erase with the face and keep their own colours */
     DrawControls(g_window);
 }
 
@@ -1149,6 +1149,8 @@ static void show_monitor(void)
         return;
     int colour = colour_now(), any_colours = 0;
     g_shown_state = display_state();
+    SetPort(g_window);
+    face_back();
     read_card();
     g_depths[0] = 0; /* Black & White, on every display */
     g_ndepths = 1;
@@ -1165,7 +1167,7 @@ static void show_monitor(void)
         if (g_prefs.show == kShowAll || g_modes.mode[i].recommended)
             g_shown[g_nshown++] = i;
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     SetControlValue(g_grays, (int16_t)!colour);
     SetControlValue(g_colors, (int16_t)colour);
     HiliteControl(g_grays, 0); /* above 256, Grays goes to 256 grays */
@@ -1188,7 +1190,7 @@ static void show_sound(void)
     }
     g_muted = snd_muted(g_value[kMainSlider] == 0); /* one reading: box and slider agree */
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     if (g_mute)
         SetControlValue(g_mute, (int16_t)g_muted);
     if (g_alert_mute)
@@ -1221,7 +1223,7 @@ static void show_page(void)
                {g_source_popup, kPageSound}, {g_thru, kPageSound},
                {g_alert_mute, kPageAlerts}, {g_bar[kAlertListIndex], kPageAlerts}};
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     if (g_prefs.page != kPageArrange) {
         identify_off();
         if (g_identify)
@@ -1320,6 +1322,14 @@ Boolean sm_keep_filter(DialogRef d, EventRecord *ev, int16_t *item);
 Boolean sm_keep_filter(DialogRef d, EventRecord *ev, int16_t *item)
 {
     (void)d;
+    /* Not reached on D11E4: its ModalDialog asks for no high-level events (GetNextEvent mask 0x817E), so
+     * a quit stays queued for the main loop until the question is answered or its time is over. Kept, and
+     * before the time-out, so that a dialog call that does hand one over cannot lose it. */
+    if (ev->what == kHighLevelEvent) {
+        (void)AEProcessAppleEvent(ev);
+        *item = 0;
+        return 1;
+    }
     if (sm_keep_expired(g_keep_start, TickCount())) {
         *item = 2; /* Go Back */
         return 1;
@@ -1583,7 +1593,7 @@ static void click(uint32_t global)
 {
     uint32_t where = global;
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     GlobalToLocal(&where);
     int v = (int16_t)(where >> 16), h = (int16_t)where;
 
@@ -1729,6 +1739,8 @@ static void handle(EventRecord *ev)
         BeginUpdate(g_window);
         draw_window();
         EndUpdate(g_window);
+    } else if (ev->what == kHighLevelEvent) {
+        (void)AEProcessAppleEvent(ev);
     }
 }
 
@@ -1771,6 +1783,8 @@ static void watch_displays(void)
     g_gd = chosen_device();
     if (monitors != g_monitors) { /* another row of buttons: the Arrange page's controls are made or unmade */
         identify_off();
+        SetPort(g_window);
+        face_back(); /* a removed control's place is erased with the face */
         if (g_identify)
             DisposeControl(g_identify);
         if (g_options)
@@ -1801,6 +1815,8 @@ void SoundsMonitorsMain(void)
     InitDialogs(0);
     InitCursor();
     FlushEvents(0xFFFF, 0);
+    install_handler(FOURCC('o', 'a', 'p', 'p'), open_proc);
+    install_handler(FOURCC('q', 'u', 'i', 't'), quit_proc);
 
     /* Mixed Mode procInfo: Pascal stack based; parameter and result size codes (3 = 4 bytes). */
     g_keep_upp = NewRoutineDescriptor((void *)g_callbacks[0], 0x0FD0, 1 /* PowerPC */);
@@ -1822,7 +1838,7 @@ void SoundsMonitorsMain(void)
     g_window = NewCWindow(0, &bounds, kTitle, 1, 4 /* noGrowDocProc */, (WindowRef)(intptr_t)-1, 1, 0);
     if (g_window && g_scroll_upp) {
         SetPort(g_window);
-        set_back(0xDD);
+        face_back();
         make_controls();
         if (g_grays && g_colors && g_bar[0] && g_bar[1] && g_bar[2]) {
             show_page();

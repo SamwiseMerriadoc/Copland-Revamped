@@ -1,10 +1,10 @@
 /* ---------------------------------------------------------------------------------------------------
- * Memory -- a control panel that shows the size of the built-in memory and of Copland's paging files. The
- * paging-file limit, the disk cache and the RAM disk are greyed placeholders. The family of "Energy"
- * (panel_kit.h).
+ * Memory -- a control panel that shows the size of the built-in memory and of Copland's paging files and
+ * sets the limit of the paging files (paging_limit.h; greyed and named where the file system has no such
+ * rule). The disk cache and the RAM disk are greyed placeholders. The family of "Energy" (panel_kit.h).
  *
  * An ordinary program kept in "Control Panels": one movable window with a close box and its own event
- * loop (small_panel_program.h). Nothing is set and there are no preferences. The sizes are read when the
+ * loop (small_panel_program.h). There are no preferences. The sizes and the limit are read when the
  * window opens and when it is activated or updated: Gestalt 'ram ', and the catalog of "VM Files" in the
  * System Folder (memory_panel_logic.h). The VirtualMemory library is not used.
  *
@@ -24,10 +24,13 @@ extern OSErr Gestalt(uint32_t selector, int32_t *response);
 #define SP_PANEL_REFRESH
 #include "small_panel_program.h"
 #include "memory_panel_logic.h"
+#include "paging_limit.h"
 
 static const uint8_t kTitle[] = "\x06" "Memory";
 
 static MmSizes g_sizes;
+static int g_rule = -1;               /* whether the file system has the limit; asked once */
+static int g_limit = kPsUnavailable;
 
 static void read_paging(MmSizes *s)
 {
@@ -57,6 +60,11 @@ static int sp_panel_refresh(void)
     int changed = s.ram_known != g_sizes.ram_known || s.paging_known != g_sizes.paging_known ||
                   (s.ram >> 20) != (g_sizes.ram >> 20) || (s.paging >> 20) != (g_sizes.paging >> 20);
     g_sizes = s;
+    if (g_rule < 0)
+        g_rule = fp_rule_is_there();
+    int limit = pl_state(g_rule);
+    changed |= limit != g_limit;
+    g_limit = limit;
     return changed;
 }
 
@@ -67,12 +75,32 @@ static uint32_t sp_panel_state(void)
 
 static void sp_panel_draw(void)
 {
-    mm_draw_window(&g_sizes);
+    mm_draw_window(&g_sizes, g_limit);
 }
 
+/* One step when the mouse goes up on the arrow it went down on. */
 static void sp_panel_click(int h, int v)
 {
-    (void)mm_hit(h, v); /* nothing answers */
+    int hit = mm_hit(h, v, g_limit);
+    if (hit < 0)
+        return;
+    int delta = hit == kMmLimitUp ? 1 : -1, inside = 1;
+    sp_arrows(kMmArrowLeft, kMmLimitMid, 0, delta);
+    while (StillDown()) {
+        Point p;
+        GetMouse(&p);
+        int now = mm_hit(p.h, p.v, g_limit) == hit;
+        if (now != inside) {
+            inside = now;
+            sp_arrows(kMmArrowLeft, kMmLimitMid, 0, inside ? delta : 0);
+        }
+    }
+    sp_arrows(kMmArrowLeft, kMmLimitMid, 0, 0);
+    if (inside) {
+        pl_set(mm_limit_step(g_limit, delta));
+        g_limit = pl_state(g_rule);
+        redraw(kMmHeight);
+    }
 }
 
 void MemoryPanelMain(void)

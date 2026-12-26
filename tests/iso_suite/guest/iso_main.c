@@ -1,7 +1,7 @@
 /*
  * iso_main.c — "ISO Runner": the B4 isolation proof (design B4_Isolation_and_Soak_Design.md §2) as a
  * separate suite on the CST runtime. This file takes the place of cst_suite.c (the registry), so
- * CST_Main, the plan file ("CST Plan": test numbers 1..6) and "CST Results" are the CST's own.
+ * CST_Main, the plan file ("CST Plan": test numbers 1..7) and "CST Results" are the CST's own.
  * Options come from the optional "ISO Plan" file (iso_core.h, iso_options_parse).
  */
 #include "iso.h"
@@ -12,7 +12,8 @@ const cst_test g_cst_tests[] = {
     { "ISO-03", "Kernel and server areas" },
     { "ISO-05", "68K view" },
     { "ISO-06", "ISO-1 and ISO-2 under load" },
-    { "ISO-04", "Reverse direction" },          /* last: it creates a task in another address space */
+    { "ISO-04", "Reverse direction" },          /* after the sweeps: it creates a task in another space */
+    { "ISO-07", "Requests the servers must refuse" },   /* last: an unrepaired server can be left broken */
 };
 const int g_cst_test_count = (int)(sizeof g_cst_tests / sizeof g_cst_tests[0]);
 
@@ -25,6 +26,7 @@ cst_result cst_run_test(int index) {
     case 3:  return iso5();
     case 4:  return iso6();
     case 5:  return iso4();
+    case 6:  return iso7();
     default: return CST_SKIP;
     }
 }

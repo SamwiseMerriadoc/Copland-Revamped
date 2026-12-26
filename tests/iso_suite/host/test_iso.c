@@ -1,5 +1,6 @@
 /* test_iso.c — host tests of the ISO suite's logic on synthetic data (Rule 17): no emulator, no assets. */
 #include "iso_core.h"
+#include "iso_srvcore.h"
 #include "isoreport.h"
 
 #include <string.h>
@@ -361,6 +362,171 @@ static void test_design(void) {
     CHECK(!iso_fault_as_designed(&sparse, 5) && !iso_fault_as_designed(&plain, 4) && !iso_fault_as_designed(NULL, 4));
 }
 
+/* checked when compiled: a constant CHECK() is C4127 under MSVC /W4 /WX, and a truncating cast is C4310 */
+typedef char srv_trailer_top[(ISO_ATK_TRAILER_TOP + ISO_FS_TRAILER <= ISO_SRV_ZONE) ? 1 : -1];
+typedef char srv_locate_layout[(ISO_FS_LOCATE_PATH + 2u * 0x20u == ISO_FS_LOCATE_NAMES) ? 1 : -1];
+/* the values really do wrap in 32 bits, which is what a naive check misses */
+typedef char srv_locate_wraps[((((uint64_t)ISO_ATK_LOCATE_COUNT * 32u) & 0xFFFFFFFFu) == 0x40u) ? 1 : -1];
+typedef char srv_iterate_wraps[((((uint64_t)ISO_ATK_ITERATE_COUNT * 28u) & 0xFFFFFFFFu) == 0x18u) ? 1 : -1];
+typedef char srv_item_over[((uint64_t)ISO_ATK_ITEM_SIZE * ISO_ATK_ITEM_COUNT > 0xFFFFFFFFu) ? 1 : -1];
+typedef char srv_item_wraps[((((uint64_t)ISO_ATK_ITEM_SIZE * ISO_ATK_ITEM_COUNT) & 0xFFFFFFFFu) == 0x10000u) ? 1 : -1];
+typedef char srv_item_in_zone[(ISO_FS_LOCATE_NAMES + 0x10000u <= ISO_SRV_ZONE) ? 1 : -1];
+
+static void test_server_requests(void) {
+    static uint8_t m[0x200], snap[0x200];
+    iso_case_obs o;
+    const char *why = "";
+    uint32_t i, n;
+    iso_put32(m, 0x01020304u);
+    CHECK(m[0] == 1u && m[3] == 4u && iso_get16(m + 2) == 0x0304u && iso_get32(m) == 0x01020304u);
+    /* the Resolve message as FSObjectRefResolve builds it: every field a server checks */
+    n = iso_fs_resolve(m, 0xAABBCCDDu);
+    CHECK(n == 0x38u && m[0] == 0u && m[1] == 0x0Fu && iso_get16(m + 2) == n && m[4] == 0u && m[5] == 0x0Au);
+    CHECK(iso_get16(m + 6) == 0x1Cu && iso_get32(m + 8) == 0x03064212u && iso_get32(m + 12) == 0u);
+    CHECK(iso_get32(m + 0x10) == 0xAABBCCDDu);
+    CHECK(iso_get16(m + 6) + ISO_FS_TRAILER == n);            /* legal: the trailer ends with the message */
+    CHECK(ISO_ATK_TRAILER_PAST + ISO_FS_TRAILER == n + 4u && ISO_ATK_TRAILER_FAR + ISO_FS_TRAILER > n);
+    /* the Locate message of ":ISO Scratch": two pathway entries and the name, all inside it */
+    n = iso_fs_locate(m, 0x10000000u, 7u);
+    CHECK(n == 0x97u && iso_get16(m + 2) == n && iso_get16(m + 6) == 0x30u && iso_get32(m + 8) == ISO_FS_LOCATE);
+    CHECK(iso_get32(m + 0x10) == 7u && iso_get32(m + 0x1C) == 2u && iso_get32(m + 0x20) == 0u);
+    CHECK(iso_get16(m + 6) + ISO_FS_TRAILER == ISO_FS_LOCATE_PATH);
+    CHECK(iso_get32(m + 0x24) == 0x10000000u + ISO_FS_LOCATE_NAMES && iso_get32(m + 0x28) == ISO_SRV_NAMELEN);
+    CHECK(iso_get32(m + 0x2C) == 1u);
+    CHECK(strlen(ISO_SRV_NAME) == ISO_SRV_NAMELEN && memcmp(m + ISO_FS_LOCATE_NAMES, ISO_SRV_NAME, ISO_SRV_NAMELEN) == 0);
+    CHECK(iso_get32(m + 0x6C) == 2u && iso_get32(m + 0x6C + 0x1C) == ISO_SRV_NAMELEN);
+    n = iso_fs_iterate(m, 9u, 0x20000000u, ISO_ATK_ITERATE_COUNT);
+    CHECK(n == 0x58u && iso_get16(m + 2) == n && iso_get16(m + 6) == 0x3Cu && iso_get32(m + 0x34) == ISO_ATK_ITERATE_COUNT);
+
+    /* NVRAMServer: the library's 20 bytes */
+    CHECK(iso_nv_request(m, ISO_NV_COPY_READ, 0xFFFFFFF0u, 0x30000000u, 0x20u) == 20u && iso_get32(m) == 2u);
+    CHECK(iso_get32(m + 4) == 0x01000000u && iso_get32(m + 8) == 0xFFFFFFF0u && iso_get32(m + 12) == 0x30000000u);
+    CHECK(iso_get32(m + 16) == 0x20u);
+    CHECK(((iso_get32(m + 8) + iso_get32(m + 16)) & 0xFFFFFFFFu) == 0x10u);   /* wraps below 256 */
+    CHECK(iso_dm_notify(m) == 32u && iso_get32(m) == 1u && iso_get32(m + 4) == 3u && iso_get32(m + 28) == 0u);
+
+    memset(m, 0x5A, sizeof m);
+    memcpy(snap, m, sizeof m);
+    m[3] = 0;                                                   /* inside the message: not counted */
+    m[0x40] = 0;
+    m[0x1FF] = 0;
+    CHECK(iso_srv_changed(m, snap, 0x38u, sizeof m) == 2u);
+
+    for (i = 0; i < (uint32_t)ISO_CASE_COUNT; i++)
+        CHECK(iso_srv_case((int)i) && (iso_srv_case((int)i)->want != 0u || i == ISO_CASE_PS_HINT || i == ISO_CASE_EP_LEGAL));
+    {   /* the SoundFamily request */
+        uint8_t q[32];
+        memset(q, 0xEE, sizeof q);
+        CHECK(iso_snd_message(q, ISO_SND_WRITE, 0x11223344u, ISO_ATK_SND_LENGTH) == 28u);
+        CHECK(iso_get32(q) == 6u && iso_get32(q + 4) == 0x11223344u && iso_get32(q + 8) == 0x1001u);
+        CHECK(iso_get32(q + 12) == 0u && iso_get32(q + 24) == 0u && q[28] == 0xEE);
+        CHECK(ISO_ATK_SND_LENGTH == ISO_SND_BUFFER + 1u && ISO_SND_SHORT < ISO_SND_SIZE);
+        CHECK(iso_srv_case((int)ISO_CASE_SND_WRITE_LONG)->want == 0xFFFFFFCEu);
+    }
+    CHECK(!iso_srv_case(-1) && !iso_srv_case((int)ISO_CASE_COUNT));
+    { /* the serial and SCSI requests (F-73) */
+        uint8_t sm[64], pb[ISO_SC_PB_SIZE];
+        CHECK(iso_ss_open(sm, 2u) == 16u && iso_get16(sm + 6) == 2u && iso_get32(sm) == 0u);
+        CHECK(iso_ss_call(sm) == 16u && iso_get16(sm + 8) == 0u);
+        CHECK(iso_sc_inquiry(sm, 0x11223344u, pb) == 8u && iso_get32(sm) == 0x11223344u && sm[4] == 2u &&
+              pb[8] == 3u && pb[13] == 0xFFu);
+        CHECK(iso_sc_open(sm, 0x1000u, 0x2000u) == 20u && iso_get32(sm + 8) == 0x1000u &&
+              iso_get32(sm + 12) == 0x2000u && iso_get32(sm + 16) == 0u);
+        CHECK(iso_sc_close(sm, 0x3000u) == 20u && iso_get32(sm + 12) == 0x3000u);
+        CHECK(iso_srv_case(ISO_CASE_SS_CHANNEL)->want == ISO_ST_NOTOPEN);
+        CHECK(ISO_CASE_SS_CHANNEL > ISO_CASE_SC_BUSDATA_SHORT && ISO_CASE_SC_CLOSE_OTHER == ISO_CASE_SS_CHANNEL + 1);
+    }
+    /* the cases that damage an unrepaired server come last; the one that ends the FrameBuffer plug-in's task is
+     * the very last, so that it takes no other case with it */
+    CHECK((int)ISO_CASE_NS_NOMATCH > (int)ISO_CASE_INPUT_NULL && ISO_CASE_FB_OP == ISO_CASE_COUNT - 1);
+    CHECK(ISO_CASE_NS_NOMATCH > ISO_CASE_SC_CLOSE_OTHER && ISO_CASE_FB_BLOCK == ISO_CASE_NS_NOMATCH + 1);
+    /* SC-1 and SC-2 make an unrepaired server call DebugStr: after the safe cases, before those that may stop one */
+    CHECK(ISO_CASE_SC_ABORT_SHORT > ISO_CASE_SND_OUTPUT_SHORT && ISO_CASE_SC_BUSDATA_SHORT < ISO_CASE_FS_LOCATE_COUNT);
+    memset(&o, 0, sizeof o);
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, &why) == ISO_SKIP);
+    o.server_before = 1;
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, &why) == ISO_FAIL && strstr(why, "no answer"));
+    o.answered = o.server_after = 1;
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, &why) == ISO_FAIL && strstr(why, "accepted"));
+    o.status = 0xF5000002u;                                     /* another server's error */
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, &why) == ISO_FAIL && strstr(why, "another status"));
+    o.status = ISO_ST_BS_MESSAGE;
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, &why) == ISO_PASS);
+    o.changed = 4u;
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, &why) == ISO_FAIL);
+    o.changed = 0u;
+    o.server_after = 0;
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, &why) == ISO_FAIL);
+    o.server_after = 1;
+    o.file_lost = 1;
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, NULL) == ISO_FAIL);
+    o.file_lost = 0;
+    o.disk_lost = 1;
+    CHECK(iso_srv_judge(ISO_CASE_BS_SHORT, &o, NULL) == ISO_FAIL);
+    o.disk_lost = 0;
+    /* a case whose repaired server answers as before passes on success only */
+    o.status = 0u;
+    CHECK(iso_srv_judge(ISO_CASE_PS_HINT, &o, NULL) == ISO_PASS);
+    o.status = ISO_ST_PARAMERR;
+    CHECK(iso_srv_judge(ISO_CASE_PS_HINT, &o, NULL) == ISO_FAIL);
+    /* a server without the check: the cases that would change its state are not sent */
+    o.held = 1;
+    CHECK(iso_srv_judge(ISO_CASE_PS_TASK, &o, &why) == ISO_SKIP && strstr(why, "not sent"));
+    for (i = 0; i < (uint32_t)ISO_CASE_COUNT; i++)
+        CHECK(iso_srv_gated((int)i) == (i >= ISO_CASE_PS_TASK && i <= ISO_CASE_PS_HINT));
+    CHECK(ISO_CASE_PS_SHORT < ISO_CASE_PS_TASK);
+    /* the ProcessServer and NameRegistry requests, as the client libraries send them */
+    memset(m, 0x5A, sizeof m);
+    CHECK(iso_ps_psn(m, 7u) == 4u && iso_get32(m) == 7u);
+    CHECK(iso_ps_stop(m, ISO_ATK_TASK) == 8u && iso_get32(m) == ISO_ATK_TASK && iso_get32(m + 4) == 0u);
+    CHECK(iso_ps_resume(m, 7u) == 12u && iso_get32(m) == 7u && iso_get32(m + 8) == 0u);
+    CHECK(iso_ps_hint(m, 1u, 2u, ISO_ATK_HINT) == 16u && iso_get32(m + 4) == 2u && iso_get32(m + 12) == ISO_ATK_HINT);
+    CHECK(iso_nr_pathsize(m, 0x1000u, 0x2000u) == 16u && iso_get16(m) == ISO_NR_PATHSIZE);
+    CHECK(iso_get32(m + 4) == 0u && iso_get32(m + 8) == 0x1000u && iso_get32(m + 12) == 0x2000u);
+    CHECK((ISO_FS_ITERATOR_FLAGS & 0x1Eu) != 0u);             /* or no iterator, and FS-B3 is never sent */
+    CHECK(iso_ep_register(m) == 200u && iso_get32(m + 4) == 0x49534F37u && m[ISO_EP_NAME + 71u] == 72u && m[196] == 0u);
+    CHECK(iso_ep_key(m, 1) == 8u && iso_get32(m + 4) == 0x45505043u);
+    CHECK(iso_ep_key(m, 0) == 8u && iso_get32(m + 4) == 0x4E4F4E45u);
+    CHECK(iso_ep_find(m) == 72u && iso_get16(m) == 0u);
+    CHECK(iso_ad_request(m, ISO_AD_INFO) == 28u && iso_get32(m) == ISO_AD_INFO && m[4] == 0u);
+    CHECK(ISO_ATK_HINT > 17u && ISO_ATK_SHORT < ISO_PS_PSN_SIZE && ISO_ATK_SHORT < ISO_NR_PATHSIZE_SIZE);
+}
+
+/* a run of ISO-7 alone, and one beside the isolation tests */
+static void test_server_report(void) {
+    static char out[32768];
+    iso_input in[2];
+    memset(in, 0, sizeof in);
+    begin("d");
+    ADD("\"[CST] " ISO_FMT_BEGIN "\",\n", "ISO-7");
+    ADD("\"[CST] ISO|CASE|ISO-7|BS-1|PASS|status=64F00001\",\n");
+    result(7, ISO_PASS);
+    take(&in[0], "srv");
+    CHECK(report(in, 1, out, sizeof out) == 0 && strstr(out, "ISO-7 PASS") && strstr(out, "BS-1|PASS"));
+    CHECK(strstr(out, "ISO-1 ") == NULL);
+    drop(in);
+
+    memset(in, 0, sizeof in);
+    begin("d");
+    ADD("\"[CST] " ISO_FMT_BEGIN "\",\n", "ISO-7");            /* the machine stopped in the middle */
+    take(&in[0], "srv");
+    CHECK(report(in, 1, out, sizeof out) == 2 && strstr(out, "ISO-7 SKIP"));
+    drop(in);
+
+    memset(in, 0, sizeof in);
+    begin("d");
+    result(7, ISO_PASS);
+    ADD("\"[CST] " ISO_FMT_FIND "\",\n", "ISO-7", "FAIL", 0u, 0u, "BS-6: no answer");
+    take(&in[0], "srv");
+    CHECK(report(in, 1, out, sizeof out) == 1 && strstr(out, "ISO-7 FAIL"));
+    drop(in);
+
+    rest_run(&in[0], "d");                                     /* an isolation run is judged as before */
+    load_run(&in[1], "d", 40u, 0u, 1);
+    CHECK(report(in, 2, out, sizeof out) == 0 && strstr(out, "ISO-7") == NULL);
+    drop(in);
+}
+
 int main(void) {
     test_ranges();
     test_areas();
@@ -374,6 +540,8 @@ int main(void) {
     test_confirm();
     test_causes();
     test_design();
+    test_server_requests();
+    test_server_report();
     if (g_fail) return 1;
     printf("test_iso: all checks passed\n");
     return 0;

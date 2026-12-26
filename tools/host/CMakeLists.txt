@@ -82,6 +82,11 @@ if(MSVC)
     target_compile_definitions(shp2coast PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
+# themingstudio: recolours a theme's resource fork with the code of the program "Theming Studio"
+# (source/copland/system/theme_recolor.h). Files only; no disk image.
+add_executable(themingstudio themingstudio/themingstudio.c)
+target_link_libraries(themingstudio PRIVATE coplandhost)
+
 # ADR-0009 Phase 3 goldenpatch tool (golden-path build: all stages ported, stage 4b+
 # installs included 2026-12-15; --json-report still refused. Claude review 2026-12-14
 # 09:06). golden_prepatches.c
@@ -154,3 +159,8 @@ target_link_libraries(sdkrules PRIVATE coplandhost)
 # sdkheaders: checked and converted copies of header files read from original discs.
 add_executable(sdkheaders sdkheaders/sdkheaders.c)
 target_link_libraries(sdkheaders PRIVATE coplandhost)
+
+# mkpcdisk: small disk images with PC (MBR) partition tables, good and damaged, for the live tests of
+# BSPCPar (B4 F4).
+add_executable(mkpcdisk mkpcdisk/mkpcdisk.c)
+target_link_libraries(mkpcdisk PRIVATE coplandhost)

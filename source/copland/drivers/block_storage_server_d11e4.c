@@ -742,6 +742,7 @@ typedef struct BSAdminMessage {
     uint32_t      pad[2];
     uint32_t      result;       /* +28 cleared before the reply */
 } BSAdminMessage;
+BSD_STATIC_ASSERT(sizeof(BSAdminMessage) == 0x20, adminmsg);   /* DeviceNotify.h's DevNMessage */
 
 /* The record of a live (not gone) Store that is on the master list; lock held. */
 static BSStore *BSLiveStoreLocked(const BSStore *store)
@@ -944,11 +945,18 @@ static BSOSStatus BSExpertTask(void *param)
         }
         if (mcb.theType & 0x08000000U) {
             BSAdminMessage *am = (BSAdminMessage *)mcb.messageContents;
+            /* DEVIATION (server hardening): the sizes are checked before the message is read. This task
+             * receives into no buffer, so a message sent by value arrives as a nil pointer. A usage request
+             * is read up to refCon, a DevN notification up to result. */
+            if (am == 0 || mcb.messageContentsSize < offsetof(BSAdminMessage, event)) {
+                ReplyToMessage(mcb.message, kBSErrBadMessage, 0, 0);
+                continue;
+            }
             AMPGetMessageType(am, &type);
             if (err != 0) {
                 continue;
             }
-            if (type == 1U) {
+            if (type == 1U && mcb.messageContentsSize >= sizeof(BSAdminMessage)) {
                 /* DEVIATION (plug and play): a Store's own "added" may be handled after its device has
                  * gone; its entry is no longer there to be read. */
                 if (am->event == 0U && !BSEntryGone(am->device)) {
@@ -973,29 +981,38 @@ static BSOSStatus BSExpertTask(void *param)
                 }
                 ReplyToMessage(mcb.message, 0, 0, 0);
                 DFMReportInitStatus(BS_FOURCC('b', 'l', 'o', 'k'), 0U);
-            } else if (type == 2U) {
-                if (am->subType == 1U) {
-                    BSStore *store = (BSStore *)am->refCon;
-                    BSStore *live = 0;
-                    uint32_t count = 0;
-                    /* DEVIATION (plug and play): a poll may name a record that has been deleted. */
-                    if (BeginLockedSection(&gBSStores.lock) == 0) {
-                        live = BSLiveStoreLocked(store);
-                        if (live != 0) {
-                            count = live->ioRequestCount;
-                        }
-                        EndLockedSection(&gBSStores.lock);
-                    }
+            } else if (type == 2U && am->subType == 1U) {
+                BSStore *store = (BSStore *)am->refCon;
+                BSStore *live = 0;
+                uint32_t count = 0;
+                /* DEVIATION (plug and play): a poll may name a record that has been deleted. */
+                if (BeginLockedSection(&gBSStores.lock) == 0) {
+                    live = BSLiveStoreLocked(store);
                     if (live != 0) {
-                        ReplyToMessage(mcb.message, 0, &count, 4U);
-                    } else {
-                        ReplyToMessage(mcb.message, kBSErrIOFailed, 0, 0);
+                        count = live->ioRequestCount;
                     }
+                    EndLockedSection(&gBSStores.lock);
                 }
+                if (live != 0) {
+                    ReplyToMessage(mcb.message, 0, &count, 4U);
+                } else {
+                    ReplyToMessage(mcb.message, kBSErrIOFailed, 0, 0);
+                }
+            } else {
+                /* DEVIATION (server hardening): D11E4 never answers these, so the sender waits for ever. */
+                ReplyToMessage(mcb.message, kBSErrBadMessage, 0, 0);
             }
         } else {
-            BSStateMessage *copy = (BSStateMessage *)PoolAllocateDefault(sizeof(BSStateMessage), 0);
-            BlockMoveData(mcb.messageContents, copy, sizeof(BSStateMessage));
+            const BSStateMessage *sent = (const BSStateMessage *)mcb.messageContents;
+            BSStateMessage       *copy;
+            /* DEVIATION (server hardening): D11E4 copies a whole message without looking at its size. */
+            if (sent == 0 || mcb.messageContentsSize < sizeof(BSStateMessage) ||
+                (sent->selector != 1U && sent->selector != 2U)) {
+                ReplyToMessage(mcb.message, kBSErrBadMessage, 0, 0);
+                continue;
+            }
+            copy = (BSStateMessage *)PoolAllocateDefault(sizeof(BSStateMessage), 0);
+            BlockMoveData(sent, copy, sizeof(BSStateMessage));
             ReplyToMessage(mcb.message, 0, 0, 0);
             if (copy->selector == 1U) {
                 ExpertHandleStoreStateChangeRequest(copy);
@@ -1726,6 +1743,28 @@ failed_CreateLock_Stores:
     return err;
 }
 
+/*
+ * Requests are checked before their fields are used (server hardening). Every legal message is one the
+ * BlockStorage library builds (selector, size): family port: 1 (0x18), 0x01000001 (0x14), 0x01000002..8
+ * (4, to an iterator object); store connections: 1, 4, 0x12 (4), 0x13 (8), 8 (0x0C), 9 (0x150), and, as
+ * type 1 messages, 2, 3, 5 (0x0C). The library sends by choice, so the kernel hands over its whole
+ * message. A rejected request is answered with kBSErrBadMessage.
+ */
+
+/* DEVIATION (server hardening): D11E4 takes the refcon of any object on the family port as the iterator,
+ * also the family object's own (233). Only this task touches the list. */
+static BSBoolean BSIsIterator(const BSStoreIterator *it)
+{
+    const BSStoreIterator *cur;
+
+    for (cur = gBSIterators; cur != 0; cur = cur->next) {
+        if (cur == it) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 typedef struct BSFamilyReply { BSRegEntryID entry; BSBoolean done; uint8_t pad[3]; } BSFamilyReply;
 static BSOSStatus ServerBSStoreOpen(BSMessageControlBlock *mcb, void *reply, uint32_t *replySize);
 
@@ -1739,7 +1778,11 @@ static void DispatchFamilyMessage(BSMessageControlBlock *mcb)
 
     if (mcb->messageContentsSize > 3U) {
         uint32_t *c = (uint32_t *)mcb->messageContents;
-        switch (c[0]) {
+        uint32_t  sel = c[0];
+        if (sel >= 0x01000002U && sel <= 0x01000008U && !BSIsIterator(it)) {
+            sel = 0U;                                   /* an iterator call on an object that is none */
+        }
+        switch (sel) {
         case 1U:                                        /* BSStoreOpen */
             if (mcb->messageContentsSize == 0x18U) {
                 result = ServerBSStoreOpen(mcb, replyBuf, &replySize);
@@ -1767,8 +1810,11 @@ static void DispatchFamilyMessage(BSMessageControlBlock *mcb)
         case 0x01000006U: result = BSStoreIteratorRestartParentsFunc(it, &r->entry); replySize = 0x14; break;
         case 0x01000007U: result = BSStoreIteratorNextChildFunc(it, &r->entry, &r->done); replySize = 0x14; break;
         case 0x01000008U: result = BSStoreIteratorNextParentFunc(it, &r->entry, &r->done); replySize = 0x14; break;
-        default: break;
+        /* DEVIATION (server hardening): D11E4 answers success to what it does not know. */
+        default: result = kBSErrBadMessage; break;
         }
+    } else {
+        result = kBSErrBadMessage;
     }
     /* DEVIATION (site 13, owner decision 2026-12-19, B4 batch 3): D11E4 replies with 20 bytes of the
      * unset stack buffer when an iterator call failed, so stack bytes reach the client. We send the same
@@ -1842,7 +1888,8 @@ static BSOSStatus DoFamilyServer(void *param)
         if (err != 0) {
             BSAssert(kBSNoErr, 0, kBSServerFile, 0x199);
             /* DEVIATION (site 4, owner decision 2026-12-19, B4 batch 3): D11E4 dispatches the message
-             * after a failed receive. We skip it, as BSExpertTask does. */
+             * after a failed receive. We skip it, as BSExpertTask does. There is no sender to answer: the
+             * kernel writes the control block only when it has delivered the message. */
             continue;
         }
         BSReapDeadStores();
@@ -3195,34 +3242,56 @@ static BSOSStatus DoStoreConnServer(void *param)
 
 typedef struct BSRWMessage { uint32_t selector; void *blocks; void *memory; } BSRWMessage;
 
+/* Selectors 2 and 3, size checked by the caller. A privileged sender (options bit 3, kSendIsPrivileged, set
+ * by the kernel) is trusted with its own descriptors, as in D11E4; anyone else's are copied first.
+ * DEVIATION (server hardening): D11E4 uses the copies without looking at the copy calls' results, and its
+ * server task (a message that is not of type 1) passes every sender's pointers on uncopied. */
+static BSOSStatus BSServerStoreConnRWRequest(const BSMessageControlBlock *mcb, BSStore *store, uint32_t isWrite)
+{
+    const BSRWMessage *m = (const BSRWMessage *)mcb->messageContents;
+    void              *blocks = 0, *memory = 0;
+    BSOSStatus         result;
+
+    if (m->blocks == 0 || m->memory == 0) {
+        return kBSErrBadMessage;
+    }
+    if ((mcb->options & 8U) != 0) {
+        return ServerBSStoreConnRW(store, m->blocks, m->memory, isWrite);
+    }
+    result = BSBlockListDescriptorCopy(m->blocks, mcb->addressSpace, &blocks);
+    if (result != 0) {
+        return result;
+    }
+    if (blocks == 0) {
+        return kBSErrNoMemory;
+    }
+    result = MemListDescriptorCopy(m->memory, mcb->addressSpace, &memory);
+    if (result == 0) {
+        if (memory == 0) {
+            result = kBSErrNoMemory;
+        } else {
+            result = ServerBSStoreConnRW(store, blocks, memory, isWrite);
+            MemListDeleteDescriptor(memory);
+        }
+    }
+    BSBlockListDescriptorDelete(blocks);
+    return result;
+}
+
 /* Accept proc (runs in the sender's context): 2 = read, 3 = write, 5 = flush. */
 static BSOSStatus BSStoreConnAccept(BSMessageControlBlock *mcb, void *acceptRefcon)
 {
-    BSOSStatus result = 0;
+    /* DEVIATION (server hardening): D11E4 answers success to a short message and to a selector it does
+     * not know, and flushes whatever the size. */
+    BSOSStatus result = kBSErrBadMessage;
 
     (void)acceptRefcon;
     BSActiveAdd(1U);                           /* before the connection or its Store is touched */
-    if (mcb->messageContentsSize > 3U) {
+    if (mcb->messageContentsSize == 0x0CU) {
         uint32_t           sel = *(uint32_t *)mcb->messageContents;
         BSStoreConnection *conn = (BSStoreConnection *)mcb->refcon;
         if (sel == 2U || sel == 3U) {
-            uint32_t isWrite = (sel == 3U) ? 1U : 0U;
-            if (mcb->messageContentsSize == 0x0CU) {
-                BSRWMessage *m = (BSRWMessage *)mcb->messageContents;
-                BSStore     *store = conn->store;
-                if ((mcb->options & 8U) == 0) {
-                    void *blocks = 0, *memory = 0;
-                    BSBlockListDescriptorCopy(m->blocks, mcb->addressSpace, &blocks);
-                    MemListDescriptorCopy(m->memory, mcb->addressSpace, &memory);
-                    result = ServerBSStoreConnRW(store, blocks, memory, isWrite);
-                    MemListDeleteDescriptor(memory);
-                    BSBlockListDescriptorDelete(blocks);
-                } else {
-                    result = ServerBSStoreConnRW(store, m->blocks, m->memory, isWrite);
-                }
-            } else {
-                result = kBSErrBadMessage;
-            }
+            result = BSServerStoreConnRWRequest(mcb, conn->store, (sel == 3U) ? 1U : 0U);
         } else if (sel == 5U) {
             result = ServerBSStoreConnFlush(conn->store);
         }
@@ -3249,7 +3318,11 @@ static void DispatchStoreConnMessage(BSMessageControlBlock *mcb)
     uint8_t            replyBuf[0x400];
     BSStoreConnection *conn = (BSStoreConnection *)mcb->refcon;
 
-    if (mcb->messageContentsSize > 3U) {
+    /* DEVIATION (server hardening): a message sent by value and longer than the receive buffer arrives cut
+     * off, its size unchanged; D11E4 reads on past the buffer (selector 9 is 0x150 bytes). */
+    if (mcb->messageContentsSize > 3U &&
+        !(mcb->messageContents == (void *)gBSStoreConnMessage.body &&
+          mcb->messageContentsSize > sizeof(gBSStoreConnMessage.body))) {
         uint32_t sel = *(uint32_t *)mcb->messageContents;
         switch (sel) {
         case 1U:
@@ -3258,8 +3331,7 @@ static void DispatchStoreConnMessage(BSMessageControlBlock *mcb)
         case 2U:
         case 3U:
             if (mcb->messageContentsSize == 0x0CU) {
-                BSRWMessage *m = (BSRWMessage *)mcb->messageContents;
-                result = ServerBSStoreConnRW(conn->store, m->blocks, m->memory, (sel == 3U) ? 1U : 0U);
+                result = BSServerStoreConnRWRequest(mcb, conn->store, (sel == 3U) ? 1U : 0U);
             } else {
                 result = kBSErrBadMessage;
             }
@@ -3301,9 +3373,12 @@ static void DispatchStoreConnMessage(BSMessageControlBlock *mcb)
                 result = kBSErrBadMessage;
             }
             break;
-        default:
+        default:                                        /* DEVIATION (server hardening): D11E4: success */
+            result = kBSErrBadMessage;
             break;
         }
+    } else {
+        result = kBSErrBadMessage;
     }
     if (replySize == 0) {
         ReplyToMessage(mcb->message, result, 0, 0);

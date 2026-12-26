@@ -24,16 +24,33 @@
 enum { kRootFolderID = 2 };
 
 extern OSErr FSpDelete(const FSSpec *spec);
+/* Finder information, 16 bytes; the call succeeds for a file and not for a folder. */
+extern OSErr FSpGetFInfo(const FSSpec *spec, void *fndrInfo);
 extern OSErr FSpDirCreate(const FSSpec *spec, int16_t scriptTag, int32_t *createdDirID);
+
+/* 1 if a file, which cannot serve as the folder, has the folder's name. */
+static inline int documents_folder_is_a_file(const FSSpec *spec)
+{
+    uint32_t info[4];
+    return FSpGetFInfo(spec, info) == noErr;
+}
 
 static inline int documents_folder_is_on(void)
 {
     FSSpec spec;
-    return sf_spec(DOCUMENTS_MARKER_NAME, &spec, 0) == noErr;
+    int16_t vref;
+    int32_t dir;
+    if (sf_spec(DOCUMENTS_MARKER_NAME, &spec, 0) != noErr)
+        return 0;
+    if (FindFolder(kOnSystemDisk, FOURCC('p', 'r', 'e', 'f'), 0, &vref, &dir) == noErr &&
+        FSMakeFSSpec(vref, kRootFolderID, (const uint8_t *)DOCUMENTS_FOLDER_NAME, &spec) == noErr &&
+        documents_folder_is_a_file(&spec))
+        return 0;
+    return 1;
 }
 
-/* The folder on the start disk, made when nothing of that name is there; 1 if something of that name is
- * there afterwards. */
+/* The folder on the start disk, made when nothing of that name is there; 1 if the folder is there
+ * afterwards. */
 static inline int documents_folder_make(void)
 {
     FSSpec spec;
@@ -44,7 +61,7 @@ static inline int documents_folder_make(void)
         return 0;
     err = FSMakeFSSpec(vref, kRootFolderID, (const uint8_t *)DOCUMENTS_FOLDER_NAME, &spec);
     if (err == noErr)
-        return 1;
+        return !documents_folder_is_a_file(&spec);
     return err == fnfErr && FSpDirCreate(&spec, 0, &made) == noErr;
 }
 

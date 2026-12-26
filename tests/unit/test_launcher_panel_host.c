@@ -147,6 +147,7 @@ static void test_window(void)
     reset_drawn(kLpHeight);
     lp_draw_window(NULL, 0); /* no memory: the window is still drawn */
     CHECK(gOutside == 0 && strcmp(gWords, "Launcher\n") == 0);
+    CHECK(strcmp(gFaceWords, "Launcher\n") == 0); /* a button's words are on its own face */
     CHECK(kLpHeight < 480);
 }
 

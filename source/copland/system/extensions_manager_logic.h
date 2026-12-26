@@ -271,12 +271,14 @@ static int em_restart(void)
  * The includer defines, before including this with EM_DRAW_RULES:
  *   em_set(level)   colour = grey level 0..255 (black or white only on a black-and-white screen)
  *   em_mono()       1 on a black-and-white screen
+ *   em_face_ink()   colour = that of words written straight on the window's face (the theme's)
  *   em_box(top, left, bottom, right), em_frame(the same), em_round(the same)
  *   em_small(flag)  the small font (Geneva 9), else the system font
  *   em_text(h, v, c_or_mac_roman_string, align, width): align 0 left, 1 centred, 2 right; a string wider
  *                   than `width` (0: any) is cut and ends in an ellipsis
  *   em_art(512 bytes of 4-bit palette indexes, left, top)
- * The window is erased with grey 0xDD before em_draw_window. Rectangles are QuickDraw's.
+ * The window is erased with its face (the theme's pattern, else grey 0xDD) before em_draw_window. Rectangles
+ * are QuickDraw's.
  * --------------------------------------------------------------------------------------------------- */
 #if defined(EM_DRAW_RULES) && !defined(COPLAND_EXTENSIONS_MANAGER_DRAW_H)
 #define COPLAND_EXTENSIONS_MANAGER_DRAW_H
@@ -410,13 +412,13 @@ static void em_draw_window(const EmList *list, int top)
 {
     em_small(0);
     em_art(kEmArt, 12, 6);
-    em_set(0);
+    em_face_ink();
     em_text(52, 27, "Extensions Manager", 0, 0);
     em_set(em_mono() ? 0 : 0x88);
     em_box(43, 0, 44, kEmWidth);
     em_set(0xFF);
     em_box(44, 0, 45, kEmWidth);
-    em_set(0);
+    em_face_ink();
     em_small(1);
     em_text(kEmListLeft + 4, kEmListTop - 5, "On", 0, 0);
     em_text(kEmNameLeft, kEmListTop - 5, "Name", 0, 0);

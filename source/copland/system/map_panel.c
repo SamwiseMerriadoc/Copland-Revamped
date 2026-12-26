@@ -111,7 +111,7 @@ static void sp_panel_click(int h, int v)
 {
     if (map_choose(&g_map, h, v)) {
         map_draw_map(&g_map);
-        set_back(0xDD);
+        face_back();
         map_draw_fields(&g_map);
     } else if (map_on_set(h, v) && map_can_set(&g_map) && track_set()) {
         set_location();

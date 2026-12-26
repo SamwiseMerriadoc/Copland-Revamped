@@ -24,6 +24,15 @@
 #define AWACS_LOOP_THROUGH  0x040u
 #define AWACS_START_REGISTER 0x082u /* registers 2 and 4 after initialisation: attenuation 2 on both sides */
 
+/* One output buffer: 1024 frames of 16-bit stereo, what SoundPlugInInit tells the sound family. */
+#define AWACS_PLAY_BYTES 0x1000u
+
+/* The size of a write comes from the sender of the message: it must fit one output buffer. */
+static inline int awacs_play_fits(uint32_t bytes)
+{
+    return bytes <= AWACS_PLAY_BYTES;
+}
+
 /* One channel: 0x0100 and above = 0 (loudest), 0 = 15 (quietest step). */
 static inline uint32_t awacs_attenuation(uint32_t v)
 {

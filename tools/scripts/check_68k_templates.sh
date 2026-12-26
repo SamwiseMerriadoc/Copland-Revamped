@@ -18,10 +18,10 @@ ROOT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
 allow() {
     cat <<'LIST'
 1 source/copland/system/blue_box_68k_exception_vectors.c one RTS word (kRTS) for the OS trap table filled at start-up
-3 tests/unit/test_goldenpatch_rsrc_guard.c independent transcription of goldenpatch's patch bytes (the test's purpose)
+5 tests/unit/test_goldenpatch_rsrc_guard.c independent transcription of goldenpatch's patch bytes (the test's purpose); two are the PowerPC code offset 0x4E74
 1 tests/unit/test_osdispatch.c a deliberately wrong descriptor magic value
 4 tests/unit/test_stub2h.c stub2h's test input and expected header text
-3 tools/host/goldenpatch/stage4b.c commtoolbox_new_tail (FBB-15), patch bytes pinned by SHA-256; not yet moved to .s
+4 tools/host/goldenpatch/stage4b.c commtoolbox_new_tail (FBB-15), patch bytes pinned by SHA-256; not yet moved to .s; one is the PowerPC code offset 0x4E74
 LIST
 }
 

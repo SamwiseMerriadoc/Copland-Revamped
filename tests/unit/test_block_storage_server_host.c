@@ -529,10 +529,29 @@ BSOSStatus MemListPrepareDescriptorForIO(void *descriptor, uint32_t length, uint
     *mapped = 512;
     return 0;
 }
-BSOSStatus MemListDeleteDescriptor(void *descriptor) { (void)descriptor; return 0; }
-BSOSStatus MemListDescriptorCopy(void *descriptor, uint32_t space, void **copy) { (void)space; *copy = descriptor; return 0; }
-BSOSStatus BSBlockListDescriptorCopy(void *descriptor, uint32_t space, void **copy) { (void)space; *copy = descriptor; return 0; }
-BSOSStatus BSBlockListDescriptorDelete(void *descriptor) { (void)descriptor; return 0; }
+static BSOSStatus gMemCopyError, gListCopyError;
+static int        gMemCopies, gListCopies, gMemDeletes, gListDeletes;
+/* also used for the prepared descriptor of a transfer */
+BSOSStatus MemListDeleteDescriptor(void *descriptor) { (void)descriptor; gMemDeletes++; return 0; }
+BSOSStatus MemListDescriptorCopy(void *descriptor, uint32_t space, void **copy)
+{
+    (void)space;
+    if (gMemCopyError != 0)
+        return gMemCopyError;
+    gMemCopies++;
+    *copy = descriptor;
+    return 0;
+}
+BSOSStatus BSBlockListDescriptorCopy(void *descriptor, uint32_t space, void **copy)
+{
+    (void)space;
+    if (gListCopyError != 0)
+        return gListCopyError;
+    gListCopies++;
+    *copy = descriptor;
+    return 0;
+}
+BSOSStatus BSBlockListDescriptorDelete(void *descriptor) { (void)descriptor; gListDeletes++; return 0; }
 void AMPGetMessageType(void *contents, uint32_t *type) { *type = *(const uint32_t *)contents; }
 BSOSStatus SendMessageSync(BSObjectID object, uint32_t type, const void *contents, uint32_t size, void *reply,
                            uint32_t *replySize, uint32_t options, int32_t timeOut)
@@ -588,6 +607,7 @@ static struct { BSMessageControlBlock mcb; int full; } gInbox[3];   /* expert, f
 static jmp_buf *gIdle;
 static int32_t  gReplyStatus;
 static uint32_t gReplyWord;
+static int      gReplies;
 BSOSStatus ReceiveMessageSync(BSPortID port, uint32_t types, BSMessageControlBlock *mcb, void *buffer,
                               uint32_t size, uint32_t options, int32_t timeOut)
 {
@@ -603,6 +623,7 @@ BSOSStatus ReplyToMessage(uint32_t message, BSOSStatus status, const void *reply
 {
     OUTSIDE_LOCK();
     (void)message;
+    gReplies++;
     gReplyStatus = status;
     gReplyWord = 0;
     if (replySize == 4)
@@ -656,6 +677,7 @@ static uint32_t device_event(const Entry *device, uint32_t event)
     am.result = 77;
     mcb.theType = 0x08000000U;
     mcb.messageContents = &am;
+    mcb.messageContentsSize = sizeof am;
     deliver(0, &mcb);
     return am.result;
 }
@@ -796,11 +818,11 @@ static int32_t client_close(BSStoreConnection *conn) { return word_message(conn,
 static int32_t client_flush(BSStoreConnection *conn)
 {
     BSMessageControlBlock mcb;
-    uint32_t              selector = 5;
+    uint32_t              message[3] = { 5, 0, 0 };     /* as the library sends it */
     volatile int32_t      result = 0x7777;
     memset(&mcb, 0, sizeof mcb);
-    mcb.messageContents = &selector;
-    mcb.messageContentsSize = 4;
+    mcb.messageContents = message;
+    mcb.messageContentsSize = sizeof message;
     mcb.refcon = conn;
     gInAccept = 1;
     if (setjmp(gHang) == 0)
@@ -1238,6 +1260,151 @@ static void test_iterator(void)
     CHECK(family(create, sizeof create, 0) == kBSIterNoStore);
 }
 
+/* Server hardening: what the server does not expect is answered with an error and nothing is read from it. */
+static void test_rejected(void)
+{
+    Entry                *disk;
+    BSStoreConnection    *c;
+    BSMessageControlBlock mcb;
+    BSAdminMessage        am;
+    BSStateMessage        state;
+    uint32_t              word[3], message[3];
+    static uint32_t       blocks, memory;
+    BSRWMessage           rw;
+    uint32_t              sel;
+    int                   flushes, replies;
+    BSPortID              port = 0;
+    void                 *master = 0, *iterator = 0;
+    uint32_t              create[5];
+
+    reset();
+    disk = add_disk(0);
+    /* iterator selectors on the family object (refcon 233) and on no object; unknown and short ones */
+    master = (void *)233;
+    for (sel = 0x01000002U; sel <= 0x01000008U; sel++) {
+        CHECK(family(&sel, 4, master) == kBSErrBadMessage);
+        CHECK(family(&sel, 4, 0) == kBSErrBadMessage);
+    }
+    sel = 0x01000009U;
+    CHECK(family(&sel, 4, master) == kBSErrBadMessage);
+    sel = 2U;
+    CHECK(family(&sel, 4, master) == kBSErrBadMessage);
+    CHECK(family(&sel, 3, master) == kBSErrBadMessage);
+    create[0] = 0x01000001U;
+    memcpy(&create[1], &nth_store(0)->regEntry, 16);
+    CHECK(family(create, sizeof create, master) == 0);
+    CHECK(GetObjectInformation(gReplyWord, &port, &iterator) == 0);
+    word[0] = 0x01000005U;
+    CHECK(family(word, 4, iterator) == kBSIterNoMore);     /* a real iterator is served: no children */
+    word[0] = 0x01000002U;
+    CHECK(family(word, 4, iterator) == 0);
+    CHECK(family(word, 4, iterator) == kBSErrBadMessage);  /* disposed of: no longer one */
+
+    c = client_open(nth_store(0), 0);
+    CHECK(c != 0);
+    /* store connection, server task */
+    word[0] = 6;
+    CHECK(server_message(c, word, 4) == kBSErrBadMessage);
+    CHECK(server_message(c, word, 2) == kBSErrBadMessage);
+    /* accept proc: unknown selector, short message, flush of the wrong size */
+    flushes = gCalls[CALL_FLUSH];
+    for (sel = 0; sel < 4; sel++) {
+        uint32_t size = sel == 0 ? 2U : sel == 1 ? 4U : sel == 2 ? 8U : 0x0CU;
+        message[0] = sel == 3 ? 7U : 5U;
+        message[1] = message[2] = 0;
+        memset(&mcb, 0, sizeof mcb);
+        mcb.messageContents = message;
+        mcb.messageContentsSize = size;
+        mcb.refcon = c;
+        gInAccept = 1;
+        CHECK(BSStoreConnAccept(&mcb, 0) == kBSErrBadMessage && gReplyStatus == kBSErrBadMessage);
+        gInAccept = 0;
+    }
+    CHECK(gCalls[CALL_FLUSH] == flushes && gBSActive == 0);
+    CHECK(client_flush(c) == 0 && gCalls[CALL_FLUSH] == flushes + 1);
+
+    /* a message cut off at the receive buffer */
+    memset(&mcb, 0, sizeof mcb);
+    mcb.messageContents = gBSStoreConnMessage.body;
+    mcb.messageContentsSize = 0x150;
+    mcb.refcon = c;
+    memset(gBSStoreConnMessage.body, 0, sizeof gBSStoreConnMessage.body);
+    sel = 9;                                               /* a partition write, all but 0x100 bytes lost */
+    memcpy(gBSStoreConnMessage.body, &sel, 4);
+    deliver(2, &mcb);
+    CHECK(gReplyStatus == kBSErrBadMessage);
+
+    /* selectors 2 and 3: the copies' results are used */
+    rw.selector = 2;
+    rw.blocks = &blocks;
+    rw.memory = &memory;
+    memset(&mcb, 0, sizeof mcb);
+    mcb.messageContents = &rw;
+    mcb.messageContentsSize = 0x0C;
+    gListCopies = gMemCopies = gListDeletes = 0;
+    gListCopyError = -1;
+    CHECK(BSServerStoreConnRWRequest(&mcb, c->store, 0) == -1);
+    CHECK(gMemCopies == 0 && gListDeletes == 0);
+    gListCopyError = 0;
+    gMemCopyError = -2;
+    CHECK(BSServerStoreConnRWRequest(&mcb, c->store, 0) == -2);
+    CHECK(gListCopies == 1 && gListDeletes == 1);
+    gMemCopyError = 0;
+    CHECK(BSServerStoreConnRWRequest(&mcb, c->store, 1) == 0 && gListCopies == 2 && gMemCopies == 1);
+    CHECK(gListDeletes == 2);
+    mcb.options = 8;                                       /* a privileged sender: no copies */
+    CHECK(BSServerStoreConnRWRequest(&mcb, c->store, 1) == 0 && gListCopies == 2 && gMemCopies == 1);
+    rw.blocks = 0;
+    CHECK(BSServerStoreConnRWRequest(&mcb, c->store, 1) == kBSErrBadMessage);
+    CHECK(client_close(c) == 0);
+
+    /* expert: admin and state messages that are short, unknown or sent by value */
+    memset(&am, 0, sizeof am);
+    memset(&mcb, 0, sizeof mcb);
+    am.header0 = 1;
+    am.device = &disk->id;
+    am.event = kBSEventRemoved;
+    mcb.theType = 0x08000000U;
+    mcb.messageContents = &am;
+    mcb.messageContentsSize = 8;                           /* too short for either */
+    replies = gReplies;
+    gReplyStatus = 0;
+    deliver(0, &mcb);
+    CHECK(gReplies == replies + 1 && gReplyStatus == kBSErrBadMessage);
+    mcb.messageContentsSize = (uint32_t)offsetof(BSAdminMessage, event); /* too short for a notification */
+    deliver(0, &mcb);
+    CHECK(gReplyStatus == kBSErrBadMessage);
+    mcb.messageContents = 0;                               /* by value: nothing arrives */
+    mcb.messageContentsSize = sizeof am;
+    deliver(0, &mcb);
+    CHECK(gReplyStatus == kBSErrBadMessage);
+    CHECK((nth_store(0)->flags & kBSStoreGone) == 0U);
+    mcb.messageContents = &am;
+    am.header0 = 3;                                        /* arbitration: not ours */
+    gReplyStatus = 0;
+    deliver(0, &mcb);
+    CHECK(gReplyStatus == kBSErrBadMessage);
+    am.header0 = 2;
+    am.subType = 3;                                        /* a power message that is no usage request */
+    gReplyStatus = 0;
+    deliver(0, &mcb);
+    CHECK(gReplyStatus == kBSErrBadMessage);
+    memset(&mcb, 0, sizeof mcb);
+    state.store = nth_store(0);
+    state.selector = 7;
+    state.state = kBSStateOnline;
+    mcb.messageContents = &state;
+    mcb.messageContentsSize = sizeof state;
+    deliver(0, &mcb);
+    CHECK(gReplyStatus == kBSErrBadMessage);
+    state.selector = 2;
+    gReplyStatus = 0;
+    mcb.messageContentsSize = 4;
+    deliver(0, &mcb);
+    CHECK(gReplyStatus == kBSErrBadMessage && gTaskCount == 0);
+    reap();
+}
+
 static void test_usage_poll(void)
 {
     Entry                *disk;
@@ -1253,6 +1420,7 @@ static void test_usage_poll(void)
     am.refCon = gMonitored;
     mcb.theType = 0x08000000U;
     mcb.messageContents = &am;
+    mcb.messageContentsSize = sizeof am;
     nth_store(0)->ioRequestCount = 41;
     deliver(0, &mcb);
     CHECK(gReplyStatus == 0 && gReplyWord == 41);
@@ -1264,8 +1432,10 @@ static void test_usage_poll(void)
     state.state = kBSStateOnline;
     memset(&mcb, 0, sizeof mcb);
     mcb.messageContents = &state;
+    mcb.messageContentsSize = sizeof state;
+    gReplyStatus = 77;
     deliver(0, &mcb);
-    CHECK(gTaskCount == 0);
+    CHECK(gReplyStatus == 0 && gTaskCount == 0);
     reap();
 }
 
@@ -1439,6 +1609,7 @@ int main(void)
     test_late_completion();
     test_setup_running();
     test_iterator();
+    test_rejected();
     test_usage_poll();
     test_offline_three();
     test_replug_rounds(0);

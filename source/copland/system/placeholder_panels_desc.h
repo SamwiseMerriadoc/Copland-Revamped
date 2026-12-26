@@ -199,8 +199,9 @@ static int pp_parse(const uint8_t *data, uint32_t len, PpPanel *panel, PpItem *i
  *   pp_box(top, left, bottom, right), pp_frame(the same), pp_round(the same), pp_oval(the same)
  *   pp_text(h, v, string, centre), pp_group(left, top, right, bottom, title)
  *   pp_art(512 bytes of 4-bit palette indexes, left, top)
- * The system font is set, and the window erased with grey 0xDD. Rectangles are QuickDraw's (right and
- * bottom excluded).
+ * The system font is set, and the window erased with its face (the theme's pattern, else grey 0xDD).
+ * pp_face_ink() is the colour of words written straight on that face, pp_face_box(top, left, bottom, right)
+ * shows the face again there. Rectangles are QuickDraw's (right and bottom excluded).
  * --------------------------------------------------------------------------------------------------- */
 #ifdef PP_DRAW_RULES
 
@@ -219,9 +220,14 @@ static void pp_unpack_art(const uint8_t *art, uint8_t *out)
 static void pp_draw_tab(int left, int top, int right, int bottom, const char *name, int selected)
 {
     int high = selected ? top : top + 2;
-    pp_set(selected ? 0xDD : 0xCC);
-    pp_box(high + 3, left + 1, selected ? bottom : bottom - 1, right - 1);
-    pp_box(high + 1, left + 3, high + 3, right - 3);
+    if (selected) { /* one face with the page below it */
+        pp_face_box(high + 3, left + 1, bottom, right - 1);
+        pp_face_box(high + 1, left + 3, high + 3, right - 3);
+    } else {
+        pp_set(0xCC);
+        pp_box(high + 3, left + 1, bottom - 1, right - 1);
+        pp_box(high + 1, left + 3, high + 3, right - 3);
+    }
     pp_ink();
     pp_box(high, left + 3, high + 1, right - 3);
     pp_box(high + 1, left + 1, high + 3, left + 3);
@@ -325,7 +331,7 @@ static void pp_draw_panel(const PpPanel *p)
         uint8_t art[32 * 16];
         pp_unpack_art(p->art, art);
         pp_art(art, 12, 6);
-        pp_set(0);
+        pp_face_ink();
         pp_text(52, 27, p->name, 0);
         pp_ink();
         pp_box(43, 0, 44, p->width);
@@ -338,7 +344,7 @@ static void pp_draw_panel(const PpPanel *p)
     pp_box(band, 0, band + 1, p->width);
     pp_set(0xFF);
     pp_box(band + 1, 0, band + 2, p->width);
-    pp_set(0);
+    pp_face_ink();
     pp_text(p->width / 2, band + 18, PP_DISCLAIMER_LINE1, 1);
     pp_text(p->width / 2, band + 33, PP_DISCLAIMER_LINE2, 1);
 }

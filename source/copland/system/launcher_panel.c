@@ -183,7 +183,7 @@ static void sp_panel_draw(void)
 static void draw_list(void)
 {
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     lp_draw_list(g_list, g_top);
 }
 

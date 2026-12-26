@@ -21,6 +21,7 @@
  * new value is always stored below the other strings.
  */
 #include "start_manager.h"
+#include "start_disk_info.h"
 
 /* NVRAM library: commands 2 and 3 read and write the parameter RAM through the server's copy; 9 writes at
  * NVRAM offset 0x1800. On a machine with Cuda parameter RAM only, every command reaches the parameter RAM, so
@@ -467,6 +468,21 @@ int StartListDisks(StartDisk *disks, int max)
         disk->unit = id[3];
         size = sizeof boot;
         disk->booted = RegGetProperty(0, &entry, "AAPL,boot-device", 0, boot, &size) == 0;
+        {
+            StartDiskInfo info;
+            uint32_t n_name = 0;
+            disk->startable = 0;
+            disk->known = 0;
+            size = sizeof info;
+            if (!disk->unit && RegGetProperty(0, &entry, START_DISK_PROPERTY, 0, &info, &size) == 0 &&
+                size == sizeof info && info.version == kStartDiskVersion && info.name[0] <= kStartDiskNameMax) {
+                disk->known = 1;
+                disk->startable = info.startable == 1;
+                for (; n_name < info.name[0]; n_name++)
+                    disk->name[n_name] = (char)info.name[1 + n_name];
+            }
+            disk->name[n_name] = 0;
+        }
         disk->path[0] = 0;
         if (!disk->unit && RegGetEntryPath(0, &entry, path, sizeof path) == 0) {
             path[sizeof path - 1] = 0;

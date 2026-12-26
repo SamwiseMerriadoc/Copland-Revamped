@@ -18,10 +18,19 @@ static FILE *gOut; /* NULL: nothing is written */
 static int gLevel, gSmall;
 static size_t gDrawn;
 static int gGreyPieces, gBlackPieces; /* boxes painted inside the first row's check box */
+static char gFaceWords[256]; /* the texts in the face's text colour, one a line */
+static int gFaceInk, gGreyBoxes; /* boxes painted a fixed grey DDDDDD */
 
 static void em_set(int level)
 {
     gLevel = level;
+    gFaceInk = 0;
+}
+
+static void em_face_ink(void)
+{
+    gLevel = 0; /* as in the default theme */
+    gFaceInk = 1;
 }
 
 static int em_mono(void)
@@ -32,6 +41,7 @@ static int em_mono(void)
 static void em_box(int top, int left, int bottom, int right)
 {
     gDrawn++;
+    gGreyBoxes += gLevel == 0xDD;
     /* 68, 16: kEmListTop, kEmCheckLeft (checked in test_check_drawing) */
     if (top > 68 + 1 && bottom <= 68 + 16 && left >= 16 && right <= 16 + 12) {
         gGreyPieces += gLevel == 0x88;
@@ -70,6 +80,10 @@ static void em_text(int h, int v, const char *s, int align, int width)
 {
     size_t n = strlen(s), most = width ? (size_t)width / 5 : n;
     gDrawn++;
+    if (gFaceInk) {
+        size_t at = strlen(gFaceWords);
+        snprintf(gFaceWords + at, sizeof gFaceWords - at, "%s\n", s);
+    }
     if (!gOut)
         return;
     fprintf(gOut, "stroke none fill #%02X%02X%02X font-size %d text-antialias %d text-anchor %s text %d,%d '",
@@ -380,8 +394,12 @@ static void test_drawing(void)
     em_clear(&gList);
     em_draw_window(&gList, 0);
     gDrawn = 0; /* no memory for the list: the window is still drawn */
+    gFaceWords[0] = 0;
+    gGreyBoxes = 0;
     em_draw_window(NULL, 0);
     CHECK(gDrawn > 10);
+    /* on the face: the name and the column heads; the button's own face is the one fixed grey */
+    CHECK(strcmp(gFaceWords, "Extensions Manager\nOn\nName\nSize\nKind\n") == 0 && gGreyBoxes == 1);
 }
 
 static int preview(const char *font, const char *path)

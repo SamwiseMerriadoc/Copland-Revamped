@@ -1,7 +1,8 @@
 /* ---------------------------------------------------------------------------------------------------
  * keyboard_panel_logic.h: what "Keyboard" decides and draws, apart from the Toolbox: the one layout that
- * the system has, and the greyed key repeat sliders. Nothing in the window answers to a click: there is
- * no other layout to choose (the Keyboards file holds U.S. layouts only) and key repeat does not work.
+ * the system has and the two key repeat sliders. There is no other layout to choose (the Keyboards file
+ * holds U.S. layouts only). The sliders answer where the key repeat service is there (key_repeat.h), and
+ * are greyed where it is not.
  *
  * Plain C99, no Toolbox types (small_panel_rules.h). With SP_DRAW_RULES defined, after the primitives,
  * the drawing rules are compiled as well.
@@ -25,7 +26,10 @@ enum {
     kKbSliderLeft = 40,
     kKbSliderRight = 392,
     kKbRepeatMid = 140,
-    kKbDelayMid = 210
+    kKbDelayMid = 210,
+    kKbThumbHalf = 6,
+    kKbStops = 5,
+    kKbSlidersShown = 2
 };
 
 /* The disclaimer, word for word, and the lines it is drawn in. */
@@ -33,13 +37,33 @@ enum {
 #define KB_DISCLAIMER_LINE2 "placeholder prototypes: Keyboard Layout choice, Key"
 #define KB_DISCLAIMER_LINE3 "Repeat Rate, Delay Until Repeat. The system services"
 #define KB_DISCLAIMER_LINE4 "they need are not built yet."
+/* where the sliders work */
+#define KB_LIVE_LINE1 "The greyed part of this control panel is a nonfunctional"
+#define KB_LIVE_LINE2 "placeholder prototype: Keyboard Layout. The system"
+#define KB_LIVE_LINE3 "services it needs are not built yet."
 
-/* The control at (h, v): there is no live one. */
-static inline int kb_hit(int h, int v)
+/* The middle of the thumb at a stop, and the stop nearest a point. */
+static inline int kb_thumb(int stop)
 {
-    (void)h;
-    (void)v;
-    return -1;
+    return kKbSliderLeft + kKbThumbHalf + stop * (kKbSliderRight - kKbSliderLeft - 2 * kKbThumbHalf) / (kKbStops - 1);
+}
+
+static inline int kb_stop_at(int h)
+{
+    int span = kKbSliderRight - kKbSliderLeft - 2 * kKbThumbHalf;
+    int x = h - kKbSliderLeft - kKbThumbHalf;
+    x = x < 0 ? 0 : x > span ? span : x;
+    return (x * (kKbStops - 1) + span / 2) / span;
+}
+
+/* The slider at (h, v): 0 (rate) or 1 (delay) where they are live, else -1. */
+static inline int kb_hit(int h, int v, int live)
+{
+    if (!live || h < kKbSliderLeft || h >= kKbSliderRight)
+        return -1;
+    if (v >= kKbRepeatMid - 9 && v < kKbRepeatMid + 9)
+        return 0;
+    return v >= kKbDelayMid - 9 && v < kKbDelayMid + 9 ? 1 : -1;
 }
 
 #endif /* COPLAND_KEYBOARD_PANEL_LOGIC_H */
@@ -83,19 +107,44 @@ static const uint8_t kKeyboardArt[512] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-/* A greyed slider with its three words under it: at the left end, the middle and the right end. Its thumb
- * is on "Off": the keys do not repeat. */
-static void kb_slider(int mid, const char *middle, const char *right)
+/* A live slider's track and pointed thumb; it paints over its own place, so it can be drawn again. */
+static void kb_thumb_draw(int mid, int stop)
 {
-    sp_slider_off_at(kKbSliderLeft, kKbSliderRight, mid, kKbSliderLeft + 6);
-    sp_ink();
-    sp_text(kKbSliderLeft + 6, mid + 24, "Off", 1);
+    int x = kb_thumb(stop) - 5;
+    sp_set(0xDD);
+    sp_box(mid - 9, kKbSliderLeft, mid + 9, kKbSliderRight);
+    sp_set(0);
+    sp_frame(mid - 2, kKbSliderLeft, mid + 2, kKbSliderRight);
+    sp_box(mid - 8, x, mid + 3, x + 11);
+    for (int i = 0; i < 5; i++)
+        sp_box(mid + 3 + i, x + 1 + i, mid + 4 + i, x + 10 - i);
+    sp_set(0xFF);
+    sp_box(mid - 7, x + 1, mid + 3, x + 10);
+    for (int i = 0; i < 4; i++)
+        sp_box(mid + 3 + i, x + 2 + i, mid + 4 + i, x + 9 - i);
+}
+
+/* A slider with its three words under it: at the left end, the middle and the right end. stop -1: greyed,
+ * with the thumb on "Off". */
+static void kb_slider(int mid, int stop, const char *middle, const char *right)
+{
+    if (stop < 0)
+        sp_slider_off_at(kKbSliderLeft, kKbSliderRight, mid, kKbSliderLeft + kKbThumbHalf);
+    else
+        kb_thumb_draw(mid, stop);
+    if (stop < 0)
+        sp_ink();
+    else
+        sp_set(0);
+    sp_text(kKbSliderLeft + kKbThumbHalf, mid + 24, "Off", 1);
     sp_text((kKbSliderLeft + kKbSliderRight) / 2, mid + 24, middle, 1);
     sp_text(kKbSliderRight - 14, mid + 24, right, 1);
 }
 
-static void kb_draw_window(void)
+/* rate, delay: the sliders' stops, or -1 and -1 when they are greyed. */
+static void kb_draw_window(int rate, int delay)
 {
+    static const char *const live[3] = {KB_LIVE_LINE1, KB_LIVE_LINE2, KB_LIVE_LINE3};
     static const char *const lines[kKbBandLines] = {KB_DISCLAIMER_LINE1, KB_DISCLAIMER_LINE2, KB_DISCLAIMER_LINE3,
                                                     KB_DISCLAIMER_LINE4};
     int mid = (kKbListTop + kKbListBottom) / 2;
@@ -114,9 +163,12 @@ static void kb_draw_window(void)
         sp_box(mid + 1 - i, kKbListLeft + 12 + i, mid + 4 - i, kKbListLeft + 13 + i);
     sp_text(kKbListLeft + 28, mid + 4, KB_LAYOUT_NAME, 0);
     sp_group_box(118, 176, "Key Repeat Rate");
-    kb_slider(kKbRepeatMid, "Slow", "Fast");
+    kb_slider(kKbRepeatMid, rate, "Slow", "Fast");
     sp_group_box(190, 246, "Delay Until Repeat");
-    kb_slider(kKbDelayMid, "Long", "Short");
-    sp_band(lines, kKbBandLines, kKbHeight);
+    kb_slider(kKbDelayMid, delay, "Long", "Short");
+    if (rate < 0)
+        sp_band(lines, kKbBandLines, kKbHeight);
+    else
+        sp_band(live, 3, kKbHeight);
 }
 #endif /* SP_DRAW_RULES */

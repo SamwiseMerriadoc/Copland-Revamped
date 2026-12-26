@@ -82,6 +82,9 @@ typedef struct {
     uint8_t bus, target, unit;
     uint8_t booted;  /* 1: the system was started from it */
     char path[96];   /* Open Firmware's name, "/bandit/gc/mesh/sd@1"; empty: it cannot be chosen */
+    uint8_t startable; /* 1: a system can be started from it (start_disk_info.h) */
+    uint8_t known;     /* 1: the disk was read; 0: nothing is known of what is on it */
+    char name[28];     /* its volume's name as found when the disk was attached; empty: not known */
 } StartDisk;
 
 /* Fills up to max records and returns their number (0 also when the registry cannot be read). */

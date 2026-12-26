@@ -18,6 +18,7 @@ Every document in the repository, one line each, with its status. The layout is 
 | [Project README](../README.md) | What the project is and what works today | Current |
 | [Current Status](progress/current-status.md) | One page: stage, golden images, what works, open work | Current (rewritten, never appended) |
 | [MVP & Milestone Roadmap](mvp/roadmap.md) | Milestones M0 to B4 and their exit criteria | Current |
+| [Theming Studio mini-roadmap](mvp/theming-studio-roadmap.md) | From recoloring to a full theming studio, stages TM-0 to TM-5 | 2026-12-24; TM-0 and TM-1 built; on the disks from B4 batch 20 |
 | [Outstanding Blockers](progress/blockers.md) | Open blockers only (today: the B4 exit gate) | Current |
 | [Plain-Language Project Overview](research/Copland_Project_Overview_Layman_Guide.md) | The project explained without jargon | Written 2026-11-29 (up to Beta B2-S) |
 | [Windows setup guide (beginners)](platforms/Beta_B3_Windows_Setup_Guide.md) | Running the emulated Macs on a Windows PC, step by step | Current |
@@ -94,6 +95,10 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-75](failures/F-75_component-table-moved.md) | all current builds | Gray screen at the start: the Component Manager writes to the old place of a table that has moved (a B4 failure) | Cleared; in the images from B4 batch 19 (gate: every job started on the images) |
 | [F-76](failures/F-76_exchange-stale-cache.md) | all current builds | Exchanged files read the other content from the disk cache (a B4 failure) | Repaired in B4 batch 19; builds up to batch 18 have the fault |
 | [F-77](failures/F-77_exchange-overflow-extents.md) | all current builds | Exchanging fragmented files damages both on the disk (a B4 failure) | Repaired in B4 batch 19; builds up to batch 18 have the fault; a short power-cut window remains |
+| [F-78](failures/F-78_stream-close-never-sent.md) | all current builds | A closed Open Transport endpoint leaves its stream open (a B4 failure) | Repaired; promoted in B4 batch 20 |
+| [F-73](failures/F-73_server-requests-used-unchecked.md) | all current builds | System servers use fields of a request before they check them (a B4 failure) | Dissected; repaired in B4 batch 20, verified live in part |
+| [F-79](failures/F-79_shutdown-waits-open-panel.md) | all current builds | "Shut Down" never finishes while certain control panels are open (a B4 failure) | Repaired; promoted in B4 batch 20 |
+| [F-81](failures/F-81_resent-appleevent-loses-reply.md) | all current builds | An Apple event sent again with "wait for the reply" never gets one; a change of color depth hung (a B4 failure) | Repaired; promoted in B4 batch 20 |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
@@ -178,10 +183,12 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [About This Macintosh: Test of the One-Word Fix, and the Options](research/findings/About_This_Macintosh_Options_2026-12-19.md) | One Finder word makes the About box work (unpatched control: nothing); options A, A+, B, C for the owner | Findings 2026-12-19 |
 | [Disk-Catalog Hygiene: Start-Block Fields and the `CatalogMoveRename` Lead](research/findings/Disk_Catalog_Hygiene_2026-12-19.md) | hfsutils writes stale start-block fields, the only thing `fsck_hfs` finds wrong with the goldens; the 12-01 rename message came from Finder renames and does not recur | Findings 2026-12-19 |
 | [USB-MSC Block Storage Publication](research/findings/USB_MSC_Block_Storage_Publication.md) | USB storage published to Block Storage; open, copy and Put Away on `pmg3dt` and `pm7500` | Record 2026-12-08, updated 2026-12-19 |
+| [ProcessServer Request Checks](research/findings/ProcessServer_Request_Checks_2026-12-24.md) | Size and value checks on ProcessServer requests, and who sends what | Record 2026-12-24 |
 | [BlockStorageServer D11E4 Rebuild](research/findings/BlockStorageServer_D11E4_Rebuild.md) | Full rebuild for B3 gate G3 | Record 2026-12-06 |
 | [D11E4 Image Lineage & End-User Patcher Feasibility](research/findings/Copland_D11E4_Image_Lineage_and_EndUser_Patcher_Feasibility.md) | Every step from the original release to the B3 images | Record 2026-12-01 |
 | [F-24 Re-Scope: Native 7.5.5 Exception Semantics](research/findings/F24_Rescope_Native_7.5.5_Exception_Semantics.md) | Re-scope of F-24 and the CST-15 revision | Approved 2026-12-01 |
 | [B3 68K Side-by-Side Reference Rationale](research/B3_68K_Side_By_Side_Reference_Rationale.md) | Why the Blue Box is tested against a real 68K machine | Record 2026-12-01 |
+| [Sound Request Checks](research/findings/Sound_Request_Checks_2026-12-24.md) | The sound servers check a request before using its fields (in the images from B4 batch 20) | Current |
 | [Power Mac Debugger 2.1d13 Host Protocol](research/findings/Power_Mac_Debugger_2.1d13_Host_Protocol.md) | The host side of the D11E4 nub protocol | Reference |
 | [Reference Library Review](research/Reference_Library_Review_2026-11-30.md) | The owner's reference syntheses | Reference |
 

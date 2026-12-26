@@ -94,6 +94,7 @@
 #include "b2s_apply.h"
 #include "golden_prepatches.h"
 #include "stage4b.h"
+#include "hfs_hcopy.h"
 
 /* ------------------------------------------------------------------ CLI (argparse parity) */
 
@@ -245,7 +246,7 @@ static void hex_encode(const uint8_t *p, size_t n, char *out)
 #define CANONICAL_GESTALT_HW_SHA256 \
     "5fa7367745283bb68dfce6b5fab5eb45c2fe91e71440d3ad643a807ff6127198"
 #define CANONICAL_BSS_SHA256 \
-    "2bf030fcae391d79f3c2cb5e0122d06d383718c110e5946ff96e768d885e0018"
+    "70120ef18cb3b90d9ab58d93b1e1d1313154cc1f23a0c1c059ff731768ed61ca"
 
 /* Rule 15 for end-user builds: their output must never land among the goldens (as enduserpatch). */
 static void refuse_golden_dir(const char *dst)
@@ -599,6 +600,9 @@ int main(int argc, char **argv)
         in4b.end_user = o.end_user;
         in4b.files_root = o.files_root;
         ch_stage4b_apply(&work, &v2, &in4b, &op);
+        if (ch_hcopy_quit_failures())
+            ch_die("%u programs would never end at Shut Down (named above); no image written",
+                   ch_hcopy_quit_failures());
 
         /* the last step before the FINAL hash: nothing writes through libhfs-style code after it */
         catalog_clear_step(&v2, &work, &op);

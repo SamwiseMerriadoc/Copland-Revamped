@@ -36,6 +36,8 @@ All in-guest parts reuse the CST runtime (`tests/b3_stress_suite/guest/`, its `c
 
 **What a pass proves:** that no Blue Box code, native or 68K, can reach another address space's data or write kernel-owned memory at the time of the run, on the machines tested. It does not prove that no kernel call can be misused to copy data across: that is a code review of the calls that take addresses (`InterspaceBlockCopy`, `SendMessageSync` by reference, Device Manager calls), listed as a follow-up.
 
+**ISO-7, requests the servers must refuse** (added 2026-12-24; a robustness check of our own servers, not part of the isolation claim above). Malformed requests to the File Manager, BlockStorage and InputDevices servers; each must be answered with the repaired server's error, write nothing outside the message, and leave a normal server, file and disk request working. A missing answer ends in a time limit of the check program. Run alone (`--only 7`) and on a scratch disk copy only: an unrepaired server is damaged by it. Cases and limits: [the ISO suite's README](../../tests/iso_suite/README.md#iso-7-requests-the-servers-must-refuse). Status: built and host-tested; not yet run in the emulator, so nothing about any server is verified by it.
+
 ## 3. Soak (SOAK)
 
 A long run that repeats ordinary work and measures whether memory comes back.

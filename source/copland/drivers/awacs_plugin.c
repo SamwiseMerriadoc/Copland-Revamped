@@ -11,6 +11,7 @@
  *   - SoundPlugInSetInfo (a debugger stop in D11E4) answers the selectors that D11E4's Power Mac 7100
  *     driver answers (and 'crat', see there), and SoundPlugInGetInfo returns the kept volume and mute;
  *   - a failed initialisation step is reported and ends the initialisation with its error;
+ *   - SoundPlugInPlayData refuses more bytes than one buffer holds (paramErr);
  *   - SoundPlugInSetInfo also takes the sound input requests (sound_input_driver.h) and records through the
  *     input DMA channel. D11E4 opens the channel and installs its handler but never records; the handler is
  *     a debugger stop there.
@@ -76,7 +77,7 @@ enum {
     kBusy = -227,        /* siDeviceBusyErr */
     kBadDevice = -230,   /* siInputDeviceErr */
     kUnknownInfo = -231, /* siUnknownInfoType */
-    kBufferBytes = 0x1000,
+    kBufferBytes = AWACS_PLAY_BYTES,
     kSampleRate22 = 0x56220000u >> 16,
 };
 
@@ -424,6 +425,11 @@ OSStatus SoundPlugInPlayData(const void *data, uint32_t bytes)
 {
     uint8_t *buffer;
 
+    /* The sound family passes on the size its sender names, and the buffer is one DMA buffer: refused before
+     * anything is touched (D11E4's plug-in does not look). */
+    if (!awacs_play_fits(bytes)) {
+        return kParamErr;
+    }
     disable(0, &s_out_int);
     buffer = s_out_buffer[s_index];
     BlockMoveDataUncached(data, buffer, bytes);

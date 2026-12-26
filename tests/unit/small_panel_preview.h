@@ -25,13 +25,19 @@ static int gLevel, gSmall;
 /* What was drawn since reset_drawn(): every text, one a line; the number of pieces outside the window; the
  * filled selection dots of radio buttons. */
 static char gWords[2048];
-static int gHeight = 480, gOutside, gDots, gDotLeft, gDotTop;
+static int gHeight = 480, gOutside, gDots, gDotLeft, gDotTop, gBoxes;
+/* The window's face follows the theme: the words drawn in its text colour, one a line, the number of pieces
+ * of it shown again, and the number of boxes painted a fixed grey DDDDDD (drawn objects only). */
+static char gFaceWords[2048];
+static int gFaceInk, gFaceBoxes, gGreyBoxes;
 
 static void reset_drawn(int height)
 {
     gHeight = height;
     gWords[0] = 0;
-    gOutside = gDots = 0;
+    gOutside = gDots = gBoxes = 0;
+    gFaceWords[0] = 0;
+    gFaceInk = gFaceBoxes = gGreyBoxes = 0;
 }
 
 static void inside(int top, int left, int bottom, int right)
@@ -43,19 +49,38 @@ static void inside(int top, int left, int bottom, int right)
 static void sp_set(int level)
 {
     gLevel = level;
+    gFaceInk = 0;
 }
 
 static void sp_ink(void)
 {
     gLevel = 0x88;
+    gFaceInk = 0;
+}
+
+static inline void sp_face_ink(void)
+{
+    gLevel = 0; /* as in the default theme */
+    gFaceInk = 1;
 }
 
 static void sp_box(int top, int left, int bottom, int right)
 {
     inside(top, left, bottom, right);
+    gBoxes++;
+    gGreyBoxes += gLevel == 0xDD;
     if (gOut)
         fprintf(gOut, "stroke none fill #%02X%02X%02X rectangle %.2f,%.2f %.2f,%.2f\n", (unsigned)gLevel,
                 (unsigned)gLevel, (unsigned)gLevel, left - 0.45, top - 0.45, right - 0.55, bottom - 0.55);
+}
+
+static inline void sp_face_box(int top, int left, int bottom, int right)
+{
+    inside(top, left, bottom, right);
+    gFaceBoxes++;
+    if (gOut) /* the default theme's face */
+        fprintf(gOut, "stroke none fill #DDDDDD rectangle %.2f,%.2f %.2f,%.2f\n", left - 0.45, top - 0.45,
+                right - 0.55, bottom - 0.55);
 }
 
 static void sp_frame(int top, int left, int bottom, int right)
@@ -107,6 +132,10 @@ static void put_words(int h, int v, const char *s, const char *anchor)
             fputs("\xC2\xB0", gOut); /* degree */
             continue;
         }
+        if (c == 0xAA) {
+            fputs("\xE2\x84\xA2", gOut); /* trade mark */
+            continue;
+        }
         if (c == 0xC9) {
             fputs("\xE2\x80\xA6", gOut); /* ellipsis */
             continue;
@@ -132,6 +161,10 @@ static void sp_text(int h, int v, const char *s, int centre)
 {
     int wide = (int)strlen(s) * kCharWidth;
     keep_words(s);
+    if (gFaceInk) {
+        size_t at = strlen(gFaceWords);
+        snprintf(gFaceWords + at, sizeof gFaceWords - at, "%s\n", s);
+    }
     /* a centred line is checked at its allowed width, any other from where it begins */
     if (centre)
         inside(v - 12, h - wide / 2, v + 3, h + wide / 2);

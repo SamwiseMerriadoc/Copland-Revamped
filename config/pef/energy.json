@@ -6,6 +6,12 @@
     "NewControl": 1
   },
   "imports": {
+    "AEInstallEventHandler": "InterfaceLib",
+    "AEProcessAppleEvent": "InterfaceLib",
+    "BackPat": "InterfaceLib",
+    "BackPixPat": "InterfaceLib",
+    "GetThemeColor": "Appearance",
+    "GetThemePixPat": "Appearance",
     "InitGraf": "InterfaceLib",
     "InitFonts": "InterfaceLib",
     "InitWindows": "InterfaceLib",

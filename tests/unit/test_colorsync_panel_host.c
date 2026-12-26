@@ -72,6 +72,9 @@ static void test_text_and_window(void)
     CHECK(gOutside == 0);
     CHECK(strcmp(gWords, "ColorSync\nSystem Profile\nSample RGB II\nCMM\nAutomatic\n" CS_DISCLAIMER_LINE1
                          "\n" CS_DISCLAIMER_LINE2 "\n" CS_DISCLAIMER_LINE3 "\n") == 0);
+    /* the greyed pop-up's own face is the one fixed grey */
+    CHECK(strcmp(gFaceWords, "ColorSync\n" CS_DISCLAIMER_LINE1 "\n" CS_DISCLAIMER_LINE2 "\n" CS_DISCLAIMER_LINE3
+                             "\n") == 0 && gGreyBoxes == 1);
     CHECK(kCsCmmBottom < kCsHeight - sp_band_height(kCsBandLines));
     reset_drawn(kCsHeight);
     cs_draw_window((const uint8_t *)""); /* the system profile could not be read */

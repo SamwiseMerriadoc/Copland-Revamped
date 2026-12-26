@@ -709,6 +709,8 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
     const uint8_t *ld;
     uint8_t lib_entry[24], sym_w[4];
     ch_buf ns, rhs_buf;
+    int large;          /* the new import's index does not fit RelocSmByImport */
+    uint32_t rel_words; /* halfwords of the appended relocation program */
 
     if (len < 12 || memcmp(pef, "Joy!peff", 8) != 0 || memcmp(pef + 8, "pwpc", 4) != 0)
         ch_die("not a PowerPC PEF container");
@@ -767,7 +769,12 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
 
     data_total = ch_rd32(pef + dh_off + 8);
     new_slot = (data_total + 3) & ~3u;                  /* one more zero-filled word for the TOC slot */
-    new_str_off = str_off + 28 + 6;                    /* library(24) + symbol(4) + relocs(6) shift the tables */
+    /* RelocSmByImport has a 9-bit index; a larger one would turn into another instruction */
+    large = nsyms > 0x1FFu;
+    if (nsyms > 0x3FFFFFFu)
+        ch_die("too many imported symbols for RelocLgByImport (%u)", (unsigned)nsyms);
+    rel_words = large ? 4u : 3u;
+    new_str_off = str_off + 28 + 2 * rel_words; /* library(24) + symbol(4) + relocs shift the tables */
     strs_len = hash_off - str_off;                     /* len(ld[str_off:hash_off]) */
     lib_noff = strs_len;
 
@@ -782,7 +789,7 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
     sym_noff = (uint32_t)ns.len;
     ch_buf_put(&ns, sym_name, strlen(sym_name));
     ch_buf_u8(&ns, 0);
-    x = (size_t)str_off + 28 + 6 + ns.len;
+    x = (size_t)new_str_off + ns.len;
     pad = (4 - (x % 4)) % 4;
     ch_buf_zero(&ns, pad);
     new_hash_off = new_str_off + (uint32_t)ns.len;
@@ -791,11 +798,12 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
     sym_flags = weak ? 0x80u : 0u;                    /* kPEFWeakImportSymMask */
     sym_word = ((sym_class | sym_flags) << 24) | sym_noff;
 
-    /* relocation handle table, data block's count grown by 3 (the new RelocSetPosition+RelocSmByImport) */
+    /* relocation handle table, data block's count grown by the
+     * new RelocSetPosition (2 halfwords) + RelocSmByImport (1) or RelocLgByImport (2) */
     ch_buf_init(&rhs_buf);
     ch_buf_reserve(&rhs_buf, 12 * (size_t)nrel);
     ch_buf_put(&rhs_buf, ld + rh_tab, 12 * (size_t)nrel);
-    ch_wr32(rhs_buf.p + 12 * (size_t)k_data + 4, ch_rd32(rhs_buf.p + 12 * (size_t)k_data + 4) + 3);
+    ch_wr32(rhs_buf.p + 12 * (size_t)k_data + 4, ch_rd32(rhs_buf.p + 12 * (size_t)k_data + 4) + rel_words);
 
     /* assemble the whole container: everything before the loader data, then the new loader section */
     ch_buf_init(out);
@@ -829,7 +837,12 @@ void ch_pef_append_import(const uint8_t *pef, size_t len, const char *lib_name, 
     ch_buf_put(out, ld + rel_off, str_off - rel_off); /* existing relocation opcodes */
     ch_buf_u16(out, (uint16_t)(0xA000u | ((new_slot >> 16) & 0x3FFu))); /* RelocSetPosition, high */
     ch_buf_u16(out, (uint16_t)(new_slot & 0xFFFFu));                         /* RelocSetPosition, low */
-    ch_buf_u16(out, (uint16_t)(0x6000u | nsyms));                            /* RelocSmByImport(index) */
+    if (large) {
+        ch_buf_u16(out, (uint16_t)(0xA400u | ((nsyms >> 16) & 0x3FFu)));    /* RelocLgByImport, high */
+        ch_buf_u16(out, (uint16_t)(nsyms & 0xFFFFu));                       /* RelocLgByImport, low */
+    } else {
+        ch_buf_u16(out, (uint16_t)(0x6000u | nsyms));                       /* RelocSmByImport(index) */
+    }
     ch_buf_put(out, ns.p, ns.len);                   /* new string table */
     ch_buf_put(out, ld + hash_off, packed - hash_off); /* export hash table + exports */
     ch_buf_free(&ns);

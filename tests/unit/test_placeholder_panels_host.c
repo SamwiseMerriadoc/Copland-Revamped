@@ -19,19 +19,37 @@
 static FILE *gOut; /* NULL: nothing is written, but what would be drawn is still read */
 static size_t gRead;
 static int gLevel;
+static int gFaceInk, gFaceBoxes, gGreyBoxes, gFaceLines; /* the window's face; boxes painted grey DDDDDD */
 
 static void pp_set(int level)
 {
     gLevel = level;
+    gFaceInk = 0;
+}
+
+static void pp_face_ink(void)
+{
+    gLevel = 0; /* as in the default theme */
+    gFaceInk = 1;
 }
 
 static void pp_ink(void)
 {
     gLevel = 0x88;
+    gFaceInk = 0;
+}
+
+static void pp_face_box(int top, int left, int bottom, int right)
+{
+    gFaceBoxes++;
+    if (gOut) /* the default theme's face */
+        fprintf(gOut, "stroke none fill #DDDDDD rectangle %.2f,%.2f %.2f,%.2f\n", left - 0.45, top - 0.45,
+                right - 0.55, bottom - 0.55);
 }
 
 static void pp_box(int top, int left, int bottom, int right)
 {
+    gGreyBoxes += gLevel == 0xDD;
     if (!gOut)
         return;
     fprintf(gOut, "stroke none fill #%02X%02X%02X rectangle %.2f,%.2f %.2f,%.2f\n", (unsigned)gLevel,
@@ -88,12 +106,14 @@ static void put_text(int h, int v, const char *s, const char *anchor)
 
 static void pp_text(int h, int v, const char *s, int centre)
 {
+    gFaceLines += gFaceInk;
     put_text(h, v, s, centre ? "middle" : "start");
 }
 
 /* panel_kit.h's group(): the etched box, its title breaking the top line. */
 static void pp_group(int left, int top, int right, int bottom, const char *title)
 {
+    gFaceInk = 0;
     if (!gOut) {
         gRead += strlen(title);
         return;
@@ -488,6 +508,20 @@ static void test_rules(void)
     CHECK(takes("Name", 432, 100, &it, 1), "rules", "empty list");
 }
 
+/* The window's face follows the theme: nothing meant as the face is painted a fixed grey. The selected tab is
+ * one face with the page below it (two pieces); the name in the header strip and the two lines of the
+ * disclaimer are written in the face's text colour. */
+static void test_face(const PpPanel *p)
+{
+    int tabs = 0;
+    for (int i = 0; i < p->item_count; i++)
+        tabs += p->items[i].kind == kPpTabs;
+    gFaceBoxes = gGreyBoxes = gFaceLines = 0;
+    pp_draw_panel(p);
+    CHECK(gFaceBoxes == 2 * tabs && gGreyBoxes == 0, p->name, "the face");
+    CHECK(gFaceLines == 2 + (p->art != NULL), p->name, "words on the face");
+}
+
 /* ---- the files ---- */
 static int emit(const char *dir)
 {
@@ -555,6 +589,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < kPlaceholderPanelCount; i++) {
         test_round_trip(&kPlaceholderPanels[i]);
         test_damage(&kPlaceholderPanels[i]);
+        test_face(&kPlaceholderPanels[i]);
     }
     test_rules();
     printf("placeholder panels: %d checks, %d failures; damaged descriptions: %ld accepted as valid, %ld rejected\n",

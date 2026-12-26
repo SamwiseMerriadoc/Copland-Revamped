@@ -115,7 +115,7 @@ def ensure_xvfb(display: str = ":44"):
     r = subprocess.run(["pgrep", "-f", f"Xvfb {display}"], capture_output=True)
     if r.returncode != 0:
         subprocess.Popen(
-            ["Xvfb", display, "-screen", "0", "1024x768x24"],
+            ["Xvfb", display, "-screen", "0", "1024x768x24", "-s", "0"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         time.sleep(0.8)

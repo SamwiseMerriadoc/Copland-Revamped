@@ -177,9 +177,15 @@ void ch_stage4b_test_menus_item_title_patch(const ch_buf *fork, size_t m_off, si
                                             const char *sha_in_override, const char *sha_out_override, ch_buf *out);
 /* gx_reset_public_entry_depth: 10 words of section 0; arguments as the batch 11 hooks above. */
 void ch_stage4b_test_gx_reset_entry_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* opentransport_stream_close_byte (F-78): the OpenTransportLib data fork in place; NULL overrides = the real pins. */
+void ch_stage4b_test_stream_close_byte_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
 /* gx_window_clip_follows_visrgn on a data fork */
 void ch_stage4b_test_gx_window_clip_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_gx_window_clip_code(uint32_t w[124]);
+/* appleevents_resend_keeps_reply on a data fork */
+void ch_stage4b_test_appleevents_resend_patch(ch_buf *fork, const char *sha_in_override,
+                                              const char *sha_out_override);
 /* nvram_heathrow_direct: 15 words of section 0; arguments as the batch 11 hooks above. */
 void ch_stage4b_test_nvram_heathrow_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* files_async_record_release: 171 words of section 0; arguments as the batch 11 hooks above. */
@@ -237,6 +243,8 @@ void ch_stage4b_test_hfs_unmount_mark(ch_buf *fork, const char *sha_in_override,
 /* hfsfs_exchange_drops_cache (F-76) on a copy of HFSFileSystem's data fork. */
 void ch_stage4b_test_hfs_exchange(ch_buf *fork);
 void ch_stage4b_test_hfs_extents(ch_buf *fork);
+/* hfsfs_paging_limit_protect (B4 L19 + X4) on a copy of HFSFileSystem's data fork. */
+void ch_stage4b_test_hfs_limits(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* fscommon_failed_read_releases / hfsfs_gone_disk_close on a copy of the file's data fork. */
 void ch_stage4b_test_fs_read_release(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_hfs_gone_close(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
@@ -251,6 +259,11 @@ void ch_stage4b_test_indev_removed(ch_buf *fork, const char *sha_in_override, co
 uint32_t ch_stage4b_test_indev_after_call(void);
 void ch_stage4b_test_indev_code(uint32_t base, uint32_t slot, uint32_t w[139], uint32_t at[139],
                                 uint32_t entry[5]);
+/* inputdevices_getdata_check, filemanagercore_newstore_check and hfsfs_supports_request_bound on a copy of the
+ * file's data fork; NULL overrides = the pins. */
+void ch_stage4b_test_indev_getdata(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_fmc_newstore(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_hfs_supports_bound(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* finder_shutdown_asks (F-58): the Finder data fork with the new code appended. */
 void ch_stage4b_test_finder_shutdown(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                      ch_buf *out);
@@ -261,6 +274,12 @@ void ch_stage4b_test_finder_sleep(const ch_buf *fork, const char *sha_in_overrid
 /* finder_resolve_alias_tokens (F-70): the Finder's data fork after finder_sleep_item. NULL overrides = the pins. */
 void ch_stage4b_test_finder_resolve(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                     ch_buf *out);
+/* The six caves of finder_recent_items as code at `base`; glue[] = where AMONote, AMOTidy and AMOSubmenusOn are. */
+void ch_stage4b_test_finder_recent_caves(uint32_t base, const uint32_t glue[3], uint32_t hook[6], ch_buf *out);
+
+/* finder_recent_items on one Finder data fork (the pins may be overridden). */
+void ch_stage4b_test_finder_recent(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                   ch_buf *out);
 /* finder_apple_menu_folder_alias_submenu (F-70 family): the Finder fork through the op; empty override sha = skip that pin. */
 void ch_stage4b_test_finder_fsub(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                  ch_buf *out);
@@ -376,5 +395,41 @@ void ch_stage4b_test_sound_input_patch(ch_buf *data, ch_buf *rsrc, const char *s
 /* navigation_documents_folder: the wrapper as the op appends it at code offset `base`; `d8_body` is where it goes
  * when the setting is off. */
 void ch_stage4b_test_navigation_documents(uint32_t base, uint32_t d8_body, ch_buf *out);
+
+/* fsdispatch_trailer_guard / _array_guard / _area_guard (which 0, 1, 2) on an FSDispatch data fork; NULL takes the
+ * pinned hash, an empty sha_out_override leaves the result unchecked. *out is initialised here. */
+void ch_stage4b_test_fsd_guard(const ch_buf *fork, int which, const char *sha_in_override,
+                               const char *sha_out_override, ch_buf *out);
+/* processserver_request_checks on a copy of ProcessServer's data fork (obit_interaction already applied). */
+void ch_stage4b_test_processserver_checks(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* nameregistry_message_sizes: the NameRegistryServer data fork in place; NULL overrides = the real pins. */
+void ch_stage4b_test_nreg(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_nreg_code(uint32_t at, uint8_t out[108]);
+/* The server operations of F-73 on a copy of the server's data fork; which: 0 eppcserver_request_checks,
+ * 1 adbserver_request_size, 2 eppcserver_hostproof_repairs, 3 adbserver_hostproof_repairs (2 and 3 take the file
+ * that 0 and 1 leave). NULL overrides = the real pins. */
+void ch_stage4b_test_srv_patch(unsigned which, ch_buf *fork, const char *sha_in_override,
+                               const char *sha_out_override);
+/* the appended words alone, for a code offset base: returns their number; entry[i] is where site i branches */
+uint32_t ch_stage4b_test_srv_code(unsigned which, uint32_t base, uint32_t *words, uint32_t *entry);
+
+/* nvram_server_request_checks and devicemanager_request_checks on a copy of the file's data fork; NULL overrides =
+ * the pins. */
+void ch_stage4b_test_nvram_checks(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+void ch_stage4b_test_dm_checks(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* soundfamily_request_checks on a copy of SoundFamily's data fork (sound_family_output_info already applied). */
+void ch_stage4b_test_soundfamily_checks(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* The F-73 request checks on a copy of a server's data fork: 0 FrameBufferServer, 1 its host-only part (on the
+ * output of 0), 2 NotificationServer, 3 its host-only part; NULL overrides = the real pins, "*" as the output
+ * pin = not checked (made-up forks). */
+void ch_stage4b_test_srvq(ch_buf *fork, int which, const char *sha_in_override, const char *sha_out_override);
+
+/* F-73, SimpleSerialServer and SCSIServer: which = 0 serial, 1 SCSI, 2 serial held, 3 SCSI held, on the server's
+ * data fork. NULL takes the pinned pairs; an empty sha_out_override leaves the result unchecked. */
+void ch_stage4b_test_r4(ch_buf *fork, int which, const char *sha_in_override, const char *sha_out_override);
+/* The appended words of patch `which` at code offset `at`, and its sites with their old and new words. */
+size_t ch_stage4b_test_r4_words(int which, uint32_t at, uint32_t *words, uint32_t site_off[6], uint32_t site_old[6],
+                                uint32_t site_new[6], size_t *n_sites);
 
 #endif /* COPLANDHOST_STAGE4B_TEST_H */

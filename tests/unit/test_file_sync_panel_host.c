@@ -828,19 +828,23 @@ static void test_windows(void)
     fs_draw_window(&gPairs, 1, 0, kFsDone, &c);
     CHECK(gOutside == 0 && strstr(gWords, "12/23/2026  14:05") && strstr(gWords, "Copied: 2  "));
     CHECK(strstr(gWords, "Synchronize Now") && strstr(gWords, "Pairs") && strstr(gWords, "\xC9"));
+    /* the face: behind each of the three buttons and the lines; no fixed grey without a scroll bar */
+    CHECK(gFaceBoxes == 4 && gGreyBoxes == 0);
+    CHECK(strstr(gFaceWords, "File Synchronization\nLast synchronized:\n12/23/2026  14:05\nCopied: 2  "));
     reset_drawn(kFsHeight);
     fs_draw_window(&gPairs, -1, 0, kFsBusy, &c);
     CHECK(gOutside == 0 && strstr(gWords, "Last synchronized:\n\xD1\n") && strstr(gWords, "Synchronizing\xC9"));
     sample_pairs(kFsMaxPairs);
     reset_drawn(kFsHeight);
     fs_draw_window(&gPairs, 7, 4, kFsIdle, &c);
-    CHECK(gOutside == 0);
+    CHECK(gOutside == 0 && gFaceBoxes == 4 && gGreyBoxes == 2); /* the scroll bar's two arrow boxes */
     gRows.count = 0;
     sample_rows();
     CHECK(fs_row(&gRows, 0)->name[1] == 'a' && fs_row(&gRows, 4)->name[1] == 'R');
     reset_drawn(kFsChooseHeight);
     fs_draw_choose(&gRows, 2, 0, (const uint8_t *)"\x0C" "Macintosh HD");
     CHECK(gOutside == 0 && strncmp(gWords, "Up\nMacintosh HD\narchive\n", 24) == 0 && strstr(gWords, "Choose"));
+    CHECK(strcmp(gFaceWords, "Macintosh HD\n") == 0 && gFaceBoxes == 3 && gGreyBoxes == 0);
     reset_drawn(kFsChooseHeight);
     fs_draw_choose(NULL, -1, 0, NULL);
     CHECK(gOutside == 0 && strcmp(gWords, "Up\nVolumes\nCancel\nChoose\n") == 0);

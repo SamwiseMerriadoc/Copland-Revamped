@@ -91,7 +91,19 @@
     "GetKernelProcessInformation": "Kernel",
     "GetAreaFromAddress": "Kernel",
     "GetSystemInformation": "Kernel",
-    "DataToCode": "Kernel"
+    "DataToCode": "Kernel",
+    "LookupServer": "Servers",
+    "RegistryEntryIterateCreate": "NameRegistryLib",
+    "RegistryEntryIterate": "NameRegistryLib",
+    "RegistryEntryIterateDispose": "NameRegistryLib",
+    "RegistryEntryIDInit": "NameRegistryLib",
+    "RegistryCStrEntryLookup": "NameRegistryLib",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "FSPathnameResolve": "FileManager",
+    "FSSpecGetFSObjectRef": "FileManager",
+    "FSObjectRefDispose": "FileManager",
+    "FSObjectIteratorCreate": "FileManager",
+    "FSObjectIteratorDispose": "FileManager"
   },
   "import_stack_words": {
     "CreateArea": 2,
@@ -101,6 +113,7 @@
     "CST_ExceptionHandler",
     "CST_TaskEntry",
     "CST_SwiHandler",
-    "CST_PPCCallback"
+    "CST_PPCCallback",
+    "ISO_SendTask"
   ]
 }

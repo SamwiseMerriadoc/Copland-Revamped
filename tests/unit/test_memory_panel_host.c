@@ -1,6 +1,6 @@
 /*
  * Host test of what "Memory" decides and draws (source/copland/system/memory_panel_logic.h):
- * the megabytes, which files count as paging files, that nothing in the window answers, the disclaimer
+ * the megabytes, which files count as paging files, what answers, the disclaimers
  * and the window.
  *
  * Not run by ctest:
@@ -54,19 +54,39 @@ static void test_text_and_window(void)
     check_disclaimer(lines, kMmBandLines,
                      "The greyed parts of this control panel are nonfunctional placeholder prototypes: "
                      "Paging-File Limit, Disk Cache, RAM Disk. The system services they need are not built yet.");
+    static const char *const limiting[3] = {MM_DISCLAIMER_LINE1, MM_LIMITING_LINE2, MM_LIMITING_LINE3};
+    check_disclaimer(limiting, 3,
+                     "The greyed parts of this control panel are nonfunctional placeholder prototypes: Disk Cache, "
+                     "RAM Disk. The system services they need are not built yet.");
     reset_drawn(kMmHeight);
-    mm_draw_window(&kShown);
+    mm_draw_window(&kShown, 512);
+    CHECK(gOutside == 0 && strstr(gWords, "Paging-File Limit\n512 MB\n") != NULL);
+    CHECK(strstr(gWords, "Paging-File Limit, ") == NULL);
+    /* the label of a working limit is the window's text, and the note stands under it, inside the group */
+    CHECK(strstr(gFaceWords, "Paging-File Limit\n") != NULL);
+    CHECK(strcmp(MM_RESTART_NOTE, "A new paging-file limit is used after a restart.") == 0);
+    CHECK(strstr(gFaceWords, MM_RESTART_NOTE "\n") != NULL);
+    CHECK(kMmNoteBase - 9 >= kMmLimitMid + kSpArrowHigh && kMmNoteBase + 3 <= 172);
+    CHECK(22 + (int)strlen(MM_RESTART_NOTE) * 6 < kSpGroupRight);
+    reset_drawn(kMmHeight);
+    mm_draw_window(&kShown, 0);
+    CHECK(strstr(gWords, "Paging-File Limit\nNo Limit\n") != NULL);
+    reset_drawn(kMmHeight);
+    mm_draw_window(&kShown, -1);
+    CHECK(strstr(gWords, "Paging-File Limit\n") != NULL && strstr(gFaceWords, "Paging-File Limit\n") == NULL);
+    CHECK(strstr(gWords, MM_RESTART_NOTE) == NULL); /* greyed: no note */
     CHECK(gOutside == 0 && gDots == 1); /* the greyed "Off" */
     CHECK(gDotLeft == kMmRamDisk[1].left);
     CHECK(strcmp(gWords, "Memory\nBuilt-in Memory\nPaging File\nSize\n128 MB\n56 MB\nPaging-File Limit\n"
                          "Disk Cache\nCache Size\n\xD1\nRAM Disk\nOn\nOff\n" MM_DISCLAIMER_LINE1
                          "\n" MM_DISCLAIMER_LINE2 "\n" MM_DISCLAIMER_LINE3 "\n" MM_DISCLAIMER_LINE4 "\n") == 0);
+    CHECK(strstr(gFaceWords, "Memory\nSize\n128 MB\n56 MB\n") == gFaceWords && gGreyBoxes == 0);
     CHECK(strstr(gWords, "Virtual") == NULL);
     reset_drawn(kMmHeight);
-    mm_draw_window(&unknown);
+    mm_draw_window(&unknown, -1);
     CHECK(gOutside == 0 && strstr(gWords, "Size\n\xD1\n\xD1\n") != NULL);
     CHECK(kMmHeight < 480 && 298 < kMmHeight - sp_band_height(kMmBandLines));
-    CHECK(strcmp(MM_PAGING_FOLDER + 1, "VM Files") == 0 && MM_PAGING_FOLDER[0] == 8);
+    CHECK(strcmp(&MM_PAGING_FOLDER[1], "VM Files") == 0 && MM_PAGING_FOLDER[0] == 8);
 }
 
 static void test_hits(void)
@@ -74,7 +94,7 @@ static void test_hits(void)
     int answered = 0; /* the sizes, the greyed slider, arrows and radio buttons, and all else */
     for (int v = 0; v < kMmHeight; v++)
         for (int h = 0; h < kSpWidth; h++)
-            answered += mm_hit(h, v) >= 0;
+            answered += mm_hit(h, v, -1) >= 0;
     CHECK(answered == 0);
 }
 
@@ -83,7 +103,7 @@ int main(int argc, char **argv)
     if (argc == 4 && strcmp(argv[1], "--mvg") == 0) {
         if (!preview_open(argv[2], argv[3], kMmHeight))
             return 1;
-        mm_draw_window(&kShown);
+        mm_draw_window(&kShown, 512);
         return fclose(gOut) == 0 ? 0 : 1;
     }
     test_format();

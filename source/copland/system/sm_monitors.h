@@ -172,10 +172,11 @@ static void identify_draw(int i)
     static const Rect all = {0, 0, 80, 80};
     char number[4];
     SetPort(g_id_window[i]);
-    set_back(0xDD);
+    face_back();
     EraseRect(&all);
     grey(0);
     FrameRect(&all);
+    face_ink();
     TextFont(0);
     TextSize(48);
     number[sm_put_dec(number, 0, (uint32_t)i + 1)] = 0;
@@ -205,7 +206,7 @@ static void draw_page_note(int v)
     if (!why)
         return;
     small_font(1);
-    grey(0);
+    face_ink();
     text(216, v, why, 1);
     small_font(0);
 }
@@ -708,7 +709,7 @@ static void draw_card(void)
     group(9, 208, 422, 262, "Video Card");
     small_font(1);
     if (g_card[0]) {
-        grey(0);
+        face_ink();
         MoveTo(20, 224);
         DrawString(g_card);
     } else {
@@ -726,13 +727,13 @@ static void draw_card(void)
             n = sm_put_dec(line, n, (uint32_t)g_card_error_number);
         }
         line[n] = 0;
-        grey(0);
+        face_ink();
         text(268, 224, line, 0);
     }
     if (!g_ngamma) {
         greyed(20, 249, "Gamma: the driver offers no tables.");
     } else if (g_ngamma == 1) {
-        grey(0);
+        face_ink();
         text(20, 249, "Gamma:", 0);
         MoveTo(70, 249);
         DrawString(g_gamma_name[0]); /* the pen stays behind the name */

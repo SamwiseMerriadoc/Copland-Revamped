@@ -204,14 +204,14 @@ static void draw_input(void)
     if (!g_nsources)
         greyed(232, 189, "Source: not offered.");
     if (g_in_meters) {
-        grey(0);
+        face_ink();
         text(232, 217, "Level:", 0);
         draw_meter();
     } else {
         greyed(232, 217, "Level: not offered.");
     }
     small_font(1);
-    grey(0);
+    face_ink();
     MoveTo(232, 254);
     DrawString(g_in_name);
     small_font(0);

@@ -1,0 +1,25 @@
+{
+  "elf": "build/pef/bs_ram_disk.ppc.o",
+  "out_pef": "build/pef/BSRAMDisk.pef",
+  "exports": [
+    "BlockStorageMappingPIOps",
+    "TheDriverDescription"
+  ],
+  "imports": {
+    "BSStoreGetNumComponents": "BlockStorageServer",
+    "BSStoreGetComponent": "BlockStorageServer",
+    "BSGetMappingPIPrivateData": "BlockStorageServer",
+    "BSSetMappingPIPrivateData": "BlockStorageServer",
+    "BSBlockListDescriptorGetExtent": "BlockStorage",
+    "MemListDescriptorDataCopyToMemory": "IOMemoryLists",
+    "MemListDescriptorDataCopyFromMemory": "IOMemoryLists",
+    "RegistryPropertyGet": "NameRegistryLib",
+    "RegistryPropertyCreate": "NameRegistryLib",
+    "PoolAllocateResident": "Pools",
+    "PoolDeallocate": "Pools",
+    "CreateLock": "Synchronization",
+    "DeleteLock": "Synchronization",
+    "BeginLockedSection": "Synchronization",
+    "EndLockedSection": "Synchronization"
+  }
+}

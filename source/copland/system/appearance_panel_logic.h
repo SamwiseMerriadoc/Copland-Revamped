@@ -304,7 +304,7 @@ static void ap_draw_window(const ApList *list, int top, int current, int restart
     sp_group_box(58, kApThemeBottom, "Theme");
     ap_draw_list(list, top, current);
     if (restart) {
-        sp_set(0);
+        sp_face_ink();
         sp_text(kApListLeft, kApNoteBase, AP_RESTART, 0);
     }
     sp_group_box(162, 192, "Colors");

@@ -51,13 +51,49 @@ static int     gSpinning = 1, gStartFails, gStopFails, gReadyAfter, gInquiryFail
 static uint8_t gInquiry[2];
 static uint32_t *gDelayWord;               /* a disk word that the next delay sets to gDelayState */
 static uint32_t gDelayState;
+enum { MEDIUM_BLOCKS = 16 };
+static uint8_t gMedium[MEDIUM_BLOCKS][512];  /* the first blocks of the disk */
+static int     gReads, gBadBlock = -1, gPublished;
+static int     gBadTimes = 1000;           /* how often a read of gBadBlock fails */
+static uint32_t gBlockSize = 512;          /* what D11E4's plug-in reports */
+static int     gDeleted, gDeletedBeforeCreate;
+int32_t RegDeleteProperty(uint32_t transaction, const PMRegRef *entry, const char *name, uint32_t instance)
+{
+    CHECK(transaction == 0 && entry && instance == 0 && strcmp(name, START_DISK_PROPERTY) == 0);
+    gDeleted++;
+    return 0;
+}
+static StartDiskInfo gInfo;
+int32_t RegCreateProperty(uint32_t transaction, const PMRegRef *entry, const char *name, const void *value,
+                          uint32_t size, uint32_t modifiers, void *instance)
+{
+    CHECK(transaction == 0 && entry && !modifiers && instance);
+    CHECK(strcmp(name, START_DISK_PROPERTY) == 0 && size == sizeof gInfo);
+    memcpy(&gInfo, value, sizeof gInfo);
+    gPublished++;
+    gDeletedBeforeCreate = gDeleted > 0;
+    return 0;
+}
 int32_t SCSIExecIOSyncCmd(uint32_t connection, uint32_t data, uint32_t dataLength, uint32_t dataTypeAndCount,
                           uint32_t cdb0, uint32_t cdb1, uint32_t cdb2, uint32_t cdb3, uint32_t cdb4,
                           uint32_t flags, uint32_t ioAndTransfer, uint32_t *result, uint32_t *tag)
 {
     uint32_t op = (cdb0 >> 8) & 0xFFu;
-    (void)data; (void)tag;
+    (void)tag;
     CHECK(connection == 0x1234 && dataTypeAndCount == 1 && ioAndTransfer == 1);
+    if (op == RD_READ10) {               /* not logged: it only reads */
+        (void)data;
+        CHECK((cdb0 >> 16) == 10 && (cdb0 & 0xFFu) == 0x40u && cdb2 == 0x100u && cdb3 == 0 && cdb4 == 0);
+        CHECK(dataLength == RD_SECTOR && flags == RD_FLAGS_IN);
+        gReads++;
+        if (cdb1 >= MEDIUM_BLOCKS || ((int)cdb1 == gBadBlock && gBadTimes-- > 0)) {
+            *result = 0x2u;
+            return 0;
+        }
+        memcpy(gLastRecord->sector, gMedium[cdb1], RD_SECTOR);
+        *result = 0;
+        return 0;
+    }
     CHECK((cdb0 >> 16) == 6 && (cdb0 & 0xFFu) == 0x40u && cdb2 == 0 && cdb3 == 0 && cdb4 == 0);  /* LUN 2 */
     if (op == RD_INQUIRY) {
         uint8_t *answer = gLastRecord->inquiry;
@@ -99,12 +135,23 @@ BSStoreMappingOps RDAppleOps = { { 0, 0, 0, 0 }, gTv, gTv + 1, gTv + 2, gTv + 3,
                                  gTv + 7, gTv + 8, gTv + 9 };
 static uint32_t gAnswer[10];
 static uintptr_t gArgs[6];
+static int gIdentifying(uintptr_t b)
+{
+    return b >= (uintptr_t)gLastRecord && b < (uintptr_t)(gLastRecord + 1);
+}
+
 uint32_t RDCallApple(const void *tv, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e,
                      uintptr_t f)
 {
     static const char letter[10] = { 'E', 'N', 'X', 'I', 'F', 'A', 'G', 'M', 'O', 'C' };
     int op = (int)((const char *)tv - gTv);
     gArgs[0] = a; gArgs[1] = b; gArgs[2] = c; gArgs[3] = d; gArgs[4] = e; gArgs[5] = f;
+    if (op == 8 && gLastRecord && b != (uintptr_t)0 && gIdentifying(b)) {  /* not logged */
+        BSStoreMPIInfo *info = (BSStoreMPIInfo *)b;
+        info->readBlockSize.hi = 0;
+        info->readBlockSize.lo = gBlockSize;
+        return gAnswer[op];
+    }
     note(letter[op]);
     if (op == 3 || op == 4 || op == 7)
         CHECK(gSpinning || gStartFails);
@@ -163,7 +210,7 @@ int32_t CreateTask(uint32_t name, uint32_t process, const void *entry, void *par
 uint32_t CurrentKernelProcessID(void) { return 7; }
 int32_t DelayFor(int32_t duration)
 {
-    CHECK(duration == 500 || duration == 10);
+    CHECK(duration == 500 || duration == 10 || duration == RD_READ_PAUSE_MS);
     gDelayed += duration;
     note('D');
     if (gDelayWord) {                    /* what the power task does meanwhile */
@@ -258,8 +305,152 @@ static int not_watched(const char *log)
            gDisks[0] == 0 && gUsed[0] == 0;
 }
 
+/* ---- what is on the disk -------------------------------------------------------------------------- */
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v;
+}
+
+static void map_entry(int block, const char *type, uint32_t start, uint32_t status)
+{
+    uint8_t *e = gMedium[block];
+    memset(e, 0, 512);
+    e[0] = 'P', e[1] = 'M';
+    put32(e + 4, 3);
+    put32(e + 8, start);
+    strcpy((char *)e + 48, type);
+    put32(e + 0x58, status);
+}
+
+static void volume_at(int block, const char *name, uint32_t folder)
+{
+    uint8_t *m = gMedium[block];
+    memset(m, 0, 512);
+    m[0] = 'B', m[1] = 'D';
+    m[36] = (uint8_t)strlen(name);
+    memcpy(m + 37, name, strlen(name));
+    put32(m + 0x70, folder);
+}
+
+/* A disk as Copland's images are: map, MacOSPrep, HFS at block 8. */
+static void copland_medium(void)
+{
+    memset(gMedium, 0, sizeof gMedium);
+    map_entry(1, "Apple_partition_map", 1, 0x33);
+    map_entry(2, "Apple_MacOSPrep", 5, 0x3F);
+    map_entry(3, "Apple_HFS", 8, 0x37);
+    volume_at(10, "Copland HD", 42);
+}
+
+/* Returns 1 if something was published. */
+static int identified(void)
+{
+    static RDDisk d;
+    memset(&d, 0, sizeof d);
+    d.connection = 0x1234;
+    d.lun = 2;
+    gLastRecord = &d;
+    gPublished = 0;
+    memset(&gInfo, 0, sizeof gInfo);
+    rd_identify(&d);
+    return gPublished;
+}
+
+static int name_is(const char *name)
+{
+    return gInfo.name[0] == strlen(name) && memcmp(gInfo.name + 1, name, strlen(name)) == 0;
+}
+
+static void test_identify(void)
+{
+    copland_medium();
+    CHECK(identified() && gInfo.version == kStartDiskVersion && gInfo.startable == 1 && name_is("Copland HD"));
+    map_entry(2, "Apple_MacOSPrep", 5, 0x37); /* bit 0x08 clear: BootMacOS passes it over */
+    CHECK(identified() && gInfo.startable == 0 && name_is("Copland HD"));
+    copland_medium();
+    map_entry(2, "Apple_Free", 5, 0x3F);
+    CHECK(identified() && gInfo.startable == 0);
+    copland_medium();
+    map_entry(3, "Apple_HFS", 8, 0x33); /* 2ldr refuses it */
+    CHECK(identified() && gInfo.startable == 0 && name_is("Copland HD"));
+    copland_medium();
+    volume_at(10, "Data", 0); /* no system folder */
+    CHECK(identified() && gInfo.startable == 0 && name_is("Data"));
+    /* read, but no volume or no usable name: published as "read, no system" or without the name */
+    copland_medium();
+    gMedium[10][0] = 'H';
+    CHECK(identified() && !gInfo.startable && !gInfo.name[0]);
+    copland_medium();
+    volume_at(10, "", 42);
+    CHECK(identified() && gInfo.startable == 1 && !gInfo.name[0]);
+    copland_medium();
+    gMedium[10][36] = 28;
+    CHECK(identified() && gInfo.startable == 1 && !gInfo.name[0]);
+    memset(gMedium, 0, sizeof gMedium); /* one volume over the whole disk */
+    volume_at(2, "Data", 42);
+    CHECK(identified() && gInfo.startable == 0 && name_is("Data"));
+    memset(gMedium, 0, sizeof gMedium); /* a blank disk */
+    CHECK(identified() && !gInfo.startable && !gInfo.name[0]);
+    gMedium[0][0] = 0x55, gMedium[1][510] = 0xAA; /* another system's format */
+    CHECK(identified() && !gInfo.startable && !gInfo.name[0]);
+    copland_medium(); /* a map longer than is looked at: unknown unless a system was found */
+    put32(gMedium[1] + 4, RD_MAP_ENTRIES + 1);
+    map_entry(2, "Apple_Free", 5, 0);
+    for (int i = 4; i < MEDIUM_BLOCKS; i++)
+        if (i != 10)
+            map_entry(i, "Apple_Free", 0, 0);
+    gBadBlock = -1;
+    CHECK(!identified());
+
+    /* a read is tried three times, with a pause between */
+    copland_medium();
+    gBadBlock = 1, gBadTimes = 1, gLog[0] = 0;
+    CHECK(identified() && gInfo.startable == 1 && logged("D"));
+    gBadTimes = 2;
+    CHECK(identified() && gInfo.startable == 1 && logged("DD"));
+    gBadTimes = 1000, gReads = 0;
+    CHECK(!identified() && gReads == 3 && logged("DD")); /* a dead disk costs three commands */
+    gBadBlock = 10, gReads = 0;
+    CHECK(!identified() && logged("DD"));
+    gBadBlock = -1, gBadTimes = 1000;
+
+    /* only a disk of 512-byte blocks is read */
+    copland_medium();
+    gBlockSize = 2048, gReads = 0;
+    CHECK(!identified() && gReads == 0);
+    gBlockSize = 512;
+    gAnswer[8] = 0xFFFFu; /* GetInfo fails */
+    CHECK(!identified() && gReads == 0);
+    gAnswer[8] = 0;
+    gLog[0] = 0;
+}
+
+/* What an earlier attach of the node left is removed before anything is looked at. */
+static void test_stale_property(void)
+{
+    fresh_priv();
+    gDeleted = 0, gPublished = 0;
+    gPriv[0x46] = 0; /* no medium: nothing new, the old one gone */
+    CHECK(RDInit(store_of(0)) == 0 && gDeleted == 1 && gPublished == 0);
+    fresh_priv();
+    gDeleted = 0;
+    gInquiry[1] = 0x80; /* removable */
+    CHECK(RDInit(store_of(0)) == 0 && gDeleted == 1 && gPublished == 0);
+    gInquiry[1] = 0;
+    copland_medium();
+    gDeleted = 0, gDeletedBeforeCreate = 0;
+    CHECK(RDInit(store_of(0)) == 0 && gPublished == 1 && gDeletedBeforeCreate && gInfo.startable);
+    CHECK(RDCleanup(store_of(0)) == 0 && gLive == 0);
+    memset(gMedium, 0, sizeof gMedium);
+    gTasks = gPorts = gManaged = gRegistrations = 0;
+    gLog[0] = 0;
+}
+
 int main(void)
 {
+    test_identify();
+    test_stale_property();
+    gLog[0] = 0;
     BSStore *store = store_of(0), *other = store_of(1);
     BSErrorList *errors = 0;
     BSStoreMPIInfo *info = 0;

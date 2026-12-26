@@ -570,7 +570,7 @@ done:
 }
 
 int iso_report(const iso_input *in, int n, FILE *out) {
-    int i, t, fail = 0, incomplete = 0, ended = 1;
+    int i, t, fail = 0, incomplete = 0, ended = 1, seven = 0, isolation = 0;
     iso_verdict six = ISO_SKIP;
     int six_found = 0;
     area_list all = { NULL, 0 };
@@ -596,6 +596,7 @@ int iso_report(const iso_input *in, int n, FILE *out) {
         print_kind(log, "CONFIRM", "CONFIRMED FINDINGS (test|address|STANDS|what|area before/probe/area after, at 0, 1 and 5 s)", out);
         print_kind(log, "CHANGED", "CHANGED WHILE TESTING (test|address|area|base|length|what; not failures)", out);
         print_kind(log, "COST", "PROBE COST", out);
+        print_kind(log, "CASE", "SERVER REQUESTS (test|case|verdict|statuses|what was sent: outcome)", out);
         print_kind(log, "NOTE", "NOTES", out);
         if (!log->suite_end) { ended = 0; fprintf(out, "\n  this run did not reach SUITE END\n"); }
     }
@@ -604,9 +605,26 @@ int iso_report(const iso_input *in, int n, FILE *out) {
     if (six_found && six == ISO_SKIP && n > 0) six = compare_load(in, n, six, out);
     apply_load_notes(in, n, &six, &six_found, out);
     fprintf(out, "\nRESULTS over %d run%s\n", n, n == 1 ? "" : "s");
+    /* ISO-7 is a run of its own: it is listed when a run began it, and ISO-1 to ISO-6 are then listed only
+     * when a run has a result of one of them. */
+    for (i = 0; i < n; i++) {
+        int f;
+        size_t k;
+        for (k = 0; k < in[i].log.n; k++)
+            if (strcmp(in[i].log.line[k], "ISO|BEGIN|ISO-7") == 0) seven = 1;
+        (void)iso_log_verdict(&in[i].log, 7, &f);
+        if (f) seven = 1;
+        for (t = 1; t <= 6; t++) {
+            (void)iso_log_verdict(&in[i].log, t, &f);
+            if (f) isolation = 1;
+        }
+    }
+    if (six_found) isolation = 1;
     for (t = 1; t <= ISO_TESTS; t++) {
         int found;
-        iso_verdict v = merged(in, n, t, &found);
+        iso_verdict v;
+        if (t == 7 ? !seven : seven && !isolation) continue;
+        v = merged(in, n, t, &found);
         if (t == 6 && six_found) { v = six; found = 1; }
         fprintf(out, "  ISO-%d %s\n", t, found ? iso_verdict_name(v) : "SKIP (no result)");
         if (found && v == ISO_FAIL) fail = 1;

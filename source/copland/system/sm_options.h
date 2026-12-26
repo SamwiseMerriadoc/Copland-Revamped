@@ -98,6 +98,10 @@ static int maker_loop(void)
         int failed, end = 0;
         if (!WaitNextEvent(0xFFFF, &ev, 6, 0))
             ev.what = 0;
+        if (ev.what == kHighLevelEvent) { /* a quit is only noted: the sheet stays until it is answered */
+            (void)AEProcessAppleEvent(&ev);
+            continue;
+        }
         g_maker.ev = ev;
         if ((failed = ask_maker(5 /* nulMsg */, 0)) != 0)
             return -failed;
@@ -193,7 +197,7 @@ static void run_options(void)
     CloseResFile(ref);
     UseResFile(old);
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     if (g_maker.changed) { /* the options changed a screen: read the monitor, its modes and its card again */
         const char *error = g_card_error;
         int number = g_card_error_number;

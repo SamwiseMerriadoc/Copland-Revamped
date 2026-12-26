@@ -318,8 +318,7 @@ static void map_draw_map(const MapState *s)
 
 static void map_draw_set(int enabled, int pressed)
 {
-    sp_set(0xDD);
-    sp_box(kMapSetTop, kMapSetLeft, kMapSetBottom, kMapSetRight);
+    sp_face_box(kMapSetTop, kMapSetLeft, kMapSetBottom, kMapSetRight);
     if (!enabled) {
         sp_button_off(kMapSetTop, kMapSetLeft, kMapSetBottom, kMapSetRight, "Set");
         return;
@@ -337,9 +336,8 @@ static void map_draw_fields(const MapState *s)
 {
     char words[16];
     int known = map_has_value(s);
-    sp_set(0xDD);
-    sp_box(kMapLatBase - 12, kMapValueLeft, kMapZoneBase + 4, kMapValueLeft + 100);
-    sp_set(0);
+    sp_face_box(kMapLatBase - 12, kMapValueLeft, kMapZoneBase + 4, kMapValueLeft + 100);
+    sp_face_ink();
     map_format_angle(words, s->latitude, 1);
     sp_text(kMapValueLeft, kMapLatBase, known ? words : MAP_NO_VALUE, 0);
     map_format_angle(words, s->longitude, 0);
@@ -357,7 +355,7 @@ static void map_draw_window(const MapState *s)
     sp_header(kMapArt, "Map");
     map_draw_map(s);
     sp_group_box(247, 312, "Location");
-    sp_set(0);
+    sp_face_ink();
     sp_text(22, kMapLatBase, "Latitude", 0);
     sp_text(22, kMapLongBase, "Longitude", 0);
     sp_text(22, kMapZoneBase, "Time Zone", 0);

@@ -442,6 +442,8 @@ class Copland(Machine):
         self.s = None
         self._seen = 0
         self.extra_overrides: dict = {}
+        # the guest target the mouse button was last moved to while click(..., "down") holds it; None = button up
+        self._held: tuple[int, int] | None = None
 
     def boot(self) -> None:
         import copland_stress_env as E
@@ -462,6 +464,7 @@ class Copland(Machine):
         E.RUNTIME_OVERRIDES.update(self.extra_overrides)   # dissection: e.g. capture_halts_after / capture_reads
         self.s = CoplandStressSession(StressEnvConfig(run_name=f"cmp_{self.run_dir.name}", ram_mb=self.ram_mb))
         self._seen = 0                      # event cursor is per session
+        self._held = None                   # a new emulator: no button is down
         src = self.image
         if self.installs:
             src = self.run_dir / "copland_source.img"
@@ -545,6 +548,7 @@ class Copland(Machine):
         self.note(step="set_256_colors", panel="Sounds & Monitors")
 
     def shutdown(self) -> None:
+        self._held = None
         if self.s:
             self.s.save_report({"probe": "compare", "run": self.run_dir.name})
             self.s.close()
@@ -572,7 +576,8 @@ class Copland(Machine):
         +/-100 px around the host pointer, so after an open-loop drag the guest cursor can lie outside that
         window (2026-12-03, MacDraw: ~110 px of vertical drift during the drag); the click then landed far
         from its target. If that fails too, the arrow-shape seek is tried (2026-12-22). Button-down seeks
-        (drag ends) never re-home."""
+        (drag ends) never re-home. Refused while the button is held: see _held_move."""
+        self._refuse_while_held(f"a pointer seek to ({x},{y})")
         method = "diff"
         ok = self.s.seek_pointer(x, y)
         if not ok:
@@ -599,6 +604,22 @@ class Copland(Machine):
             return
         print(f"[compare] pointer seek to ({x},{y}) failed; {what} not done, step INVALID", flush=True)
         raise SeekMissed(f"cursor not found at ({x},{y}) before {what}")
+
+    def _refuse_while_held(self, what: str) -> None:
+        if self._held is not None:
+            raise RuntimeError(f'the mouse button is still held from click{self._held + ("down",)}: {what} is not '
+                               'possible before click(..., "up")')
+
+    def _held_move(self, x: int, y: int) -> None:
+        """With the button held: move from the last held guest target to (x,y) in small, unaccelerated steps,
+        relative to where the host pointer is. No search and no re-homing: home_pointer() would drag the held
+        button across the menu bar, which closes the open menu and opens others, so the choice is lost
+        (2026-12-25)."""
+        hx, hy = self.s.cur_x + x - self._held[0], self.s.cur_y + y - self._held[1]
+        if not (0 <= hx <= 639 and 0 <= hy <= 479):
+            raise RuntimeError(f"held move to ({x},{y}) would take the host pointer out of the window, to ({hx},{hy})")
+        self.s._host_step_to(hx, hy, step=2)
+        self._held = (x, y)
 
     def _arrow_cands(self) -> list:
         """Arrow-cursor tip candidates (tools/s755-reference/ppc/macpoint.py): rows of 1..8 black pixels
@@ -680,6 +701,10 @@ class Copland(Machine):
     def click(self, x: int, y: int, how: str = "click") -> None:
         from copland_stress_env import xdo
         how = how.split("@")[0]   # "@x,y" waypoints are for the PPC reference's seek only
+        # "down" with the button already held moves it (a menu item); "up" releases it; anything else would search
+        # for the cursor or press again while it is held
+        if how not in ("down", "up"):
+            self._refuse_while_held(f"click({x}, {y}, {how!r})")
         if how == "click":
             self._require_seek(x, y, "click")
             xdo(self.s.cfg.display, "mousedown", "1")
@@ -719,12 +744,21 @@ class Copland(Machine):
             xdo(self.s.cfg.display, "click", "--repeat", "2", "--delay", "120", "1")
             self.s.drain(1.0, handle_llnub=True)
         elif how == "down":
-            self._require_seek(x, y, "button down")
-            xdo(self.s.cfg.display, "mousedown", "1")
+            if self._held is None:
+                self._require_seek(x, y, "button down")
+                xdo(self.s.cfg.display, "mousedown", "1")
+                self._held = (x, y)
+            else:
+                self._held_move(x, y)
             self.s.drain(0.5, handle_llnub=True)
         elif how == "up":
-            self.s.seek_pointer(x, y)
+            if self._held is None:
+                self.s.seek_pointer(x, y)
+            elif (x, y) != self._held:
+                self._held_move(x, y)
+                self.s.drain(0.5, handle_llnub=True)
             xdo(self.s.cfg.display, "mouseup", "1")
+            self._held = None
             self.s.drain(0.5, handle_llnub=True)
         else:
             self.s.seek_pointer(x, y)

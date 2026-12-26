@@ -172,14 +172,29 @@ static void test_text_and_window(void)
     CHECK(kDtBandLines == 1); /* and check_disclaimer: the line is the sentence and fits the width */
     check_disclaimer(lines, kDtBandLines, "The greyed parts are nonfunctional placeholder prototypes.");
     reset_drawn(kDtHeight);
-    dt_draw_window(&kShown, kDtMonth, kDtHour);
+    dt_draw_window(&kShown, kDtMonth, kDtHour, -1);
     CHECK(gOutside == 0);
     CHECK(strcmp(gWords, "Date & Time\nCurrent Date\nCurrent Time\n/\n/\n:\n:\n5\n13\n1996\n14\n05\n09\n"
                          "Time Zone\nSet Time Zone\xC9\n\xD1\nMenu Bar Clock\nShow clock in menu bar\n"
                          "Network Time Server\nUse a Network Time Server\nFormats\nDate Formats\xC9\n"
                          "Time Formats\xC9\n" DT_DISCLAIMER "\n") == 0);
+    CHECK(strcmp(gFaceWords, "Date & Time\n/\n/\n:\n:\n" DT_DISCLAIMER "\n") == 0 && gGreyBoxes == 0);
     /* the Formats group ends above the band; the window at its top of 42, with its frame, ends inside 480 */
     CHECK(350 < kDtHeight - sp_band_height(kDtBandLines) && 42 + kDtHeight + 2 <= 478);
+}
+
+/* The clock's box: greyed it answers to nothing; live it answers in its own row and shows a cross. */
+static void test_clock_box(void)
+{
+    CHECK(dt_hit_clock(kDtShowClock.left, kDtShowClock.mid, -1) == -1);
+    CHECK(dt_hit_clock(kDtShowClock.left, kDtShowClock.mid, 0) == 0);
+    CHECK(dt_hit_clock(kDtShowClock.left, kDtUseServer.mid, 1) == -1);
+    reset_drawn(kDtHeight);
+    dt_draw_clock(0, 0);
+    int empty = gBoxes;
+    reset_drawn(kDtHeight);
+    dt_draw_clock(1, 0);
+    CHECK(gBoxes > empty && gOutside == 0);
 }
 
 int main(int argc, char **argv)
@@ -187,7 +202,7 @@ int main(int argc, char **argv)
     if (argc == 4 && strcmp(argv[1], "--mvg") == 0) {
         if (!preview_open(argv[2], argv[3], kDtHeight))
             return 1;
-        dt_draw_window(&kShown, kDtMonth, kDtHour);
+        dt_draw_window(&kShown, kDtMonth, kDtHour, -1);
         return fclose(gOut) == 0 ? 0 : 1;
     }
     test_calendar();
@@ -195,6 +210,7 @@ int main(int argc, char **argv)
     test_steps();
     test_hits();
     test_text_and_window();
+    test_clock_box();
     printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures != 0;
 }

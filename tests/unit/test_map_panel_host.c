@@ -187,6 +187,8 @@ static void test_window(void)
     CHECK(strcmp(gWords, "Map\nLocation\nLatitude\nLongitude\nTime Zone\n\xD1\n\xD1\n\xD1\nSet\nCity\nFind\n"
                          "Add City\xC9\nRemove City\n" MAP_DISCLAIMER_LINE1 "\n" MAP_DISCLAIMER_LINE2 "\n"
                          MAP_DISCLAIMER_LINE3 "\n") == 0);
+    CHECK(gFaceBoxes == 2 && gGreyBoxes == 0); /* the values and "Set" are cleared to the face */
+    CHECK(strstr(gFaceWords, "Map\nLatitude\nLongitude\nTime Zone\n\xD1\n\xD1\n\xD1\n") == gFaceWords);
     CHECK(map_choose(&s, kMapLeft, kMapTop)); /* the marker in a corner stays in the map */
     reset_drawn(kMapHeight);
     map_draw_window(&s);

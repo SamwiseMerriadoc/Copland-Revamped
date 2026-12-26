@@ -12,6 +12,11 @@
  *  5. the theme in use ("Appearance Panel Preferences")
  * It also keeps the session's state (shutdown_state.h) and, when the setting is on and the last session did
  * not end with Shut Down or Restart, starts "Shut Down Warning" once.
+ *  6. mouse tracking, key repeat and Easy Access ("Mouse Preferences", "Keyboard Preferences", "Easy
+ *     Access Preferences"), through our InputDevices library; KeyThresh and KeyRepThresh then say the
+ *     delay and the rate in effect, also with no file, for programs that read them.
+ *  7. the RAM disk ("ramdisk=1" and "ramsize=N" megabytes in "Memory Preferences"), through our library
+ *     "RAMDisk"; its contents do not outlive the restart, so it starts empty.
  * For 1 and 2 a missing file or key means that nothing is done; without a library that part is left out. It
  * never sounds or shows an error.
  *
@@ -162,6 +167,36 @@ static void mouse_and_general_controls(void)
         LMSetCaretTime((uint32_t)ticks);
 }
 
+/* "Mouse", "Keyboard" and "Easy Access": the input settings, for the InputDevices library. */
+#include "input_prefs.h"
+
+extern int32_t InputDevGetSettings(InputSettings *out);
+extern int32_t InputDevSetSettings(const InputSettings *in);
+extern void LMSetKeyThresh(int16_t value);
+extern void LMSetKeyRepThresh(int16_t value);
+
+static void input_settings(void)
+{
+    char buf[128];
+    InputSettings s;
+    int any;
+    if (InputDevGetSettings(&s) != 0)
+        return;
+    int32_t n = load(MP_PREFS_NAME, buf);
+    any = ip_apply_mouse(buf, (int)n, &s);
+    n = load(IP_KEYBOARD_PREFS_NAME, buf);
+    any |= ip_apply_keyboard(buf, (int)n, &s);
+    n = load(IP_EASY_PREFS_NAME, buf);
+    any |= ip_apply_easy(buf, (int)n, &s);
+    int plan = ip_startup_plan(any, &s);
+    if ((plan & kIpSetLibrary) && InputDevSetSettings(&s) != 0)
+        return;
+    if (plan & kIpSetKeys) {
+        LMSetKeyThresh((int16_t)s.repeatDelay);
+        LMSetKeyRepThresh((int16_t)s.repeatRate);
+    }
+}
+
 #include "appearance_theme_files.h"
 
 /* "Appearance": records the theme that the system started with, for the panel to read. */
@@ -204,6 +239,31 @@ static void start_warning(void)
     (void)LaunchApplication(&block);
 }
 
+/* "Memory": the RAM disk, only when its file asks for one; without the library nothing happens. */
+#define RD_PREFS_NAME "\x12" "Memory Preferences"
+static void ram_disk(void)
+{
+    char buf[128];
+    int32_t n = load(RD_PREFS_NAME, buf), mb;
+    uint32_t library = 0;
+    void *main_address = 0, *address = 0;
+    uint8_t class_ = 0, error[256];
+    UniversalProcPtr create;
+
+    if (sp_prefs_value(buf, (int)n, "ramdisk") != 1)
+        return;
+    mb = sp_prefs_value(buf, (int)n, "ramsize");
+    if (mb < 1)
+        return;
+    if (GetSharedLibrary((const uint8_t *)"\x07" "RAMDisk", FOURCC('p', 'w', 'p', 'c'), 1 /* load */, &library,
+                         &main_address, error) != noErr ||
+        FindSymbol(library, (const uint8_t *)"\x08" "RDCreate", &address, &class_) != noErr || !address)
+        return;
+    create = NewRoutineDescriptor(address, 0xF1 /* long f(long), C */, 1 /* PowerPC */);
+    if (create)
+        (void)CallUniversalProc(create, 0xF1, (uint32_t)mb);
+}
+
 void ControlPanelsStartupMain(void)
 {
     for (int i = 0; !finder_runs(); i++) {
@@ -216,7 +276,9 @@ void ControlPanelsStartupMain(void)
     sounds_and_monitors();
     energy();
     mouse_and_general_controls();
+    input_settings();
     theme_in_use();
     if (unclean && shutdown_warning_is_on())
         start_warning();
+    ram_disk();
 }

@@ -1,0 +1,18 @@
+{
+  "elf": "build/pef/control_strip_module_display.ppc.o",
+  "out_pef": "build/pef/ControlStripDisplay.pef",
+  "imports": {
+    "FindFolder": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "GetNextProcess": "InterfaceLib",
+    "GetProcessInformation": "InterfaceLib",
+    "LaunchApplication": "InterfaceLib",
+    "PaintRect": "InterfaceLib",
+    "PBGetCatInfoSync": "InterfaceLib",
+    "RGBForeColor": "InterfaceLib",
+    "SetFrontProcess": "InterfaceLib"
+  },
+  "exports": [
+    "ControlStripModule"
+  ]
+}

@@ -236,7 +236,7 @@ def ensure_xvfb(display: str | None = None) -> subprocess.Popen | None:
         if sock_file.exists():
             sock_file.unlink()
         xproc = subprocess.Popen(
-            ["Xvfb", display, "-screen", "0", "1024x768x24"],
+            ["Xvfb", display, "-screen", "0", "1024x768x24", "-s", "0"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1613,7 +1613,9 @@ class CoplandStressSession:
 
     def press_keys(self, text: str) -> None:
         for ch in text:
-            ks = "space" if ch == " " else ch
+            # xdotool takes keysym names: it drops "@", "." and other punctuation given as the character
+            # itself (XStringToKeysym returns 0 for them). The code point form works for any of them.
+            ks = "space" if ch == " " else ch if ch.isalnum() else f"U{ord(ch):04X}"
             xdo(self.cfg.display, "key", ks)
             time.sleep(0.14)
 

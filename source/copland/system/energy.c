@@ -82,6 +82,7 @@ static int g_active, g_keys;    /* the slider the arrows move; its frame shows o
 
 #define PANEL_KIT_DRAW
 #include "panel_kit.h"
+#include "required_events.h"
 
 /* ---- preferences: written only, for the start-up program ---- */
 static OSErr prefs_spec(FSSpec *spec, Boolean create)
@@ -123,7 +124,7 @@ static void draw_slider(int k, int stop, uint32_t seconds)
     int x = kSliderLeft, y = kSliderY[k], on = enabled(k);
     int length = (k == kEnSleep ? kEnNever : kEnNever - 1) * kEnStopPixels;
     Rect area = {(int16_t)(y - 12), 16, (int16_t)(y + 13), 418};
-    set_back(0xDD);
+    face_back();
     EraseRect(&area);
     if (g_keys && g_active == k) {
         grey(0x55);
@@ -145,7 +146,7 @@ static void draw_slider(int k, int stop, uint32_t seconds)
         PK_THUMB(cx, y, 0, 0xBB, 0x55);
         char words[32];
         en_words(words, seconds);
-        grey(0);
+        face_ink();
         text(kWordsLeft, y + 4, words, 0);
     } else {
         PK_THUMB(cx, y, 0x88, 0xEE, 0xEE);
@@ -164,33 +165,32 @@ static void draw_window(void)
     SetPort(g_window);
     g_one = g_gd && dbw_bits(g_gd) == 1;
     g_mono = g_gd && (dbw_bits(g_gd) < 4 || dbw_is_on(g_gd));
-    set_back(0xDD);
+    face_back();
     EraseRect(&kAll);
     small_font(0);
     draw_art(kArtBulb, 32, 12, 6, 0, 0);
-    grey(0);
+    face_ink();
     text(52, 27, "Energy", 0);
     grey(g_mono ? 0 : 0x88);
     box(43, 0, 44, kWidth);
     grey(0xFF);
     box(44, 0, 45, kWidth);
     if (!g_have) {
-        grey(0);
+        face_ink();
         text(kWidth / 2, 130, "This Mac's power management does not offer these settings.", 1);
         return;
     }
     group(9, 58, 422, 122, "Sleep");
-    grey(0);
+    face_ink();
     text(20, 73, "Put the Mac to sleep whenever it is not used for:", 0);
     small_font(1);
-    grey(0);
+    face_ink();
     for (int i = 0; i < kEnStops; i++)
         text(kSliderLeft + i * kEnStopPixels, 112, mark[i], 1);
     text(20, 254, "Any key wakes the Mac. Open documents stay as they are.", 0);
     small_font(0);
     draw_sliders();
-    grey(0);
-    set_back(0xDD); /* the controls fill with the background colour */
+    face_back(); /* the controls erase with the face and keep their own colours */
     DrawControls(g_window);
 }
 
@@ -204,7 +204,7 @@ static void redraw(void)
 static void set_checks(void)
 {
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     for (int i = 0; i < 2; i++)
         SetControlValue(g_check[i], (int16_t)(g_times.seconds[i + 1] != 0));
     if (!enabled(g_active))
@@ -260,7 +260,7 @@ static void click(uint32_t global)
 {
     uint32_t where = global;
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     GlobalToLocal(&where);
     int v = (int16_t)(where >> 16), h = (int16_t)where;
     ControlRef c = 0;
@@ -340,6 +340,8 @@ static void handle(EventRecord *ev)
         BeginUpdate(g_window);
         draw_window();
         EndUpdate(g_window);
+    } else if (ev->what == kHighLevelEvent) {
+        (void)AEProcessAppleEvent(ev);
     }
 }
 
@@ -354,6 +356,8 @@ void EnergyMain(void)
     InitDialogs(0);
     InitCursor();
     FlushEvents(0xFFFF, 0);
+    install_handler(FOURCC('o', 'a', 'p', 'p'), open_proc);
+    install_handler(FOURCC('q', 'u', 'i', 't'), quit_proc);
 
     g_have = en_power_open(&g_power);
     if (g_have)
@@ -366,7 +370,7 @@ void EnergyMain(void)
     if (!g_window)
         return;
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     if (g_have) {
         g_check[0] = NewControl(g_window, &kCheck[0], (const uint8_t *)"\x1D" "Separate time for the display", 1,
                                 0, 0, 1, kCheckProc, 0);

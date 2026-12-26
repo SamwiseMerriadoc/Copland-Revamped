@@ -19,6 +19,13 @@
  * Defaults when the file is absent: debugger off, crash log on (end-user images). The file format is
  * shared with debugger_switch.c: lines "nub=0|1" and "log=0|1"; anything else is ignored.
  * Cancel in the confirmation returns to the panel without saving; Cancel in the panel quits.
+ *
+ * Shut Down: the program answers the quit event as Cancel would, from either dialog, and saves nothing.
+ * It runs its dialogs with an event loop of its own (wait_item): D11E4's ModalDialog asks GetNextEvent
+ * with the mask 0x817E, which leaves the high-level events out, so neither it nor a filter of its ever
+ * sees the quit event (read in the "Dialogs" library, 2026-12-25).
+ *
+ * tests/unit/test_power_debugger_host.c builds this file with fake calls.
  * --------------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 
@@ -38,6 +45,13 @@ typedef struct {
     int16_t vRefNum;
     uint8_t rest[68];
 } FSSpec;
+#pragma pack(push, 2)
+typedef struct {
+    uint16_t what;
+    uint32_t message, when, where; /* where: v in the high word */
+    uint16_t modifiers;
+} EventRecord;
+#pragma pack(pop)
 
 enum { noErr = 0, fnfErr = -43, dupFNErr = -48 };
 enum { fsRdPerm = 1, fsRdWrPerm = 3 };
@@ -58,7 +72,15 @@ extern DialogRef NewDialog(void *storage, const Rect *bounds, ConstStr255Param t
                            Handle items); /* 9th argument on the stack: "import_stack_words" */
 extern OSErr SetDialogDefaultItem(DialogRef d, int16_t item);
 extern OSErr SetDialogCancelItem(DialogRef d, int16_t item);
-extern void ModalDialog(UniversalProcPtr filter, int16_t *itemHit);
+extern Boolean WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *mouseRgn);
+extern Boolean IsDialogEvent(const EventRecord *event);
+extern Boolean DialogSelect(const EventRecord *event, DialogRef *d, int16_t *item);
+extern int16_t FindWindow(uint32_t where, WindowRef *window);
+extern void DragWindow(WindowRef window, uint32_t where, const Rect *limit);
+extern int32_t MenuSelect(uint32_t where);
+extern void HiliteMenu(int16_t menu);
+extern void SysBeep(int16_t duration);
+extern UniversalProcPtr NewRoutineDescriptor(void *proc, uint32_t procInfo, int8_t isa);
 extern void GetDialogItem(DialogRef d, int16_t item, int16_t *type, Handle *h, Rect *box);
 extern void DisposeDialog(DialogRef d);
 extern int16_t GetControlValue(ControlRef c);
@@ -199,6 +221,56 @@ static DialogRef open_dialog(const uint8_t *ditl, uint32_t len, int16_t count, i
 enum { kSave = 1, kCancel = 2, kNubBox = 3, kLogBox = 5 };
 enum { kButton = 4, kCheckBox = 5, kStaticText = 8, kIcon = 32, kDisabled = 0x80 };
 
+/* ---- events ---- */
+static int g_quit;
+#include "required_events.h"
+
+/* ModalDialog's place: the dialog's events until one of its items is hit, or kCancel once the quit event
+ * has come. Return and Enter are item 1, Escape and Command-period item 2, as with ModalDialog. */
+static int16_t wait_item(DialogRef d)
+{
+    while (!g_quit) {
+        EventRecord ev;
+        DialogRef hit_dialog = 0;
+        int16_t item = 0;
+        (void)WaitNextEvent(0xFFFF, &ev, 30, 0);
+        if (ev.what == kHighLevelEvent) {
+            (void)AEProcessAppleEvent(&ev);
+            continue;
+        }
+        if (ev.what == 3 || ev.what == 5) { /* keyDown, autoKey */
+            uint8_t c = (uint8_t)ev.message;
+            if (c == 13 || c == 3)
+                return kSave;
+            if (c == 27 || ((ev.modifiers & 0x0100u) && c == '.'))
+                return kCancel;
+            continue;
+        }
+        if (ev.what == 1) { /* mouseDown */
+            WindowRef w = 0;
+            int16_t part = FindWindow(ev.where, &w);
+            if (part == 1) { /* inMenuBar: the system's menus */
+                (void)MenuSelect(ev.where);
+                HiliteMenu(0);
+                continue;
+            }
+            if (w != (WindowRef)d) {
+                SysBeep(1);
+                continue;
+            }
+            if (part == 4) { /* inDrag */
+                static const Rect limit = {-32000, -32000, 32000, 32000};
+                DragWindow(w, ev.where, &limit);
+                continue;
+            }
+        }
+        /* updates of either dialog, clicks in this one */
+        if (IsDialogEvent(&ev) && DialogSelect(&ev, &hit_dialog, &item) && hit_dialog == d)
+            return item;
+    }
+    return kCancel;
+}
+
 /* "Are you sure?" -- returns 1 for "Yes, Save", 0 for "Cancel". */
 static int confirm_save(Boolean nubOn)
 {
@@ -220,7 +292,7 @@ static int confirm_save(Boolean nubOn)
         return 0;
     int16_t hit = 0;
     do {
-        ModalDialog(0, &hit);
+        hit = wait_item(d);
     } while (hit != kSave && hit != kCancel);
     DisposeDialog(d);
     return hit == kSave;
@@ -243,6 +315,8 @@ void PowerDebuggerMain(void)
     InitDialogs(0);
     InitCursor();
     FlushEvents(0xFFFF, 0);
+    install_handler(FOURCC('o', 'a', 'p', 'p'), open_proc);
+    install_handler(FOURCC('q', 'u', 'i', 't'), quit_proc);
     read_settings(&s);
 
     at = text_item(ditl, at, H - 34, W - 92, H - 14, W - 20, kButton, "Save");
@@ -272,7 +346,7 @@ void PowerDebuggerMain(void)
     SetControlValue(log, s.log);
 
     for (;;) {
-        ModalDialog(0, &hit);
+        hit = wait_item(d);
         if (hit == kNubBox || hit == kLogBox) {
             ControlRef c = hit == kNubBox ? nub : log;
             SetControlValue(c, (int16_t)!GetControlValue(c));

@@ -135,15 +135,15 @@ static void test_mouse(void)
 {
     usb_hid_reset(&hid);
     mouse(0, 3, 0);
-    IS("M(196608,0) ");                                 /* below 4: as it is */
+    IS("M(196608,0) ");                                 /* one count, one pixel */
     mouse(0, -2, 1);
     IS("M(-131072,65536) ");
-    mouse(0, 8, 0);                                     /* 2 - 4/8 = 1.5 */
-    IS("M(786432,0) ");
-    mouse(0, 0, -16);                                   /* 2 - 4/16 = 1.75 */
-    IS("M(0,-1835008) ");
-    mouse(0, -128, -128);                               /* m = 192: 2 - 4/192 */
-    IS("M(-16602496,-16602496) ");
+    mouse(0, 8, 0);                                     /* no speed-up here: the library's */
+    IS("M(524288,0) ");
+    mouse(0, 0, -16);
+    IS("M(0,-1048576) ");
+    mouse(0, -128, -128);
+    IS("M(-8388608,-8388608) ");
     mouse(1, 0, 0);
     IS("B1 ");
     mouse(3, 0, 0);
@@ -243,14 +243,14 @@ static void test_edges(void)
     }
     CHECK(hid.head < USB_HID_RING);
 
-    mouse(0, 6, 0);                                     /* 2 - 4/6 */
-    IS("M(524292,0) ");
-    mouse(0, 8, 8);                                     /* m = 12, not 16: 2 - 4/12 */
-    IS("M(873816,873816) ");
-    mouse(0, 8, 6);                                     /* the larger and half the smaller: m = 11 */
-    IS("M(857928,643446) ");
+    mouse(0, 6, 0);                                     /* both directions as they came */
+    IS("M(393216,0) ");
+    mouse(0, 8, 8);
+    IS("M(524288,524288) ");
+    mouse(0, 8, 6);
+    IS("M(524288,393216) ");
     mouse(0, 6, 8);
-    IS("M(643446,857928) ");
+    IS("M(393216,524288) ");
 }
 
 int main(void)

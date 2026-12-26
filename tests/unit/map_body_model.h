@@ -163,7 +163,7 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
         case 12: c->r[d] = c->r[a] + simm; break;                       /* addic */
         case 13: c->r[d] = c->r[a] + simm; record = 1; break;           /* addic. */
         case 14: c->r[d] = (a ? c->r[a] : 0u) + simm; break;            /* addi / li */
-        case 15: c->r[d] = (a ? c->r[a] : 0u) + (uimm << 16); break;    /* addis / lis */
+        case 15: c->r[d] = (a ? c->r[a] : 0u) + (uimm << 16); break;  /* addis / lis */
         case 16: case 18: {                                             /* bc / b, relative */
             uint32_t disp;
             int take = 1;
@@ -227,6 +227,7 @@ static uint32_t ppc_run(ppc_cpu *c, uint32_t pc)
             case 279: c->r[d] = ppc_load(c, x, 2); break;               /* lhzx */
             case 10: case 266: c->r[d] = c->r[a] + c->r[b]; break;      /* addc, add */
             case 8: case 40: c->r[d] = c->r[b] - c->r[a]; break;        /* subfc (carry unused), subf */
+        case 28: c->r[a] = c->r[d] & c->r[b]; break;                /* and */
             case 124: c->r[a] = ~(c->r[d] | c->r[b]); break;            /* nor / not */
             case 824:                                                   /* srawi */
                 c->r[a] = (c->r[d] >> b) | ((c->r[d] & 0x80000000u) && b ? ~(0xFFFFFFFFu >> b) : 0u);

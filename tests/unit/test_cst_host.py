@@ -246,6 +246,96 @@ class RunRetentionTests(unittest.TestCase):
         self.assertTrue((sr / "scratch.img").exists())
         self.assertIsNone(self.E.retain_disk(sr / "missing.img", True))
 
+class HeldButtonTests(unittest.TestCase):
+    """machines.Copland.click while the button is held (2026-12-25): a fake session records every call; the fake
+    guest cursor sits at the host pointer plus a fixed drift, as under DingusPPC."""
+
+    DRIFT = (15, 23)
+
+    def setUp(self):
+        import tempfile
+        import types
+        sys.path.insert(0, str(REPO / "tests/b3_native_reference/compare"))
+        sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+        import copland_stress_env as E
+        import machines
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.calls = calls = []
+        drift = self.DRIFT
+
+        class Session:
+            cfg = types.SimpleNamespace(display=":none")
+            cur_x = cur_y = 0
+
+            def seek_pointer(s, x, y):
+                calls.append(("seek", x, y))
+                s.cur_x, s.cur_y = x - drift[0], y - drift[1]
+                return True
+
+            def home_pointer(s):
+                calls.append(("home",))
+
+            def _host_step_to(s, x, y, step=2):
+                calls.append(("step", x, y, step))
+                s.cur_x, s.cur_y = x, y
+
+            def drain(s, *a, **k):
+                pass
+
+            def save_report(s, *a):
+                pass
+
+            def close(s):
+                pass
+
+        def xdo(display, *args):
+            calls.append((args[0], self.m.s.cur_x + drift[0], self.m.s.cur_y + drift[1]))
+
+        saved = E.xdo
+        E.xdo = xdo
+        self.addCleanup(setattr, E, "xdo", saved)
+        self.m = machines.Copland(Path(td.name), Path(td.name) / "none.img")
+        self.m.s = Session()
+
+    def test_menu_choice_never_searches_while_held(self):
+        self.m.click(182, 40, "down")
+        self.m.click(200, 148, "down")          # move to the item
+        self.m.click(200, 148, "up")            # release where it is
+        self.assertEqual(self.calls, [("seek", 182, 40), ("mousedown", 182, 40),
+                                      ("step", 185, 125, 2), ("mouseup", 200, 148)])
+
+    def test_up_elsewhere_moves_relative_then_releases(self):
+        self.m.click(322, 97, "down")
+        self.m.click(252, 144, "up")
+        self.assertEqual(self.calls, [("seek", 322, 97), ("mousedown", 322, 97),
+                                      ("step", 237, 121, 2), ("mouseup", 252, 144)])
+        del self.calls[:]
+        self.m.click(100, 100)                  # released: a click searches again
+        self.assertEqual(self.calls[0], ("seek", 100, 100))
+
+    def test_up_without_down_searches_as_before(self):
+        self.m.click(52, 40, "up")
+        self.assertEqual(self.calls, [("seek", 52, 40), ("mouseup", 52, 40)])
+
+    def test_other_steps_are_refused_while_held(self):
+        self.m.click(52, 40, "down")
+        del self.calls[:]
+        for how in ("click", "double", "arrow", "home", "move"):
+            with self.assertRaisesRegex(RuntimeError, "still held"):
+                self.m.click(300, 300, how)
+        with self.assertRaisesRegex(RuntimeError, "still held"):
+            self.m.drag(1, 40, 2, 40)
+        with self.assertRaisesRegex(RuntimeError, "still held"):
+            self.m._seek(300, 300)
+        with self.assertRaisesRegex(RuntimeError, "out of the window"):
+            self.m.click(0, 0, "up")
+        self.assertEqual(self.calls, [])
+        self.m.shutdown()                       # ends the hold with the emulator
+        self.m.click(100, 100)
+        self.assertEqual(self.calls[0], ("seek", 100, 100))
+
+
 class ParallelEmulatorTests(unittest.TestCase):
     """Parallel emulators (2026-12-21): display from COPLAND_EMU_DISPLAY, unique run directories, exact Xvfb match."""
 

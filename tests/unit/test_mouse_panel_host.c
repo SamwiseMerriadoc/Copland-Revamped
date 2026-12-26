@@ -76,6 +76,8 @@ static void test_text_and_window(void)
     CHECK(gOutside == 0 && gDots == 1);
     CHECK(strcmp(gWords, "Mouse\nMouse Tracking\nSlow\nFast\nDouble-Click Speed\nSlow\nMedium\nFast\n"
                          MP_DISCLAIMER_LINE1 "\n" MP_DISCLAIMER_LINE2 "\n" MP_DISCLAIMER_LINE3 "\n") == 0);
+    CHECK(strcmp(gFaceWords, "Mouse\nSlow\nMedium\nFast\n" MP_DISCLAIMER_LINE1 "\n" MP_DISCLAIMER_LINE2
+                             "\n" MP_DISCLAIMER_LINE3 "\n") == 0 && gGreyBoxes == 0);
     CHECK(kMpHeight < 480 && kMpRadios[0].mid + kSpHitHalf < kMpHeight - sp_band_height(kMpBandLines));
 }
 

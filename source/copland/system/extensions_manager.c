@@ -125,6 +125,11 @@ static int em_mono(void)
     return g_mono;
 }
 
+static void em_face_ink(void)
+{
+    face_ink();
+}
+
 static void em_box(int top, int left, int bottom, int right)
 {
     box(top, left, bottom, right);
@@ -352,7 +357,7 @@ static void draw_window(void)
     SetPort(g_window);
     g_one = g_gd && dbw_bits(g_gd) == 1;
     g_mono = g_gd && (dbw_bits(g_gd) < 4 || dbw_is_on(g_gd));
-    set_back(0xDD);
+    face_back();
     EraseRect(&kAll);
     em_draw_window(g_list, g_top);
 }
@@ -360,7 +365,7 @@ static void draw_window(void)
 static void draw_list(void)
 {
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     em_draw_list(g_list, g_top);
 }
 
@@ -415,7 +420,7 @@ static void track_button(void)
     Point p;
     int inside = 1;
     small_font(0);
-    set_back(0xDD);
+    face_back();
     em_draw_button(1);
     while (StillDown()) {
         GetMouse(&p);

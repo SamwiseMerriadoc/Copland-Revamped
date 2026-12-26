@@ -45,7 +45,7 @@ static uint32_t sp_panel_state(void)
 
 static void sp_panel_draw(void)
 {
-    sp_set(0);
+    sp_face_ink();
     sp_text(24, 32, "Your computer was not shut down properly.", 0);
     sp_text(24, 52, "To turn it off, use Shut Down in the Finder.", 0);
     draw_ok(0);

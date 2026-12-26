@@ -5,7 +5,8 @@
  *   1. plain text helpers, also for host tests;
  *   2. with PANEL_KIT_TOOLBOX defined: the Toolbox types and calls every panel uses;
  *   3. with PANEL_KIT_DRAW defined: the drawing and the menus. The includer has g_mono (fewer than 4 bits)
- *      and g_one (a 1-bit screen) before it.
+ *      and g_one (a 1-bit screen) before it. A window's face and the words on it follow the theme
+ *      (face_back, face_ink, face_box): such a program also imports from the "Appearance" library.
  * --------------------------------------------------------------------------------------------------- */
 #ifndef COPLAND_PANEL_KIT_H
 #define COPLAND_PANEL_KIT_H
@@ -207,6 +208,14 @@ static const uint8_t kPalette[12][3] = {{0, 0, 0},       {0, 0, 0},       {255, 
                                         {170, 170, 170}, {102, 102, 102}, {255, 238, 34},  {221, 153, 0},
                                         {204, 0, 0},     {51, 68, 187},   {153, 170, 238}, {34, 153, 68}};
 
+/* Appearance (Appearance.h): the theme's pattern and colours. A pattern is the system's: it is never
+ * disposed of and never changed. Its first word is patType. */
+extern int32_t GetThemePixPat(int16_t index, int16_t ***pixPat);
+extern int32_t GetThemeColor(int16_t index, RGBColor *color);
+extern void BackPixPat(int16_t **pixPat);
+extern void BackPat(const uint8_t *pattern);
+enum { kPkFacePattern = 24, kPkFaceTextColor = 27 }; /* the active modeless dialog's background and text */
+
 static RGBColor g_fore;                                   /* the colour box() and frame() paint with */
 static RGBColor g_back = {0xFFFF, 0xFFFF, 0xFFFF};        /* the background: erasing, text, controls */
 
@@ -236,6 +245,44 @@ static void set_back(int level)
         level = 255;
     g_back.red = g_back.green = g_back.blue = (uint16_t)(level * 257);
     RGBBackColor(&g_back);
+}
+
+/* The background of the window's face, for the current port: what EraseRect paints and the controls erase
+ * with. With at least 4 bits it is the theme's pattern and the background colour is white, so that the system
+ * draws its controls (CopyBits, which colourizes) in their own colours; else, and if the theme gives no
+ * pattern, plain grey DDDDDD. A pattern of patType 0 is not taken: QuickDraw disposes of such a one when the
+ * port's pattern is replaced or the port is closed, and BackPat writes over it. The fore colour is left
+ * black, since CopyBits colourizes with that one too. */
+static void face_back(void)
+{
+    static const uint8_t plain[8] = {0};
+    int16_t **pattern = 0;
+    grey(0);
+    if (!g_mono && GetThemePixPat(kPkFacePattern, &pattern) == 0 && pattern && *pattern && **pattern != 0) {
+        BackPixPat(pattern);
+        set_back(0xFF);
+        return;
+    }
+    BackPat(plain);
+    set_back(0xDD);
+}
+
+/* The colour of words written straight on the window's face: the theme's, else black. */
+static void face_ink(void)
+{
+    RGBColor c;
+    if (!g_mono && GetThemeColor(kPkFaceTextColor, &c) == 0)
+        set_fore(&c);
+    else
+        grey(0);
+}
+
+/* Shows the window's face again in part of the window. */
+static inline void face_box(int top, int left, int bottom, int right)
+{
+    Rect r = {(int16_t)top, (int16_t)left, (int16_t)bottom, (int16_t)right};
+    face_back();
+    EraseRect(&r);
 }
 
 /* Solid painting is done with the background set to the same colour. With 4 grays or 4 colours QuickDraw
@@ -318,11 +365,12 @@ static void group(int left, int top, int right, int bottom, const char *title)
     }
     p[0] = (uint8_t)n;
     Rect gap = {(int16_t)top, (int16_t)(left + 8), (int16_t)(top + 2), (int16_t)(left + 14 + StringWidth(p))};
-    set_back(0xDD);
+    face_back();
     EraseRect(&gap);
-    grey(0);
+    face_ink();
     MoveTo((int16_t)(left + 11), (int16_t)(top + 5));
     DrawString(p);
+    grey(0);
 }
 
 static void make_menus(void)

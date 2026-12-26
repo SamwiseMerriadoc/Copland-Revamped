@@ -22,7 +22,9 @@
     "DelayFor": "Kernel",
     "PMManageDeviceState": "Power",
     "PMStopManaging": "Power",
-    "SCSIExecIOSyncCmd": "SCSIKernel"
+    "SCSIExecIOSyncCmd": "SCSIKernel",
+    "RegCreateProperty": "NameRegistryLib",
+    "RegDeleteProperty": "NameRegistryLib"
   },
   "data_imports": [
     "RDAppleOps"

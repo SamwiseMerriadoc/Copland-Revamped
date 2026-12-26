@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include "iso_core.h"
 
-#define ISO_TESTS 6
+#define ISO_TESTS 7
 #define ISO_MAX_INPUTS 8
 
 typedef struct {
@@ -36,7 +36,7 @@ int iso_log_add(iso_log *log, const char *text, size_t len);
 void iso_log_free(iso_log *log);
 /* Copies field k (0 = "ISO") of a '|' separated record into out; 0 when there is no such field. */
 int iso_field(const char *record, int k, char *out, size_t cap);
-/* The verdict one run recorded for ISO-<t> (1..6); *found 0 when there is none. A FAIL finding wins. */
+/* The verdict one run recorded for ISO-<t> (1..7); *found 0 when there is none. A FAIL finding wins. */
 iso_verdict iso_log_verdict(const iso_log *log, int t, int *found);
 /* Fills meta from a cst_report.json; meta->present stays 0 when text is not one. */
 void iso_meta_read(iso_meta *meta, const char *text, size_t len);

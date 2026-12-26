@@ -1,7 +1,7 @@
 /*
  * Host test of the InputDevices library (source/copland/system/input_devices_library.c), compiled as
  * it is against a fake kernel, registry and clock: the message of every call, the results passed
- * through, and the user activity notice.
+ * through, the user activity notice, and the filter's path: repeat, the reader task, the settings.
  */
 #ifdef _MSC_VER
 /* function address as data pointer */
@@ -11,7 +11,22 @@
 #include <stdio.h>
 #include <string.h>
 
+/* a message carries 32 bits: the fake server finds the buffer of a call here */
+static void *gBuffers[8];
+static unsigned gBufferCount;
+static unsigned address_of(void *p);
+#define ID_ADDRESS(p) address_of((void *)(p))
+
 #include "../../source/copland/system/input_devices_library.c"
+
+static unsigned address_of(void *p)
+{
+    uintptr_t n = (uintptr_t)p;
+    if (n < 0x10000u)
+        return (unsigned)n; /* the made-up addresses of the message tests */
+    gBuffers[gBufferCount % 8] = p;
+    return 0x10000u + gBufferCount++ % 8;
+}
 
 static int gChecks, gFailures;
 #define CHECK(x) do { gChecks++; if (!(x)) { gFailures++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
@@ -20,6 +35,12 @@ static IDMessage gMessage;
 static int       gSends, gDebugStrs, gAsserts, gClocks, gServerLookups, gPowerLookups, gNotices;
 static OSStatus  gSendResult, gNoticeResult, gServerError, gPowerEntryError, gPowerPropertyError;
 static uint32_t  gReply[2], gTicks, gQueueId, gNoticedQueue;
+
+static uint32_t gRecords, gRecordBytes[25];
+static int gNoTimeLimit, gServerAt;
+static const OSStatus *gServerResults;
+static void (*gOnGet)(void);                 /* what another task does while a GetEvents call is blocked */
+static uint32_t gQueueNotices[64];           /* notices of the filter's own queues, by queue - 1000 */
 
 void DebugStr(const char *message)
 {
@@ -43,6 +64,20 @@ OSStatus SendMessageSync(uint32_t object, uint32_t type, const void *contents, u
     memcpy(&gMessage, contents, sizeof gMessage);
     if (reply)
         memcpy(reply, gReply, sizeof gReply);
+    if (gMessage.selector == kGetEvents && gMessage.word[3] >= 0x10000u && gRecords) {
+        CHECK(gMessage.word[1] == 0x7FFFFFFFu || !gNoTimeLimit); /* the server never gets a time limit */
+        memcpy(gBuffers[(gMessage.word[3] - 0x10000u) % 8], gRecordBytes, gMessage.word[2]);
+    }
+    if (gMessage.selector == kGetEvents && gOnGet) {
+        void (*on)(void) = gOnGet;
+        OSStatus err;
+        gOnGet = 0;
+        on();
+        err = gServerResults && gServerAt < 4 ? gServerResults[gServerAt++] : gSendResult;
+        return err;
+    }
+    if (gServerResults && gServerAt < 4)
+        return gServerResults[gServerAt++];
     gSends++;
     return gSendResult;
 }
@@ -61,9 +96,13 @@ OSStatus RegLookupEntry(uint32_t txn, const IDRegRef *root, const char *path, ID
     return gServerError;
 }
 
+static int read_settings_property(const char *name, void *value, uint32_t *size);
+
 OSStatus RegGetProperty(uint32_t txn, const IDRegRef *entry, const char *name, uint32_t instance, void *value,
                         uint32_t *size)
 {
+    if (!strcmp(name, "InputSettings"))
+        return read_settings_property(name, value, size);
     CHECK(txn == 0 && instance == 0 && *size == 4);
     if (entry->word[0]) {
         CHECK(!strcmp(name, "user-activity"));
@@ -90,15 +129,315 @@ uint32_t AbsoluteToTicks(uint32_t hi, uint32_t lo)
 
 OSStatus NotifyKernelQueue(uint32_t queue, void *p1, void *p2, void *p3)
 {
+    if (queue > 1000) { /* the filter's own queues */
+        gQueueNotices[(queue - 1000u) % 64]++;
+        return 0;
+    }
     CHECK(p1 == (void *)7 && p2 == 0 && p3 == 0);
     gNoticedQueue = queue;
     gNotices++;
     return gNoticeResult;
 }
 
+/* ---- the parts the filter needs ----------------------------------------------------------------- */
+static uint8_t  gSettings[kIsBytes];
+static int      gHaveSettings, gTasks, gWaits, gQueues, gTaskFails;
+static int32_t  gLastWait;
+static void   (*gOnWait)(uint32_t queue, int32_t timeOut);
+static OSStatus gWaitResult;
+
+int32_t RegSetProperty(uint32_t txn, const IsRegRef *entry, const char *name, uint32_t instance, const void *value,
+                       uint32_t size)
+{
+    (void)txn; (void)entry; (void)name; (void)instance;
+    if (!gHaveSettings)
+        return -2547;
+    memcpy(gSettings, value, size);
+    return 0;
+}
+
+int32_t RegCreateProperty(uint32_t txn, const IsRegRef *entry, const char *name, const void *value, uint32_t size,
+                          uint32_t options, void *instance)
+{
+    (void)txn; (void)entry; (void)name; (void)options; (void)instance;
+    memcpy(gSettings, value, size);
+    gHaveSettings = 1;
+    return 0;
+}
+
+int32_t FixMul(int32_t a, int32_t b)
+{
+    return (int32_t)(((int64_t)a * b) / 0x10000);
+}
+
+int32_t FixDiv(int32_t a, int32_t b)
+{
+    return (int32_t)(((int64_t)a * 0x10000) / b);
+}
+
+OSStatus CreateTask(uint32_t name, uint32_t process, const void *entry, void *parameter, void *stack,
+                    uint32_t stackSize, const void *notification, uint32_t options, uint32_t *task)
+{
+    (void)name; (void)parameter; (void)stack; (void)notification; (void)options;
+    CHECK(process == 9 && entry != 0 && stackSize >= 0x1000);
+    *task = 5;
+    gTasks++;
+    return gTaskFails ? -1 : 0;
+}
+
+uint32_t CurrentKernelProcessID(void)
+{
+    return 9;
+}
+
+OSStatus CreateKernelQueue(uint32_t options, uint32_t *queue)
+{
+    (void)options;
+    *queue = 1000u + (uint32_t)++gQueues;
+    return 0;
+}
+
+OSStatus DeleteKernelQueue(uint32_t queue)
+{
+    CHECK(queue > 1000);
+    return 0;
+}
+
+OSStatus WaitOnKernelQueue(uint32_t queue, void **p1, void **p2, void **p3, int32_t timeOut)
+{
+    *p1 = *p2 = *p3 = 0;
+    gWaits++;
+    gLastWait = timeOut;
+    if (gOnWait)
+        gOnWait(queue, timeOut);
+    return gWaitResult;
+}
+
+OSStatus CreateLock(IDLock *lock, uint32_t options)
+{
+    (void)options;
+    lock->word[0] = 1;
+    return 0;
+}
+
+static int gLocked;
+
+OSStatus BeginLockedSection(IDLock *lock)
+{
+    CHECK(lock->word[0] == 1 && !gLocked);
+    gLocked = 1;
+    return 0;
+}
+
+OSStatus EndLockedSection(IDLock *lock)
+{
+    CHECK(lock->word[0] == 1 && gLocked);
+    gLocked = 0;
+    return 0;
+}
+
 #define PTR(n) ((void *)(uintptr_t)(n))
 #define MESSAGE(s, a, b, c, d) CHECK(gMessage.selector == (s) && gMessage.word[0] == (a) && \
     gMessage.word[1] == (b) && gMessage.word[2] == (c) && gMessage.word[3] == (d))
+
+static int read_settings_property(const char *name, void *value, uint32_t *size)
+{
+    (void)name;
+    if (!gHaveSettings)
+        return -2547;
+    memcpy(value, gSettings, *size);
+    return 0;
+}
+
+/* one key record from the fake server */
+static void serve_key(uint32_t code, uint32_t state)
+{
+    memset(gRecordBytes, 0, sizeof gRecordBytes);
+    gRecordBytes[0] = 20;
+    gRecordBytes[3] = 1;
+    ((uint8_t *)gRecordBytes)[16] = (uint8_t)code;
+    ((uint8_t *)gRecordBytes)[17] = (uint8_t)state;
+    gRecords = 1;
+    gReply[0] = 1;
+    gReply[1] = 0;
+}
+
+static IdConn *gWaiting;
+
+/* what the reader task does when the device delivers: fills the slot and says so */
+static void reader_delivers(uint32_t queue, int32_t timeOut)
+{
+    uint32_t i;
+    (void)timeOut;
+    CHECK(queue == gWaiting->queue);
+    serve_key(0, 0);
+    for (i = 0; i < kStageWords; i++)
+        gWaiting->raw[i] = gRecordBytes[i];
+    gWaiting->rawCount = 1;
+    gWaiting->rawStatus = 0;
+    gWaiting->ready = 1;
+}
+
+static void time_passes(uint32_t queue, int32_t timeOut)
+{
+    (void)queue;
+    gTicks += (uint32_t)timeOut * 60u / 1000u;
+}
+
+static void test_filter_path(void)
+{
+    uint32_t connection = 0, count = 0, more = 0, buffer[25];
+    const uint8_t *b = (const uint8_t *)buffer;
+    InputSettings s;
+    IDRegRef dev = { { 1, 2, 3, 4 } };
+
+    CHECK(InputDevGetSettings(0) == -50 && InputDevSetSettings(0) == -50);
+    CHECK(InputDevGetSettings(&s) == 0 && s.repeatDelay == 30 && s.maxGain == 0x20000);
+    gSendResult = 0;
+    gReply[0] = 100;
+    CHECK(InputDevOpen(&dev, &connection) == 0 && connection == 100);
+    gWaiting = id_find(100);
+    CHECK(gWaiting != 0);
+    if (!gWaiting)
+        return;
+    gNoTimeLimit = 1;
+
+    /* a key down: handed out at once, no task yet */
+    gTicks = 10000;
+    serve_key(0, 1);
+    CHECK(InputDevGetEvents(100, 0x7FFFFFFF, 100, buffer, &count, &more) == 0);
+    CHECK(count == 1 && more == 0 && b[16] == 0 && b[17] == 1 && gTasks == 0);
+
+    /* the next call needs a time: a task, and a wait of half a second; then the repeat */
+    gOnWait = time_passes;
+    gWaitResult = -30000; /* the wait ran out */
+    CHECK(InputDevGetEvents(100, 0x7FFFFFFF, 100, buffer, &count, &more) == 0);
+    CHECK(gTasks == 1 && count == 1 && b[17] == 2 && gLastWait >= 500 && gLastWait <= 520 && gTicks >= 10030);
+
+    /* the device delivers the key up through the task: the repeat ends */
+    gOnWait = reader_delivers;
+    gWaitResult = 0;
+    CHECK(InputDevGetEvents(100, 0x7FFFFFFF, 100, buffer, &count, &more) == 0);
+    CHECK(count == 1 && b[17] == 0 && gTasks == 1);
+
+    /* a failed call of the device ends the connection with its error */
+    gOnWait = 0;
+    gWaiting->rawStatus = -2536;
+    gWaiting->rawCount = 0;
+    gWaiting->ready = 1;
+    CHECK(InputDevGetEvents(100, 0x7FFFFFFF, 100, buffer, &count, &more) == -2536 && count == 0);
+    CHECK(gWaiting->closing == 1 && id_find(100) == 0);
+
+    /* the task itself: one delivery, then an error, then it leaves */
+    {
+        static const OSStatus results[4] = { 0, -5, -5, -5 };
+        IdConn *c = &gConns[1];
+        memset(c, 0, sizeof *c);
+        c->connection = 101;
+        c->inUse = 1;
+        c->queue = 2001;
+        c->go = 2002;
+        serve_key(7, 1);
+        gServerResults = results;
+        gServerAt = 0;
+        id_reader(c);
+        CHECK(c->readerGone == 1 && c->ready == 1 && c->rawStatus == -5 && c->rawCount == 0 && gServerAt == 2);
+        CHECK(((const uint8_t *)(const void *)c->raw)[16] == 7);
+        gServerResults = 0;
+        c->inUse = 0;
+    }
+}
+
+static uint32_t gOtherConnection;
+
+/* While the caller waits for its reader task, the device is closed and the server ends the reader's call. */
+static void close_under_reader(uint32_t queue, int32_t timeOut)
+{
+    static const OSStatus ended[4] = { -2536, -2536, -2536, -2536 };
+    uint32_t before;
+    (void)timeOut;
+    gOnWait = 0;
+    CHECK(queue == gWaiting->queue);
+    before = gQueueNotices[(queue - 1000u) % 64];
+    CHECK(InputDevClose(gWaiting->connection) == 0);
+    gServerResults = ended;
+    gServerAt = 0;
+    id_reader(gWaiting);
+    gServerResults = 0;
+    /* without this notice the caller would wait for ever */
+    CHECK(gWaiting->readerGone == 1 && gQueueNotices[(queue - 1000u) % 64] == before + 1);
+}
+
+/* While the caller is blocked in the server's call, the device is closed and another one is opened. */
+static void close_and_open_under_call(void)
+{
+    IDRegRef dev = { { 5, 6, 7, 8 } };
+    uint32_t connection = 0;
+    CHECK(InputDevClose(201) == 0);
+    gReply[0] = 202;
+    CHECK(InputDevOpen(&dev, &connection) == 0 && connection == 202);
+    gOtherConnection = connection;
+    {
+        static const OSStatus ended[4] = { -2536, -2536, -2536, -2536 };
+        gServerResults = ended;                  /* then the server ends the blocked call */
+        gServerAt = 0;
+    }
+}
+
+static void test_close(void)
+{
+    uint32_t connection = 0, count = 9, more = 9, buffer[25];
+    const uint8_t *b = (const uint8_t *)buffer;
+    IDRegRef dev = { { 1, 2, 3, 4 } };
+    IdConn *c;
+    int i;
+
+    for (i = 0; i < kConnections; i++)
+        gConns[i].inUse = 0;
+    gSendResult = 0;
+    gReply[0] = 200;
+    gReply[1] = 0;
+    CHECK(InputDevOpen(&dev, &connection) == 0);
+    gWaiting = id_find(200);
+    CHECK(gWaiting != 0);
+    if (!gWaiting)
+        return;
+
+    /* a key held down, and the reader task started for its repeat */
+    gTicks = 20000;
+    serve_key(0, 1);
+    CHECK(InputDevGetEvents(200, kForever, 100, buffer, &count, &more) == 0 && count == 1);
+    gOnWait = time_passes;
+    gWaitResult = -30000;
+    CHECK(InputDevGetEvents(200, kForever, 100, buffer, &count, &more) == 0 && b[17] == 2);
+    CHECK(gWaiting->hasReader == 1 && gWaiting->users == 0);
+
+    /* the caller's own time runs out before the repeat: no event and no error */
+    gOnWait = 0;
+    CHECK(InputDevGetEvents(200, 1, 100, buffer, &count, &more) == 0 && count == 0 && more == 0);
+
+    /* Close while the caller waits: it is woken and gets the server's error */
+    gOnWait = close_under_reader;
+    gWaitResult = 0;
+    CHECK(InputDevGetEvents(200, kForever, 100, buffer, &count, &more) == -2536 && count == 0);
+    CHECK(gWaiting->users == 0 && gWaiting->closing == 1 && id_find(200) == 0);
+
+    /* without a reader: the slot is not given away while a call is blocked in it */
+    for (i = 0; i < kConnections; i++)
+        gConns[i].inUse = 0;
+    gRecords = 0;
+    gReply[0] = 201;
+    CHECK(InputDevOpen(&dev, &connection) == 0);
+    c = id_find(201);
+    CHECK(c != 0);
+    if (!c)
+        return;
+    gOnGet = close_and_open_under_call;
+    CHECK(InputDevGetEvents(201, kForever, 100, buffer, &count, &more) == -2536 && count == 0);
+    gServerResults = 0;
+    CHECK(gOtherConnection == 202 && id_find(202) != 0 && id_find(202) != c);
+    CHECK(id_find(202)->ended == 0 && id_find(202)->closing == 0 && c->users == 0 && id_find(201) == 0);
+}
 
 /* one InputDevGetEvents at the given time; returns the number of notices it sent */
 static int events(uint32_t ticks)
@@ -198,6 +537,9 @@ int main(void)
         CHECK(InputDevSetActiveClient(1, 2) == -1);
         CHECK(gDebugStrs == 3 && gSends == sends);
     }
+
+    test_filter_path();
+    test_close();
 
     printf("input devices library: %d checks, %d failures\n", gChecks, gFailures);
     return gFailures != 0;

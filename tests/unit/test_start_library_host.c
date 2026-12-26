@@ -91,6 +91,8 @@ void PoolDeallocate(void *block)
 typedef struct {
     const char *path, *type;
     uint8_t bus, target, booted;
+    const char *volume; /* what BSDiskRest published: the volume's name, or NULL for nothing */
+    int version, startable;
 } FakeDisk;
 
 static FakeDisk gDisks[8];
@@ -160,6 +162,18 @@ int32_t RegGetProperty(uint32_t t, const RegEntryRef *entry, const char *name, u
         CHECK(*size >= n);
         memcpy(value, d->type, n);
         *size = n;
+    } else if (!strcmp(name, START_DISK_PROPERTY)) {
+        StartDiskInfo info;
+        if (!d->volume)
+            return -2550;
+        memset(&info, 0, sizeof info);
+        info.version = (uint8_t)d->version;
+        info.startable = (uint8_t)d->startable;
+        info.name[0] = (uint8_t)strlen(d->volume);
+        memcpy(info.name + 1, d->volume, strlen(d->volume));
+        CHECK(*size >= sizeof info);
+        memcpy(value, &info, sizeof info);
+        *size = sizeof info;
     } else if (!strcmp(name, "AAPL,boot-device")) {
         if (!d->booted)
             return -2550;
@@ -189,6 +203,9 @@ static void add_disk(const char *path, const char *type, uint8_t bus, uint8_t ta
     d->bus = bus;
     d->target = target;
     d->booted = booted;
+    d->volume = 0;
+    d->version = kStartDiskVersion;
+    d->startable = 0;
 }
 
 /* ---- the partition ---- */
@@ -392,6 +409,18 @@ static void test_boot_device(void)
     setup_of();
     CHECK(StartCanChoose() == kStartNoErr);
     CHECK(StartListDisks(disks, 4) == 2 && disks[0].booted && !disks[1].booted && disks[1].target == 1);
+    /* nothing published: not known to be startable, no name */
+    CHECK(!disks[0].startable && !disks[0].name[0] && !disks[1].startable && !disks[1].name[0]);
+    CHECK(!disks[0].known && !disks[1].known);
+    gDisks[0].volume = "Copland HD";
+    gDisks[0].startable = 1;
+    gDisks[1].volume = "Data";
+    CHECK(StartListDisks(disks, 4) == 2 && disks[0].startable && !strcmp(disks[0].name, "Copland HD"));
+    CHECK(!disks[1].startable && !strcmp(disks[1].name, "Data"));
+    CHECK(disks[0].known && disks[1].known);
+    gDisks[0].version = 9; /* another layout: not used */
+    CHECK(StartListDisks(disks, 4) == 2 && !disks[0].startable && !disks[0].name[0] && !disks[0].known);
+    gDisks[0].version = kStartDiskVersion;
     CHECK(!strcmp(disks[1].path, "/bandit/gc/mesh/sd@1"));
     GetDefaultStartup(&got);
     CHECK(StartStatus() == 0 && !memcmp(got.byte, kDisk0.byte, 4));

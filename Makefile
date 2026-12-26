@@ -65,6 +65,11 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/B2S_Drivers.pef \
 	$(PEF_DIR)/BSUSBMassStorage.pef \
 	$(PEF_DIR)/BSDiskRest.pef \
+	$(PEF_DIR)/BSRAMDisk.pef \
+	$(PEF_DIR)/BSPCPar.pef \
+	$(PEF_DIR)/BSPCSubStore.pef \
+	$(PEF_DIR)/RAMDisk.pef \
+	$(PEF_DIR)/RAMDiskServer.pef \
 	$(PEF_DIR)/NameRegistryServer.pef \
 	$(PEF_DIR)/HFSFileSystem.pef \
 	$(PEF_DIR)/CodeFragmentServer.pef \
@@ -75,6 +80,7 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/SoundInput.pef \
 	$(PEF_DIR)/PowerDebugger.pef \
 	$(PEF_DIR)/InputDevices.pef \
+	$(PEF_DIR)/CursorDevices.pef \
 	$(PEF_DIR)/Power.pef \
 	$(PEF_DIR)/Start.pef \
 	$(PEF_DIR)/PowerServer.pef \
@@ -95,11 +101,19 @@ PEF_TARGETS  += $(PEF_DIR)/68kExceptionVectors.pef
 endif
 PEF_TARGETS  += $(PEF_DIR)/MousePanel.pef $(PEF_DIR)/GeneralControls.pef
 PEF_TARGETS  += $(PEF_DIR)/ShutdownWarning.pef
+PEF_TARGETS  += $(PEF_DIR)/StartupDiskPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/LauncherPanel.pef $(PEF_DIR)/ColorSyncPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/ControlStrip.pef $(PEF_DIR)/ControlStripHelper.pef $(PEF_DIR)/ControlStripPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/ControlStripSound.pef $(PEF_DIR)/ControlStripDisplay.pef
 PEF_TARGETS  += $(PEF_DIR)/DateTimePanel.pef $(PEF_DIR)/KeyboardPanel.pef $(PEF_DIR)/MemoryPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/FileSyncPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/AppearancePanel.pef
 PEF_TARGETS  += $(PEF_DIR)/MapPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/EasyAccessPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/InternetConfig.pef $(PEF_DIR)/InternetPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/FontSyncPanel.pef $(PEF_DIR)/QuickTimePanel.pef
+PEF_TARGETS  += $(PEF_DIR)/AppleMenuOptions.pef $(PEF_DIR)/AppleMenuOptionsPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/ThemingStudio.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
@@ -349,7 +363,7 @@ $(PEF_DIR)/templates/ExampleHelper.pef: $(PEF_DIR)/templates/example_helper.ppc.
 
 # PowerDebugger: the "Power Debugger" control panel (owner decisions 2026-12-18): low-level debugger and
 # crash log settings, read by the DebuggerSwitch at start-up.
-$(PEF_DIR)/power_debugger.ppc.o: source/copland/system/power_debugger.c | $(PEF_DIR)
+$(PEF_DIR)/power_debugger.ppc.o: source/copland/system/power_debugger.c source/copland/system/required_events.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/PowerDebugger.pef: $(PEF_DIR)/power_debugger.ppc.o config/pef/power_debugger.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/power_debugger.json
@@ -359,8 +373,8 @@ $(PEF_DIR)/PowerDebugger.pef: $(PEF_DIR)/power_debugger.ppc.o config/pef/power_d
 PANEL_CFLAGS = -fno-inline-functions -fno-inline-small-functions -fno-reorder-blocks -fno-jump-tables -fno-tree-loop-distribute-patterns
 SM_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/sounds_monitors_shared.h \
                source/copland/system/monitor_arrange.h source/copland/system/sm_extras.h source/copland/system/sm_monitors.h \
-               source/copland/system/sm_input.h source/copland/system/sm_options.h
-EN_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/energy_settings.h
+               source/copland/system/sm_input.h source/copland/system/sm_options.h source/copland/system/required_events.h
+EN_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/energy_settings.h source/copland/system/required_events.h
 $(PEF_DIR)/sounds_monitors.ppc.o: source/copland/system/sounds_monitors.c $(SM_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/SoundsMonitors.pef: $(PEF_DIR)/sounds_monitors.ppc.o config/pef/sounds_monitors.json $(ELF2PEF)
@@ -373,7 +387,7 @@ $(PEF_DIR)/Energy.pef: $(PEF_DIR)/energy.ppc.o config/pef/energy.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/energy.json
 
 # Placeholder control panels: one program for every control panel whose system services are not built yet.
-PP_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/placeholder_panels_desc.h
+PP_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h source/copland/system/placeholder_panels_desc.h source/copland/system/required_events.h
 $(PEF_DIR)/placeholder_panels.ppc.o: source/copland/system/placeholder_panels.c $(PP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(PANEL_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/PlaceholderPanels.pef: $(PEF_DIR)/placeholder_panels.ppc.o config/pef/placeholder_panels.json $(ELF2PEF)
@@ -388,27 +402,41 @@ $(PEF_DIR)/extensions_manager.ppc.o: source/copland/system/extensions_manager.c 
 $(PEF_DIR)/ExtensionsManager.pef: $(PEF_DIR)/extensions_manager.ppc.o config/pef/extensions_manager.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/extensions_manager.json
 
+STATE_HEADERS = source/copland/system/shutdown_state.h source/copland/system/settings_files.h \
+                source/copland/system/small_panel_rules.h
 # Mouse and General Controls: two small control panels of the same family; they share their rules and program side.
 SP_HEADERS   = source/copland/system/display_bw.h source/copland/system/panel_kit.h \
-               source/copland/system/small_panel_rules.h source/copland/system/small_panel_program.h
+               source/copland/system/small_panel_rules.h source/copland/system/small_panel_program.h source/copland/system/required_events.h
 SP_CFLAGS    = $(PANEL_CFLAGS) -Wno-unused-function -fno-tree-switch-conversion
 $(PEF_DIR)/mouse_panel.ppc.o: source/copland/system/mouse_panel.c source/copland/system/mouse_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/MousePanel.pef: $(PEF_DIR)/mouse_panel.ppc.o config/pef/mouse_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/mouse_panel.json
-$(PEF_DIR)/general_controls.ppc.o: source/copland/system/general_controls.c source/copland/system/general_controls_logic.h $(SP_HEADERS) | $(PEF_DIR)
+$(PEF_DIR)/general_controls.ppc.o: source/copland/system/general_controls.c source/copland/system/general_controls_logic.h source/copland/system/documents_folder.h source/copland/system/folder_protection.h $(STATE_HEADERS) $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+# Startup Disk: the Start library's disks and choice.
+$(PEF_DIR)/startup_disk_panel.ppc.o: source/copland/system/startup_disk_panel.c source/copland/system/startup_disk_panel_logic.h include/copland/start_manager.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/StartupDiskPanel.pef: $(PEF_DIR)/startup_disk_panel.ppc.o config/pef/startup_disk_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/startup_disk_panel.json
 $(PEF_DIR)/shutdown_warning.ppc.o: source/copland/system/shutdown_warning.c $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ShutdownWarning.pef: $(PEF_DIR)/shutdown_warning.ppc.o config/pef/shutdown_warning.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/shutdown_warning.json
-STATE_HEADERS = source/copland/system/shutdown_state.h source/copland/system/settings_files.h \
-                source/copland/system/small_panel_rules.h
 $(PEF_DIR)/control_panels_startup.ppc.o $(PEF_DIR)/shutdown_helper.ppc.o: $(STATE_HEADERS)
 $(PEF_DIR)/GeneralControls.pef: $(PEF_DIR)/general_controls.ppc.o config/pef/general_controls.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/general_controls.json
+# Easy Access: the same family, over the input settings.
+$(PEF_DIR)/easy_access_panel.ppc.o: source/copland/system/easy_access_panel.c \
+    source/copland/system/easy_access_panel_logic.h source/copland/system/input_prefs.h \
+    include/copland/input_settings.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/EasyAccessPanel.pef: $(PEF_DIR)/easy_access_panel.ppc.o config/pef/easy_access_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/easy_access_panel.json
+
 # Control Panels Startup reads both panels' preferences with their own parsers.
 $(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/mouse_panel_logic.h \
+    source/copland/system/input_prefs.h include/copland/input_settings.h \
     source/copland/system/general_controls_logic.h source/copland/system/small_panel_rules.h \
     source/copland/system/small_panel_names.h source/copland/system/appearance_theme.h \
     source/copland/system/appearance_theme_files.h
@@ -437,16 +465,67 @@ $(PEF_DIR)/map_panel.ppc.o: source/copland/system/map_panel.c source/copland/sys
 $(PEF_DIR)/MapPanel.pef: $(PEF_DIR)/map_panel.ppc.o config/pef/map_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/map_panel.json
 
+# InternetConfig (a system library) and the "Internet" panel that uses it; "FontSync"; "QuickTime Settings".
+$(PEF_DIR)/internet_config.ppc.o: source/copland/system/internet_config.c include/copland/internet_config.h source/copland/system/record_file.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/InternetConfig.pef: $(PEF_DIR)/internet_config.ppc.o config/pef/internet_config.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/internet_config.json
+$(PEF_DIR)/internet_panel.ppc.o: source/copland/system/internet_panel.c source/copland/system/internet_panel_logic.h source/copland/system/record_file.h include/copland/internet_config.h $(LS_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/InternetPanel.pef: $(PEF_DIR)/internet_panel.ppc.o config/pef/internet_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/internet_panel.json
+$(PEF_DIR)/fontsync_panel.ppc.o: source/copland/system/fontsync_panel.c source/copland/system/fontsync_logic.h source/copland/system/record_file.h $(LS_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/FontSyncPanel.pef: $(PEF_DIR)/fontsync_panel.ppc.o config/pef/fontsync_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/fontsync_panel.json
+$(PEF_DIR)/quicktime_panel.ppc.o: source/copland/system/quicktime_panel.c source/copland/system/quicktime_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/QuickTimePanel.pef: $(PEF_DIR)/quicktime_panel.ppc.o config/pef/quicktime_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/quicktime_panel.json
+
+# Apple Menu Options: the library behind recent items and the submenu switch, and its control panel.
+AM_HEADERS   = include/copland/apple_menu_options.h source/copland/system/apple_menu_options_logic.h $(SP_HEADERS)
+$(PEF_DIR)/apple_menu_options.ppc.o: source/copland/system/apple_menu_options.c source/copland/system/small_panel_files.h $(AM_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/AppleMenuOptions.pef: $(PEF_DIR)/apple_menu_options.ppc.o config/pef/apple_menu_options.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/apple_menu_options.json
+$(PEF_DIR)/apple_menu_options_panel.ppc.o: source/copland/system/apple_menu_options_panel.c source/copland/system/apple_menu_options_panel_logic.h $(AM_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/AppleMenuOptionsPanel.pef: $(PEF_DIR)/apple_menu_options_panel.ppc.o config/pef/apple_menu_options_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/apple_menu_options_panel.json
+
 # Date & Time, Keyboard and Memory, of the same family; Memory reads a folder.
-$(PEF_DIR)/date_time_panel.ppc.o: source/copland/system/date_time_panel.c source/copland/system/date_time_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
+$(PEF_DIR)/date_time_panel.ppc.o: source/copland/system/date_time_panel.c source/copland/system/date_time_panel_logic.h source/copland/system/menu_clock.h source/copland/system/control_strip_logic.h source/copland/system/settings_files.h $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/DateTimePanel.pef: $(PEF_DIR)/date_time_panel.ppc.o config/pef/date_time_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/date_time_panel.json
-$(PEF_DIR)/keyboard_panel.ppc.o: source/copland/system/keyboard_panel.c source/copland/system/keyboard_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
+$(PEF_DIR)/keyboard_panel.ppc.o: source/copland/system/keyboard_panel.c source/copland/system/keyboard_panel_logic.h source/copland/system/key_repeat.h source/copland/system/input_prefs.h include/copland/input_settings.h $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/KeyboardPanel.pef: $(PEF_DIR)/keyboard_panel.ppc.o config/pef/keyboard_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/keyboard_panel.json
-$(PEF_DIR)/memory_panel.ppc.o: source/copland/system/memory_panel.c source/copland/system/memory_panel_logic.h $(SP_HEADERS) source/copland/system/small_panel_files.h | $(PEF_DIR)
+# Control Strip and menu bar clock: the library of D11E4's 22 calls, the one resident program, the panel
+# and the project's two modules.
+CS_HEADERS   = source/copland/system/control_strip_logic.h source/copland/system/control_strip_mac.h \
+               source/copland/system/control_strip_module.h source/copland/system/control_strip_clock.h source/copland/system/panel_kit.h \
+               source/copland/system/small_panel_files.h
+CS_PARTS    := control_strip_library control_strip_helper control_strip_module_sound control_strip_module_display
+$(CS_PARTS:%=$(PEF_DIR)/%.ppc.o): $(PEF_DIR)/%.ppc.o: source/copland/system/%.c $(CS_HEADERS) \
+		source/copland/system/control_strip_module_common.h source/copland/system/control_strip_open_panel.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/control_strip_panel.ppc.o: source/copland/system/control_strip_panel.c source/copland/system/control_strip_panel_logic.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ControlStrip.pef: $(PEF_DIR)/control_strip_library.ppc.o config/pef/control_strip_library.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/control_strip_library.json
+$(PEF_DIR)/ControlStripHelper.pef: $(PEF_DIR)/control_strip_helper.ppc.o config/pef/control_strip_helper.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/control_strip_helper.json
+$(PEF_DIR)/ControlStripPanel.pef: $(PEF_DIR)/control_strip_panel.ppc.o config/pef/control_strip_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/control_strip_panel.json
+$(PEF_DIR)/ControlStripSound.pef: $(PEF_DIR)/control_strip_module_sound.ppc.o config/pef/control_strip_module_sound.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/control_strip_module_sound.json
+$(PEF_DIR)/ControlStripDisplay.pef: $(PEF_DIR)/control_strip_module_display.ppc.o config/pef/control_strip_module_display.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/control_strip_module_display.json
+
+$(PEF_DIR)/memory_panel.ppc.o: source/copland/system/memory_panel.c source/copland/system/memory_panel_logic.h $(SP_HEADERS) source/copland/system/small_panel_files.h source/copland/system/paging_limit.h source/copland/system/folder_protection.h source/copland/system/settings_files.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/MemoryPanel.pef: $(PEF_DIR)/memory_panel.ppc.o config/pef/memory_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/memory_panel.json
@@ -465,6 +544,12 @@ placeholder-cppd: configure
 	$(CMAKE_LOCK)$(CMAKE) --build $(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE) --target test_placeholder_panels_host
 	mkdir -p $(CURDIR)/$(PP_DIR)
 	$(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE)/test_placeholder_panels_host --emit $(CURDIR)/$(PP_DIR)
+
+# Theming Studio: a program that writes a recoloured copy of a theme (theme_recolor.h, shared with tools/host/themingstudio).
+$(PEF_DIR)/theming_studio.ppc.o: source/copland/system/theming_studio.c source/copland/system/theming_studio_logic.h source/copland/system/theme_recolor.h $(LS_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/ThemingStudio.pef: $(PEF_DIR)/theming_studio.ppc.o config/pef/theming_studio.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/theming_studio.json
 
 # Control Panels Startup (type 'appe'): sets again what the two panels keep over a restart.
 $(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/control_panels_startup.c $(SM_HEADERS) $(EN_HEADERS) | $(PEF_DIR)
@@ -512,17 +597,27 @@ $(PEF_DIR)/PowerServer.pef: $(PEF_DIR)/power_server.ppc.o config/pef/power_serve
 
 # Start: D11E4's Start Manager library completed (parameter RAM, Open Firmware's boot-device). The data fork of
 # the file is replaced by the new PEF, as for Power.
-$(PEF_DIR)/start_library.ppc.o: source/copland/system/start_library.c include/copland/start_manager.h | $(PEF_DIR)
+$(PEF_DIR)/start_library.ppc.o: source/copland/system/start_library.c include/copland/start_manager.h include/copland/start_disk_info.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-tree-loop-distribute-patterns -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/Start.pef: $(PEF_DIR)/start_library.ppc.o config/pef/start_library.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/start_library.json
 
 # InputDevices, D11E4's library rewritten, plus the user activity notice to the power server.
 # (-fno-reorder-blocks: smallest code without the out-of-line register routines -Os would need)
-$(PEF_DIR)/input_devices_library.ppc.o: source/copland/system/input_devices_library.c | $(PEF_DIR)
-	$(PPC_CC) $(PPC_CFLAGS) -fno-reorder-blocks -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/input_devices_library.ppc.o: source/copland/system/input_devices_library.c \
+    source/copland/system/input_filter_logic.h include/copland/input_settings.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-reorder-blocks -fno-jump-tables -fno-tree-switch-conversion \
+	    -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/InputDevices.pef: $(PEF_DIR)/input_devices_library.ppc.o config/pef/input_devices_library.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/input_devices_library.json
+
+# CursorDevices, D11E4's placeholders replaced.
+$(PEF_DIR)/cursor_devices_library.ppc.o: source/copland/system/cursor_devices_library.c \
+    source/copland/system/cursor_devices_logic.h include/copland/input_settings.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-reorder-blocks -fno-jump-tables -fno-tree-switch-conversion \
+	    -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/CursorDevices.pef: $(PEF_DIR)/cursor_devices_library.ppc.o config/pef/cursor_devices_library.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/cursor_devices_library.json
 
 $(PEF_DIR)/pool_allocator.ppc.o: source/copland/kernel/pool_allocator.c | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
@@ -569,10 +664,35 @@ $(PEF_DIR)/bs_usb_mass_storage.ppc.o: source/copland/drivers/bs_usb_mass_storage
 $(PEF_DIR)/BSUSBMassStorage.pef: $(PEF_DIR)/bs_usb_mass_storage.ppc.o config/pef/bs_usb_mass_storage.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_usb_mass_storage.json
 
-$(PEF_DIR)/bs_disk_rest.ppc.o: source/copland/drivers/bs_disk_rest.c include/copland/block_storage_server_d11e4.h include/copland/power_management.h | $(PEF_DIR)
+$(PEF_DIR)/bs_disk_rest.ppc.o: source/copland/drivers/bs_disk_rest.c include/copland/start_disk_info.h include/copland/block_storage_server_d11e4.h include/copland/power_management.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/BSDiskRest.pef: $(PEF_DIR)/bs_disk_rest.ppc.o config/pef/bs_disk_rest.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_disk_rest.json
+
+$(PEF_DIR)/bs_ram_disk.ppc.o: source/copland/drivers/bs_ram_disk.c include/copland/block_storage_server_d11e4.h include/copland/ramdisk.h include/copland/ramdisk_format.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BSRAMDisk.pef: $(PEF_DIR)/bs_ram_disk.ppc.o config/pef/bs_ram_disk.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_ram_disk.json
+
+$(PEF_DIR)/bs_pc_par.ppc.o: source/copland/drivers/bs_pc_par.c include/copland/block_storage_server_d11e4.h include/copland/bs_pc.h include/copland/pc_partition.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BSPCPar.pef: $(PEF_DIR)/bs_pc_par.ppc.o config/pef/bs_pc_par.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_pc_par.json
+
+$(PEF_DIR)/bs_pc_substore.ppc.o: source/copland/drivers/bs_pc_substore.c include/copland/block_storage_server_d11e4.h include/copland/bs_pc.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BSPCSubStore.pef: $(PEF_DIR)/bs_pc_substore.ppc.o config/pef/bs_pc_substore.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_pc_substore.json
+
+$(PEF_DIR)/ramdisk_library.ppc.o: source/copland/system/ramdisk_library.c include/copland/ramdisk.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/RAMDisk.pef: $(PEF_DIR)/ramdisk_library.ppc.o config/pef/ramdisk_library.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/ramdisk_library.json
+
+$(PEF_DIR)/ramdisk_server.ppc.o: source/copland/system/ramdisk_server.c include/copland/ramdisk.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/RAMDiskServer.pef: $(PEF_DIR)/ramdisk_server.ppc.o config/pef/ramdisk_server.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/ramdisk_server.json
 
 # Built but not shipped (review item B7 / A1-06, owner decision 2026-12-19): reconstructed skeletons of
 # three D11E4 System Libraries. They are compiled with the same flags and manifests as the others, but

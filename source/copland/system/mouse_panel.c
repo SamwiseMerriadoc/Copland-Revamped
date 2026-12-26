@@ -49,7 +49,7 @@ static void sp_panel_click(int h, int v)
         sp_write_prefs(kPrefsName, buf, mp_prefs_format(buf, kMpTicks[i]));
     }
     SetPort(g_window);
-    set_back(0xDD);
+    face_back();
     mp_draw_radios((int32_t)LMGetDoubleTime());
 }
 

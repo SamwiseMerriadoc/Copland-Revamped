@@ -134,7 +134,7 @@ static void show_top(int top)
     if (top != g_top) {
         g_top = top;
         SetPort(g_window);
-        set_back(0xDD);
+        face_back();
         ap_draw_list(&g_list, g_top, g_current);
     }
 }

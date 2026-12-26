@@ -122,42 +122,33 @@ int usb_hid_keyboard_report(usb_hid *hid, const uint8_t *report, uint32_t length
     return light;
 }
 
-/*
- * The speed-up of D11E4's ADB mouse plug-in: with m = the larger of |dx|, |dy| plus half the smaller, both
- * are multiplied by 1 below m = 4 and by 2 - 4/m from there on.
- */
-static int32_t scaled(int32_t delta, uint32_t magnitude)
+/* Movement leaves as it came, one count one pixel, as Fixed: the speed-up is the InputDevices library's,
+ * the same for every device. */
+static int32_t fixed_delta(int32_t delta)
 {
-    uint32_t gain = 0x10000u;                                   /* Fixed */
-
-    if (magnitude >= 0x40000u)                                  /* magnitude is Fixed too */
-        gain = 0x20000u - (0x40000000u / (magnitude >> 4));     /* 2 - 4/m, as Fixed: 2^34 / magnitude */
-    return delta * (int32_t)gain;
+    return delta * 0x10000;
 }
 
 void usb_hid_mouse_report(usb_hid *hid, const uint8_t *report, uint32_t length, uint32_t time_hi,
                           uint32_t time_lo)
 {
     int32_t dx, dy;
-    uint32_t ax, ay, magnitude, pressed;
+    uint32_t pressed;
 
     if (length < 3u)
         return;
     dx = report[1] >= 128u ? (int32_t)report[1] - 256 : (int32_t)report[1];
     dy = report[2] >= 128u ? (int32_t)report[2] - 256 : (int32_t)report[2];
-    ax = (uint32_t)(dx < 0 ? -dx : dx);
-    ay = (uint32_t)(dy < 0 ? -dy : dy);
-    magnitude = ax > ay ? (ax << 16) + (ay << 15) : (ay << 16) + (ax << 15);
     if ((dx != 0 || dy != 0) &&
-        !push(hid, USB_HID_MOTION, scaled(dx, magnitude), scaled(dy, magnitude), USB_HID_UP_RESERVE,
+        !push(hid, USB_HID_MOTION, fixed_delta(dx), fixed_delta(dy), USB_HID_UP_RESERVE,
               time_hi, time_lo)) {
         /* no room: the movement is added to the newest one, so that the pointer arrives where it should */
         uint32_t i = hid->count;
         while (i != 0u) {
             usb_hid_event *e = &hid->ring[(hid->head + --i) % USB_HID_RING];
             if (e->element == (uint32_t)USB_HID_MOTION) {
-                e->x += scaled(dx, magnitude);
-                e->y += scaled(dy, magnitude);
+                e->x += fixed_delta(dx);
+                e->y += fixed_delta(dy);
                 break;
             }
         }
