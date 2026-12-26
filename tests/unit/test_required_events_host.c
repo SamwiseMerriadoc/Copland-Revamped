@@ -1,5 +1,8 @@
 /* The required Apple events of our window programs (source/copland/system/required_events.h): what is
  * installed, and what each handler does. Fake Toolbox calls; no assets. */
+#ifdef _MSC_VER
+#pragma warning(disable : 4127) /* constant CHECK()s are meant */
+#endif
 #include <stdint.h>
 #include <stdio.h>
 

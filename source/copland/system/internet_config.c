@@ -335,7 +335,7 @@ static ICError ic_open_write(ICInstance inst, int *own)
 {
     *own = !inst->perm;
     if (!*own)
-        return inst->perm == icReadWritePerm ? noErr : icPermErr;
+        return inst->perm == icReadWritePerm ? (uint32_t)noErr : (uint32_t)icPermErr;
     return ICBegin(inst, icReadWritePerm);
 }
 
@@ -347,7 +347,7 @@ static ICError ic_done(ICInstance inst, int own, ICError err)
 
 static ICError ic_find(ICInstance inst, const uint8_t *key, RfRecord *r)
 {
-    return rf_find(inst->buf, inst->len, key + 1, key[0], r) < 0 ? icPrefNotFoundErr : noErr;
+    return rf_find(inst->buf, inst->len, key + 1, key[0], r) < 0 ? (uint32_t)icPrefNotFoundErr : (uint32_t)noErr;
 }
 
 ICError ICGetPref(ICInstance inst, const uint8_t *key, int32_t *attr, void *buf, int32_t *size)

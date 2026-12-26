@@ -2,6 +2,7 @@
  * Host test of the disk rest plug-in (source/copland/drivers/bs_disk_rest.c): compiled as is against a
  * made-up disk, D11E4 plug-in and kernel. One thread: this checks the order of requests, rest and wake.
  */
+#define _CRT_SECURE_NO_WARNINGS
 #ifdef _MSC_VER
 /* function address as data pointer, unreachable code after longjmp */
 #pragma warning(disable : 4054 4152 4702)

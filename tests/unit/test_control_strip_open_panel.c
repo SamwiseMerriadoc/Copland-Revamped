@@ -1,5 +1,8 @@
 /* A click on "Monitor Depth": "Sounds & Monitors" is opened once, or brought to the front; without the file or
  * after a failed call nothing happens. The File and Process Manager are stand-ins. */
+#ifdef _MSC_VER
+#pragma warning(disable : 4127) /* constant CHECK()s are meant */
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

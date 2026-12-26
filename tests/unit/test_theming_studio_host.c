@@ -1,5 +1,8 @@
 /* Host test of theming_studio_logic.h: names, hit testing, the list's scrolling, and the order of the file
  * operations with a failure injected at each of them. Asset-free. */
+#ifdef _MSC_VER
+#pragma warning(disable : 4127) /* constant CHECK()s are meant */
+#endif
 #include "../../source/copland/system/theming_studio_logic.h"
 #include "../../source/copland/system/small_panel_rules.h" /* kSpGroupRight */
 

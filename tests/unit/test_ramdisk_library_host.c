@@ -7,6 +7,7 @@
  * ends in a task exception (pm7500, 2026-12-24). Also: the manifests of the plug-ins that hold resident memory
  * name "Pools" (DriverSupport's routine of that name writes through the pointer of a failed request).
  */
+#define _CRT_SECURE_NO_WARNINGS
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>

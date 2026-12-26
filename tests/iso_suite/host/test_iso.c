@@ -1,4 +1,7 @@
 /* test_iso.c — host tests of the ISO suite's logic on synthetic data (Rule 17): no emulator, no assets. */
+#ifdef _MSC_VER
+#pragma warning(disable : 4127) /* constant CHECK()s are meant */
+#endif
 #include "iso_core.h"
 #include "iso_srvcore.h"
 #include "isoreport.h"

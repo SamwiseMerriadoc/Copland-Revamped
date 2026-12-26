@@ -903,11 +903,11 @@ static void test_real(const char *image)
         {
             static uint16_t seen[4096][3];
             int distinct = 0;
-            TrFork f = {0, 0, 0, 0, 0, 0, 0};
+            TrFork tf = {0, 0, 0, 0, 0, 0, 0};
             TrAt at = {0, 0};
             TrItem item;
-            CHECK(tr_open(&f, fork.p, (uint32_t)fork.len) == kTrOk);
-            while (tr_next(&f, &at, &item) == 1) {
+            CHECK(tr_open(&tf, fork.p, (uint32_t)fork.len) == kTrOk);
+            while (tr_next(&tf, &at, &item) == 1) {
                 uint32_t off;
                 if ((item.type != TR_TYPE('c', 'l', 'u', 't') && item.type != TR_TYPE('p', 'p', 'a', 't')) ||
                     tr_find_table(item.type, fork.p + item.at, item.len, &off) != 1)
@@ -930,7 +930,7 @@ static void test_real(const char *image)
             long misses = 0;
             memset(used, 0, sizeof used);
             at.type = at.ref = 0;
-            while (tr_next(&f, &at, &item) == 1) {
+            while (tr_next(&tf, &at, &item) == 1) {
                 uint32_t off;
                 if ((item.type != TR_TYPE('c', 'l', 'u', 't') && item.type != TR_TYPE('p', 'p', 'a', 't')) ||
                     tr_find_table(item.type, fork.p + item.at, item.len, &off) != 1)

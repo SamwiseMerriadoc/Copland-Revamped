@@ -1,5 +1,6 @@
 /* The window of "QuickTime Settings": long component names are cut to their column and end in an ellipsis,
  * and "N more" stands clear of its group's line. `--mvg FONT OUT.mvg` writes a drawing. */
+#define _CRT_SECURE_NO_WARNINGS
 #include <stdint.h>
 
 #define PK_FN static inline
