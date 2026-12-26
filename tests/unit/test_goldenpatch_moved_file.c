@@ -172,7 +172,7 @@ static uint64_t find_free_run(ch_buf *img, ch_hfs *v, uint64_t need)
     }
     ch_die("moved-file test: no free run of %llu allocation blocks for relocation",
            (unsigned long long)need);
-    return 0; /* not reached (ch_die is noreturn) */
+    /* noreturn: no return statement needed (MSVC C4702) */
 }
 
 /* Free every block of a (start, count) extent list (up to three extents, six uint16 as read from a

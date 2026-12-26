@@ -614,6 +614,10 @@ TR_FN int tr_text_plan(const TrFork *f, TrTextPlan *t)
 }
 
 /* kTrOk if tr_recolor would take a text color for this fork, else why not; writes nothing. */
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4701) /* plan is read only when tr_text_plan filled it */
+#endif
 TR_FN int tr_text_room(const uint8_t *fork, uint32_t len)
 {
     TrFork f;
@@ -625,6 +629,9 @@ TR_FN int tr_text_room(const uint8_t *fork, uint32_t len)
         err = tr_text_plan(&f, &plan);
     return err != kTrOk ? err : plan.entry < 0 ? kTrNoTextEntry : kTrOk;
 }
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 /* Points the text slots that show black, or the text entry already, at the text entry: how many do now. */
 TR_FN uint32_t tr_set_text(uint8_t *fork, const TrTextPlan *t, TrColor color)

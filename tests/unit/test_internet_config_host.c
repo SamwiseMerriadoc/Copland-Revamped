@@ -306,7 +306,7 @@ static void records(void)
 #define P(s) ((const uint8_t *)(s))
 static void library(void)
 {
-    ICInstance a, b;
+    ICInstance a = 0, b = 0;
     char out[64];
     int32_t size, attr, seed = -1, count;
     uint8_t key[64];
@@ -390,7 +390,7 @@ static void library(void)
     /* a reader holds the file open, so it cannot be deleted: written in place */
     {
         IcSpec spec;
-        int16_t ref;
+        int16_t ref = 0;
         CHECK(FSMakeFSSpec(-1, 7, P("\x14" "Internet Preferences"), &spec) == noErr &&
                   FSpOpenDF(&spec, fsRdPerm, &ref) == noErr,
               "a reader opens");

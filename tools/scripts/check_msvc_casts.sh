@@ -7,6 +7,8 @@
 # Also C4389: "n != (a != b)" or "(a < b) == n", a comparison or && || result (an int) against a name the file
 # last declared unsigned (int, long), uint32_t, uint64_t, uintptr_t or size_t; write "(a != b ? 1u : 0u)". It sees
 # one line at a time and no other int operands. Run from the repository root.
+# Also C4702: "return value;" as the next statement of the block after ch_die(...), which never returns. It sees
+# that one shape only. tools/host/copland_play is left out (not built on Windows).
 value='(0[xX]0*([89a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})|12[89]|1[3-9][0-9]|[2-9][0-9]{2}|[1-9][0-9]{3,})'
 cast="\\([ ]*(signed +)?(char|int8_t)[ ]*\\)[ ]*(\\([ ]*$value[uUlL]*[ ]*\\)|$value[uUlL]*([^0-9a-zA-Z_]|\$))"
 
@@ -109,6 +111,24 @@ mismatches() {
     return $bad
 }
 
+# Prints "file:line: text" for each C4702 case in DIR...; status 1 if there are any.
+dead_returns() {
+    bad=0
+    for f in $(grep -rlE --include='*.c' --include='*.h' 'ch_die[ ]*\(' "$@"); do
+        case $f in tools/host/copland_play/*) continue ;; esac
+        awk '
+        { s = $0; sub(/^[ \t]+/, "", s); ind = length($0) - length(s) }
+        done && s != "" && s !~ /^(\/\/|\/\*|\*|#)/ {
+            if (ind == want && s ~ /^return[ (]+[^ ;)]/) { print FILENAME ":" FNR ": " $0; found = 1 }
+            done = 0
+        }
+        !call && s ~ /^ch_die[ ]*\(/ { call = 1; want = ind }
+        call && s ~ /\)[ ]*;[ \t]*(\/\*.*\*\/[ \t]*)?$/ { call = 0; done = 1 }
+        END { exit found }' "$f" || bad=1
+    done
+    return $bad
+}
+
 if [ "$1" = --self-test ]; then
     tmp=$(mktemp -d) || exit 2
     mkdir -p "$tmp/tools/host" "$tmp/tests/unit"
@@ -127,7 +147,13 @@ if [ "$1" = --self-test ]; then
         'int ok; unsigned ok2;' 'x = (end == 1u) != ok;' 'unsigned v;' 'int v = 1; x = v != (a < b);' \
         > "$tmp/tests/unit/good.c"
     lines=$(cd "$tmp" && mismatches tests/unit | cut -d: -f1,2 | tr '\n' ' ')
+    printf '%s\n' 'f() {' '    ch_die("a %d",' '           1);' '    /* c */' '    return NULL;' '}' \
+        'g() {' '    if (x)' '        ch_die("b");' '    return 1;' '}' 'h() {' '    ch_die("c");' '    return;' '}' \
+        > "$tmp/tests/unit/dead.c"
+    dead=$(cd "$tmp" && dead_returns tests/unit | cut -d: -f1,2 | tr '\n' ' ')
     rm -rf "$tmp"
+    [ "$dead" = "tests/unit/dead.c:5 " ] ||
+        { echo "check_msvc_casts: self-test, dead returns found: $dead"; exit 1; }
     [ "$got" = "tests/unit/test_linked.c tools/host/bare.c " ] ||
         { echo "check_msvc_casts: self-test, redefinitions found: $got"; exit 1; }
     [ "$lines" = "tests/unit/bad.c:3 tests/unit/bad.c:4 tests/unit/bad.c:5 tests/unit/bad.c:6 " ] ||
@@ -164,4 +190,9 @@ if ! found=$(mismatches "$@"); then
     echo "check_msvc_casts: MSVC C4389; write the int side as (a != b ? 1u : 0u)."
     exit 1
 fi
-echo "MSVC constant-cast, macro redefinition and signed/unsigned check PASS."
+if ! found=$(dead_returns "$@"); then
+    printf '%s\n' "$found"
+    echo "check_msvc_casts: MSVC C4702; ch_die never returns: drop the return."
+    exit 1
+fi
+echo "MSVC constant-cast, macro redefinition, signed/unsigned and dead-return check PASS."

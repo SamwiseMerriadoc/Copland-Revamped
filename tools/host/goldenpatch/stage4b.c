@@ -18495,7 +18495,7 @@ static const PpPanel *b20_table_entry(const char *name)
         if (strcmp(kPlaceholderPanels[i].name, name) == 0)
             return &kPlaceholderPanels[i];
     ch_die("no placeholder panel \"%s\" in the table", name);
-    return NULL;
+    /* noreturn: no return statement needed (MSVC C4702) */
 }
 
 /* 1 if the file's two forks are what placeholder_panels_install writes for this entry. */

@@ -118,7 +118,7 @@ static void formatter(const char *dir)
     size_t i;
     for (i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
         uint32_t sectors = sizes[i] * 2048u;
-        RdfGeometry g;
+        RdfGeometry g = {0};
         CHECK(rdf_geometry(sectors, &g));
         CHECK(g.nAl <= 65535u && g.alStart + g.nAl * g.spab + 2u <= sectors);
         CHECK(g.bitmapSecs * 4096u >= g.nAl);
