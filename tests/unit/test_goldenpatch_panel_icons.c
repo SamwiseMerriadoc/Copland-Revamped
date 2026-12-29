@@ -213,6 +213,13 @@ static void default_files(void)
 
 /* ---- looking at the result */
 
+/* fail exits, so it never returns (same declspec pattern as ch_die in buf.h); with the attribute
+ * MSVC and GCC both see through callers that end with fail(). */
+#if defined(__GNUC__)
+__attribute__((noreturn))
+#elif defined(_MSC_VER)
+__declspec(noreturn)
+#endif
 static void fail(const char *msg)
 {
     fprintf(stderr, "FAIL: %s\n", msg);
@@ -245,7 +252,7 @@ static const ch_hfs_file *panel(const view *w, const char *name)
         if (strcmp(w->files[i].name, name) == 0)
             return &w->files[i];
     fail("a file is missing from the catalog");
-    return NULL;
+    /* noreturn: no return statement needed (MSVC C4702) */
 }
 
 static void check_done(const ch_buf *img)
