@@ -19657,7 +19657,7 @@ static void case_deadport_caves(void)
             c.r[3] = DPT_PORT;
             c.r[4] = 0;
             to = dpt_run(&c, &code, at[3]);
-            if (to != (dead ? DPT_WMGR : DPT_SETGWORLD) || c.r[3] != DPT_PORT || c.r[4] != 0) {
+            if (to != (uint32_t)(dead ? DPT_WMGR : DPT_SETGWORLD) || c.r[3] != DPT_PORT || c.r[4] != 0) {
                 fprintf(stderr, "deadport_caves: restore (dead %d) went to %#x\n", dead, (unsigned)to);
                 return;
             }

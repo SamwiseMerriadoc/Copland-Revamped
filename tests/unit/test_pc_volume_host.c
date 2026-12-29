@@ -1018,7 +1018,7 @@ static void test_size_for_icon(uint8_t *img)
             const uint8_t *bm = o + 3u * 512u;
 
             CHECK(ch_rd16(xt + 14) == 1u && ch_rd32(xt + 20) == 1u && leaf[8] == 0xFFu && leaf[14] == 7u);
-            CHECK(ch_rd32(leaf + 16) == 5u && ch_rd16(leaf + 22) + ch_rd16(leaf + 24) == n_al - 1u);
+            CHECK(ch_rd32(leaf + 16) == 5u && (uint32_t)(ch_rd16(leaf + 22) + ch_rd16(leaf + 24)) == n_al - 1u);
             CHECK((bm[(n_al - 2u) / 8u] & (0x80u >> ((n_al - 2u) % 8u))) != 0u);
             CHECK((bm[(n_al - 1u) / 8u] & (0x80u >> ((n_al - 1u) % 8u))) == 0u);
         }

@@ -307,9 +307,9 @@ static int dt_register(const uint8_t *fork, size_t len, const dt_program *p, ch_
     bundle = base;
 
     sig[0] = (uint8_t)(DT_BUNDLE_MAGIC >> 24);
-    sig[1] = (uint8_t)(DT_BUNDLE_MAGIC >> 16);
-    sig[2] = (uint8_t)(DT_BUNDLE_MAGIC >> 8);
-    sig[3] = (uint8_t)DT_BUNDLE_MAGIC;
+    sig[1] = (uint8_t)((DT_BUNDLE_MAGIC >> 16) & 0xFFu);
+    sig[2] = (uint8_t)((DT_BUNDLE_MAGIC >> 8) & 0xFFu);
+    sig[3] = (uint8_t)(DT_BUNDLE_MAGIC & 0xFFu);
     sig[4] = (uint8_t)(bundle >> 8);
     sig[5] = (uint8_t)bundle;
 

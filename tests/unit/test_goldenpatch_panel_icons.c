@@ -430,7 +430,7 @@ static void refusal(size_t file, const char *creator, const char *type, const ch
     if (type)
         g_files[file].type = type;
     if (with_type) {
-        fork_with(&f, with_type, strcmp(with_type, "cfrg") == 0 ? 7 : g_with_id, 0);
+        fork_with(&f, with_type, (int16_t)(strcmp(with_type, "cfrg") == 0 ? 7 : g_with_id), 0);
         set_fork(file, &f);
         ch_buf_free(&f);
     }

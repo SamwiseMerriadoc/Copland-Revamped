@@ -77,7 +77,7 @@ static inline int nf_file_open(NfFile *o)
     Handle shared;
     int16_t shared_file;
 
-    if (FindFolder((int16_t)0x8000, 0x6D616373u /* 'macs' */, 0, &o->vref, &dir) ||
+    if (FindFolder((int16_t)-32768 /* kOnSystemDisk */, 0x6D616373u /* 'macs' */, 0, &o->vref, &dir) ||
         FSMakeFSSpec(o->vref, dir, (const uint8_t *)NF_FILE_NAME, &spec))
         return kNfNoFile;
     if (!gNfObject && FSSpecGetFSObjectRef(&spec, &gNfObject)) {

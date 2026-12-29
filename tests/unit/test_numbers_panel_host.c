@@ -50,7 +50,7 @@ static void cut(void)
 
 static OSErr FindFolder(int16_t vol, uint32_t type, int create, int16_t *vref, int32_t *dir)
 {
-    CHECK(vol == (int16_t)0x8000 && type == 0x6D616373u && !create);
+    CHECK(vol == (int16_t)-32768 && type == 0x6D616373u && !create);
     *vref = -1;
     *dir = 100;
     return fails() ? -43 : 0;
