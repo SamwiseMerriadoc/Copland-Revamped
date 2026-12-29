@@ -34,7 +34,8 @@ int main(int argc, char **argv)
 {
     static const char *const answering[] = { "SoundsMonitors.pef", "Energy.pef", "PlaceholderPanels.pef",
                                              "MousePanel.pef", "ExtensionsManager.pef", "ShutdownWarning.pef",
-                                             "PowerDebugger.pef", "ThemingStudio.pef" };
+                                             "PowerDebugger.pef", "ThemingStudio.pef",
+                                             "Viewer.pef" };
     size_t i;
 
     if (argc != 2)

@@ -957,10 +957,53 @@ static void test_real(const char *image)
     ch_hfs_close(&v);
 }
 
+/* A fork of the four resources a theme needs and `extra` more, each with 4 bytes of its own. */
+static int check_many(int extra)
+{
+    static const uint32_t types[4] = {TR_TYPE('t', 'd', 'a', 't'), TR_TYPE('i', 'd', 'o', 'i'), TR_TYPE('p', 'l', 'u', 't'),
+                                      TR_TYPE('c', 'l', 'r', '#')};
+    static const int ids[4] = {1, 0, 386, 384};
+    static uint8_t fork[16 + 8 * 2100 + 30 + 8 * 5 + 12 * 2100];
+    int n = 4 + extra, types_n = extra ? 5 : 4;
+    uint32_t data = 8u * (uint32_t)n, map = 16 + data, list = 28, refs = 2u + 8u * (uint32_t)types_n;
+    uint32_t len = map + list + refs + 12u * (uint32_t)n;
+    memset(fork, 0, sizeof fork);
+    be32(fork, 16), be32(fork + 4, map), be32(fork + 8, data), be32(fork + 12, len - map);
+    for (int i = 0; i < n; i++)
+        be32(fork + 16 + 8 * i, 4);
+    be16(fork + map + 24, list);
+    be16(fork + map + 26, len - map);
+    be16(fork + map + list, (uint32_t)types_n - 1);
+    for (int t = 0, ref = 0; t < types_n; t++) {
+        uint8_t *e = fork + map + list + 2 + 8 * t;
+        int count = t < 4 ? 1 : extra;
+        be32(e, t < 4 ? types[t] : TR_TYPE('x', 'x', 'x', 'x'));
+        be16(e + 4, (uint32_t)count - 1);
+        be16(e + 6, refs + 12u * (uint32_t)ref);
+        for (int i = 0; i < count; i++, ref++) {
+            uint8_t *r = fork + map + list + refs + 12 * ref;
+            be16(r, (uint32_t)(t < 4 ? ids[t] : i));
+            be16(r + 2, 0xFFFF);
+            be32(r + 4, 8u * (uint32_t)ref); /* attributes 0, the data's offset */
+        }
+    }
+    TrFork f;
+    int err = tr_open(&f, fork, len);
+    return err == kTrOk ? tr_check(&f) : err;
+}
+
+static void test_many_resources(void)
+{
+    CHECK(check_many(376) == kTrOk); /* as many as the themes of the system, and more */
+    CHECK(check_many(kTrMaxResources - 4) == kTrOk);
+    CHECK(check_many(kTrMaxResources - 3) == kTrMalformed);
+}
+
 int main(int argc, char **argv)
 {
     test_mapping();
     test_256();
+    test_many_resources();
     test_text_color();
     test_parts();
     test_fork();

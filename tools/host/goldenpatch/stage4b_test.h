@@ -186,6 +186,9 @@ void ch_stage4b_test_gx_window_clip_code(uint32_t w[124]);
 /* appleevents_resend_keeps_reply on a data fork */
 void ch_stage4b_test_appleevents_resend_patch(ch_buf *fork, const char *sha_in_override,
                                               const char *sha_out_override);
+/* synchronization_waiter_leave on a data fork; the words of the two appended routines for a code offset */
+void ch_stage4b_test_synchronization_waiter_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+const uint32_t *ch_stage4b_test_synchronization_words(uint32_t *n_words, uint32_t *n_sites, const uint32_t (**sites)[4]);
 /* nvram_heathrow_direct: 15 words of section 0; arguments as the batch 11 hooks above. */
 void ch_stage4b_test_nvram_heathrow_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* files_async_record_release: 171 words of section 0; arguments as the batch 11 hooks above. */
@@ -236,6 +239,7 @@ void ch_stage4b_test_theme_patch(const ch_buf *fork, const char *sha_in_override
                                  unsigned want, int z_theme, ch_buf *out);
 void ch_stage4b_test_frame_patch(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                  ch_buf *out);
+void ch_stage4b_test_startup_trial_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_clip_row_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_qd1632_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* hfsfs_busy_unmount_mark (F-54) on a copy of HFSFileSystem's data fork. */
@@ -274,6 +278,14 @@ void ch_stage4b_test_finder_sleep(const ch_buf *fork, const char *sha_in_overrid
 /* finder_resolve_alias_tokens (F-70): the Finder's data fork after finder_sleep_item. NULL overrides = the pins. */
 void ch_stage4b_test_finder_resolve(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
                                     ch_buf *out);
+/* The four caves of finder_dead_port_restore (F-83) as code at `base`; at[] = the offset of mark, save31, save30
+ * and restore. */
+void ch_stage4b_test_finder_deadport_caves(uint32_t base, uint32_t at[4], ch_buf *out);
+
+/* finder_dead_port_restore on one Finder data fork (the pins may be overridden). */
+void ch_stage4b_test_finder_deadport(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                     ch_buf *out);
+
 /* The six caves of finder_recent_items as code at `base`; glue[] = where AMONote, AMOTidy and AMOSubmenusOn are. */
 void ch_stage4b_test_finder_recent_caves(uint32_t base, const uint32_t glue[3], uint32_t hook[6], ch_buf *out);
 
@@ -322,6 +334,23 @@ void ch_stage4b_test_emulator_spelling_patch(ch_buf *fork, const char *sha_in_ov
  * ch_die on a wrong hash, an unexpected layout, existing MENU resources or growth beyond the slack. */
 void ch_stage4b_test_system_menus(const uint8_t *rsrc, size_t rlen, const char *sha_override,
                                   ch_buf *out);
+
+/* system_machine_names (B4, 2026-12-25): the machine-name list (510 items) written as a new STR# -16395 into a
+ * synthetic System resource fork of logical length rlen (the output has the same length, or is longer when the
+ * map ends the fork). sha_override NULL
+ * uses the real System fork SHA-256. ch_die on a wrong hash, a missing or doubled STR# -16395, an STR# -16395
+ * that is not the known one-item list (or already is the new one), an unexpected layout or too little slack. */
+void ch_stage4b_test_system_machine_names(const uint8_t *rsrc, size_t rlen, const char *sha_override,
+                                          ch_buf *out);
+
+/* finder_about_layout (B4 batch 21): the new text of the About This Macintosh window, written into the views 'fvew' 4000
+ * and 4001 of a synthetic Finder resource fork (logical length rlen; the output is longer when the two new blocks do
+ * not fit the slack). stage = the stage name (the Finder menu title); names/whats/n = the credits table (names NULL =
+ * the real table); shas = the SHA-256 of 'fvew' 4000, 4001, 4020 and 4021 before (NULL or a NULL entry = the real pin). ch_die on a missing or
+ * doubled view, a view that is not the known one (or already changed), an unexpected layout, a stage name or table
+ * line that does not fit. */
+void ch_stage4b_test_about_layout(const uint8_t *rsrc, size_t rlen, const char *stage, const char *const *names,
+                                  const char *const *whats, size_t n, const char *const *shas, ch_buf *out);
 
 /* Apply every ported stage-4b+ op in reference order, but RETURN at the first not-yet-ported op
  * instead of ch_die-ing, so a test can drive the full ported chain on an image whose target files

@@ -9,6 +9,7 @@
 #define COPLANDHOST_BUF_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -57,6 +58,9 @@ void ch_wr32(uint8_t *p, uint32_t v);
 /* Whole-file I/O. ch_read_file returns 0 on success, -1 if the file cannot be read. */
 int ch_read_file(const char *path, ch_buf *out);
 int ch_write_file(const char *path, const void *data, size_t n);
+/* A new file, open for writing (binary). NULL if it cannot be made; errno is EEXIST if something of that name
+ * is there, whether or not it can be read: the test and the creation are one call. */
+FILE *ch_create_new(const char *path);
 
 /* Path helpers. ch_abspath returns a malloc'd absolute path: symlinks are resolved when the
  * path exists (realpath on POSIX; MSVC _fullpath is lexical — symlinks unresolved there);

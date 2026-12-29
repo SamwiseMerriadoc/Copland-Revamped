@@ -70,6 +70,7 @@ enum { eofErr = -39, kRootParent = 1, kRootDir = 2, kBlockBytes = 8192, kWatchCu
 enum { kRepeatDelay = 15, kRepeatTicks = 3, kChooseDown = 24 };
 
 #define SP_PANEL_REFRESH
+#define SP_OWN_ICON
 #include "small_panel_program.h"
 #include "file_sync_logic.h"
 

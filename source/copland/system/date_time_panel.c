@@ -24,6 +24,7 @@ extern void SysBeep(int16_t duration);
 
 #define SP_PANEL_TICK
 #define SP_PANEL_REFRESH
+#define SP_OWN_ICON
 #include "small_panel_program.h"
 #include "date_time_panel_logic.h"
 #include "menu_clock.h"

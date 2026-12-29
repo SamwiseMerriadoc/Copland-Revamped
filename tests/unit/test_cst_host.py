@@ -335,6 +335,25 @@ class HeldButtonTests(unittest.TestCase):
         self.m.click(100, 100)
         self.assertEqual(self.calls[0], ("seek", 100, 100))
 
+    def test_target_off_the_screen_is_refused_before_anything_moves(self):
+        for x, y in ((640, 10), (10, 480), (-1, 10), (10, -1)):
+            for how in ("click", "double", "down", "up", "home", "arrow", "move"):
+                with self.subTest(x=x, y=y, how=how), self.assertRaises(ValueError):
+                    self.m.click(x, y, how)
+            with self.subTest(x=x, y=y, how="drag"), self.assertRaises(ValueError):
+                self.m.drag(10, 10, x, y)
+        self.assertEqual(self.calls, [])
+
+    def test_session_pointer_moves_refuse_a_target_off_the_screen(self):
+        import types
+
+        import copland_stress_env as E
+        s = types.SimpleNamespace(wid="", cur_x=0, cur_y=0, cfg=types.SimpleNamespace(display=":none"))
+        for call in (lambda: E.CoplandStressSession.move_to(s, 700, 10), lambda: E.CoplandStressSession.seek_pointer(s, 10, 500),
+                     lambda: E.CoplandStressSession.drag_menu(s, 10, 10, 10, 480), lambda: E.CoplandStressSession.menu_select(s, 10, 600)):
+            with self.assertRaises(ValueError):
+                call()
+
 
 class ParallelEmulatorTests(unittest.TestCase):
     """Parallel emulators (2026-12-21): display from COPLAND_EMU_DISPLAY, unique run directories, exact Xvfb match."""

@@ -18,6 +18,7 @@
 #include "keyboard_panel_logic.h"
 
 #define SP_PANEL_REFRESH
+#define SP_OWN_ICON
 #include "small_panel_program.h"
 #include "keyboard_panel_logic.h"
 #include "key_repeat.h"

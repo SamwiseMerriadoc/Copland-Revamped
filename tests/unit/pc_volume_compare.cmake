@@ -1,0 +1,12 @@
+# The digests of the synthesized volumes from the native and the PowerPC build must be the same text.
+execute_process(COMMAND "${NATIVE}" OUTPUT_VARIABLE native RESULT_VARIABLE native_result)
+execute_process(COMMAND "${QEMU}" "${PPC}" OUTPUT_VARIABLE ppc RESULT_VARIABLE ppc_result)
+string(REPLACE "\r" "" native "${native}")
+string(REPLACE "\r" "" ppc "${ppc}")
+if(NOT native_result EQUAL 0 OR NOT ppc_result EQUAL 0)
+    message(FATAL_ERROR "exit ${native_result} (native), ${ppc_result} (PowerPC)\n${native}\n${ppc}")
+endif()
+if(NOT native STREQUAL ppc)
+    message(FATAL_ERROR "the volumes differ\nnative:\n${native}\nPowerPC:\n${ppc}")
+endif()
+message(STATUS "${ppc}")

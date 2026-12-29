@@ -13,8 +13,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "bs_pc.h"
+#include "bs_pcvol.h"
 #include "pc_partition.h"
+#include "pc_volume_probe.h"
 
 /* BlockStorage */
 extern BSOSStatus BSStoreConnRead(uint32_t connection, uint32_t offsetHi, uint32_t offsetLo, uint32_t bytes,
@@ -30,7 +31,14 @@ enum { kBSPCInfoBytes = 0x400, kBSPCSizeAt = 0x0C, kBSPCBlockAt = 0x14 };
 typedef struct {
     int count;
     PcpPart parts[PCP_MAX];
+    uint32_t volumes; /* bit n: partition n holds a FAT volume */
 } BSPCTable;
+
+/* The last Examine, for the Init that follows it on the same task, so that the disk is read once. */
+static struct {
+    uint32_t connection;
+    BSPCTable *table;
+} gBSPCLast;
 
 typedef struct {
     uint32_t connection;
@@ -73,6 +81,54 @@ static uint32_t bspc_disk_sectors(uint32_t connection)
     return sectors;
 }
 
+static int bspc_fat_type(uint8_t type)
+{
+    type &= 0xEFu; /* the hidden forms */
+    return type == 0x01 || type == 0x04 || type == 0x06 || type == 0x0B || type == 0x0C || type == 0x0E;
+}
+
+/* The partitions of a FAT type whose first sector is a FAT boot sector: one read for each. */
+static void bspc_find_volumes(uint32_t connection, BSPCTable *t)
+{
+    uint8_t *head = (uint8_t *)PoolAllocateDefault(PCP_SECTOR, 1);
+    int i;
+
+    t->volumes = 0;
+    if (head == NULL)
+        return;
+    for (i = 0; i < t->count; i++) {
+        uint32_t start = t->parts[i].start;
+
+        if (bspc_fat_type(t->parts[i].type) &&
+            BSStoreConnRead(connection, start >> 23, start << 9, PCP_SECTOR, head) == 0 && pcvp_fat_boot(head))
+            t->volumes |= 1u << i;
+    }
+    PoolDeallocate(head);
+}
+
+/*
+ * D11E4's SCSI disk (BSSCSIDisk, GetInfo) reports a Store of "number of the last block" times the block size: one
+ * block less than READ CAPACITY means (VERIFIED by decompilation; on a machine, 2026-12-25, a disk whose partition
+ * ran to its last sector was not taken). So a table may end one sector behind what is reported. What is published
+ * ends inside the Store all the same, because the server has nothing behind it: partitions are cut to the reported
+ * size, and one that would be empty is left out.
+ */
+static void bspc_cut(BSPCTable *t, uint32_t sectors)
+{
+    int i, n = 0;
+
+    for (i = 0; i < t->count; i++) {
+        PcpPart part = t->parts[i];
+
+        if (part.start >= sectors)
+            continue;
+        if (part.len > sectors - part.start)
+            part.len = sectors - part.start;
+        t->parts[n++] = part;
+    }
+    t->count = n;
+}
+
 /* Reads the table through the connection into *t; returns the certainty. */
 static int bspc_load(uint32_t connection, BSPCTable *t)
 {
@@ -81,6 +137,7 @@ static int bspc_load(uint32_t connection, BSPCTable *t)
     int certainty = 0;
 
     t->count = 0;
+    t->volumes = 0;
     d.connection = connection;
     d.sectors = bspc_disk_sectors(connection);
     if (d.sectors == 0)
@@ -89,32 +146,62 @@ static int bspc_load(uint32_t connection, BSPCTable *t)
     if (work == NULL)
         return 0;
     d.bounce = work + PCP_SECTOR;
-    certainty = pcp_scan(bspc_read, &d, d.sectors, t->parts, &t->count, work);
+    certainty = pcp_scan(bspc_read, &d, d.sectors == 0xFFFFFFFFu ? d.sectors : d.sectors + 1u, t->parts, &t->count,
+                         work);
     PoolDeallocate(work);
+    if (certainty != 0) {
+        bspc_cut(t, d.sectors);
+        if (t->count == 0)
+            return 0;
+        bspc_find_volumes(connection, t);
+    }
     return certainty;
+}
+
+static void bspc_forget(void)
+{
+    if (gBSPCLast.table != NULL) {
+        PoolDeallocate(gBSPCLast.table);
+        gBSPCLast.table = NULL;
+    }
 }
 
 BSOSStatus BSPCExamine(uint32_t connection, uint32_t *certainty)
 {
-    BSPCTable *t = (BSPCTable *)PoolAllocateDefault(sizeof(BSPCTable), 1);
+    BSPCTable *t;
 
+    bspc_forget();
     *certainty = 0;
+    t = (BSPCTable *)PoolAllocateDefault(sizeof(BSPCTable), 1);
     if (t == NULL)
         return kBSErrNoMemory;
     *certainty = (uint32_t)bspc_load(connection, t);
-    PoolDeallocate(t);
+    if (*certainty == 0) {
+        PoolDeallocate(t);
+    } else {
+        /* kept until the Init of this connection, or the next Examine */
+        gBSPCLast.connection = connection;
+        gBSPCLast.table = t;
+    }
     return 0;
 }
 
 BSOSStatus BSPCInit(BSStore *store)
 {
-    BSPCTable *t = (BSPCTable *)PoolAllocateDefault(sizeof(BSPCTable), 1);
+    uint32_t connection = BSStoreGetPPIConnection(store);
+    BSPCTable *t;
 
-    if (t == NULL)
-        return kBSErrNoMemory;
-    if (bspc_load(BSStoreGetPPIConnection(store), t) == 0) {
-        PoolDeallocate(t);
-        return kBSErrIOFailed;
+    if (gBSPCLast.table != NULL && gBSPCLast.connection == connection) {
+        t = gBSPCLast.table;
+        gBSPCLast.table = NULL;
+    } else {
+        t = (BSPCTable *)PoolAllocateDefault(sizeof(BSPCTable), 1);
+        if (t == NULL)
+            return kBSErrNoMemory;
+        if (bspc_load(connection, t) == 0) {
+            PoolDeallocate(t);
+            return kBSErrIOFailed;
+        }
     }
     BSSetPartitioningPIPrivateData(store, t);
     BSStoreSetNumPartitions(store, (uint32_t)t->count);
@@ -174,6 +261,8 @@ BSOSStatus BSPCGetEntry(BSStore *store, uint32_t entryNum, BSPartitionDescriptor
     desc->reserved2 = 0x11; /* one component, as BSApplePar sets it */
     for (i = 0; i < sizeof mark; i++)
         desc->name[i] = (uint8_t)mark[i];
+    if ((t->volumes & (1u << entryNum)) != 0)
+        bspcvol_mark(desc, PCP_SECTOR); /* for BSPCVolStore */
     type = pcp_type_name(t->parts[entryNum].type);
     for (i = 0; type[i] != 0; i++)
         desc->typeName[i] = (uint8_t)type[i];

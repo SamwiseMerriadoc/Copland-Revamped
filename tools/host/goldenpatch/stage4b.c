@@ -59,6 +59,7 @@
  * Then start_library_install, shutdown_warning_install and navigation_documents_folder (B4 batch 19 settings).
  * Then startup_disk_panel_install: the "Startup Disk" placeholder becomes the working panel.
  * Then theming_studio_install: "Theming Studio" goes into "Mac OS 8 Applications".
+ * Then viewer_install: "Viewer", with its bundle and icons, goes there too.
  * Then gx_window_clip_follows_visrgn (F-72), 2026-12-24: QuickDraw GX notices a changed window region when
  * it draws; appended code in GXCoreGraphics.
  * Then opentransport_stream_close_byte (F-78), 2026-12-25: one word in OpenTransportLib; a stream close is no
@@ -78,6 +79,10 @@
  * Settings panels in place of their placeholders.
  * Then control_strip_library_install and control_strip_install (B4, menu bar clock and Control Strip),
  * 2026-12-24.
+ * Then system_machine_names, 2026-12-25 (B4, About This Macintosh names the machine): STR# -16395 of the System
+ * file holds one name per Gestalt 'mach' value; the last op of the table, on both machines.
+ * Then panel_icons_install (B4 batch 21): the custom Finder icons (ID -16455) that a contributor redrew for control panels.
+ * Then finder_about_layout (B4 batch 21): the new text in the top part of the About This Macintosh window.
  * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
@@ -102,6 +107,7 @@
  *    frozen failure mode; real golden-path forks are well formed and never hit it.
  */
 #include "stage4b.h"
+#include "euro_fonts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,9 +122,22 @@
 #include "coplandhost/rsrc.h"
 
 #include "hfs_hcopy.h"
+#include "viewer_icon.h"
+#include "../../../source/copland/system/viewer_name.h"
+#include "panel_icons_data.h" /* made by tools/host/mkicon from contributed_icons/ */
+/* The six icon resources from one picture and the PNG reader are those of tools/host/mkicon, compiled INTO this file
+ * (so every program that has stage4b.c, the tests and the Power Patcher among them, needs no further source file). */
+#include "../mkicon/icon_derive.c"
+#include "../mkicon/png_read.c"
+#include "stage_info.h"        /* the stage name, version and batch: one place */
+#include "about_layout.h"      /* where the About window's text goes */
+#include "desktop_file.h"
 #include "resource_decompress_limits_blob.h" /* made by CMake from config/pef/canonical */
 /* the placeholder control panels' descriptions, made here from the project's own table */
 #include "../../../source/copland/system/placeholder_panels_table.h"
+/* the core of "Theming Studio": what revamped_copper_install writes is what the program would write */
+#include "../../../source/copland/system/theme_check.h"
+#include "../../../source/copland/system/theme_recolor.h"
 
 /* ------------------------------------------------------------------ shared helpers */
 
@@ -731,8 +750,9 @@ static int block_free(const ch_hfs *v, const uint8_t *vbm, uint32_t b)
     return b < v->dr_nm_al_blks && (vbm[b >> 3] & (0x80u >> (b & 7u))) == 0;
 }
 
-/* The same for either fork: rsrc picks the resource fork's lengths and extents. */
-static void grow_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct, int rsrc)
+/* The same for either fork: rsrc picks the resource fork's lengths and extents. NULL when the fork now has
+ * room for len bytes; otherwise why not, and nothing was written. */
+static const char *grow_fork_try(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct, int rsrc)
 {
     uint16_t *exts = rsrc ? ent->r_exts : ent->d_exts;
     uint32_t *py_len = rsrc ? &ent->r_py_len : &ent->d_py_len;
@@ -745,25 +765,25 @@ static void grow_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t le
     unsigned i;
 
     if (want <= have)
-        return;
+        return NULL;
     add = want - have;
     while (used < 3u && exts[2u * used + 1u] != 0)
         n += exts[2u * used++ + 1u];
-    if (used == 0 || n != have || rec + (rsrc ? 98u : 86u) > ct->len || bm + (v->dr_nm_al_blks + 7u) / 8u > work->len)
-        ch_die("unexpected file layout; cannot enlarge the fork");
+    if (n != have || rec + (rsrc ? 98u : 86u) > ct->len || bm + (v->dr_nm_al_blks + 7u) / 8u > work->len)
+        return "unexpected file layout; cannot enlarge the fork";
     vbm = work->p + bm;
     mdb = work->p + v->hfs_base + 1024;
     freebks = ch_rd16(mdb + 34);
     if (add > freebks)
-        ch_die("no room on the disk to enlarge the fork");
-    first = (uint32_t)exts[2u * used - 2u] + exts[2u * used - 1u];
-    for (run = 0; run < add && block_free(v, vbm, first + run); run++)
+        return "no room on the disk to enlarge the fork";
+    first = used != 0 ? (uint32_t)exts[2u * used - 2u] + exts[2u * used - 1u] : 0;
+    for (run = 0; used != 0 && run < add && block_free(v, vbm, first + run); run++)
         ;
     if (run == add) {
         exts[2u * used - 1u] = (uint16_t)(exts[2u * used - 1u] + add);
     } else {
         if (used == 3u)
-            ch_die("no free extent to enlarge the fork");
+            return "no free extent to enlarge the fork";
         /* from the allocation pointer to the end, then from block 0; a run does not wrap */
         for (b = ch_rd16(mdb + 16), k = 0, run = 0; k < v->dr_nm_al_blks + add && run < add; k++, b++) {
             if (b >= v->dr_nm_al_blks) {
@@ -773,7 +793,7 @@ static void grow_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t le
             run = block_free(v, vbm, b) ? run + 1u : 0u;
         }
         if (run < add)
-            ch_die("no free run of blocks to enlarge the fork");
+            return "no free run of blocks to enlarge the fork";
         first = b - add;
         exts[2u * used] = (uint16_t)first;
         exts[2u * used + 1u] = (uint16_t)add;
@@ -785,6 +805,15 @@ static void grow_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t le
     ch_wr32(ct->p + rec + (rsrc ? 40u : 30u), *py_len);
     for (i = 0; i < 6u; i++)
         ch_wr16(ct->p + rec + (rsrc ? 86u : 74u) + 2u * i, exts[i]);
+    return NULL;
+}
+
+static void grow_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct, int rsrc)
+{
+    const char *why = grow_fork_try(work, v, ent, len, ct, rsrc);
+
+    if (why != NULL)
+        ch_die("%s", why);
 }
 
 static void grow_data_fork(ch_buf *work, const ch_hfs *v, ch_hfs_file *ent, size_t len, ch_buf *ct)
@@ -6435,6 +6464,7 @@ static void apply_emulator_ostrap_spelling_retry(ch_buf *work, ch_hfs *v, const 
  * DEVIATION from D11E4: three more resources in System. */
 #define SYSTEM_PATH ":Mac OS Folder:System"
 #define SYSTEM_SHA256 "7d439b5a904dc07ceb821275567440ae7b3742febac640254f3e92bb389dc8a3"
+#define SYSTEM_RELEASE_SHA256 "c13b56f45723219a0d48f127f624163218361bf03c3779a26b5dfcd640b78ec6"
 #define SYSMENU_APPLE_ID (-16473)
 #define SYSMENU_COUNT 3u
 
@@ -6603,6 +6633,215 @@ static void apply_system_menus_add(ch_buf *work, ch_hfs *v, const ch_stage4b_inp
     ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
     system_menus_fork(rsrc.p, rsrc.len, SYSTEM_SHA256, &out);
     ch_hfs_write_fork(v, work, ent->r_exts, out.p, out.len);
+    ch_buf_free(&out);
+    ch_buf_free(&rsrc);
+}
+
+/* op system_machine_names (B4, 2026-12-25: About This Macintosh names the machine). The Finder's
+ * "About This Macintosh" window shows the machine's name from STR# -16395 in the System file's resource
+ * fork: the Finder calls GetStringListItem(buf, -16395, mach - 1) with the Gestalt 'mach' value, which
+ * makes item number 'mach' (1-based) the name; a missing item or an empty item falls back to item 1
+ * (STRONGLY SUPPORTED: the project lead's static reading of the Finder code, 2026-12-25; not yet run on a
+ * machine). D11E4's System holds a single item, "Modern
+ * Macintosh" (resource data 00 01 10 "Modern Macintosh", 19 bytes), so every machine shows that.
+ * This op writes a NEW list of 510 items (count word 510): item 1 = "Modern Macintosh" (unchanged text),
+ * the items of sysname_table below, every other item an empty Pascal string (one 0x00 byte), which the
+ * Finder treats as missing. The table names every 'mach' value GestaltHardware can report (the 7100 reports
+ * 112 at 66 MHz, its default, and 47 at 80 MHz; every 7500 reports 68; the Beige G3 reports 510).
+ * EVIDENCE of the names (rule 2): the entries marked "ASP item N" in the table come from a file of Apple's,
+ * Apple System Profiler 7.5.5, STR# 26003 "HW Info Machine Types" (the project lead's reading of that file).
+ * Items 67, 68, 69 and 510 are PROJECT-CHOSEN proposals; they are NOT found in any Apple file the project holds.
+ * The final wording of all names is still open; change a name by changing its line in the table.
+ * Layout, the same as system_menus_fork: the old resource's data and every other resource are not touched.
+ * The new data (4-byte length + body) is APPENDED after the existing data section, the map moves behind
+ * it, ONLY the map reference of STR# -16395 is changed (its 24-bit data offset, to the new data), and the
+ * fork header and the map's copy of it change (data length, map offset). The fork's logical length does
+ * not change: the growth comes from the zero slack after the map and the op refuses when it does not fit.
+ * The old 19 bytes stay in the fork as unused dead data.
+ * Refused (ch_die): a System that is not the known D11E4 original (its SHA-256 is SYSTEM_SHA256, so a System
+ * that already carries this list is refused here too, as the neighbouring pinned ops refuse their own
+ * output), a type list without STR# -16395 or with it twice, an STR# -16395 that is not exactly the known
+ * 19-byte list (a list that already is the new one gets its own message), a map that does not follow the
+ * data, data after the map, or too little slack.
+ * Two forks are known. The installed disk's one (SYSTEM_SHA256) has slack behind the map and keeps its length.
+ * The one in the release, which the end-user patcher puts on its fresh disk, holds the same 408 resources and
+ * ends with the map (SYSTEM_RELEASE_SHA256); only such a fork without any slack is made longer.
+ * The icon of the About window is a different question (the 'micn' stays as it is; no icon data is added).
+ * DEVIATION from D11E4: STR# -16395 names the Power Macintosh models. */
+#define SYSNAME_STR_ID (-16395)
+#define SYSNAME_ITEMS 510u
+#define SYSNAME_OLD_LEN 19u
+#define SYSNAME_FIRST "Modern Macintosh"
+
+typedef struct {
+    uint16_t item; /* 1-based item number = the Gestalt 'mach' value, 2..SYSNAME_ITEMS */
+    const char *text;
+} sysname_entry;
+
+static const sysname_entry sysname_table[] = {
+    /* every number MachineFromTree (source/copland/system/gestalt_hardware.c) can report. "ASP item N" =
+     * Apple System Profiler 7.5.5, STR# 26003 "HW Info Machine Types", item = 'mach' + 1 (a file of Apple's). */
+    { 40, "Power Macintosh 8100/110" },    /* ASP item 41 */
+    { 47, "Power Macintosh 7100/80" },     /* ASP item 48 (the 7100 reports 47 only with its 80 MHz setting) */
+    { 55, "Power Macintosh 8100/100" },    /* ASP item 56 */
+    { 65, "Power Macintosh 8100/80" },     /* ASP item 66 */
+    { 67, "Power Macintosh 9500" },        /* PROJECT-CHOSEN proposal (ASP item 68 is empty); wording open */
+    /* 'mach' 68 is every 7500: GestaltHardware has no clock variant for it */
+    { 68, "Power Macintosh 7500/100" },    /* PROJECT-CHOSEN proposal (ASP item 69 is empty); wording open */
+    { 69, "Power Macintosh 8500" },        /* PROJECT-CHOSEN proposal (ASP item 70 is empty); wording open */
+    { 75, "Power Macintosh 6100/60" },     /* ASP item 76 */
+    { 100, "Power Macintosh 6100/66" },    /* ASP item 101 */
+    { 108, "Power Macintosh 7200 Series" },/* ASP item 109 (Apple's wording) */
+    { 112, "Power Macintosh 7100/66" },    /* ASP item 113 (the 7100's default: 66 MHz) */
+    { 510, "Power Macintosh G3" },         /* PROJECT-CHOSEN proposal, not in any Apple file we hold; wording open */
+};
+#define SYSNAME_TABLE_N (sizeof sysname_table / sizeof sysname_table[0])
+
+static const uint8_t sysname_old[SYSNAME_OLD_LEN] = { 0x00, 0x01, 0x10, 'M', 'o', 'd', 'e', 'r', 'n', ' ',
+                                                      'M',  'a',  'c',  'i', 'n', 't', 'o', 's', 'h' };
+
+/* The new list: count word, then SYSNAME_ITEMS Pascal strings. */
+static void sysname_body(ch_buf *b)
+{
+    uint32_t item;
+    size_t k, j, len;
+
+    for (k = 0; k < SYSNAME_TABLE_N; k++) {
+        len = strlen(sysname_table[k].text);
+        if (sysname_table[k].item < 2 || sysname_table[k].item > SYSNAME_ITEMS || len == 0 || len > 255)
+            ch_die("system_machine_names: a bad line in the name table (item %lu)",
+                   (unsigned long)sysname_table[k].item);
+        for (j = 0; j < k; j++)
+            if (sysname_table[j].item == sysname_table[k].item)
+                ch_die("system_machine_names: item %lu is in the name table twice",
+                       (unsigned long)sysname_table[k].item);
+    }
+    ch_buf_init(b);
+    ch_buf_u16(b, (uint16_t)SYSNAME_ITEMS);
+    for (item = 1; item <= SYSNAME_ITEMS; item++) {
+        const char *text = item == 1 ? SYSNAME_FIRST : NULL;
+        for (k = 0; k < SYSNAME_TABLE_N; k++)
+            if (sysname_table[k].item == item)
+                text = sysname_table[k].text;
+        if (text) {
+            len = strlen(text);
+            ch_buf_u8(b, (uint8_t)len);
+            ch_buf_put(b, text, len);
+        } else {
+            ch_buf_u8(b, 0); /* an empty item: the Finder falls back to item 1 */
+        }
+    }
+}
+
+/* The transform on one System resource fork: rsrc (rlen = the fork's logical length, which the output
+ * keeps) -> *out. */
+static void system_machine_names_fork(const uint8_t *rsrc, size_t rlen, const char *expect_sha256, ch_buf *out)
+{
+    ch_buf body;
+    rsrc_fork f;
+    const rsrc_ref *r = NULL;
+    uint32_t doff, moff, dlen, mlen, add_data, new_off;
+    size_t k, hits = 0, new_len;
+    char sha[65];
+    uint8_t header[16];
+
+    ch_sha256_hex(rsrc, rlen, sha);
+    if (strcmp(sha, expect_sha256) != 0)
+        ch_die("System is not the known D11E4 original (or already carries the machine names); refusing the "
+               "system_machine_names patch");
+    rsrc_parse(rsrc, rlen, &f); /* bounds-checks the header, the type list and every reference */
+    doff = f.doff;
+    dlen = f.dlen;
+    mlen = f.mlen;
+    moff = f.moff;
+    if (moff != doff + dlen || mlen < 28)
+        ch_die("unexpected System resource fork layout (the map does not follow the data)");
+    for (k = 0; k < f.n_refs; k++)
+        if (memcmp(f.refs[k].type, "STR#", 4) == 0 && f.refs[k].id == SYSNAME_STR_ID) {
+            r = &f.refs[k];
+            hits++;
+        }
+    if (hits == 0)
+        ch_die("System has no STR# -16395 (the machine names); refusing the system_machine_names patch");
+    if (hits > 1)
+        ch_die("System has more than one STR# -16395; refusing the system_machine_names patch");
+    sysname_body(&body);
+    if ((uint64_t)r->off + 4u + r->size > dlen)
+        ch_die("unexpected System resource fork layout (STR# -16395 runs past the data section)");
+    if (r->size != SYSNAME_OLD_LEN || memcmp(f.data_sec + r->off + 4, sysname_old, SYSNAME_OLD_LEN) != 0) {
+        if (r->size == body.len && memcmp(f.data_sec + r->off + 4, body.p, body.len) == 0)
+            ch_die("System already holds the machine-name list in STR# -16395; refusing the "
+                   "system_machine_names patch twice");
+        ch_die("STR# -16395 is not the known one-item list (\"" SYSNAME_FIRST "\", 19 bytes); refusing the "
+               "system_machine_names patch");
+    }
+    add_data = 4u + (uint32_t)body.len;
+    new_len = (size_t)doff + dlen + add_data + mlen;
+    if (new_len > rlen && (size_t)moff + mlen != rlen)
+        ch_die("system_machine_names needs %lu more bytes than the System fork's logical length",
+               (unsigned long)(new_len - rlen));
+    for (k = (size_t)moff + mlen; k < rlen; k++)
+        if (rsrc[k] != 0)
+            ch_die("unexpected System resource fork layout (data after the map)");
+    if ((uint64_t)dlen + add_data >= 0x01000000u)
+        ch_die("System resource data section too large for 24-bit offsets");
+
+    new_off = dlen; /* the appended resource data */
+    ch_wr32(f.map_sec + r->ro + 4, ((uint32_t)r->attr << 24) | new_off);
+    ch_wr32(header + 0, doff);
+    ch_wr32(header + 4, doff + dlen + add_data);
+    ch_wr32(header + 8, dlen + add_data);
+    ch_wr32(header + 12, mlen);
+    memcpy(f.map_sec, header, 16); /* the map starts with a copy of the fork header */
+
+    ch_buf_init(out);
+    ch_buf_put(out, header, 16);
+    ch_buf_put(out, rsrc + 16, (size_t)doff + dlen - 16);
+    ch_buf_u32(out, (uint32_t)body.len);
+    ch_buf_put(out, body.p, body.len);
+    ch_buf_put(out, f.map_sec, mlen);
+    if (out->len < rlen)
+        ch_buf_zero(out, rlen - out->len);
+    ch_buf_free(&body);
+    rsrc_free(&f);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* system_machine_names hook: the transform on a synthetic fork (sha_override as the F-32 hook). */
+void ch_stage4b_test_system_machine_names(const uint8_t *rsrc, size_t rlen, const char *sha_override,
+                                          ch_buf *out)
+{
+    system_machine_names_fork(rsrc, rlen, sha_override ? sha_override : SYSTEM_SHA256, out);
+}
+#endif
+
+static void apply_system_machine_names(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                       const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    ch_hfs_file ent = *ch_hfs_find(files, n_files, SYSTEM_PATH);
+    ch_buf rsrc, out;
+    char sha[65];
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent.r_exts, ent.r_lg_len, &rsrc);
+    ch_sha256_hex(rsrc.p, rsrc.len, sha);
+    system_machine_names_fork(rsrc.p, rsrc.len,
+                              strcmp(sha, SYSTEM_RELEASE_SHA256) == 0 ? SYSTEM_RELEASE_SHA256 : SYSTEM_SHA256, &out);
+    if (out.len != rsrc.len) { /* the release's fork: a longer one, so the catalog record changes too */
+        const size_t rec = (size_t)ent.leaf_node * 512u + ent.data_off;
+        const uint32_t len = (uint32_t)out.len;
+
+        if (len > ent.r_py_len)
+            grow_rsrc_fork(work, v, &ent, len, ct);
+        if (rec + 40u > ct->len)
+            ch_die("catalog record runs past the end of the catalog fork");
+        ch_wr32(ct->p + rec + 36u, len);
+        pad_to_physical(&out, ent.r_py_len, SYSTEM_PATH);
+        ch_hfs_write_fork(v, work, ent.r_exts, out.p, out.len);
+        ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
+    } else {
+        ch_hfs_write_fork(v, work, ent.r_exts, out.p, out.len);
+    }
     ch_buf_free(&out);
     ch_buf_free(&rsrc);
 }
@@ -9547,6 +9786,53 @@ static void apply_appearancebundle_frame_rings(ch_buf *work, ch_hfs *v, const ch
     ch_buf_free(&new);
 }
 
+/* ------------------------------------------------------------------ appearance_startup_trial (TM-2 B1).
+ * A theme that loads and then stops the start (as F-75 did) would stop every start after it. DEVIATION from D11E4:
+ * GetStartupTheme counts a start on trial in the first long word of the 'sthm' alias (userType): 0 the theme is
+ * used and 1 is written; 1 (the last start was not confirmed) the default theme is taken and 2 is written; 2 the
+ * default theme is taken and nothing is written. Any other value is not a count (an alias written by something
+ * else) and is taken as 0. "Control Panels Startup" sets 1 back to 0 at the desktop.
+ * Where the alias resolves (code+0x1EA0, the place of its DebugStr for one that does not; that message is gone,
+ * the error is returned as before): r3 the handle, r4 the alias (read after the resolve, which may move it), r5
+ * the count, which is also the result for the caller: it takes the default theme on any but 0. ChangedResource
+ * gets the handle still in r3; CloseResFile at code+0x1ED4 writes the file. Its input is the fork that
+ * appearancebundle_frame_rings leaves. */
+#define APPBUNDLE_TRIAL_OUT_SHA256 "9373f3eae92d873689e23e3d66bb8aa65212ba91b069965a8d93f36690904a7a"
+
+static const ch_word_patch trial_words[] = {
+    { 0x01E9Cu, 0x41820038u, 0x40820038u }, /* beq 0x1ED4 (resolved: close) -> bne 0x1ED4 (failed: close) */
+    { 0x01EA0u, 0x80A2FF74u, 0x80610040u }, /* lwz r3,0x40(r1): the handle */
+    { 0x01EA4u, 0x30850844u, 0x80830000u }, /* lwz r4,0(r3) */
+    { 0x01EA8u, 0x30C5084Cu, 0x80A40000u }, /* lwz r5,0(r4): the count */
+    { 0x01EACu, 0x30E50870u, 0x90A1003Cu }, /* stw r5,0x3C(r1): the result is the count before */
+    { 0x01EB0u, 0x8062FFFCu, 0x28050002u }, /* cmplwi r5,2 */
+    { 0x01EB4u, 0x80A1003Cu, 0x41820020u }, /* beq 0x1ED4: 2, the default, nothing is written */
+    { 0x01EB8u, 0x390001D8u, 0x41800008u }, /* blt 0x1EC0: 0 or 1 */
+    { 0x01EBCu, 0x4800D609u, 0x38A00000u }, /* li r5,0: any other value is not a count */
+    { 0x01EC0u, 0x60000000u, 0x90A1003Cu }, /* stw r5,0x3C(r1) */
+    { 0x01EC4u, 0x8062FFFCu, 0x38A50001u }, /* addi r5,r5,1 */
+    { 0x01EC8u, 0x4800DC31u, 0x90A40000u }, /* stw r5,0(r4) */
+    { 0x01ECCu, 0x80410014u, 0x4800E4FDu }, /* bl ChangedResource glue (code+0x103C8) */
+    { 0x01ED0u, 0x48000004u, 0x80410014u }, /* lwz r2,0x14(r1), then on to 0x1ED4 */
+};
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_startup_trial_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    word_patch_fork(fork, "AppearanceBundle", "TM-2", sha_in_override ? sha_in_override : APPBUNDLE_FRAME_OUT_SHA256,
+                    sha_out_override ? sha_out_override : APPBUNDLE_TRIAL_OUT_SHA256, trial_words, N_WORDS(trial_words));
+}
+#endif
+
+static void apply_appearance_startup_trial(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    (void)in;
+    (void)ct;
+    apply_word_patch(work, v, files, n_files, APPBUNDLE_PATH, "AppearanceBundle", "TM-2", APPBUNDLE_FRAME_OUT_SHA256,
+                     APPBUNDLE_TRIAL_OUT_SHA256, trial_words, N_WORDS(trial_words));
+}
+
 /* ------------------------------------------------------------------ quickdraw_clip_row_end (F-59).
  * The routines that draw a row dot by dot through a clip mask wrote one word to the right of a picture whose right
  * edge ends on a word boundary: after the last full store the count of free dots is back at "dots per word", and the
@@ -11045,7 +11331,7 @@ static const ch_own_program panel_programs[2] = {
     { "Control Panels", PANEL_NAME, "APPL", "SoundsMonitors.pef",
       "451bf42d431153789f161306489548381d3f519bed87d2381c8162657e55e0d9", 512, 0x58E0u, "SMon" },
     { "Extensions", PANEL_STARTUP_NAME, "appe", "ControlPanelsStartup.pef",
-      "85dfd7720649c3ab840c5007eb956b17a96fb0d17686c2525aea48462143fa73", 256, 0x1480u, "SMon" },
+      "0f82c3f42cf1777cafdf45c8aeba1743df711c5b2c984ece3a4ab8bc3e67de59", 256, 0x14C0u, "SMon" }, /* background only; takes high-level events (TM-2) */
 };
 
 static const ch_own_program energy_program = {
@@ -11131,7 +11417,7 @@ static void apply_energy_install(ch_buf *work, ch_hfs *v, const ch_stage4b_input
  * which was chosen). The second makes the Finder's 'shut'/'rest' case start it instead of ShutDownApplication; the
  * helper asks the programs and answers with an 'ansr' event, which D11E4's Finder already handles. */
 #define SHUTDOWN_HELPER_PEF "ShutdownHelper.pef"
-#define SHUTDOWN_HELPER_PEF_SHA256 "f388cfc9a4e1e9193dd3d859560c59879f136d20128dbf325aad69c5366ed121"
+#define SHUTDOWN_HELPER_PEF_SHA256 "9af7c4f912223717347179acf0a2d260ccc65af8ff216f189af2967806390893"
 #define SHUTDOWN_HELPER_NAME "Shut Down Helper"
 #define RESTART_HELPER_NAME "Restart Helper"
 
@@ -12222,10 +12508,14 @@ static void apply_quicktime_library_install(ch_buf *work, ch_hfs *v, const ch_st
 static int panel_fork_is(const ch_buf *work, ch_hfs *v, const uint16_t exts[6], uint32_t len, const char *want);
 
 #define BSX_STARTUP_OLD_SHA256 "5a022f1319ff48f88fa26cee345ee12468d333946d5b8c73ab06b065fdfcf0d5"
-#define BSX_STARTUP_NEW_SHA256 "85dfd7720649c3ab840c5007eb956b17a96fb0d17686c2525aea48462143fa73"
+#define BSX_STARTUP_NEW_SHA256 "0f82c3f42cf1777cafdf45c8aeba1743df711c5b2c984ece3a4ab8bc3e67de59"
 #define BSX_HW ":Hardware Support:"
 #define BSX_LIBS ":System Libraries:"
 #define BSX_STARTUP_PATH ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME
+/* "BSPCPar" as this operation first installed it; pc_volumes_install replaces it, so a disk that has it is
+ * complete too. */
+#define BSPCPAR_F4_SHA256 "7d8dc72c5a4cfad4b1436157b9d8824017a6acf90f7337fbb30d0d91666f297d"
+#define BSPCPAR_PC_SHA256 "bc953b489a1b696eb801db67fb1eae64d9950c9d489e637b00814ceb72358e75"
 
 static const struct {
     const char *path, *name, *pef, *sha, *type, *sibling;
@@ -12233,7 +12523,7 @@ static const struct {
     { BSX_HW "BSRAMDisk", "BSRAMDisk", "BSRAMDisk.pef",
       "05536a7eafe60661c8cf9b1970b20170e627d4438f8d73473ee7fd4774831847", "ndrv", BSX_HW "BSSubStore" },
     { BSX_HW "BSPCPar", "BSPCPar", "BSPCPar.pef",
-      "7d8dc72c5a4cfad4b1436157b9d8824017a6acf90f7337fbb30d0d91666f297d", "ndrv", BSX_HW "BSSubStore" },
+      BSPCPAR_PC_SHA256, "ndrv", BSX_HW "BSSubStore" },
     { BSX_HW "BSPCSubStore", "BSPCSubStore", "BSPCSubStore.pef",
       "245bed3e979205e2fc1b11129cdb2f2b9f1df70c628806bfae1e809b679a2ec1", "ndrv", BSX_HW "BSSubStore" },
     { BSX_LIBS "RAMDisk", "RAMDisk", "RAMDisk.pef",
@@ -12295,7 +12585,9 @@ static void apply_block_storage_extras_install(ch_buf *work, ch_hfs *v, const ch
     for (i = 0; i < BSX_FILES_N; i++) {
         if (has_file(files, n_files, bsx_files[i].path)) {
             const ch_hfs_file *f = ch_hfs_find(files, n_files, bsx_files[i].path);
-            if (!panel_fork_is(work, v, f->d_exts, f->d_lg_len, bsx_files[i].sha))
+            if (!panel_fork_is(work, v, f->d_exts, f->d_lg_len, bsx_files[i].sha)
+                && !(strcmp(bsx_files[i].name, "BSPCPar") == 0
+                     && panel_fork_is(work, v, f->d_exts, f->d_lg_len, BSPCPAR_F4_SHA256)))
                 ch_die("\"%s\" is on the disk with other contents; refusing", bsx_files[i].name);
             have++;
         }
@@ -12346,6 +12638,93 @@ static void apply_block_storage_extras_install(ch_buf *work, ch_hfs *v, const ch
         ch_buf_free(&now);
     }
     ch_buf_free(&start);
+}
+
+/* ------------------------------------------------------------------ pc_volumes_install (batch 21).
+ * PC disks and CDs as read-only volumes. Three of our plug-ins that only work together: the new "BSPCPar" marks a
+ * FAT partition, "BSPCVolPar" marks a bare FAT or ISO 9660 medium, and "BSPCVolStore" builds the HFS volume the
+ * File Manager reads. Needs block_storage_extras_install ("BSPCSubStore" makes the partition's Store). The disk
+ * gets all three or none: every file and the free space are checked before the first write; a disk that has all
+ * of them is left as it is; one with only a part, or with another file of one of these names, is refused. */
+#define PCVOL_VOLSTORE_SHA256 "023cb302bfe89ecd24698a63324b0941121009a4a2b1ad5aa5a871a6da518afc"
+#define PCVOL_VOLPAR_SHA256 "fcd2ac4c3815d0a9ffe9a48a74c7ab505c963478e6ff406b5f4fd5d058788e9c"
+
+static void apply_pc_volumes_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                     const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const struct {
+        const char *path, *name, *pef, *sha;
+    } added[] = {
+        { BSX_HW "BSPCVolStore", "BSPCVolStore", "BSPCVolStore.pef", PCVOL_VOLSTORE_SHA256 },
+        { BSX_HW "BSPCVolPar", "BSPCVolPar", "BSPCVolPar.pef", PCVOL_VOLPAR_SHA256 },
+    };
+    static const ch_own_fork par[] = { { BSX_HW "BSPCPar", "BSPCPar", BSPCPAR_F4_SHA256, "BSPCPar.pef",
+                                         BSPCPAR_PC_SHA256 } };
+    ch_buf pef[2], newpar;
+    const ch_hfs_file *f, *sib;
+    int old_par;
+    size_t i, have = 0;
+    uint32_t block = v->dr_al_blk_siz, need = 0;
+
+    (void)ct; /* the catalog is read again after each file */
+    if (!has_file(files, n_files, BSX_HW "BSPCPar") || !has_file(files, n_files, BSX_HW "BSPCSubStore"))
+        ch_die("PC volumes need the block storage extras first; refusing");
+    f = ch_hfs_find(files, n_files, BSX_HW "BSPCPar");
+    old_par = panel_fork_is(work, v, f->d_exts, f->d_lg_len, BSPCPAR_F4_SHA256);
+    if (!old_par && !panel_fork_is(work, v, f->d_exts, f->d_lg_len, BSPCPAR_PC_SHA256))
+        ch_die("\"BSPCPar\" is not a known build; refusing");
+    for (i = 0; i < 2; i++) {
+        if (has_file(files, n_files, added[i].path)) {
+            f = ch_hfs_find(files, n_files, added[i].path);
+            if (!panel_fork_is(work, v, f->d_exts, f->d_lg_len, added[i].sha))
+                ch_die("\"%s\" is on the disk with other contents; refusing", added[i].name);
+            have++;
+        }
+    }
+    if (have == 2 && !old_par)
+        return;
+    if (have == 1)
+        ch_die("the disk has only one of the two PC volume plug-ins; refusing");
+    sib = ch_hfs_find(files, n_files, BSX_HW "BSSubStore");
+    if (sib->r_lg_len == 0)
+        ch_die("BSSubStore has no resource fork");
+    for (i = have; i < 2; i++) { /* have is 0 or 2 */
+        read_own_pef(in, added[i].pef, added[i].sha, &pef[i]);
+        need += ((uint32_t)pef[i].len + block - 1) / block + 1; /* data fork and a resource fork */
+    }
+    if (old_par) {
+        read_own_pef(in, "BSPCPar.pef", BSPCPAR_PC_SHA256, &newpar);
+        need += ((uint32_t)newpar.len + block - 1) / block;
+        ch_buf_free(&newpar);
+    }
+    if (ch_rd16(work->p + v->hfs_base + 1024 + 34) < need) /* drFreeBks */
+        ch_die("no room on the disk for the PC volume plug-ins (%u free blocks needed)", (unsigned)need);
+
+    for (i = have; i < 2; i++) {
+        ch_buf now;
+        ch_hfs_file *now_files = NULL;
+        size_t now_n;
+
+        ch_buf_init(&now);
+        ch_hfs_read_fork_buf(v, work, v->ct_exts, v->ct_fl_sz, &now);
+        now_n = ch_hfs_parse_catalog(now.p, now.len, &now_files);
+        bsx_add_file(work, v, now_files, now_n, &now, BSX_HW "BSSubStore", added[i].name, "ndrv", &pef[i]);
+        ch_hfs_free_catalog(now_files, now_n);
+        ch_buf_free(&now);
+        ch_buf_free(&pef[i]);
+    }
+    if (old_par) {
+        ch_buf now;
+        ch_hfs_file *now_files = NULL;
+        size_t now_n;
+
+        ch_buf_init(&now);
+        ch_hfs_read_fork_buf(v, work, v->ct_exts, v->ct_fl_sz, &now);
+        now_n = ch_hfs_parse_catalog(now.p, now.len, &now_files);
+        install_own_forks(work, v, in, now_files, now_n, &now, par, 1);
+        ch_hfs_free_catalog(now_files, now_n);
+        ch_buf_free(&now);
+    }
 }
 
 static const ch_own_fork start_forks[] = {
@@ -12799,6 +13178,199 @@ static void apply_appleevents_resend_keeps_reply(ch_buf *work, ch_hfs *v, const 
     ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
     aeresend_patch(&fork, AEPRE_RESEND_IN_SHA256, AEPRE_RESEND_OUT_SHA256);
     install_d_fork(work, v, ent, "AppleEventsPreemptive", &fork, ct);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ synchronization_waiter_leave (Synchronization lock).
+ * The read/write lock counts its waiters: +14 write waiters, +18 read waiters (+12 write nesting, +16 readers). A waiter
+ * counts itself in under the critical section, leaves it and waits on the lock's event group (mask 0x4000 writers, 0x2000
+ * readers, option 4: every waiter whose mask matches is woken, the bits are cleared after the scan; a bit set while nobody
+ * waits stays set for the next waiter). It takes itself out again only when the wait returns normally. Two ways leave the
+ * count raised for ever: (1) the wait returns an error (-2417 task being terminated, -2419 group gone): both functions
+ * return the error and leave the count; (2) the task is ended inside the wait (TerminateTask: VERIFIED live by LockProbe,
+ * the task never comes back). A stale write waiter count keeps every later reader asleep for ever (the reader's gate is
+ * +12 == 0 and +14 == 0, nothing wakes it); a stale read waiter count only causes spurious wakes.
+ * DEVIATION from D11E4, 148 words of appended code (source: synchronization_waiter_leave.S, model test in
+ * test_goldenpatch_rsrc_guard.c):
+ * 1. SetEvents with the option the library uses wakes ONE waiter per call (VERIFIED by running KernelCore 0xADC4); a bit nobody
+ *    matched stays set. EndWrite and ChangeWriteLockToReadLock wake one reader, a reader's EndRead wakes no reader: with two
+ *    readers asleep behind one writer the second sleeps until another EndWrite, possibly for ever (no task ended, no race
+ *    needed). A reader that has taken the lock now wakes one more reader (0x2000) when readers wait (chain wake, after the
+ *    critical section is left).
+ * 2. A wait that returns an error other than a time-out or a deleted group (-2401, -2419: returned at once as before, the lock
+ *    may be freed) takes its count out again, in the critical section, and returns the same error (a write waiter re-disables
+ *    the interrupts as the success tail does, enables them again, and wakes a reader when it was the last write waiter).
+ * 3. Every wait is bounded to 1000 ms. A time-out goes on as after a wake: the count is taken out (never below 0), back to
+ *    the gate. This is the safety net (a task ended inside the wait never runs again: TerminateTask).
+ * 4. A reader at the gate with +14 != 0, +12 == 0, +16 == 0 takes the count as stale after three passes through the wait (a
+ *    time-out counts as three, a wake as one), sets +14 to 0 and takes the lock. A live writer so counted out wakes by its
+ *    own time-out and counts itself in again: a wrong reset costs only time. TryBeginReadLockedSection is not healed.
+ * 5. Locks made with option 2: a waiting writer called SetTaskPriority with writer id 0 while readers hold; the call is
+ *    skipped when the id is 0, the writer waits as always.
+ * A second run leaves the library as it is. */
+#define SYNC_PATH ":System Libraries:Synchronization"
+#define SYNC_IN_SHA256 "8a64dbed6e0752f9196a1d4862ad8d046c5ffdaa362300b5d23942e44cd7dabf"
+#define SYNC_OUT_SHA256 "c340f1f875ae054a36fe05c1356edebf71f466fa79d371c2c859b670f8bd7e98"
+#define SYNC_CODE_LENGTH 0x2520u
+#define SYNC_WORDS 148u
+
+typedef struct {
+    uint32_t site;   /* code offset of the word that is replaced */
+    uint32_t old_w;
+    uint32_t entry;  /* code offset of the appended routine it leads to */
+    uint32_t cond;   /* 0: b, else the first half word of a conditional branch (bne cr6) */
+} sync_site;
+
+static const sync_site sync_sites[] = {
+    { 0xA0Cu, 0x80610040u, 0x2520u, 0 },       /* WL: the write wait returned (time-out: gate again; deleted group: as before; else leave) */
+    { 0xF50u, 0x80610038u, 0x2620u, 0 },       /* RL: the read wait returned (same) */
+    { 0x9E0u, 0x3880FFFFu, 0x2688u, 0 },       /* WB: every write wait is bounded */
+    { 0xA64u, 0x38C6FFFFu, 0x2690u, 0 },       /* W2: write waiter counted out: zero check */
+    { 0xE74u, 0x9881005Fu, 0x26A4u, 0 },       /* R0: read prologue: pass counter 0 */
+    { 0xF24u, 0x3880FFFFu, 0x26B4u, 0 },       /* R1: every read wait is bounded */
+    { 0xEB8u, 0x409A0018u, 0x26BCu, 0x409A0000u }, /* R3: the gate: counted writers and nobody writes */
+    { 0xF84u, 0x38C6FFFFu, 0x26E4u, 0 },       /* R4: read waiter counted out: pass count, zero check */
+    { 0xECCu, 0x480000C4u, 0x270Cu, 0 },       /* RC: a reader took the lock: chain wake of one more reader */
+    { 0x96Cu, 0x80640008u, 0x275Cu, 0 },       /* D1: option 2, readers hold: no SetTaskPriority on writer id 0 */
+};
+
+static const ch_word_patch sync_guard[] = {
+    { 0x420u, 0x7C0802A6u, 0 },  { 0x588u, 0x7C0802A6u, 0 },  { 0x23D0u, 0x8182FFD0u, 0 },
+    { 0xA00u, 0x80810040u, 0 },  { 0xA04u, 0x2C040000u, 0 },  { 0xA08u, 0x4182000Cu, 0 },  { 0xA10u, 0x480000A0u, 0 },
+    { 0xA60u, 0xA0C5000Eu, 0 },  { 0xA68u, 0xB0C5000Eu, 0 },  { 0xA6Cu, 0x4BFFFDC4u, 0 },
+    { 0xE70u, 0x90610058u, 0 },  { 0xEB4u, 0x2F080000u, 0 },  { 0xEBCu, 0x81210058u, 0 },  { 0xED0u, 0x8961005Fu, 0 },
+    { 0xF28u, 0x3C848000u, 0 },  { 0xF2Cu, 0x38A02000u, 0 },  { 0x9E4u, 0x3C848000u, 0 },  { 0x9E8u, 0x38A04000u, 0 },  { 0xF44u, 0x80810038u, 0 },  { 0xF48u, 0x2C040000u, 0 },
+    { 0xF4Cu, 0x4182000Cu, 0 },  { 0xF54u, 0x48000044u, 0 },  { 0xF58u, 0x80610058u, 0 },  { 0xF80u, 0xA0C50012u, 0 },
+    { 0xF88u, 0xB0C50012u, 0 },  { 0xF8Cu, 0x4BFFFF10u, 0 },
+    { 0xF90u, 0x80610058u, 0 },  { 0xF94u, 0x4BFFF5F5u, 0 },  { 0x970u, 0x38800000u, 0 },  { 0x974u, 0x48001AA5u, 0 },  { 0x9B0u, 0x88A1003Cu, 0 },
+};
+
+/* the appended code, assembled at code offset 0x2520 (gen_sync_words.sh); the last three words are nops */
+static const uint32_t sync_words[SYNC_WORDS] = {
+    0x80610040u, 0x2C03F691u, 0x40820008u, 0x4BFFE4E8u,
+    0x2C03F69Fu, 0x4182000Cu, 0x2C03F68Du, 0x40820008u,
+    0x4BFFE570u, 0x8881003Du, 0x2C040000u, 0x4182000Cu,
+    0x4BFFFE09u, 0x80410014u, 0x8881003Cu, 0x2C040000u,
+    0x4182000Cu, 0x4BFFFE3Du, 0x80410014u, 0x38E00000u,
+    0x90E1004Cu, 0x80610068u, 0x38800001u, 0x4BFFDEA5u,
+    0x2C030000u, 0x4082004Cu, 0x80A10068u, 0xA0C5000Eu,
+    0x2C060000u, 0x4182000Cu, 0x38C6FFFFu, 0xB0C5000Eu,
+    0x2C060000u, 0x40820024u, 0xA105000Cu, 0x2C080000u,
+    0x40820018u, 0xA1050012u, 0x2C080000u, 0x4182000Cu,
+    0x38E02000u, 0x90E1004Cu, 0x80610068u, 0x4BFFDFBDu,
+    0x8881003Cu, 0x2C040000u, 0x4182000Cu, 0x4BFFFDDDu,
+    0x80410014u, 0x8881003Du, 0x2C040000u, 0x4182000Cu,
+    0x4BFFFD99u, 0x80410014u, 0x80E1004Cu, 0x2C070000u,
+    0x41820018u, 0x80A10068u, 0x80650004u, 0x7CE43B78u,
+    0x4BFFFDC1u, 0x80410014u, 0x80610040u, 0x4BFFE494u,
+    0x80610038u, 0x2C03F691u, 0x40820010u, 0x38A00003u,
+    0x98A1003Du, 0x4BFFE924u, 0x2C03F69Fu, 0x4182000Cu,
+    0x2C03F68Du, 0x40820008u, 0x4BFFE950u, 0x80610058u,
+    0x38800001u, 0x4BFFDDCDu, 0x2C030000u, 0x40820024u,
+    0x80A10058u, 0xA0C50012u, 0x2C060000u, 0x4182000Cu,
+    0x38C6FFFFu, 0xB0C50012u, 0x80610058u, 0x4BFFDF0Du,
+    0x80610038u, 0x4BFFE914u, 0x388003E8u, 0x4BFFE35Cu,
+    0x2C060000u, 0x4182E3D8u, 0x38C6FFFFu, 0xB0C5000Eu,
+    0x4BFFE3CCu, 0x9881005Fu, 0x38A00000u, 0x98A1003Du,
+    0x4BFFE7C8u, 0x388003E8u, 0x4BFFE874u, 0x88A1003Du,
+    0x2C050003u, 0x4180E80Cu, 0x80A10058u, 0xA0C50010u,
+    0x2C060000u, 0x4082E7FCu, 0x38C00000u, 0xB0C5000Eu,
+    0x4BFFE7DCu, 0x88E1003Du, 0x2C070003u, 0x4080000Cu,
+    0x38E70001u, 0x98E1003Du, 0x2C060000u, 0x4182E890u,
+    0x38C6FFFFu, 0xB0C50012u, 0x4BFFE884u, 0x80A10058u,
+    0xA0C50012u, 0x38E00000u, 0x2C060000u, 0x41820008u,
+    0x38E00001u, 0x98E1003Cu, 0x80610058u, 0x4BFFDE5Du,
+    0x90610038u, 0x88E1003Cu, 0x2C070000u, 0x41820018u,
+    0x80A10058u, 0x80650004u, 0x38802000u, 0x4BFFFC85u,
+    0x80410014u, 0x80610038u, 0x4BFFE840u, 0x80640008u,
+    0x2C030000u, 0x4182E24Cu, 0x4BFFE208u, 0x60000000u
+};
+
+static uint32_t sync_site_word(const sync_site *s)
+{
+    if (s->cond)
+        return s->cond | ((s->entry - s->site) & 0xFFFCu);
+    return ch_ppc_branch(s->site, s->entry, 0);
+}
+
+static void sync_patch(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    uint32_t stub, code_len, code_off;
+    ch_buf extra, grown;
+    char sha[65];
+    size_t i;
+
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_out) == 0)
+        return;
+    if (fork->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("Synchronization is not the known input; refusing the waiter patch");
+    code_len = ch_rd32(fork->p + 40 + 16);
+    code_off = ch_rd32(fork->p + 40 + 20);
+    if (code_len != SYNC_CODE_LENGTH || (size_t)code_off + code_len > fork->len)
+        ch_die("unexpected Synchronization layout; refusing the waiter patch");
+    for (i = 0; i < N_WORDS(sync_guard); i++)
+        if (ch_rd32(fork->p + code_off + sync_guard[i].off) != sync_guard[i].old_w)
+            ch_die("unexpected Synchronization bytes at code+0x%x", (unsigned)sync_guard[i].off);
+    for (i = 0; i < N_WORDS(sync_sites); i++)
+        if (ch_rd32(fork->p + code_off + sync_sites[i].site) != sync_sites[i].old_w)
+            ch_die("unexpected Synchronization bytes at code+0x%x", (unsigned)sync_sites[i].site);
+
+    ch_buf_init(&extra);
+    for (i = 0; i < SYNC_WORDS; i++)
+        ch_buf_u32(&extra, sync_words[i]);
+    ch_pef_grow_code_section(fork->p, fork->len, extra.p, extra.len, &grown, &stub);
+    ch_buf_free(&extra);
+    for (i = 0; i < N_WORDS(sync_sites); i++)
+        ch_wr32(grown.p + code_off + sync_sites[i].site, sync_site_word(&sync_sites[i]));
+    ch_buf_free(fork);
+    *fork = grown;
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the Synchronization waiter result is not the expected bytes (sha256 %s)", sha);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_synchronization_waiter_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    sync_patch(fork, sha_in_override ? sha_in_override : SYNC_IN_SHA256,
+               sha_out_override ? sha_out_override : SYNC_OUT_SHA256);
+}
+/* the appended words and the sites: entry offsets as in synchronization_waiter_leave.S */
+const uint32_t *ch_stage4b_test_synchronization_words(uint32_t *n_words, uint32_t *n_sites, const uint32_t (**sites)[4])
+{
+    static uint32_t tab[16][4];
+    size_t i;
+    for (i = 0; i < N_WORDS(sync_sites); i++) {
+        tab[i][0] = sync_sites[i].site;
+        tab[i][1] = sync_sites[i].old_w;
+        tab[i][2] = sync_sites[i].entry;
+        tab[i][3] = sync_site_word(&sync_sites[i]);
+    }
+    *n_words = SYNC_WORDS;
+    *n_sites = (uint32_t)N_WORDS(sync_sites);
+    *sites = (const uint32_t (*)[4])tab;
+    return sync_words;
+}
+#endif
+
+static void apply_synchronization_waiter_leave(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                               const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, SYNC_PATH);
+    ch_menus_member *members = NULL;
+    ch_buf fork, rsrc;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &rsrc);
+    /* one fragment that is the whole data fork, so the fork may grow without a cfrg edit */
+    if (cfrg_members(rsrc.p, rsrc.len, &members) != 1 || members[0].off != 0 || members[0].ln != 0)
+        ch_die("unexpected Synchronization cfrg (one member, offset 0, length 0 expected)");
+    free(members);
+    ch_buf_free(&rsrc);
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    sync_patch(&fork, SYNC_IN_SHA256, SYNC_OUT_SHA256);
+    install_d_fork(work, v, ent, "Synchronization", &fork, ct);
     ch_buf_free(&fork);
 }
 
@@ -15562,7 +16134,7 @@ static void apply_psmotherboard_gc_bat_supervisor(ch_buf *work, ch_hfs *v, const
  * placeholder_panels_table.h (the project's own data, the same bytes as `make placeholder-cppd`). The program is
  * read from --system-files. Both are pinned; everything is checked before the first byte is written. */
 #define PLACEHOLDER_PEF "PlaceholderPanels.pef"
-#define PLACEHOLDER_PEF_SHA256 "26a320499cf2ad87e2689728e18cbefc32c100880b72f7c1c50cc6e6580b4d0b"
+#define PLACEHOLDER_PEF_SHA256 "8b6c2a02386ccdcdacce69f0395a361593d566e8e35c7b0dfd55542df2b9f903"
 /* the 23 descriptions one after the other, in the table's order */
 #define PLACEHOLDER_CPPD_SHA256 "b5696e4c04b73981ed0f6e3d14d6d55d9e5501def77f178575eb9e6094785949"
 #define PLACEHOLDER_SIZE_KB 384u
@@ -15661,7 +16233,7 @@ static void apply_placeholder_panels_install(ch_buf *work, ch_hfs *v, const ch_s
 
 static const ch_own_program small_panel_programs[SMALL_PANEL_COUNT] = {
     { "Control Panels", "Extensions Manager", "APPL", "ExtensionsManager.pef",
-      "efd7c38cb925ab33959fb89d30489d59bff77c30de1411662fd52e0e40287f46", 384, 0x58E0u, "CpXM" },
+      "7b9741c3ccdec4a354424353c1b2027a06a118f0006ea6a2d6f37b2b7bf87997", 384, 0x58E0u, "CpXM" },
     { "Control Panels", "Mouse", "APPL", "MousePanel.pef",
       "f2791e91865f62c860e30695bf73de986388a959f910ee90917309e177739da3", 384, 0x58E0u, "CpMs" },
     { "Control Panels", "General Controls", "APPL", "GeneralControls.pef",
@@ -15671,15 +16243,15 @@ static const ch_own_program small_panel_programs[SMALL_PANEL_COUNT] = {
     { "Control Panels", "ColorSync", "APPL", "ColorSyncPanel.pef",
       "801f73f0cacb9fa84920743a7eea5477b599641af603d4f90df8c4e36d408f91", 384, 0x58E0u, "CpCy" },
     { "Control Panels", "Date & Time", "APPL", "DateTimePanel.pef",
-      "c9688f238f407cae4f67768547e51f71dd07611fbaeea748096720fef56c23ed", 384, 0x58E0u, "CpDT" },
+      "fd12f3b3d4fe63f08e3ae615028d88cd77acef7f086d29cd66da8439290d8af9", 384, 0x58E0u, "CpDT" },
     { "Control Panels", "Keyboard", "APPL", "KeyboardPanel.pef",
-      "0e10909a71e54f3610ea38cccb6c88a6d514ada1b970044807e64d9860a91155", 384, 0x58E0u, "CpKb" },
+      "d9ddac5779b80e90499a0c79c13de8378ce4bfcdb676d5e3feb2b2c5308eeab9", 384, 0x58E0u, "CpKb" },
     { "Control Panels", "Memory", "APPL", "MemoryPanel.pef",
       "129a001f161b45796f1a97294f65141c4de717c48c2bd101e9651ee978d1fe5e", 384, 0x58E0u, "CpMm" },
     { "Control Panels", "File Synchronization", "APPL", "FileSyncPanel.pef",
-      "86fb9416edca7b50a764e660fd08a19fb9fab6cf96fba33d502584387656d141", 384, 0x58E0u, "CpSy" },
+      "44f29d18bdf41a39316523dd26eddb5bcdb40e937a0f972bb29f9f62c17ac6ca", 384, 0x58E0u, "CpSy" },
     { "Control Panels", "Appearance", "APPL", "AppearancePanel.pef",
-      "d2d2dea749da84a85a8ef72d3cd30eb937e4521f7b8e65f48b19a4c3aa767aae", 384, 0x58E0u, "CpAp" },
+      "cb5c7bec79936905b8ca1aec5adb9971deb37364baf7d6eaf7b5e8eedf2a43bf", 384, 0x58E0u, "CpAp" },
     { "Control Panels", "Map", "APPL", "MapPanel.pef",
       "e69b810aa209d34c46b63081e48925f82ad6e0e3bb6c9497611939ca29d3e625", 384, 0x58E0u, "CpMp" },
 };
@@ -15761,7 +16333,7 @@ static void apply_startup_disk_panel_install(ch_buf *work, ch_hfs *v, const ch_s
 #define TS_NAME "Theming Studio"
 #define TS_FOLDER "Mac OS 8 Applications"
 #define TS_PEF "ThemingStudio.pef"
-#define TS_PEF_SHA256 "2e2ce8c1bb5326e1ece8c146b56a302a1003cc8bcbd92c6114f0281863603259"
+#define TS_PEF_SHA256 "e74cdf744dd759334c7bc8d5820d00ae8280a648098a2247dab86be7ff759baa"
 
 static int old_panel_fork_is(const ch_buf *work, const ch_hfs *v, const uint16_t ext[6], uint32_t len,
                              uint32_t held_len, const char *sha);
@@ -15792,6 +16364,591 @@ static void apply_theming_studio_install(ch_buf *work, ch_hfs *v, const ch_stage
     add_program_file(work, v, folder, TS_NAME, "APPL", "ThSt", &pef, &rsrc, cr_dat, md_dat);
     ch_buf_free(&rsrc);
     ch_buf_free(&pef);
+}
+
+/* ------------------------------------------------------------------ viewer_install (B4, the small viewer).
+ * "Viewer" (source/copland/system/viewer.c) into "Mac OS 8 Applications" at the root of the disk, which is made
+ * when the disk has none, with its bundle (creator 'CpVw') and icons, so that the Finder can open its documents
+ * with it and take dropped files. Runs after theming_studio_install. An item of the program's name already there
+ * is refused. Everything is checked before the first byte is written. The Finder has not seen it: only the
+ * bundle bit is set, not "inited". Because the Finder records a program only when it loads the folder the
+ * program is in, the entry and the bundle also go into the volume's "Desktop" file (desktop_file.h): the
+ * documents open and show their icons from the first start on, whether or not the folder is ever opened. A
+ * "Desktop" file that is damaged, fragmented or cannot grow is left as it is: see viewer_not_registered. */
+#define VW_NAME VIEWER_NAME
+#define VW_PEF "Viewer.pef"
+#define VW_PEF_SHA256 "da94aa2543ea53a04474f03242ad3d6e2d22855724152675b558181ff6c82e02"
+#define VW_CREATOR "CpVw"
+#define VW_SIZE_KB 4096u
+#define VW_FINDER_FLAGS 0x2400u /* hasBundle, hasCustomIcon */
+#define VW_OWN_ICON (-16455)    /* the id of a file's own icon family */
+
+/* What Viewer can open: the program's own entry, then the documents. */
+static const char vw_types[11][5] = { "APPL", "TEXT", "GIFf", "JPEG", "PICT", "MooV",
+                                      "AIFF", "AIFC", "WAVE", "VfW ", "****" };
+#define VW_TYPES (sizeof vw_types / sizeof vw_types[0])
+
+static void viewer_rsrc(ch_buf *rsrc)
+{
+    static viewer_icons icons[2];
+    VIEWER_PSTR(about, VIEWER_NAME " 1.0");
+    VIEWER_PSTR(signature, VIEWER_NAME);
+    static const uint8_t vers_head[] = "\x01\x00\x80\x00\x00\x00\x03" "1.0";
+    uint8_t vers[sizeof vers_head - 1 + sizeof about];
+    uint8_t fref[VW_TYPES][7], bndl[4 + 2 + 2 + (4 + 2 + 2 * 4) + (4 + 2 + VW_TYPES * 4)], *b = bndl;
+    ch_resource res[2 + 12 + 6 + VW_TYPES + 1];
+    size_t n = 0, i;
+    int k;
+
+    memcpy(b, VW_CREATOR, 4), b += 4;
+    ch_wr16(b, 0), b += 2; /* version ID */
+    ch_wr16(b, 1), b += 2; /* two types */
+    memcpy(b, "ICN#", 4), b += 4;
+    ch_wr16(b, 1), b += 2;
+    ch_wr16(b, 0), ch_wr16(b + 2, 128), b += 4;
+    ch_wr16(b, 1), ch_wr16(b + 2, 129), b += 4;
+    memcpy(b, "FREF", 4), b += 4;
+    ch_wr16(b, (uint16_t)(VW_TYPES - 1)), b += 2;
+    for (i = 0; i < VW_TYPES; i++, b += 4)
+        ch_wr16(b, (uint16_t)i), ch_wr16(b + 2, (uint16_t)(128 + i));
+
+#define VW_RES(t, ident, bytes, count) \
+    (memcpy(res[n].type, t, 4), res[n].id = (int16_t)(ident), res[n].data = (bytes), res[n].len = (count), n++)
+    memcpy(vers, vers_head, sizeof vers_head - 1);
+    memcpy(vers + sizeof vers_head - 1, &about, 1u + about.n);
+    VW_RES(VW_CREATOR, 0, (const uint8_t *)&signature, 1u + signature.n);
+    VW_RES("BNDL", 128, bndl, (size_t)(b - bndl));
+    for (i = 0; i < VW_TYPES; i++) {
+        memcpy(fref[i], vw_types[i], 4);
+        ch_wr16(fref[i] + 4, (uint16_t)(i ? 1 : 0)); /* the icon: the program's or a document's */
+        fref[i][6] = 0;
+        VW_RES("FREF", 128 + i, fref[i], sizeof fref[i]);
+    }
+    for (k = 0; k < 2; k++) {
+        viewer_icon_make(k ? kViewerDocArt : kViewerArt, &icons[k]);
+        VW_RES("ICN#", 128 + k, icons[k].icn, sizeof icons[k].icn);
+        VW_RES("icl4", 128 + k, icons[k].icl4, sizeof icons[k].icl4);
+        VW_RES("icl8", 128 + k, icons[k].icl8, sizeof icons[k].icl8);
+        VW_RES("ics#", 128 + k, icons[k].ics, sizeof icons[k].ics);
+        VW_RES("ics4", 128 + k, icons[k].ics4, sizeof icons[k].ics4);
+        VW_RES("ics8", 128 + k, icons[k].ics8, sizeof icons[k].ics8);
+    }
+    /* The Finder's icon view asks Icon Services, which knows a program's bundle only from a desktop database;
+     * these disks have none. A file's own icon it reads from the file. */
+    VW_RES("ICN#", VW_OWN_ICON, icons[0].icn, sizeof icons[0].icn);
+    VW_RES("icl4", VW_OWN_ICON, icons[0].icl4, sizeof icons[0].icl4);
+    VW_RES("icl8", VW_OWN_ICON, icons[0].icl8, sizeof icons[0].icl8);
+    VW_RES("ics#", VW_OWN_ICON, icons[0].ics, sizeof icons[0].ics);
+    VW_RES("ics4", VW_OWN_ICON, icons[0].ics4, sizeof icons[0].ics4);
+    VW_RES("ics8", VW_OWN_ICON, icons[0].ics8, sizeof icons[0].ics8);
+    VW_RES("vers", 1, vers, sizeof vers_head - 1 + 1u + about.n);
+#undef VW_RES
+    ch_cfmapp_rsrc_with(VW_NAME, 0, VW_SIZE_KB, 0x58E0u, res, n, rsrc);
+}
+
+/* The "Desktop" file at the root: 1 and *ent filled when the disk has one. */
+static int viewer_desktop_find(const ch_buf *ct, ch_hfs_file *ent)
+{
+    ch_hfs_file *now = NULL;
+    size_t n, i;
+    int found = 0;
+
+    n = ch_hfs_parse_catalog(ct->p, ct->len, &now);
+    for (i = 0; i < n && !found; i++)
+        if (now[i].par_id == 2 && strcmp(now[i].name, "Desktop") == 0) {
+            *ent = now[i];
+            ent->path = NULL;
+            ent->name = NULL;
+            found = 1;
+        }
+    ch_hfs_free_catalog(now, n);
+    return found;
+}
+
+/* The Desktop file's resource fork with Viewer registered as the program in folder folder_id. */
+static const char *viewer_desktop_fork(const ch_buf *old, uint32_t folder_id, ch_buf *out)
+{
+    static viewer_icons icons[2];
+    static const uint8_t type_icon[VW_TYPES] = { 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+    uint8_t types[VW_TYPES][4];
+    dt_icon fam[12];
+    dt_program p;
+    unsigned i;
+    int k, rc;
+
+    for (i = 0; i < VW_TYPES; i++)
+        memcpy(types[i], vw_types[i], 4);
+    for (k = 0, i = 0; k < 2; k++) {
+        viewer_icon_make(k ? kViewerDocArt : kViewerArt, &icons[k]);
+#define VW_FAM(t, m)                                                                                               \
+    (memcpy(fam[i].type, t, 4), fam[i].local = (uint8_t)k, fam[i].data = icons[k].m, fam[i].len = sizeof icons[k].m, i++)
+        VW_FAM("ICN#", icn);
+        VW_FAM("icl4", icl4);
+        VW_FAM("icl8", icl8);
+        VW_FAM("ics#", ics);
+        VW_FAM("ics4", ics4);
+        VW_FAM("ics8", ics8);
+#undef VW_FAM
+    }
+    memset(&p, 0, sizeof p);
+    memcpy(p.creator, VW_CREATOR, 4);
+    p.folder_id = folder_id;
+    p.name = VW_NAME;
+    p.types = (const uint8_t(*)[4])types;
+    p.type_icon = type_icon;
+    p.n_types = VW_TYPES;
+    p.icons = fam;
+    p.n_icons = i;
+    p.n_families = 2;
+    ch_buf_init(out);
+    rc = dt_register(old->p, old->len, &p, out);
+    return rc == DT_OK ? NULL : rc == DT_TOO_BIG ? "is too full" : "is damaged";
+}
+
+/* Can the resource fork be read, and written where it lies, without harm to anything else? NULL, or why not.
+ * A catalog record holds three extents; a fork in more pieces has the others in the extents file, which this
+ * program does not write. */
+static const char *viewer_desktop_layout(const ch_hfs *v, const ch_buf *img, const ch_hfs_file *ent)
+{
+    const size_t bm = (size_t)v->hfs_base + (size_t)v->dr_vbm_st * 512u;
+    uint32_t n = 0, b, block = v->dr_al_blk_siz;
+    unsigned i;
+
+    if (block == 0 || ent->r_lg_len > ent->r_py_len || bm + (v->dr_nm_al_blks + 7u) / 8u > img->len)
+        return "has a damaged catalog record";
+    for (i = 0; i < 3; i++) {
+        uint32_t start = ent->r_exts[2 * i], count = ent->r_exts[2 * i + 1];
+
+        if (count == 0)
+            break;
+        if (start + count > v->dr_nm_al_blks ||
+            (uint64_t)v->ab_base + (uint64_t)(start + count) * block > img->len)
+            return "has a damaged catalog record";
+        for (b = start; b < start + count; b++)
+            if (block_free(v, img->p + bm, b)) /* a block the volume counts as free may be another's next */
+                return "has a damaged catalog record";
+        n += count;
+    }
+    if ((uint64_t)n * block < ent->r_py_len)
+        return "is in more pieces than can be written here";
+    return (uint64_t)n * block > ent->r_py_len ? "has a damaged catalog record" : NULL;
+}
+
+/* Is there a run of free blocks for a new file of len bytes? */
+static int viewer_room(const ch_hfs *v, const ch_buf *img, size_t len)
+{
+    const size_t bm = (size_t)v->hfs_base + (size_t)v->dr_vbm_st * 512u;
+    uint32_t want, run = 0, b;
+
+    if (v->dr_al_blk_siz == 0 || bm + (v->dr_nm_al_blks + 7u) / 8u > img->len)
+        return 0;
+    want = (uint32_t)((len + v->dr_al_blk_siz - 1u) / v->dr_al_blk_siz);
+    if (want > ch_rd16(img->p + v->hfs_base + 1024 + 34))
+        return 0;
+    for (b = 0; b < v->dr_nm_al_blks && run < want; b++)
+        run = block_free(v, img->p + bm, b) ? run + 1u : 0u;
+    return run >= want;
+}
+
+/* "Desktop" could not take the entry. It holds nothing the Finder cannot learn again, so on a user's disk
+ * (--end-user) the program is installed all the same, with one line of warning; an image the project builds
+ * must have the entry, and the build stops. */
+static void viewer_not_registered(const ch_stage4b_inputs *in, const char *why)
+{
+    if (!in->end_user)
+        ch_die("the disk's \"Desktop\" file %s; \"" VW_NAME "\" cannot be entered in it", why);
+    fprintf(stderr,
+            "WARNING: \"" VW_NAME "\" is installed, but the disk's \"Desktop\" file %s and was left as it is; if "
+            "its documents do not open, open the folder \"" TS_FOLDER "\" first.\n",
+            why);
+}
+
+static void apply_viewer_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                                 size_t n_files, ch_buf *ct)
+{
+    uint32_t system, folder, cr_dat, md_dat;
+    ch_hcopy_file f;
+    ch_hfs_file desk;
+    ch_buf pef, rsrc, old, registry, padded;
+    size_t rec, at;
+    int have_desk;
+    const char *skip = NULL;
+
+    (void)files;
+    (void)n_files;
+    system = ch_hcopy_child_folder(ct, 2, "Mac OS Folder");
+    if (system == 0)
+        ch_die("the disk has no \"Mac OS Folder\"");
+    folder = ch_hcopy_child_folder(ct, 2, TS_FOLDER);
+    if (folder != 0 && ch_hcopy_has_child(ct, folder, VW_NAME))
+        ch_die("\"" TS_FOLDER "\" already has a \"" VW_NAME "\"; refusing to install it");
+    read_own_pef(in, VW_PEF, VW_PEF_SHA256, &pef);
+    rec = ch_hcopy_folder_record(ct, system);
+    cr_dat = ch_rd32(ct->p + rec + 10);
+    md_dat = ch_rd32(ct->p + rec + 14);
+    viewer_rsrc(&rsrc);
+    ch_buf_init(&registry);
+
+    /* The Finder learns of a program from the "Desktop" file, and fills it only for folders it has opened. See
+     * before anything is written whether the file can take the entry. */
+    ch_buf_init(&old);
+    have_desk = viewer_desktop_find(ct, &desk);
+    if (have_desk) {
+        skip = viewer_desktop_layout(v, work, &desk);
+        if (skip == NULL && desk.r_lg_len != 0)
+            ch_hfs_read_fork_buf(v, work, desk.r_exts, desk.r_lg_len, &old);
+    }
+    if (skip == NULL) {
+        skip = viewer_desktop_fork(&old, 0, &registry); /* the size does not depend on the folder's number */
+        ch_buf_free(&registry);
+    }
+    if (skip != NULL && !in->end_user)
+        viewer_not_registered(in, skip);
+
+    /* the program first: room on a nearly full disk is for it, not for the entry */
+    if (folder == 0)
+        folder = ch_hcopy_add_folder(work, v, 2, TS_FOLDER, cr_dat, md_dat);
+    memset(&f, 0, sizeof f);
+    f.folder_id = folder;
+    f.name = VW_NAME;
+    f.type = (const uint8_t *)"APPL";
+    f.creator = (const uint8_t *)VW_CREATOR;
+    f.data = pef.p;
+    f.data_len = pef.len;
+    f.rsrc = rsrc.p;
+    f.rsrc_len = rsrc.len;
+    f.cr_dat = cr_dat;
+    f.md_dat = md_dat;
+    f.finder_flags = VW_FINDER_FLAGS;
+    f.label = VW_NAME;
+    ch_hcopy_add_file(work, v, &f);
+    ch_buf_free(&rsrc);
+    ch_buf_free(&pef);
+
+    if (skip == NULL) {
+        ct->len = 0; /* the catalog as it is after the program */
+        ch_hfs_read_fork_buf(v, work, v->ct_exts, v->ct_fl_sz, ct);
+        skip = viewer_desktop_fork(&old, folder, &registry);
+    }
+    if (skip == NULL && !have_desk) {
+        if (!viewer_room(v, work, registry.len)) {
+            skip = "is missing and there is no room for it";
+        } else { /* a volume the Finder has never had: the file as the Finder makes it, invisible */
+            memset(&f, 0, sizeof f);
+            f.folder_id = 2;
+            f.name = "Desktop";
+            f.type = (const uint8_t *)"FNDR";
+            f.creator = (const uint8_t *)"ERIK";
+            f.data = registry.p;
+            f.rsrc = registry.p;
+            f.rsrc_len = registry.len;
+            f.cr_dat = cr_dat;
+            f.md_dat = md_dat;
+            f.finder_flags = 0x4000u; /* invisible */
+            f.label = "Desktop";
+            ch_hcopy_add_file(work, v, &f);
+        }
+    } else if (skip == NULL) {
+        if (!viewer_desktop_find(ct, &desk))
+            ch_die("the \"Desktop\" file is gone after installing \"" VW_NAME "\"");
+        if (registry.len > desk.r_py_len && grow_fork_try(work, v, &desk, registry.len, ct, 1) != NULL) {
+            skip = "cannot be enlarged (the disk is full or in too many pieces)";
+        } else {
+            ch_buf_init(&padded);
+            ch_buf_put(&padded, registry.p, registry.len);
+            ch_buf_zero(&padded, desk.r_py_len - registry.len);
+            ch_hfs_write_fork(v, work, desk.r_exts, padded.p, padded.len);
+            ch_buf_free(&padded);
+            at = (size_t)desk.leaf_node * 512 + desk.data_off + 36; /* filRLgLen */
+            if (at + 4 > ct->len)
+                ch_die("catalog record runs past the end of the catalog fork");
+            ch_wr32(ct->p + at, (uint32_t)registry.len);
+            ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
+        }
+    }
+    if (skip != NULL)
+        viewer_not_registered(in, skip);
+    ch_buf_free(&old);
+    ch_buf_free(&registry);
+}
+
+/* ------------------------------------------------------------------ numbers_panel_install (B4).
+ * "Numbers" becomes a program that works (source/copland/system/numbers_panel.c): the placeholder of that name
+ * is removed and the panel added. No other file is changed; the panel itself writes "International
+ * Resources" when the user chooses a format. Everything is checked before the first write. */
+#define NUMBERS_PANEL_PATH ":Mac OS Folder:Control Panels:Numbers"
+#define NUMBERS_PANEL_PEF "NumbersPanel.pef"
+#define NUMBERS_PANEL_PEF_SHA256 "8b51d54ecdaacc1a22a3342875315ec11449eec9d15095e3dbfc5efd48db5ebd"
+
+static const ch_own_program numbers_panel_program = {
+    "Control Panels", "Numbers", "APPL", NUMBERS_PANEL_PEF, NUMBERS_PANEL_PEF_SHA256, 384, 0x58E0u, "CpNu" };
+
+static void apply_numbers_panel_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                        const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *panel;
+    ch_buf pef;
+
+    if (!has_file(files, n_files, NUMBERS_PANEL_PATH))
+        ch_die("the disk has no \"Numbers\" placeholder");
+    panel = ch_hfs_find(files, n_files, NUMBERS_PANEL_PATH);
+    if (!old_panel_fork_is(work, v, panel->d_exts, panel->d_lg_len, panel->d_py_len, PLACEHOLDER_PEF_SHA256))
+        ch_die("\"Numbers\" is not the placeholder panel; refusing to replace it");
+    read_own_pef(in, NUMBERS_PANEL_PEF, NUMBERS_PANEL_PEF_SHA256, &pef); /* checked before the delete */
+    ch_buf_free(&pef);
+    ch_hcopy_delete_file(work, v, ct, panel);
+    install_own_programs(work, v, in, ct, &numbers_panel_program, 1);
+}
+
+/* ------------------------------------------------------------------ euro_fonts_install (B4).
+ * Mac Roman 0xDB shows the euro, as from Mac OS 8.5 on: every outline and strike of Chicago, Geneva, Monaco,
+ * New York, Courier, Helvetica, Times, Palatino and Truth in the Fonts folder, and the Chicago strike in "System".
+ * Truth is what a U.S. system draws its system font with (the "US English" locale), not Chicago.
+ * euro_fonts.c draws it from each font's own digits. Every resource is pinned by its SHA-256, and every one is
+ * made before the first write. */
+typedef struct {
+    const char *path, *type;
+    int16_t id;
+    const char *sha256;
+} euro_target;
+
+static const euro_target euro_targets[] = {
+    {":Mac OS Folder:Fonts:Chicago", "NFNT", 1025,
+     "36157cec9b4fc731994ca93a7b3749dc9a8e2c24e6460f9b296cf98b45405852"},
+    {":Mac OS Folder:Fonts:Chicago", "sfnt", 9217,
+     "f62cb439af50c09de2e31fd6bfa53ffb54c0fe35619f78bc8ae1abd8a2611496"},
+    {":Mac OS Folder:Fonts:Courier", "FOND", 22,
+     "862e539fca843aa511dd06682fdbbf55d54b95f6a8b49ef4df5e046faa98b529"},
+    {":Mac OS Folder:Fonts:Courier", "NFNT", 1025,
+     "a98072f405f566ae8bedc13e1095a52255fd65c48c22b2df3b3a3a9b9523737b"},
+    {":Mac OS Folder:Fonts:Courier", "NFNT", 1026,
+     "9e8e18eb19af1f02bc26af0e3aa138a709308dc342fd63d95c8f98d16c2957fb"},
+    {":Mac OS Folder:Fonts:Courier", "NFNT", 1027,
+     "a4b921f39f9917b7227c249dd5e853329b5d87460d9400a0d2e3966b0dc49928"},
+    {":Mac OS Folder:Fonts:Courier", "NFNT", 1028,
+     "d2905c3ea96a25c317b7226e7efeb06f459f17d3c0d4bb93cf79d389e9cc0457"},
+    {":Mac OS Folder:Fonts:Courier", "NFNT", 1029,
+     "65f955eb12c44fbd13a5070e898008e47b6ca85da5be2a63dd32d52a13cb7f64"},
+    {":Mac OS Folder:Fonts:Courier", "NFNT", 1030,
+     "bbbb8e9769ce3198a3ef3128d5b60eb1e589bab92b877fc717c3251c6c094606"},
+    {":Mac OS Folder:Fonts:Courier", "sfnt", 9217,
+     "62fe1a648c9aabf706a6d98c11ee792a2b0b890a6cf1ac66238baae0f6e37ad8"},
+    {":Mac OS Folder:Fonts:Courier", "sfnt", 9218,
+     "d824f7e767e7b0eda94431a13c5a742c952913d47c32fa72e4c6818b2c94ba6d"},
+    {":Mac OS Folder:Fonts:Geneva", "NFNT", 2637,
+     "b2bbba4a4cd1e78320c6a4256bd5d08e01326349804905a1e5d577521f03c754"},
+    {":Mac OS Folder:Fonts:Geneva", "NFNT", 6647,
+     "1ae070fb30e3f9912eec605f023db2ca5919624ad898570d8aa12b3e65fec916"},
+    {":Mac OS Folder:Fonts:Geneva", "sfnt", 31899,
+     "620deb1a077a10d7e46dca870b747830c76749dd2c85de1d6d535c42c8eb305c"},
+    {":Mac OS Folder:Fonts:Helvetica", "FOND", 21,
+     "3497c9d588a12e2b3606441c06bc2e0cd58c14bde83979b986d1c97b180a3227"},
+    {":Mac OS Folder:Fonts:Helvetica", "NFNT", 1025,
+     "325c838c810a2045525eaa7eb20cf4b5c676311c8a421c94eb41e56ec77be2ba"},
+    {":Mac OS Folder:Fonts:Helvetica", "NFNT", 1026,
+     "43597dfa79101d2f1f0c6a1f67679dbe9c9210dc9188da40e0819cb760bba247"},
+    {":Mac OS Folder:Fonts:Helvetica", "NFNT", 1027,
+     "304e64e68b41e0aecb07173665b613867f8ecf6f9ef1609b329881aa84ec565e"},
+    {":Mac OS Folder:Fonts:Helvetica", "NFNT", 1028,
+     "5865b42fca3d40d5e6cdcecf74ebc60bbad007383a07e28f542ac544ea448f15"},
+    {":Mac OS Folder:Fonts:Helvetica", "NFNT", 1029,
+     "fa3af20bd8a36d4a430915e8edad311a4cbb07a649c9d2937e27d6cba5452edb"},
+    {":Mac OS Folder:Fonts:Helvetica", "NFNT", 1030,
+     "680971f884f29d3120b77d177cd7e75324e61243cfbae7cea64f639463971784"},
+    {":Mac OS Folder:Fonts:Helvetica", "sfnt", 9217,
+     "7c3a7b19b1130628c1d5efb4b476850e0d2ddf398eb9fee28608707ee1b89854"},
+    {":Mac OS Folder:Fonts:Helvetica", "sfnt", 9218,
+     "bca28a6dd6f91be299040c30ed689780d923ce766e463c84d3bf4b620cc925c6"},
+    {":Mac OS Folder:Fonts:Monaco", "NFNT", 1025,
+     "53a9d0bcb31b7ca1814d1fc0e3dbbe078a0d5a178069d4affebb3048a0990c22"},
+    {":Mac OS Folder:Fonts:Monaco", "NFNT", 1026,
+     "4593cb0d3cc92a5c8acb8a0c2c9d7ba5b59731a12387944795ca00ad1801b9dd"},
+    {":Mac OS Folder:Fonts:Monaco", "sfnt", 9217,
+     "ecce35928cc3692dde8afcf9bc2ce9f79ddfa89a4565b3e00ff2acd5b36aca8d"},
+    {":Mac OS Folder:Fonts:New York", "NFNT", 1025,
+     "d672767dd8f758266634e31ee435c03f3d79b0a806967b3ec73d001cf703e8ca"},
+    {":Mac OS Folder:Fonts:New York", "NFNT", 1026,
+     "deba189133593aec195d9dfe31e6640e6c969e85a28ac1e824d895ed871167c5"},
+    {":Mac OS Folder:Fonts:New York", "NFNT", 1027,
+     "793d19767f539d4785970f58e89e9637d30433e6458cdf0724299303f48e39a4"},
+    {":Mac OS Folder:Fonts:New York", "NFNT", 1028,
+     "01db5148e1baf47d530af0d9ad71161c5da0967fb324136875529f1e6ef7e677"},
+    {":Mac OS Folder:Fonts:New York", "NFNT", 1029,
+     "a0a6ef70330d73abdf4b8deeaab8f5f983c7c1bee8068f7f22b0c12f246f6459"},
+    {":Mac OS Folder:Fonts:New York", "NFNT", 1030,
+     "575e0c469ef9f3ee5c9effcbf588fa53bcded8d83729a8398b8a7f2776fd82b3"},
+    {":Mac OS Folder:Fonts:New York", "NFNT", 1031,
+     "f30d7252b65e5a42b5dcbfa65b9f122fd46ad7d6d6facdb88ba0125b65b37024"},
+    {":Mac OS Folder:Fonts:New York", "sfnt", 9217,
+     "2c5b4d981e38b2b6d6cf24d316218b7438c5f212ad9f2e2935bfd8f4a607b302"},
+    {":Mac OS Folder:Fonts:Palatino", "FOND", 16,
+     "ae6dd726762fe0c0cc53ee828705f39c44ea0f0e3aa417e02dfb1abdf702668b"},
+    {":Mac OS Folder:Fonts:Palatino", "NFNT", 1025,
+     "92a554f950b116eca3fbb765528ac3cc4a38b8fd0176064ab56b26b75986c3eb"},
+    {":Mac OS Folder:Fonts:Palatino", "NFNT", 1026,
+     "6a61dc22cf7bd0516d8202560931f5d3ed7a2be4a0dfc8ad58f72b06de908fca"},
+    {":Mac OS Folder:Fonts:Palatino", "NFNT", 1027,
+     "49f506ac28050b6fec1ee1d417bc7e61f8a65cf9b3899a35e5ae23abde80e876"},
+    {":Mac OS Folder:Fonts:Palatino", "NFNT", 1028,
+     "5569abbbe37c9ddfb178e062cde6f0317c5e8e83bafc7ee39c42fd8b251fec69"},
+    {":Mac OS Folder:Fonts:Palatino", "NFNT", 1029,
+     "4969bd4206c1fb45b5241fb840ff5524173e1ac2246282c57f9cd1bf78ae82c0"},
+    {":Mac OS Folder:Fonts:Palatino", "sfnt", 9217,
+     "e1ead115bf122666f451aa69a81d79fa882efcf0aa31e3fa199b5a54f6031a0d"},
+    {":Mac OS Folder:Fonts:Palatino", "sfnt", 9218,
+     "9b8a43120a1fd94934819973df0b0ec692bf1a762f6cfc0ceb4f0427162d51e6"},
+    {":Mac OS Folder:Fonts:Palatino", "sfnt", 9219,
+     "3c44ddf104a8314551a2751a8afaae71c61e1285f8e9970b399eea947f17e9b7"},
+    {":Mac OS Folder:Fonts:Palatino", "sfnt", 9220,
+     "dace02983dc2c4e1d2ad52469eda8e1797e34e35b94bdb813be25f872acb978f"},
+    {":Mac OS Folder:System", "NFNT", 1025,
+     "e50210c38f38ab72efded00c743acc60ad4b44747e348f0f2de8288cdfb2fe14"},
+    {":Mac OS Folder:Fonts:Times", "FOND", 20,
+     "d28aa7228c3bba2196b80e73e5b960266769c6bf048f0b0f491b91c6d5a010bd"},
+    {":Mac OS Folder:Fonts:Times", "NFNT", 1025,
+     "8ed5f5fd23ee8a6d73b2c5e9ecf1f776646a7afb87f6efe824e38531738e9f85"},
+    {":Mac OS Folder:Fonts:Times", "NFNT", 1026,
+     "c37396314462b3ef1d92261cbd2287f4e84a9ee4457d3ffed0721aa3edb2755b"},
+    {":Mac OS Folder:Fonts:Times", "NFNT", 1027,
+     "d0aabc7027f941059c88aa1a3268d84f64ae663c2ac4f70f6e96c2cbf3a02d3d"},
+    {":Mac OS Folder:Fonts:Times", "NFNT", 1028,
+     "c6da9cf88e5b0cf28ef6a70aae2d3d7d64611c6fee5d91067f34fd5913e00e9f"},
+    {":Mac OS Folder:Fonts:Times", "NFNT", 1029,
+     "491a0805c2d5859f7b5dbc89ca2043f16801c9773b1444185ecd15b03785571f"},
+    {":Mac OS Folder:Fonts:Times", "NFNT", 1030,
+     "ccabb2726a4b67b0addf90b861338f1c871861e812cb4c8236a46dcdafb9b387"},
+    {":Mac OS Folder:Fonts:Times", "sfnt", 9217,
+     "2fd7d86f06fd17dc93bad10fc3059582b8b2a56f78f9472ff834caf6df3bd730"},
+    {":Mac OS Folder:Fonts:Times", "sfnt", 9218,
+     "60654a5748d966ea1528400a95718c01c38029500d3c4506c9fe75f5622b5394"},
+    {":Mac OS Folder:Fonts:Times", "sfnt", 9219,
+     "42f81f6ab1972352d1fdc9663275cea9a4f6b2c646b063be53a37545ed6061e3"},
+    {":Mac OS Folder:Fonts:Times", "sfnt", 9220,
+     "1747cd4bcbf5227c9da2a7707833e12fa68520e1d2bcd695b55e6ec84bfc763b"},
+    /* the system font of a U.S. system (the "US English" locale's special fonts: "System font", "Keyboard font"),
+     * so what every menu, title, button and control panel is drawn with; it has no strikes */
+    {":Mac OS Folder:Fonts:Truth", "FOND", 2002,
+     "0598e44f00c9fc9ebe10266986dce974c555feb052bddff921dee7958dcffc1e"},
+    {":Mac OS Folder:Fonts:Truth", "sfnt", 2003,
+     "957f71fda19473738be631245c6f4e68514e22723663f3a311f3ebe64c364b59"},
+};
+enum { kEuroTargets = sizeof euro_targets / sizeof euro_targets[0], kEuroFiles = 16 };
+
+/* The one file of that path whose record is in the catalog's leaf chain. A freed node can still hold an old
+ * record of the same name (the Power Macintosh 7100 disk has one of "System"); ch_hfs_find counts those. */
+static const ch_hfs_file *euro_find(const ch_hfs_file *files, size_t n_files, const ch_buf *ct,
+                                    const char *suffix)
+{
+    const ch_hfs_file *hit = NULL;
+    size_t sl = strlen(suffix), i, hits = 0;
+    for (i = 0; i < n_files; i++) {
+        size_t pl = strlen(files[i].path), steps = 0;
+        uint32_t node;
+        if (pl < sl || memcmp(files[i].path + pl - sl, suffix, sl) != 0)
+            continue;
+        for (node = ch_rd32(ct->p + 24); node != 0 && (size_t)node * 512u + 512u <= ct->len && steps <= ct->len / 512u;
+             node = ch_rd32(ct->p + (size_t)node * 512u), steps++)
+            if (node == files[i].leaf_node) {
+                hit = &files[i];
+                hits++;
+                break;
+            }
+    }
+    if (hits != 1)
+        ch_die("euro fonts: expected 1 file '%s', found %lu", suffix, (unsigned long)hits);
+    return hit;
+}
+
+/* The sizes (of 9, 10, 12) at which a plain outline is drawn because the family's 'FOND' has no strike of that size:
+ * the sign keeps its free column there. Bold and italic outlines keep the full width: one outline serves every
+ * size, and there the look at large sizes counts for more than the column at 9 points. */
+static unsigned euro_outline_sizes(const char *path, int id)
+{
+    const unsigned s9 = 1u << 9, s10 = 1u << 10, s12 = 1u << 12, all = s9 | s10 | s12;
+    const char *name = strrchr(path, ':') + 1;
+    if (strcmp(name, "Truth") == 0)
+        return all;
+    if (strcmp(name, "Chicago") == 0)
+        return s9 | s10;
+    if (strcmp(name, "Geneva") == 0 || strcmp(name, "Monaco") == 0)
+        return s10;
+    if (strcmp(name, "Palatino") == 0 && id == 9217)
+        return s9;
+    return 0; /* New York, Courier, Helvetica, Times have the plain strikes; the rest is bold and italic */
+}
+
+static void apply_euro_fonts_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                     const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    struct {
+        ch_hfs_file ent;
+        ch_buf fork;
+    } made[kEuroFiles];
+    size_t n_made = 0, i = 0;
+    (void)in;
+
+    while (i < kEuroTargets) {
+        const char *path = euro_targets[i].path;
+        const ch_hfs_file *found = euro_find(files, n_files, ct, path);
+        ef_change changes[kEuroTargets];
+        ch_buf made_res[kEuroTargets], old;
+        size_t n = 0, k;
+        const char *why;
+        if (n_made == kEuroFiles)
+            ch_die("euro fonts: too many files");
+        made[n_made].ent = *found;
+        ch_hfs_read_fork_buf(v, work, found->r_exts, found->r_lg_len, &old);
+        for (; i < kEuroTargets && strcmp(euro_targets[i].path, path) == 0; i++, n++) {
+            const euro_target *t = &euro_targets[i];
+            const uint8_t *data;
+            size_t len;
+            char sha[65];
+            if (ch_rsrc_get(old.p, old.len, t->type, t->id, &data, &len) != 1)
+                ch_die("%s: '%s' %d is missing", path, t->type, t->id);
+            ch_sha256_hex(data, len, sha);
+            if (strcmp(sha, t->sha256) != 0)
+                ch_die("%s: '%s' %d is not D11E4's; refusing the euro", path, t->type, t->id);
+            ch_buf_init(&made_res[n]);
+            if (strcmp(t->type, "NFNT") == 0) {
+                why = ef_nfnt_euro(data, len, &made_res[n]);
+            } else {
+                ch_buf_put(&made_res[n], data, len);
+                why = strcmp(t->type, "sfnt") == 0 ? ef_sfnt_euro(made_res[n].p, made_res[n].len,
+                                                                          euro_outline_sizes(path, t->id))
+                                                   : ef_fond_euro(made_res[n].p, made_res[n].len);
+            }
+            if (why)
+                ch_die("%s: '%s' %d: %s", path, t->type, t->id, why);
+            memcpy(changes[n].type, t->type, 4);
+            changes[n].id = t->id;
+            changes[n].data = made_res[n].p;
+            changes[n].len = made_res[n].len;
+        }
+        ch_buf_init(&made[n_made].fork);
+        why = ef_fork_replace(old.p, old.len, changes, n, &made[n_made].fork);
+        if (why)
+            ch_die("%s: %s", path, why);
+        for (k = 0; k < n; k++)
+            ch_buf_free(&made_res[k]);
+        ch_buf_free(&old);
+        n_made++;
+    }
+
+    for (i = 0; i < n_made; i++) {
+        ch_hfs_file *ent = &made[i].ent;
+        ch_buf *fork = &made[i].fork;
+        uint32_t len = (uint32_t)fork->len;
+        const size_t rec = (size_t)ent->leaf_node * 512u + ent->data_off;
+        if (len > ent->r_py_len)
+            grow_rsrc_fork(work, v, ent, len, ct);
+        if (rec + 40u > ct->len)
+            ch_die("catalog record runs past the end of the catalog fork");
+        ch_wr32(ct->p + rec + 36u, len);
+        pad_to_physical(fork, ent->r_py_len, ent->path);
+        ch_hfs_write_fork(v, work, ent->r_exts, fork->p, fork->len);
+        ch_buf_free(fork);
+    }
+    ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
 }
 
 /* ------------------------------------------------------------- apple_menu_control_panels_alias (B4, the panels).
@@ -18606,7 +19763,7 @@ static void apply_b20_library_panels_install(ch_buf *work, ch_hfs *v, const ch_s
 #define CS_FOLDER_NAME "Control Strip Modules"
 #define CS_PANEL_NAME "Control Strip"
 /* the placeholder panel "Control Strip", as placeholder_panels_install writes it: both forks */
-#define CS_PLACEHOLDER_DATA_SHA256 "26a320499cf2ad87e2689728e18cbefc32c100880b72f7c1c50cc6e6580b4d0b"
+#define CS_PLACEHOLDER_DATA_SHA256 "8b6c2a02386ccdcdacce69f0395a361593d566e8e35c7b0dfd55542df2b9f903"
 #define CS_PLACEHOLDER_RSRC_SHA256 "7c28126da2efb31b412e822ba8e4197d815f56f75d4bd94f9ee07ecdfcf1f224"
 
 static const ch_own_fork control_strip_library_fork[1] = {
@@ -18619,7 +19776,7 @@ static const ch_own_program control_strip_programs[2] = {
     { "Extensions", CS_EXTENSION_NAME, "appe", "ControlStripHelper.pef",
       "ca7667a3c7b45997e1fe329c6cb50a5a824728ef51e9d42e6971a9b22a75d56b", 256, 0x1484u, "CpSH" },
     { "Control Panels", CS_PANEL_NAME, "APPL", "ControlStripPanel.pef",
-      "60a73ca09fcc73fddff40649c7b4a3f130e53db2151b663683dc138fe6d9e75d", 384, 0x58E0u, "CpCS" },
+      "87d5bed55681284486d700cbd8d0481aaf4bd5678e83d77e1122aa820882f20e", 384, 0x58E0u, "CpCS" },
 };
 
 /* The modules: data fork only, type 'sdev'. */
@@ -18712,9 +19869,9 @@ static void apply_control_strip_install(ch_buf *work, ch_hfs *v, const ch_stage4
 #define AMO_LIB "AppleMenuOptions"
 #define AMO_PANEL "Apple Menu Options"
 #define AMO_LIB_SHA256 "5ab888cfab84afa7a9b0b17c1e9e6f16bd3f0204bde44b6aa800ea991fe4b52c"
-#define AMO_PANEL_SHA256 "dbeaa5d56c8248b98a8c572911fcc345e54cfb07633b85abdc7c63a0f5b8edd3"
+#define AMO_PANEL_SHA256 "e11e698d51bf3d157271128340eb987a808e00be1c6d401860ca865fb40872d8"
 /* PlaceholderPanels.pef, the data fork of the placeholder (placeholder_panels_install) */
-#define AMO_PLACEHOLDER_SHA256 "26a320499cf2ad87e2689728e18cbefc32c100880b72f7c1c50cc6e6580b4d0b"
+#define AMO_PLACEHOLDER_SHA256 "8b6c2a02386ccdcdacce69f0395a361593d566e8e35c7b0dfd55542df2b9f903"
 
 static const ch_own_program amo_panel_program = { "Control Panels", AMO_PANEL, "APPL", "AppleMenuOptionsPanel.pef",
                                                   AMO_PANEL_SHA256, 384, 0x58E0u, "CpAM" };
@@ -19064,6 +20221,891 @@ static void apply_finder_recent_items(ch_buf *work, ch_hfs *v, const ch_stage4b_
     ch_buf_free(&new);
 }
 
+/* ------------------------------------------------------------------ finder_dead_port_restore (F-83)
+ * D11E4's Finder keeps the current port across a piece of work and puts it back afterwards. When the work closes the
+ * window that owns that port (CloseWindowCommon makes the window's port current before it saves, if a command for
+ * that window is running), the port put back has been closed and freed; QuickDraw draws through it once the memory
+ * holds something else. DEVIATION from D11E4: a saved port whose window was destroyed meanwhile is not put back;
+ * the Window Manager port is made current instead.
+ *
+ * The two save sites write a mark and the saved port into words 12 and 16 of their own stack frame (reserved words
+ * of the PowerPC linkage area: not written by Finder, Windows or Quickdraw code (scanned); other fragments are
+ * covered by the live runs). DestroyWindowRef__5TIcon, before it disposes of a window, walks up the stack and turns
+ * the mark of every frame that saved that window's port into the "dead" mark. No data of the Finder is added and
+ * nested closes work. A frame that does not carry the dead mark restores exactly as D11E4 does.
+ * Not covered: a port saved in the stack of another thread; DestroyWindowRef__15TPrintingDriver, which can dispose of
+ * its dialog itself (code+0x13DA10).
+ * Sites: DestroyWindowRef+0x0C, CloseWindowCommon+0x40 and +0x13C, DispatchCommand+0x7C and +0x1CC. */
+#define FINDER_DEADPORT_IN_SHA256 FINDER_RECENT_OUT_SHA256
+#define FINDER_DEADPORT_OUT_SHA256 "4a18d83518a726e19fc8b6ce55554cb81ddc4fe45139116cd400d2fc48ce19a0"
+#define DP_DESTROY 0xD2DA8u        /* lwz r3,28(r4) */
+#define DP_CLOSE_SAVE 0xD3A78u     /* mr r31,r3 */
+#define DP_CLOSE_RESTORE 0xD3B74u  /* bl SetGWorld */
+#define DP_CMD_SAVE 0xA1D3Cu       /* mr r30,r3 */
+#define DP_CMD_RESTORE 0xA1E8Cu    /* bl SetGWorld */
+#define DP_SETGWORLD 0x173EA0u     /* the import glue of SetGWorld */
+#define DP_SET_WMGR_PORT 0x211D0u  /* SetWindowManagerPort__Fv */
+#define DP_LIVE 0x46383373u        /* 'F83s': word 16 holds a saved port */
+#define DP_DEAD 0x46383364u        /* 'F83d': the window of that port is gone */
+
+enum { DP_DONE, DP_LOOP, DP_NEXT, DP_GONE };
+enum { DP_CAVE_MARK, DP_CAVE_SAVE31, DP_CAVE_SAVE30, DP_CAVE_RESTORE, DP_CAVES };
+
+static void finder_deadport_save(ch_lasm *a, uint32_t mr, uint32_t stw_port)
+{
+    la_w(a, mr);
+    la_w(a, 0x3C000000u | (DP_LIVE >> 16));    /* lis r0,'F8' */
+    la_w(a, 0x60000000u | (DP_LIVE & 0xFFFFu)); /* ori r0,r0,'3s' */
+    la_w(a, 0x9001000Cu);                       /* stw r0,12(r1) */
+    la_w(a, stw_port);                          /* stw rS,16(r1) */
+    la_w(a, 0x4E800020u);                       /* blr */
+}
+
+/* The four caves as code at `base`; at[] = the code offset of each. */
+static void finder_deadport_caves(uint32_t base, uint32_t at[DP_CAVES], ch_buf *out)
+{
+    ch_lasm a;
+
+    la_init(&a, base);
+    /* mark: r4 = the TWindow; returns its WindowRef in r3, as the replaced load did */
+    at[DP_CAVE_MARK] = base;
+    la_w(&a, 0x8064001Cu); /* lwz r3,28(r4) */
+    la_w(&a, 0x28030000u); /* cmplwi r3,0 */
+    la_br(&a, LA_BEQ, DP_DONE, 0);
+    la_w(&a, 0x80A10000u); /* lwz r5,0(r1): the caller's frame */
+    la_w(&a, 0x38000040u); /* li r0,64: at most that many frames */
+    la_label(&a, DP_LOOP);
+    la_w(&a, 0x28050000u); /* cmplwi r5,0 */
+    la_br(&a, LA_BEQ, DP_DONE, 0);
+    la_w(&a, 0x80C5000Cu);                      /* lwz r6,12(r5) */
+    la_w(&a, 0x6CC60000u | (DP_LIVE >> 16));    /* xoris r6,r6,'F8' */
+    la_w(&a, 0x28060000u | (DP_LIVE & 0xFFFFu)); /* cmplwi r6,'3s' */
+    la_br(&a, LA_BNE, DP_NEXT, 0);
+    la_w(&a, 0x80C50010u); /* lwz r6,16(r5) */
+    la_w(&a, 0x7C061840u); /* cmplw r6,r3 */
+    la_br(&a, LA_BNE, DP_NEXT, 0);
+    la_w(&a, 0x3CC00000u | (DP_DEAD >> 16));    /* lis r6,'F8' */
+    la_w(&a, 0x60C60000u | (DP_DEAD & 0xFFFFu)); /* ori r6,r6,'3d' */
+    la_w(&a, 0x90C5000Cu);                      /* stw r6,12(r5) */
+    la_label(&a, DP_NEXT);
+    la_w(&a, 0x80C50000u); /* lwz r6,0(r5) */
+    la_w(&a, 0x7CE53050u); /* subf r7,r5,r6: the size of this frame */
+    la_w(&a, 0x38E7FFFFu); /* addi r7,r7,-1 */
+    la_w(&a, 0x54E8001Fu); /* rlwinm. r8,r7,0,0,15: stop unless it is 1 to 65536 bytes */
+    la_br(&a, LA_BNE, DP_DONE, 0);
+    la_w(&a, 0x7CC53378u); /* mr r5,r6 */
+    la_w(&a, 0x3400FFFFu); /* addic. r0,r0,-1 */
+    la_br(&a, LA_BNE, DP_LOOP, 0);
+    la_label(&a, DP_DONE);
+    la_w(&a, 0x4E800020u); /* blr */
+
+    at[DP_CAVE_SAVE31] = base + 4u * (uint32_t)a.n;
+    finder_deadport_save(&a, 0x7C7F1B78u, 0x93E10010u); /* mr r31,r3; stw r31,16(r1) */
+    at[DP_CAVE_SAVE30] = base + 4u * (uint32_t)a.n;
+    finder_deadport_save(&a, 0x7C7E1B78u, 0x93C10010u); /* mr r30,r3; stw r30,16(r1) */
+
+    at[DP_CAVE_RESTORE] = base + 4u * (uint32_t)a.n;
+    la_w(&a, 0x8001000Cu);                      /* lwz r0,12(r1) */
+    la_w(&a, 0x6C000000u | (DP_DEAD >> 16));    /* xoris r0,r0,'F8' */
+    la_w(&a, 0x28000000u | (DP_DEAD & 0xFFFFu)); /* cmplwi r0,'3d' */
+    la_br(&a, LA_BEQ, DP_GONE, 0);
+    la_br(&a, LA_B, LA_ABS, DP_SETGWORLD); /* as D11E4: SetGWorld(r3,r4) */
+    la_label(&a, DP_GONE);
+    la_br(&a, LA_B, LA_ABS, DP_SET_WMGR_PORT);
+    la_emit(&a, out);
+}
+
+static void finder_deadport_fork(const ch_buf *old, const char *sha_in, const char *sha_out, ch_buf *out)
+{
+    static const struct {
+        uint32_t off, word;
+    } want[] = {
+        /* the five sites */
+        { DP_DESTROY, 0x8064001Cu },     { DP_CLOSE_SAVE, 0x7C7F1B78u }, { DP_CLOSE_RESTORE, 0x480A032Du },
+        { DP_CMD_SAVE, 0x7C7E1B78u },    { DP_CMD_RESTORE, 0x480D2015u },
+        /* what the caves rely on: the frames, the arguments of the two restores, and the two callees */
+        { 0xD2DA4u, 0x9421FFC0u },       { 0xD2DACu, 0x480A1D25u },      /* DestroyWindowRef: stwu; bl DisposeWindow */
+        { 0xD3A44u, 0x9421FFB0u },       { 0xD3B6Cu, 0x7FE3FB78u },      /* CloseWindowCommon: stwu; mr r3,r31 */
+        { 0xD3B70u, 0x38800000u },       { 0xD3B78u, 0x80410014u },
+        { 0xA1CCCu, 0x9421FEA0u },       { 0xA1E84u, 0x7FC3F378u },      /* DispatchCommand: stwu; mr r3,r30 */
+        { 0xA1E88u, 0x38800000u },       { 0xA1E90u, 0x80410014u },
+        { DP_SET_WMGR_PORT, 0x7C0802A6u }, { DP_SET_WMGR_PORT + 0x1Cu, 0x4BFF6D19u },
+    };
+    uint32_t code_off, code_len, cave[DP_CAVES], at;
+    ch_buf caves;
+    uint8_t *code;
+    char sha[65];
+    size_t k;
+
+    ch_sha256_hex(old->p, old->len, sha);
+    if (old->len < 40 + 28 || strcmp(sha, sha_in) != 0)
+        ch_die("Finder is not the known input; refusing the dead port patch");
+    code_off = ch_rd32(old->p + 40 + 20);
+    code_len = ch_rd32(old->p + 40 + 16);
+    if ((size_t)code_off + code_len > old->len || code_len < DP_SETGWORLD + 4u || (code_len & 3u) != 0)
+        ch_die("unexpected Finder layout; refusing the dead port patch");
+    for (k = 0; k < N_WORDS(want); k++)
+        if (ch_rd32(old->p + code_off + want[k].off) != want[k].word)
+            ch_die("unexpected Finder bytes at code+0x%x (dead port)", (unsigned)want[k].off);
+    finder_deadport_caves(code_len, cave, &caves);
+    while (caves.len % 16u != 0) /* the sections after the code keep their alignment */
+        ch_buf_put(&caves, "\0\0\0\0", 4);
+    ch_pef_grow_code_section(old->p, old->len, caves.p, caves.len, out, &at);
+    ch_buf_free(&caves);
+    if (at != code_len)
+        ch_die("unexpected Finder code growth");
+    code = out->p + ch_rd32(out->p + 40 + 20);
+    ch_wr32(code + DP_DESTROY, ch_ppc_branch(DP_DESTROY, cave[DP_CAVE_MARK], 1));
+    ch_wr32(code + DP_CLOSE_SAVE, ch_ppc_branch(DP_CLOSE_SAVE, cave[DP_CAVE_SAVE31], 1));
+    ch_wr32(code + DP_CLOSE_RESTORE, ch_ppc_branch(DP_CLOSE_RESTORE, cave[DP_CAVE_RESTORE], 1));
+    ch_wr32(code + DP_CMD_SAVE, ch_ppc_branch(DP_CMD_SAVE, cave[DP_CAVE_SAVE30], 1));
+    ch_wr32(code + DP_CMD_RESTORE, ch_ppc_branch(DP_CMD_RESTORE, cave[DP_CAVE_RESTORE], 1));
+    ch_sha256_hex(out->p, out->len, sha);
+    if (sha_out != NULL && strcmp(sha, sha_out) != 0)
+        ch_die("the Finder dead port result is not the expected bytes (%s)", sha);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_finder_deadport_caves(uint32_t base, uint32_t at[4], ch_buf *out)
+{
+    finder_deadport_caves(base, at, out);
+}
+
+void ch_stage4b_test_finder_deadport(const ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
+                                     ch_buf *out)
+{
+    finder_deadport_fork(fork, sha_in_override ? sha_in_override : FINDER_DEADPORT_IN_SHA256,
+                         sha_out_override ? sha_out_override : FINDER_DEADPORT_OUT_SHA256, out);
+}
+#endif
+
+static void apply_finder_dead_port_restore(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                           const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    ch_hfs_file ent = *ch_hfs_find(files, n_files, FINDER_PATH_SUFFIX);
+    ch_buf old, new;
+
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent.d_exts, ent.d_lg_len, &old);
+    finder_deadport_fork(&old, FINDER_DEADPORT_IN_SHA256, FINDER_DEADPORT_OUT_SHA256, &new);
+    ch_buf_free(&old);
+    if (new.len > ent.d_py_len)
+        grow_data_fork(work, v, &ent, new.len, ct);
+    install_d_fork(work, v, &ent, "Finder", &new, ct);
+    ch_buf_free(&new);
+}
+
+/* ------------------------------------------------------------------ revamped_copper_install
+ * The theme "Revamped Copper" in the Themes folder (owner decision, 2026-12-25). It is made here from the disk's
+ * own "Default Theme" as themes_default_menu_scroll_arrows leaves it, the way "Theming Studio" makes a theme:
+ * windows and highlights in the first swatch, Copper, at the program's middle strength, the text as it was. The
+ * repository holds no byte of a theme (they are Apple's pictures), only the hashes. Type 'thme', the creator of
+ * "Default Theme", no Finder flags, the dates of the Themes folder. "Default Theme" and the choice of a theme stay
+ * as they are. Everything is checked before the first byte is written. */
+#define RC_NAME "Revamped Copper"
+/* kTsColorValue[0] and kTsStrength[1] of theming_studio_logic.h (test_theming_studio_host holds them to it) */
+#define RC_COPPER 0xCC7733u
+#define RC_STRENGTH 55
+/* the used part (theme_used_length) of the result; that of the input is tarrow_real.sha_out */
+#define RC_SHA256 "26ec1924bbd0689fb56424900fe98149ba7553438266a250b71473a62cd6e7e4"
+
+static void apply_revamped_copper_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *base = ch_hfs_find(files, n_files, THEME_DEFAULT_PATH);
+    const uint8_t *m = work->p + v->hfs_base + 1024;
+    uint32_t block = v->dr_al_blk_siz, need;
+    uint8_t creator[4];
+    ch_hcopy_file f;
+    TrScheme scheme = {kTrWindows | kTrHighlights, RC_STRENGTH, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+    TrResult result;
+    TcWhere where;
+    ch_buf fork;
+    size_t rec;
+    char sha[65];
+
+    (void)in;
+    if (base == NULL)
+        ch_die("the disk has no \"Default Theme\"; refusing to make \"" RC_NAME "\"");
+    ch_hfs_read_fork_buf(v, work, base->r_exts, base->r_lg_len, &fork);
+    ch_sha256_hex(fork.p, theme_used_length(fork.p, fork.len), sha);
+    if (strcmp(sha, tarrow_real.sha_out) != 0)
+        ch_die("Default Theme is not the known input; refusing to make \"" RC_NAME "\"");
+    if (ch_hcopy_has_child(ct, base->par_id, RC_NAME))
+        ch_die("the Themes folder already has a \"" RC_NAME "\"; refusing to make it");
+    need = ((uint32_t)fork.len + block - 1) / block;
+    if (ch_rd16(m + 34) < need) /* drFreeBks */
+        ch_die("no room on the disk for \"" RC_NAME "\" (%u free blocks needed)", (unsigned)need);
+    rec = (size_t)base->leaf_node * 512u + base->data_off;
+    if (rec + 12u > ct->len)
+        ch_die("catalog record runs past the end of the catalog fork");
+    memcpy(creator, ct->p + rec + 8u, 4); /* the program gives a new theme its base's creator */
+
+    scheme.windows.r = ((RC_COPPER >> 16) & 0xFFu) * 257u;
+    scheme.windows.g = ((RC_COPPER >> 8) & 0xFFu) * 257u;
+    scheme.windows.b = (RC_COPPER & 0xFFu) * 257u;
+    scheme.highlights = scheme.windows;
+    if (tr_recolor(fork.p, (uint32_t)fork.len, &scheme, (const uint8_t *)RC_NAME, (int)strlen(RC_NAME), &result) !=
+        kTrOk)
+        ch_die("\"Default Theme\" cannot be recolored; refusing to make \"" RC_NAME "\"");
+    if (tc_check(fork.p, (uint32_t)fork.len, &where) != kTcOk)
+        ch_die("\"" RC_NAME "\" does not pass the theme check; refusing to install it");
+    ch_sha256_hex(fork.p, theme_used_length(fork.p, fork.len), sha);
+    if (strcmp(sha, RC_SHA256) != 0)
+        ch_die("\"" RC_NAME "\" does not match its pinned hash; refusing to install it");
+
+    memset(&f, 0, sizeof f);
+    f.folder_id = base->par_id;
+    f.name = RC_NAME;
+    f.type = (const uint8_t *)"thme";
+    f.creator = creator;
+    f.data = (const uint8_t *)"";
+    f.rsrc = fork.p;
+    f.rsrc_len = fork.len;
+    rec = ch_hcopy_folder_record(ct, base->par_id);
+    f.cr_dat = ch_rd32(ct->p + rec + 10);
+    f.md_dat = ch_rd32(ct->p + rec + 14);
+    f.label = THEME_DEFAULT_PATH;
+    ch_hcopy_add_file(work, v, &f);
+    ch_buf_free(&fork);
+}
+
+/* ------------------------------------------------------------------ panel_icons_install (B4 batch 21).
+ * The Finder icons of control panels that people drew for the project (panel_icons_data.h, made by tools/host/mkicon
+ * from the pictures in contributed_icons/; the rows of contributed_icons.list). The panels are the project's own
+ * programs (type 'APPL', one creator each) with a resource fork of 'cfrg', 'SIZE' and, for a placeholder, 'CpPD'; none
+ * has an icon. This Finder shows no 'BNDL' icons on a volume without a Desktop database, but the custom icon of a
+ * file: its 'ICN#' 'icl4' 'icl8' 'ics#' 'ics4' 'ics8' with the resource ID -16455 (TFSObject::LoadCustomBitmap,
+ * read from the disassembly, not yet seen on a machine) when the Finder flag fHasCustomIcon (0x0400) is set. So each
+ * row's fork gets, after every resource it has, the six icon resources of ID -16455, and the flag is set; no
+ * signature, 'BNDL' or 'FREF', and the "Desktop" file is not touched. A placeholder panel draws its own 'ICN#'/'icl4'/
+ * 'icl8' in its window (placeholder_panels.c: ID -16455 first, then 128): File Exchange and Keychain Access show the
+ * same picture there; the 16 x 16 ones are for the Finder only.
+ *
+ * It runs after every op that writes or pins the panels (placeholder_panels_install, small_panels_install,
+ * b20_library_panels_install, control_strip_install, appmenu_options_install, startup_disk_panel_install, ...), so
+ * their pins on the panel files are untouched. No pin on the old fork: only its structure is checked. A panel
+ * that is missing, is not an 'APPL' of the row's creator, or whose fork already has any of the six icon types
+ * (this op ran, or someone else made the icons) is refused, and so is a fork that cannot hold the new
+ * resources in the blocks it already has: nothing is allocated. Everything is checked for all rows before the
+ * first byte is written. */
+
+#define PI_FOLDER ":Mac OS Folder:Control Panels:"
+#define PI_FINDER_CUSTOM_ICON 0x0400u /* fHasCustomIcon */
+#define PI_ICON_ID (-16455)           /* kCustomIconResource */
+#define PI_TYPES 6u                   /* the six icons */
+
+typedef struct {
+    ch_hfs_file ent;
+    ch_buf fork;
+} pi_made;
+
+/* The old fork with the n resources after its own; every old byte stays where it is. NULL, or why not. The
+ * resources are all of types the fork does not have yet, each once, with no name and no attribute. */
+static const char *pi_fork_append(const uint8_t *old, size_t len, const ch_resource *res, size_t n, ch_buf *out)
+{
+    uint32_t doff, moff, dlen, mlen, tl, nl, nt, i;
+    size_t off, new_dlen, new_mlen, tl_end, region, at;
+    const uint8_t *map;
+    uint8_t *nm;
+
+    if (len < 16 + 30)
+        return "the resource fork is too short";
+    doff = ch_rd32(old);
+    moff = ch_rd32(old + 4);
+    dlen = ch_rd32(old + 8);
+    mlen = ch_rd32(old + 12);
+    if (doff < 16 || (uint64_t)doff + dlen != moff || (uint64_t)moff + mlen != len || mlen < 30)
+        return "the resource fork's layout is not the usual one (data, then the map, nothing after it)";
+    map = old + moff;
+    tl = ch_rd16(map + 24);
+    nl = ch_rd16(map + 26);
+    if (tl < 28 || (uint64_t)tl + 2 > mlen)
+        return "the resource map is damaged";
+    nt = (uint32_t)(ch_rd16(map + tl) + 1u) & 0xFFFFu;
+    if ((uint64_t)tl + 2 + 8u * nt > nl || nl > mlen)
+        return "the resource map is damaged";
+    region = (size_t)nl - ((size_t)tl + 2 + 8u * nt); /* the reference lists */
+    if (region % 12 != 0)
+        return "the resource map is damaged";
+    for (i = 0; i < nt; i++) { /* every list inside the region */
+        const uint8_t *e = map + tl + 2 + 8u * i;
+        uint32_t cnt = (uint32_t)ch_rd16(e + 4) + 1u, ro = ch_rd16(e + 6);
+        if ((uint64_t)ro + 12u * cnt > (uint64_t)2 + 8u * nt + region)
+            return "the resource map is damaged";
+    }
+    new_dlen = dlen;
+    for (i = 0; i < n; i++)
+        new_dlen += 4 + res[i].len;
+    new_mlen = (size_t)tl + 2 + 8u * (nt + n) + region + 12u * n + (mlen - nl);
+    if (new_dlen > 0xFFFFFFu || (size_t)nl + 20u * n > 0xFFFFu || (size_t)nt + n > 0x7FFFu)
+        return "the new resources do not fit the resource fork format";
+
+    ch_buf_init(out);
+    ch_buf_put(out, old, doff); /* the header page, as it is */
+    ch_buf_put(out, old + doff, dlen);
+    for (i = 0; i < n; i++) {
+        ch_buf_u32(out, (uint32_t)res[i].len);
+        ch_buf_put(out, res[i].data, res[i].len);
+    }
+    off = out->len;
+    ch_buf_zero(out, new_mlen);
+    nm = out->p + off;
+    memcpy(nm, map, tl); /* the map's header and anything between it and the type list */
+    ch_wr32(out->p + 4, (uint32_t)(doff + new_dlen));
+    ch_wr32(out->p + 8, (uint32_t)new_dlen);
+    ch_wr32(out->p + 12, (uint32_t)new_mlen);
+    ch_wr32(nm + 4, (uint32_t)(doff + new_dlen));
+    ch_wr32(nm + 8, (uint32_t)new_dlen);
+    ch_wr32(nm + 12, (uint32_t)new_mlen);
+    ch_wr16(nm + 26, (uint16_t)(nl + 20u * n));
+    tl_end = (size_t)tl + 2 + 8u * (nt + n);
+    ch_wr16(nm + tl, (uint16_t)(nt + n - 1u));
+    for (i = 0; i < nt; i++) { /* the old types, their lists moved up by the new type entries */
+        const uint8_t *e = map + tl + 2 + 8u * i;
+        memcpy(nm + tl + 2 + 8u * i, e, 8);
+        ch_wr16(nm + tl + 2 + 8u * i + 6, (uint16_t)(ch_rd16(e + 6) + 8u * n));
+    }
+    memcpy(nm + tl_end, map + tl + 2 + 8u * nt, region);
+    for (i = 0, at = dlen; i < n; i++) { /* one list of one for each new type */
+        uint8_t *e = nm + tl + 2 + 8u * (nt + i), *r = nm + tl_end + region + 12u * i;
+        memcpy(e, res[i].type, 4);
+        ch_wr16(e + 4, 0);
+        ch_wr16(e + 6, (uint16_t)(2 + 8u * (nt + n) + region + 12u * i));
+        ch_wr16(r, (uint16_t)res[i].id);
+        ch_wr16(r + 2, 0xFFFFu);       /* no name */
+        ch_wr32(r + 4, (uint32_t)at);  /* attributes 0 in the top byte */
+        at += 4 + res[i].len;
+    }
+    memcpy(nm + tl_end + region + 12u * n, map + nl, mlen - nl);
+    return NULL;
+}
+
+/* The resources of one row, in the order of the file: the six icons, ID -16455; they point into the row. */
+static void pi_resources(const panel_icon_row *row, ch_resource res[PI_TYPES])
+{
+    size_t n = 0;
+
+#define PI_RES(t, bytes, count) \
+    (memcpy(res[n].type, t, 4), res[n].id = PI_ICON_ID, res[n].data = (bytes), res[n].len = (count), n++)
+    PI_RES("ICN#", row->icn, sizeof row->icn);
+    PI_RES("icl4", row->icl4, sizeof row->icl4);
+    PI_RES("icl8", row->icl8, sizeof row->icl8);
+    PI_RES("ics#", row->ics, sizeof row->ics);
+    PI_RES("ics4", row->ics4, sizeof row->ics4);
+    PI_RES("ics8", row->ics8, sizeof row->ics8);
+#undef PI_RES
+}
+
+/* LOCAL-ONLY picture (goldenpatch --file-exchange-icon PATH): Apple's own Mac OS 9 icon of the File Exchange control
+ * panel. It is not in the repository (no picture, no pixels, no data derived from it); this build reads it from the
+ * file the caller names, checks its size and SHA-256, and uses it in place of the committed drawing of the row "File
+ * Exchange" (so the committed pin, the tests and the Power Patcher keep the committed drawing). Origin: Apple Inc.
+ * A wrong or missing file is refused (ch_die); without the option the build says that it used the committed drawing. */
+#define PI_LOCAL_PANEL "File Exchange"
+#define PI_LOCAL_SHA256 "0227ad28f6526b4a0e15c256d69e4f21e543d2b65f52e3c1c53f90403e00dc36"
+#define PI_LOCAL_MAX_BYTES 65536u
+
+static void pi_local_row(const char *path, const panel_icon_row *base, panel_icon_row *out)
+{
+    ch_buf in;
+    char hex[65], why[256];
+    uint8_t rgba[kPngPixels * 4];
+    icon_set set;
+
+    if (ch_read_file(path, &in) != 0)
+        ch_die("panel_icons_install: --file-exchange-icon: cannot read %s; refusing", path);
+    if (in.len == 0 || in.len > PI_LOCAL_MAX_BYTES)
+        ch_die("panel_icons_install: --file-exchange-icon: %s is %lu bytes, not a picture of this kind; refusing", path,
+               (unsigned long)in.len);
+    ch_sha256_hex(in.p, in.len, hex);
+    if (strcmp(hex, PI_LOCAL_SHA256) != 0)
+        ch_die("panel_icons_install: --file-exchange-icon: %s is not the expected picture (SHA-256 %s); refusing", path, hex);
+    if (png_read_32(in.p, in.len, rgba, why, sizeof why) != 0)
+        ch_die("panel_icons_install: --file-exchange-icon: %s: %s", path, why);
+    ch_buf_free(&in);
+    icon_make_set(rgba, &set);
+    *out = *base;
+    out->contributor = "Apple Inc.";
+    out->file = "(local file, not in the repository)";
+    out->sha256 = PI_LOCAL_SHA256;
+    memcpy(out->icn, set.icn, sizeof out->icn);
+    memcpy(out->icl4, set.icl4, sizeof out->icl4);
+    memcpy(out->icl8, set.icl8, sizeof out->icl8);
+    memcpy(out->ics, set.ics, sizeof out->ics);
+    memcpy(out->ics4, set.ics4, sizeof out->ics4);
+    memcpy(out->ics8, set.ics8, sizeof out->ics8);
+}
+
+static void apply_panel_icons_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                                      size_t n_files, ch_buf *ct)
+{
+    static pi_made made[PANEL_ICON_ROW_COUNT];
+    static const char *const own[PI_TYPES] = {"ICN#", "icl4", "icl8", "ics#", "ics4", "ics8"};
+    size_t r, i, hits;
+
+    static panel_icon_row local;
+    int local_used = 0;
+
+    for (r = 0; r < PANEL_ICON_ROW_COUNT; r++) {
+        const panel_icon_row *row = &panel_icon_rows[r];
+        char path[160];
+        size_t pl, rec, k, sl;
+        const ch_hfs_file *ent = NULL;
+        const char *why;
+        ch_buf old, fork;
+        ch_resource res[PI_TYPES];
+
+        if (in->file_exchange_icon && strcmp(row->panel, PI_LOCAL_PANEL) == 0) {
+            pi_local_row(in->file_exchange_icon, row, &local);
+            row = &local;
+            local_used = 1;
+        }
+        sl = (size_t)snprintf(path, sizeof path, PI_FOLDER "%s", row->panel);
+        if (sl >= sizeof path)
+            ch_die("panel_icons_install: the panel name \"%s\" is too long", row->panel);
+        for (i = 0, hits = 0; i < n_files; i++) {
+            pl = strlen(files[i].path);
+            if (pl >= sl && memcmp(files[i].path + pl - sl, path, sl) == 0) {
+                ent = &files[i];
+                hits++;
+            }
+        }
+        if (hits == 0)
+            ch_die("panel_icons_install: the disk has no \"%s\" in the Control Panels folder; refusing", row->panel);
+        if (hits > 1)
+            ch_die("panel_icons_install: \"%s\" is on the disk %u times; refusing", row->panel, (unsigned)hits);
+        rec = (size_t)ent->leaf_node * 512u + ent->data_off;
+        if (rec + 102u > ct->len || ct->p[rec] != 2)
+            ch_die("panel_icons_install: \"%s\" has no usable catalog record", row->panel);
+        if (memcmp(ct->p + rec + 4, "APPL", 4) != 0 || memcmp(ct->p + rec + 8, row->creator, 4) != 0)
+            ch_die("panel_icons_install: \"%s\" is not an 'APPL' of creator '%s'; refusing", row->panel, row->creator);
+        if (ent->r_lg_len == 0)
+            ch_die("panel_icons_install: \"%s\" has no resource fork; refusing", row->panel);
+        why = viewer_desktop_layout(v, work, ent);
+        if (why != NULL)
+            ch_die("panel_icons_install: the resource fork of \"%s\" %s", row->panel, why);
+        ch_hfs_read_fork_buf(v, work, ent->r_exts, ent->r_lg_len, &old);
+        for (k = 0; k < PI_TYPES; k++) {
+            const char *type = own[k];
+            long have = ch_rsrc_count(old.p, old.len, type, NULL);
+
+            if (have < 0)
+                ch_die("panel_icons_install: the resource fork of \"%s\" is damaged; refusing", row->panel);
+            if (have > 0)
+                ch_die("panel_icons_install: \"%s\" already has '%s' resources; refusing", row->panel, type);
+        }
+        pi_resources(row, res);
+        why = pi_fork_append(old.p, old.len, res, PI_TYPES, &fork);
+        if (why != NULL)
+            ch_die("panel_icons_install: \"%s\": %s", row->panel, why);
+        ch_buf_free(&old);
+        if (fork.len > ent->r_py_len)
+            ch_die("panel_icons_install: the resource fork of \"%s\" would be %lu bytes, the %lu it has are not enough "
+                   "(nothing is allocated); refusing",
+                   row->panel, (unsigned long)fork.len, (unsigned long)ent->r_py_len);
+        made[r].ent = *ent;
+        made[r].ent.path = NULL; /* the catalog list belongs to the caller */
+        made[r].ent.name = NULL;
+        made[r].fork = fork;
+    }
+    if (in->file_exchange_icon && !local_used)
+        ch_die("panel_icons_install: --file-exchange-icon is given but the list has no row \"" PI_LOCAL_PANEL "\"; refusing");
+    fprintf(stderr, "panel_icons_install: \"" PI_LOCAL_PANEL "\" icon: %s\n",
+            local_used ? "LOCAL picture, origin Apple Inc. (--file-exchange-icon; SHA-256 " PI_LOCAL_SHA256 ")"
+                       : "the committed drawing (by a contributor); no --file-exchange-icon");
+    /* everything is checked: now the writing */
+    for (r = 0; r < PANEL_ICON_ROW_COUNT; r++) {
+        const ch_hfs_file *ent = &made[r].ent;
+        const size_t rec = (size_t)ent->leaf_node * 512u + ent->data_off;
+
+        ch_wr32(ct->p + rec + 36u, (uint32_t)made[r].fork.len);
+        ch_wr16(ct->p + rec + 12u, (uint16_t)(ch_rd16(ct->p + rec + 12u) | PI_FINDER_CUSTOM_ICON));
+        pad_to_physical(&made[r].fork, ent->r_py_len, panel_icon_rows[r].panel);
+        ch_hfs_write_fork(v, work, ent->r_exts, made[r].fork.p, made[r].fork.len);
+        ch_buf_free(&made[r].fork);
+    }
+    ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
+}
+
+/* ------------------------------------------------------------------ finder_about_layout (B4 batch 21).
+ * The top part of the About This Macintosh window gets more text: three lines under the machine's name ("Reworked &
+ * Restored by / Copland Revamped Project, / 2026-2027"), the line "Revamped Version:" with the build's version, stage
+ * name and batch ("Beta 4 Appalachia", "Batch 21"), and one line "<What> by <Name>" for each entry of the credits table
+ * (today "Icons by a contributor"); the copyright line moves down, the memory row and the list with it. about_layout.h
+ * holds the numbers and the reasons; stage_info.h holds the stage name, version and batch (ONE place, shared with
+ * the Finder menu title of Rule 23 and with the Power Patcher).
+ *
+ * HOW THE FINDER BUILDS THE WINDOW (read from the Finder with Ghidra and from its resources, 2026-12-26; STRONGLY
+ * SUPPORTED, not yet seen with the change on a machine): the window is TProcessList, the Finder's list view of the
+ * running programs. TProcessList::GetViewTemplate (code+0x86004) reads the view template resource 'fvew' 4000, or
+ * 4001 when a flag of the Finder's environment says the machine has built-in memory; TViewList's constructor
+ * (+0x168B34) reads the template's header: a rectangle (the top part, 71 dots high) into the view, a second copy of it
+ * 0x16 bytes on, and skips ten bytes, which TIcon::InitialWindowState (+0xD1F34) reads as the window's first size (a
+ * short and a rectangle, 143 dots high); then the 16-bit item count at byte 0x28 and the items, which
+ * TViewList::TemplateToView builds one by one (kind 0x8FC a picture, 0x44C a text the Finder fills in, 0xB54 a fixed
+ * text). TWindow::HeaderViewHeight (+0xFDE24) is the template view's own height, so the list below it starts where
+ * the header ends and keeps the height the window has left. Nothing in the code holds these sizes: the change is
+ * resource-only. The window state is saved by the Finder (ShouldSaveWindowState returns 1): a disk on which the About
+ * window was opened and its size saved earlier keeps that size, so there the new top part is taller than the old one
+ * and the list shows less of its rows until the window is made bigger.
+ *
+ * An item: rectangle (four 16-bit words: top, left, bottom, right), eight zero bytes, id (16-bit, 0xFFFF = none), a zero
+ * word, kind (16 bit), then for 0x8FC two zero bytes, otherwise 0x0001 0x0009 and two more words, and for 0xB54 a
+ * Pascal string padded to an even size. The copyright line is such an item, id 0xFFFF, kind 0xB54, words 0 and 0 and
+ * the rectangle (27, 191, 39, 362); the new text lines are made as copies of it (the item carries no font of its own,
+ * so they are set in the same font and alignment) with other rectangles and text.
+ *
+ * The transform rewrites BOTH views in full: the header's three bottoms (0x04, 0x1A and the window's 0x24) grow by
+ * delta; every item whose top is 55 or lower (the memory row, the right column's last row of 4001) moves down by delta;
+ * the copyright line moves to its new row; the new items are appended (no item changes its number). The new data goes
+ * behind the old data section, the map moves behind it, the two map references, the fork header and the map's copy
+ * change (as system_machine_names); the Finder's fork has 91 bytes of slack, so its length and its allocation grow.
+ * No Apple bytes are kept here: the items are made from numbers and text, and the two views are recognised by the
+ * SHA-256 of their data. Refused (ch_die): a view that is missing, twice, not the known original or already changed;
+ * an item of an unknown kind or at a row the layout does not know; a map that does not follow the data; a stage
+ * name or credits entry that does not fit (never cut off, never overlapping).
+ * It is the last op of the table. DEVIATION from D11E4. */
+#define ABOUT_FVEW_NORMAL 4000
+#define ABOUT_FVEW_BUILTIN 4001
+#define ABOUT_FVEW_4000_SHA256 "818068fab9d68159435568e741455428cb211ebfb51c154cf98776febc59b32c"
+#define ABOUT_FVEW_4001_SHA256 "71e4b514890288fd73b0f26e00eeb80e699ec0ccfce72be539d195c13406ba77"
+#define ABOUT_FVEW_LIST_NORMAL 4020
+#define ABOUT_FVEW_LIST_BUILTIN 4021
+#define ABOUT_FVEW_4020_SHA256 "caa58f7f424ff67f829b233ab5a86ba5ee4087dc59c369eca2001d40612e10bc"
+#define ABOUT_FVEW_4021_SHA256 "fabaf2f6feb4f608b11963c57ac27e1c6559498191217f25a0094a4c61c6a1e5"
+#define ABOUT_LIST_TOP_OFF 0x16u /* the list view's top inset: the first word of its position record (+0x46) */
+#define ABOUT_COUNT_OFF 0x28u
+#define ABOUT_ITEMS_OFF 0x2Au
+
+typedef struct {
+    const char *name; /* who */
+    const char *what; /* what they made: "Icons" */
+} about_credit;
+
+/* The ONE credits table: a new contributor is a new line here. The top part grows by 12 dots per line. */
+static const about_credit about_credits[] = {
+    { "a contributor", "Icons" },
+};
+#define ABOUT_CREDITS_N (sizeof about_credits / sizeof about_credits[0])
+
+/* The list's own template ('fvew' 4020 / 4021): same data with the list's top inset (the word at 0x16, read by
+ * TViewList::Recalc as the first of the four insets of its position record, +0x46) raised by delta, so that the program
+ * list starts under the taller top part. Its old value must be the header's old height (71 / 83). NULL or why not. */
+static const char *about_list_data(const uint8_t *old, size_t olen, int header, int delta, ch_buf *out)
+{
+    if (olen < 0x2A || ch_rd16(old + 0) != 0 || ch_rd16(old + 2) != 0 || (int16_t)ch_rd16(old + ABOUT_LIST_TOP_OFF) != header)
+        return "the list view's top inset is not the old height of the top part";
+    ch_buf_init(out);
+    ch_buf_put(out, old, olen);
+    ch_wr16(out->p + ABOUT_LIST_TOP_OFF, (uint16_t)(header + delta));
+    return NULL;
+}
+
+static void about_text_item(ch_buf *b, int top, int left, int right, const char *text)
+{
+    size_t len = strlen(text);
+
+    ch_buf_u16(b, (uint16_t)top);
+    ch_buf_u16(b, (uint16_t)left);
+    ch_buf_u16(b, (uint16_t)(top + AL_ROW));
+    ch_buf_u16(b, (uint16_t)right);
+    ch_buf_zero(b, 8);
+    ch_buf_u16(b, 0xFFFFu);
+    ch_buf_u16(b, 0);
+    ch_buf_u16(b, 0x0B54u);
+    ch_buf_u16(b, 1);
+    ch_buf_u16(b, 9);
+    ch_buf_u16(b, 0);
+    ch_buf_u16(b, 0);
+    ch_buf_u8(b, (uint8_t)len);
+    ch_buf_put(b, text, len);
+    if ((len + 1) % 2)
+        ch_buf_u8(b, 0);
+}
+
+/* The new data of one view. NULL on success or why not. */
+static const char *about_view_data(const uint8_t *old, size_t olen, const char *stage, const about_credit *c,
+                                   size_t n, ch_buf *out)
+{
+    al_plan pl;
+    const char *why = al_make_plan(stage, n, &pl);
+    size_t p = ABOUT_ITEMS_OFF, k, i;
+    unsigned count, added = 0;
+    int header;
+    char text[256];
+
+    if (why != NULL)
+        return why;
+    if (olen < ABOUT_ITEMS_OFF + 22u)
+        return "the view is too short";
+    header = (int)(int16_t)ch_rd16(old + 4);
+    count = ch_rd16(old + ABOUT_COUNT_OFF);
+    if (count == 0 || count > 64)
+        return "the view's item count is not plausible";
+    if ((int16_t)ch_rd16(old + 0x1A) != header || (header != 71 && header != 83) ||
+        (int16_t)ch_rd16(old + 0x24) != header + 72)
+        return "the view's header sizes are not the known ones";
+    for (k = 0; k < n; k++) {
+        int w = snprintf(text, sizeof text, "%s by %s", c[k].what, c[k].name);
+
+        if (w <= 0 || (size_t)w >= sizeof text || c[k].what[0] == 0 || c[k].name[0] == 0)
+            return "a line of the credits table is empty or too long";
+        if (al_width(text) < 0 || al_width(text) + AL_PAD > AL_ITEM_RIGHT - AL_RIGHT_LEFT)
+            return "a line of the credits table is not plain ASCII or wider than the right column";
+    }
+    for (k = 0; k < 3; k++)
+        if (al_width(al_left_lines[k]) < 0 || al_width(al_left_lines[k]) + AL_PAD > AL_LEFT_RIGHT - AL_LEFT_LEFT)
+            return "a left line is wider than the left column";
+    ch_buf_init(out);
+    ch_buf_put(out, old, ABOUT_ITEMS_OFF);
+    ch_wr16(out->p + 0x04, (uint16_t)(header + pl.delta));
+    ch_wr16(out->p + 0x1A, (uint16_t)(header + pl.delta));
+    ch_wr16(out->p + 0x24, (uint16_t)(header + 72 + pl.delta));
+    for (i = 0; i < count; i++) {
+        size_t q;
+        int top, bottom, left, right, kind;
+        uint16_t id;
+
+        if (p + 22u > olen)
+            goto bad;
+        top = (int16_t)ch_rd16(old + p);
+        left = (int16_t)ch_rd16(old + p + 2);
+        bottom = (int16_t)ch_rd16(old + p + 4);
+        right = (int16_t)ch_rd16(old + p + 6);
+        id = ch_rd16(old + p + 16);
+        kind = ch_rd16(old + p + 20);
+        q = p + 22;
+        if (kind == 0x08FC) {
+            q += 2;
+        } else if (kind == 0x044C || kind == 0x0B54) {
+            q += 8;
+            if (kind == 0x0B54) {
+                if (q >= olen)
+                    goto bad;
+                q += 1u + old[q];
+                q += q & 1u; /* the string is padded to an even size (the item starts at an even offset) */
+            }
+        } else {
+            ch_buf_free(out);
+            return "an item of the view has a kind this layout does not know";
+        }
+        if (q > olen)
+            goto bad;
+        if (id == 0xFFFFu && kind == 0x0B54 && top == 27 && left == 191 && bottom == 39 && right == 362) {
+            /* Apple's copyright line: same bytes, a new row */
+            size_t at = out->len;
+
+            ch_buf_put(out, old + p, q - p);
+            ch_wr16(out->p + at, (uint16_t)pl.copy_top);
+            ch_wr16(out->p + at + 4, (uint16_t)(pl.copy_top + AL_ROW));
+        } else if (top >= AL_MEMORY_ROW) {
+            size_t at = out->len;
+
+            ch_buf_put(out, old + p, q - p);
+            ch_wr16(out->p + at, (uint16_t)(top + pl.delta));
+            ch_wr16(out->p + at + 4, (uint16_t)(bottom + pl.delta));
+        } else if (top == 8 || top == 12 || top == 27) {
+            ch_buf_put(out, old + p, q - p); /* the picture, the name, "System Software" and its version */
+        } else {
+            ch_buf_free(out);
+            return "an item of the view is at a row this layout does not know";
+        }
+        p = q;
+    }
+    if (p != olen)
+        goto bad;
+    for (k = 0; k < 3; k++, added++)
+        about_text_item(out, al_left_tops[k], AL_LEFT_LEFT, AL_LEFT_RIGHT, al_left_lines[k]);
+    about_text_item(out, pl.rev_top, AL_RIGHT_LEFT, AL_RIGHT_MID, AL_REVAMPED_LABEL);
+    added++;
+    if (!pl.three) {
+        snprintf(text, sizeof text, "%s %s", CH_STAGE_VERSION, stage);
+        about_text_item(out, pl.rev_top, AL_RIGHT_MID, AL_ITEM_RIGHT, text);
+        about_text_item(out, pl.batch_top, AL_RIGHT_MID, AL_ITEM_RIGHT, CH_STAGE_BATCH);
+        added += 2;
+    } else {
+        about_text_item(out, pl.rev_top, AL_RIGHT_MID, AL_ITEM_RIGHT, CH_STAGE_VERSION);
+        about_text_item(out, pl.name_top, pl.name_left, AL_ITEM_RIGHT, stage);
+        about_text_item(out, pl.batch_top, AL_RIGHT_MID, AL_ITEM_RIGHT, CH_STAGE_BATCH);
+        added += 3;
+    }
+    for (k = 0; k < n; k++, added++) {
+        snprintf(text, sizeof text, "%s by %s", c[k].what, c[k].name);
+        about_text_item(out, pl.cred_top + AL_ROW * (int)k, AL_RIGHT_LEFT, AL_ITEM_RIGHT, text);
+    }
+    ch_wr16(out->p + ABOUT_COUNT_OFF, (uint16_t)(count + added));
+    return NULL;
+bad:
+    ch_buf_free(out);
+    return "the view's items do not end where the view ends";
+}
+
+/* The transform on a Finder resource fork: rsrc (logical length rlen) -> *out, which is longer when the new blocks do
+ * not fit behind the old slack. sha[0..3] = the SHA-256 of 'fvew' 4000, 4001 (the top part with its text) and 4020,
+ * 4021 (the program list under it) before. */
+#define ABOUT_NVIEWS 4
+static void about_layout_fork(const uint8_t *rsrc, size_t rlen, const char *stage, const about_credit *c, size_t n,
+                              const char *const sha_want[ABOUT_NVIEWS], ch_buf *out)
+{
+    static const int ids[ABOUT_NVIEWS] = { ABOUT_FVEW_NORMAL, ABOUT_FVEW_BUILTIN, ABOUT_FVEW_LIST_NORMAL,
+                                           ABOUT_FVEW_LIST_BUILTIN };
+    const rsrc_ref *r[ABOUT_NVIEWS] = { NULL, NULL, NULL, NULL };
+    ch_buf blk[ABOUT_NVIEWS];
+    rsrc_fork f;
+    uint32_t i, add = 0, new_off[ABOUT_NVIEWS];
+    size_t k, hits[ABOUT_NVIEWS] = { 0, 0, 0, 0 };
+    uint8_t header[16];
+    char sha[65];
+    const char *why;
+    al_plan pl;
+
+    why = al_make_plan(stage, n, &pl);
+    if (why != NULL)
+        ch_die("finder_about_layout: %s", why);
+    rsrc_parse(rsrc, rlen, &f); /* bounds-checks the header, the type list and every reference */
+    if (f.moff != f.doff + f.dlen || f.mlen < 28)
+        ch_die("unexpected Finder resource fork layout (the map does not follow the data); refusing the "
+               "finder_about_layout patch");
+    for (k = (size_t)f.moff + f.mlen; k < rlen; k++)
+        if (rsrc[k] != 0)
+            ch_die("unexpected Finder resource fork layout (data after the map); refusing the finder_about_layout "
+                   "patch");
+    for (k = 0; k < f.n_refs; k++)
+        for (i = 0; i < ABOUT_NVIEWS; i++)
+            if (memcmp(f.refs[k].type, "fvew", 4) == 0 && f.refs[k].id == ids[i]) {
+                r[i] = &f.refs[k];
+                hits[i]++;
+            }
+    for (i = 0; i < ABOUT_NVIEWS; i++) {
+        if (hits[i] == 0)
+            ch_die("the Finder has no 'fvew' %d (the About This Macintosh window); refusing the finder_about_layout "
+                   "patch", ids[i]);
+        if (hits[i] > 1)
+            ch_die("the Finder has more than one 'fvew' %d; refusing the finder_about_layout patch", ids[i]);
+        if ((uint64_t)r[i]->off + 4u + r[i]->size > f.dlen)
+            ch_die("unexpected Finder resource fork layout ('fvew' %d runs past the data section)", ids[i]);
+    }
+    for (i = 0; i < ABOUT_NVIEWS; i++) {
+        uint32_t j;
+
+        for (j = 0; j < i; j++)
+            if (r[i]->off == r[j]->off)
+                ch_die("'fvew' %d and %d share their data; refusing the finder_about_layout patch", ids[j], ids[i]);
+    }
+    for (i = 0; i < ABOUT_NVIEWS; i++) {
+        const uint8_t *d = f.data_sec + r[i]->off + 4;
+
+        ch_sha256_hex(d, r[i]->size, sha);
+        if (strcmp(sha, sha_want[i]) != 0) {
+            if (i < 2 && count_occ(d, r[i]->size, (const uint8_t *)"Revamped", 8) != 0)
+                ch_die("'fvew' %d already carries the revamped lines; refusing the finder_about_layout patch twice",
+                       ids[i]);
+            ch_die("'fvew' %d (About This Macintosh) is not the known D11E4 original; refusing the "
+                   "finder_about_layout patch", ids[i]);
+        }
+    }
+    for (i = 0; i < ABOUT_NVIEWS; i++) {
+        const uint8_t *d = f.data_sec + r[i]->off + 4;
+
+        if (i < 2)
+            why = about_view_data(d, r[i]->size, stage, c, n, &blk[i]);
+        else
+            why = about_list_data(d, r[i]->size, i == 2 ? 71 : 83, pl.delta, &blk[i]);
+        if (why != NULL)
+            ch_die("finder_about_layout: 'fvew' %d: %s", ids[i], why);
+        add += 4u + (uint32_t)blk[i].len;
+    }
+    if ((uint64_t)f.dlen + add >= 0x01000000u)
+        ch_die("Finder resource data section too large for 24-bit offsets");
+    new_off[0] = f.dlen;
+    for (i = 1; i < ABOUT_NVIEWS; i++)
+        new_off[i] = new_off[i - 1] + 4u + (uint32_t)blk[i - 1].len;
+    for (i = 0; i < ABOUT_NVIEWS; i++)
+        ch_wr32(f.map_sec + r[i]->ro + 4, ((uint32_t)r[i]->attr << 24) | new_off[i]);
+    ch_wr32(header + 0, f.doff);
+    ch_wr32(header + 4, f.doff + f.dlen + add);
+    ch_wr32(header + 8, f.dlen + add);
+    ch_wr32(header + 12, f.mlen);
+    memcpy(f.map_sec, header, 16); /* the map starts with a copy of the fork header */
+
+    ch_buf_init(out);
+    ch_buf_put(out, header, 16);
+    ch_buf_put(out, rsrc + 16, (size_t)f.doff + f.dlen - 16);
+    for (i = 0; i < ABOUT_NVIEWS; i++) {
+        ch_buf_u32(out, (uint32_t)blk[i].len);
+        ch_buf_put(out, blk[i].p, blk[i].len);
+        ch_buf_free(&blk[i]);
+    }
+    ch_buf_put(out, f.map_sec, f.mlen);
+    if (out->len < rlen)
+        ch_buf_zero(out, rlen - out->len); /* the old slack, shorter by what was added */
+    rsrc_free(&f);
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* finder_about_layout hook: the transform on a synthetic Finder resource fork. NULL names = the real credits
+ * table; NULL sha overrides = the real pins. */
+void ch_stage4b_test_about_layout(const uint8_t *rsrc, size_t rlen, const char *stage, const char *const *names,
+                                  const char *const *whats, size_t n, const char *const *shas, ch_buf *out)
+{
+    about_credit tab[AL_MAX_CREDITS + 2];
+    const char *want[ABOUT_NVIEWS] = { ABOUT_FVEW_4000_SHA256, ABOUT_FVEW_4001_SHA256, ABOUT_FVEW_4020_SHA256,
+                                       ABOUT_FVEW_4021_SHA256 };
+    size_t k;
+
+    for (k = 0; shas != NULL && k < ABOUT_NVIEWS; k++)
+        if (shas[k] != NULL)
+            want[k] = shas[k];
+    if (names == NULL) {
+        about_layout_fork(rsrc, rlen, stage, about_credits, ABOUT_CREDITS_N, want, out);
+        return;
+    }
+    if (n > AL_MAX_CREDITS + 2)
+        n = AL_MAX_CREDITS + 2;
+    for (k = 0; k < n; k++) {
+        tab[k].name = names[k];
+        tab[k].what = whats[k];
+    }
+    about_layout_fork(rsrc, rlen, stage, tab, n, want, out);
+}
+#endif
+
+static void apply_finder_about_layout(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                      const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    ch_hfs_file ent = *ch_hfs_find(files, n_files, FINDER_PATH_SUFFIX);
+    ch_buf rsrc, out;
+
+    if (ent.r_lg_len == 0)
+        ch_die("finder_about_layout: the Finder has no resource fork; refusing");
+    if (in->finder_title == NULL || strcmp(in->finder_title, CH_STAGE_NAME) != 0)
+        ch_die("finder_about_layout: the stage name of the About window must be the Finder menu title \"%s\"",
+               CH_STAGE_NAME);
+    ch_hfs_read_fork_buf(v, work, ent.r_exts, ent.r_lg_len, &rsrc);
+    {
+        const char *const want[ABOUT_NVIEWS] = { ABOUT_FVEW_4000_SHA256, ABOUT_FVEW_4001_SHA256,
+                                                 ABOUT_FVEW_4020_SHA256, ABOUT_FVEW_4021_SHA256 };
+
+        about_layout_fork(rsrc.p, rsrc.len, in->finder_title, about_credits, ABOUT_CREDITS_N, want, &out);
+    }
+    {
+        const size_t rec = (size_t)ent.leaf_node * 512u + ent.data_off;
+        const uint32_t len = (uint32_t)out.len;
+
+        if (rec + 40u > ct->len)
+            ch_die("catalog record runs past the end of the catalog fork");
+        if (len > ent.r_py_len)
+            grow_rsrc_fork(work, v, &ent, len, ct);
+        ch_wr32(ct->p + rec + 36u, len);
+        pad_to_physical(&out, ent.r_py_len, "Finder resource fork");
+        ch_hfs_write_fork(v, work, ent.r_exts, out.p, out.len);
+        ch_hfs_write_fork(v, work, v->ct_exts, ct->p, ct->len);
+    }
+    ch_buf_free(&out);
+    ch_buf_free(&rsrc);
+}
+
 /* Reference order: golden_ops_ref_pm7500.txt ops 16-50; the gossamer list is the same with
  * gossamer_identity inserted after the b2s ops (golden_ops_ref_gossamer.txt ops 28-63). */
 static const ch_stage4b_op ch_stage4b_ops[] = {
@@ -19206,6 +21248,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "nvram_server_read_reply", 0, apply_nvram_server_read_reply },
     { "gx_window_clip_follows_visrgn", 0, apply_gx_window_clip_follows_visrgn },
     { "appleevents_resend_keeps_reply", 0, apply_appleevents_resend_keeps_reply },
+    { "synchronization_waiter_leave", 0, apply_synchronization_waiter_leave },
     { "opentransport_stream_close_byte", 0, apply_opentransport_stream_close_byte },
     { "fsdispatch_trailer_guard", 0, apply_fsdispatch_trailer_guard },
     { "fsdispatch_array_guard", 0, apply_fsdispatch_array_guard },
@@ -19238,9 +21281,28 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "control_strip_install", 0, apply_control_strip_install },
     { "appmenu_options_install", 0, apply_appmenu_options_install },
     { "finder_recent_items", 0, apply_finder_recent_items },
+    { "finder_dead_port_restore", 0, apply_finder_dead_port_restore }, /* F-83; after finder_recent_items */
     { "block_storage_extras_install", 0, apply_block_storage_extras_install },
     { "startup_disk_panel_install", 0, apply_startup_disk_panel_install },
     { "theming_studio_install", 0, apply_theming_studio_install },
+    { "viewer_install", 0, apply_viewer_install },
+    { "numbers_panel_install", 0, apply_numbers_panel_install },
+    /* system_machine_names (B4, 2026-12-25): STR# -16395 of the System file names the machine in "About This
+     * Macintosh". It pins the System file's whole resource fork (SYSTEM_SHA256), so it must run before
+     * euro_fonts_install, which replaces 'NFNT' 1025 in the same fork and pins only that resource. No op before
+     * it here reads or writes the System file. The deferred system_menus_add pins the same original fork, so
+     * the two cannot both run without a new pin for whichever comes second. */
+    { "system_machine_names", 0, apply_system_machine_names },
+    { "euro_fonts_install", 0, apply_euro_fonts_install },
+    { "pc_volumes_install", 0, apply_pc_volumes_install },
+    { "appearance_startup_trial", 0, apply_appearance_startup_trial },
+    { "revamped_copper_install", 0, apply_revamped_copper_install },
+    /* panel_icons_install (B4 batch 21): the icons a contributor redrew for control panels. Last on purpose: the
+     * earlier ops pin or check the panel files as they are, and this one only appends resources to them. */
+    { "panel_icons_install", 0, apply_panel_icons_install },
+    /* finder_about_layout (B4 batch 21): the new text of the About This Macintosh window. Last: it only rewrites two
+     * views of the Finder's resource fork, and no pin of an earlier op reads them. */
+    { "finder_about_layout", 0, apply_finder_about_layout },
 };
 static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b_ops[0];
 
@@ -19422,6 +21484,9 @@ const char *const ch_stage4b_test_added_files[] = {
     ":Hardware Support:BSPCSubStore",
     ":System Libraries:RAMDisk",
     ":Hardware Support:RAMDiskServer",
+    /* pc_volumes_install */
+    ":Hardware Support:BSPCVolStore",
+    ":Hardware Support:BSPCVolPar",
 };
 const size_t ch_stage4b_test_n_added_files =
     sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];

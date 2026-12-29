@@ -54,5 +54,29 @@ Not decided here; the owner chooses. Option A is ready to add to the builders on
 
 **Still open:**
 - The two `txto` asserts (`NIL_TEXT_OBJECT_LIST`, `TextObjectUtilitiesBlue.c` line 172). They are non-fatal, and they also appear without the About box.
-- The box says "Modern Macintosh", not the model name.
+- The box says "Modern Macintosh", not the model name: see the next section for what the new op `system_machine_names` changes (built and host-tested; not yet run on a machine).
+
+## 4. The machine's name in the box (2026-12-25)
+
+- **Where the name comes from (`STRONGLY SUPPORTED`; static reading of the Finder code, not yet run):** the Finder calls `GetStringListItem(buf, -16395, mach - 1)`, that is item number `mach` (1-based) of `STR#` -16395 in the System file's resource fork, with the Gestalt `'mach'` value. A missing or an empty item falls back to item 1. D11E4's System holds one item, "Modern Macintosh", so every machine shows it. `GestaltHardware` reports 112 on the Power Mac 7100 at 66 MHz (its default; 47 at 80 MHz), 68 on every 7500 (no clock variant) and 510 on the Beige G3.
+- **What the op does:** the stage4b op `system_machine_names` (`tools/host/goldenpatch/stage4b.c`, the last op of the table, on `pm7500` and `pmg3dt`) writes a new 510-item list: item 1 stays "Modern Macintosh", the items of the names below are filled, every other item is empty. The new list is appended after the System fork's data, the map moves behind it and only the map reference of `STR#` -16395 changes; the old 19 bytes stay in the fork as unused data, no other resource changes, the fork's logical length stays 172,032 B (the growth, 804 B, comes from the zero slack). The `pm7100` image gets the change through the `pm7500` golden: its builder rebuilds the System fork with all resources.
+- **System resource fork SHA-256:** before `7d439b5a…`, after `afcf6203…` (the same on `pm7500` and `pmg3dt`).
+- **The names (the final wording is still open):**
+
+| Item (`'mach'`) | Machine | Name | Source |
+| --- | --- | --- | --- |
+| 40 | Power Mac 8100/110 | Power Macintosh 8100/110 | Apple System Profiler 7.5.5, `STR#` 26003 "HW Info Machine Types" item 41 (a file of Apple's; read, not copied) |
+| 47 | Power Mac 7100/80 | Power Macintosh 7100/80 | the same list, item 48 |
+| 55 | Power Mac 8100/100 | Power Macintosh 8100/100 | the same list, item 56 |
+| 65 | Power Mac 8100/80 | Power Macintosh 8100/80 | the same list, item 66 |
+| 67 | Power Mac 9500 | Power Macintosh 9500 | project-chosen proposal (item 68 of Apple's list is empty) |
+| 68 | Power Mac 7500 (every clock) | Power Macintosh 7500/100 | project-chosen proposal (item 69 of Apple's list is empty) |
+| 69 | Power Mac 8500 | Power Macintosh 8500 | project-chosen proposal (item 70 of Apple's list is empty) |
+| 75 | Power Mac 6100/60 | Power Macintosh 6100/60 | Apple's list, item 76 |
+| 100 | Power Mac 6100/66 | Power Macintosh 6100/66 | Apple's list, item 101 |
+| 108 | Power Mac 7200 | Power Macintosh 7200 Series | Apple's list, item 109 (Apple's wording) |
+| 112 | Power Mac 7100/66 | Power Macintosh 7100/66 | Apple's list, item 113 |
+| 510 | Beige G3 | Power Macintosh G3 | project-chosen proposal; not found in any Apple file the project holds |
+
+- **Still open:** the final wording of all names; the box's picture (the `'micn'` resource is unchanged and no icon data is added); the two `txto` asserts above. Not yet seen on screen: smoke lines for the About box on each machine are written but not run.
 

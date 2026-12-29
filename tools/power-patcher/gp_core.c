@@ -43,6 +43,7 @@
 #include "gp_gossamer_fs.h" /* made from tools/boot/gossamer_selfstart.fs by the Makefile */
 #include "gp_selfstart.h"
 #include "sha256.h"
+#include "stage_info.h" /* CH_STAGE_NAME / _VERSION / _BATCH: one place, shared with goldenpatch (Rule 23) */
 
 #include <dirent.h>
 #include <errno.h>
@@ -2362,6 +2363,15 @@ static int run_collected(const logger *L, char *const argv[], unsigned *steps)
             q += k + (q[k] == '\n');
         }
     }
+    if (rc == 0 && c.p) { /* a step that succeeded may still have something to tell the user */
+        const char *q = c.p;
+        while (*q) {
+            size_t k = strcspn(q, "\n"), in = strspn(q, " ");
+            if (in < k && strncmp(q + in, "WARNING:", 8) == 0)
+                say(L, "  %.*s", (int)(k - in), q + in);
+            q += k + (q[k] == '\n');
+        }
+    }
     if (steps)
         *steps = c.steps;
     free(c.p);
@@ -2395,6 +2405,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     FILE *rf;
 
     say(&L, "Power Patcher prototype %s", GP_VERSION);
+    say(&L, "Stage: %s %s, %s", CH_STAGE_VERSION, CH_STAGE_NAME, CH_STAGE_BATCH);
     if (!M || !opt->out_dir || !opt->out_dir[0]) {
         say(&L, "ERROR: choose a machine and a folder to save to");
         return -1;
@@ -2584,7 +2595,7 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
          * machine's ceiling. The beige G3 pre-patches went in file by file above (table GOSSAMER);
          * its identity install runs in goldenpatch (--gossamer-identity). */
         char *argv[] = {goldenpatch, "--end-user", "--files-root", root, "--src", b2, "--out", b3,
-                        "--finder-menu-title", "Appalachia", "--classic-compat", "--blue-box-68k-vectors", pef,
+                        "--finder-menu-title", (char *)CH_STAGE_NAME, "--classic-compat", "--blue-box-68k-vectors", pef,
                         "--gestalt-hardware", gpef, "--block-storage-server", bpef, "--system-files", sysdir, "--ram-ceiling-mb", ramarg,
                         "--quicktime-library", qtlib,
                         M->family == GP_FAMILY_GOSSAMER ? "--gossamer-identity" : NULL, NULL};
@@ -2691,7 +2702,8 @@ int gp_build(const gp_options *opt, gp_log_fn fn, void *ud)
     if (rf) {
         char ts[64];
         strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S %Z", localtime(&now));
-        fprintf(rf, "Copland D11E4 Beta B4 \"Appalachia\" END-USER build (not a golden image; not the Golden Master)\n");
+        fprintf(rf, "Copland D11E4 Beta B4 \"%s\" END-USER build (not a golden image; not the Golden Master)\n", CH_STAGE_NAME);
+        fprintf(rf, "stage:        %s %s, %s\n", CH_STAGE_VERSION, CH_STAGE_NAME, CH_STAGE_BATCH);
         fprintf(rf, "built:        %s by power-patcher %s\n", ts, GP_VERSION);
         fprintf(rf, "machine:      %s\n", M->name);
         fprintf(rf, "memory:       %d MB (early kernel pool sized for at most %d MB)\n", opt->ram_mb, ceiling);

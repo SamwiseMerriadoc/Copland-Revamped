@@ -1,12 +1,18 @@
 /* ---------------------------------------------------------------------------------------------------
- * appearance_theme_files.h: reading the start-up theme and the record of the theme in use, and writing
- * that record. Shared by "Appearance" and "Control Panels Startup".
+ * appearance_theme_files.h: reading the start-up theme and the record of the theme in use, writing
+ * that record, and confirming a theme's start. Shared by "Appearance" and "Control Panels Startup".
  * The alias is followed with FollowFinderAlias, logon false: D11E4 then searches without mounting a volume
  * or showing a dialog.
  *
  * "Appearance Preferences" is the Appearance library's: resource 'sthm' 0, an alias of the theme file that
  * the system starts with; without it that is "Default Theme". An alias that does not resolve this way
  * leaves the theme unknown.
+ *
+ * The first long word of the alias (userType) counts a start on trial (TM-2; goldenpatch operation
+ * appearance_startup_trial does the counting at a start): 0 chosen, 1 a start with this theme began and
+ * has not been confirmed, 2 a start was not confirmed: the default is taken until the theme is chosen
+ * again. Any other value is not a count (an alias written by something else may carry a creator code
+ * there) and is read as 0.
  *
  * Included after the Toolbox types and calls of panel_kit.h. The host test declares a fake Toolbox
  * instead and defines AP_FAKE_TOOLBOX.
@@ -26,9 +32,33 @@ extern void CloseResFile(int16_t refNum);
 extern Handle Get1Resource(uint32_t type, int16_t id);
 extern OSErr FollowFinderAlias(const FSSpec *fromFile, Handle alias, Boolean logon, FSSpec *target,
                                Boolean *wasChanged);
+extern int32_t GetHandleSize(Handle h);
+extern void ChangedResource(Handle resource);
 #endif
 
 enum { kApThemeType = 0x7374686D /* 'sthm' */, kApThemeID = 0, kApResNotFound = -192, kApEofErr = -39 };
+
+enum { kApTrialRunning = 1, kApTrialFailed = 2 };
+
+/* The alias's count, 0 for one too short to hold it; big-endian as the Mac stores it. Compare it for
+ * equality only: a value other than 1 or 2 is no count. */
+static inline uint32_t ap_trial_count(Handle alias)
+{
+    if (GetHandleSize(alias) < 4)
+        return 0;
+    const uint8_t *p = (const uint8_t *)*alias;
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* Sets the count back to 0. */
+static inline void ap_trial_clear(Handle alias)
+{
+    if (GetHandleSize(alias) < 4)
+        return;
+    volatile uint8_t *p = (volatile uint8_t *)*alias; /* volatile: keep GCC from calling memset */
+    for (int i = 0; i < 4; i++)
+        p[i] = 0;
+}
 
 /* What became of reading the start-up theme. */
 enum { kApChoiceUnreadable, kApChoiceRead, kApChoiceUnresolved };
@@ -45,7 +75,7 @@ static inline OSErr ap_prefs_file(const uint8_t *name, FSSpec *spec, Boolean cre
 }
 
 /* The theme of the next start, into out (kSpNameBytes + 1): the default's name unless the alias
- * resolves. */
+ * resolves, and for a theme whose start was not confirmed. */
 static inline int ap_read_chosen(uint8_t *out)
 {
     static FSSpec prefs, target;
@@ -67,6 +97,8 @@ static inline int ap_read_chosen(uint8_t *out)
         int16_t why = ResError();
         if (why != noErr && why != kApResNotFound)
             got = kApChoiceUnreadable;
+    } else if (ap_trial_count(alias) == kApTrialFailed) {
+        /* the default is what the start takes */
     } else if (FollowFinderAlias(0, alias, 0, &target, &changed) == noErr) {
         ap_theme_name(out, target.name);
     } else {
@@ -75,6 +107,47 @@ static inline int ap_read_chosen(uint8_t *out)
     CloseResFile(ref);
     UseResFile(saved);
     return got;
+}
+
+/* Is a start on trial (the count 1)? 0 on any error. Read only. */
+static inline int ap_trial_running(void)
+{
+    static FSSpec prefs;
+    if (ap_prefs_file((const uint8_t *)"\x16" "Appearance Preferences", &prefs, 0) != noErr)
+        return 0;
+    int16_t saved = CurResFile();
+    int16_t ref = FSpOpenResFile(&prefs, fsRdPerm);
+    if (ref == -1)
+        return 0;
+    UseResFile(ref);
+    Handle alias = Get1Resource(kApThemeType, kApThemeID);
+    int running = alias && ap_trial_count(alias) == kApTrialRunning;
+    CloseResFile(ref);
+    UseResFile(saved);
+    return running;
+}
+
+/* This start has come to the desktop: a theme on trial is confirmed. Only a 1 is set back. */
+static inline void ap_confirm_start(void)
+{
+    static FSSpec prefs;
+    if (ap_prefs_file((const uint8_t *)"\x16" "Appearance Preferences", &prefs, 0) != noErr)
+        return;
+    int16_t saved = CurResFile();
+    int16_t ref = FSpOpenResFile(&prefs, fsRdWrPerm);
+    if (ref == -1)
+        return;
+    UseResFile(ref);
+    Handle alias = Get1Resource(kApThemeType, kApThemeID);
+    int confirmed = alias && ap_trial_count(alias) == kApTrialRunning;
+    if (confirmed) {
+        ap_trial_clear(alias);
+        ChangedResource(alias);
+    }
+    CloseResFile(ref);
+    UseResFile(saved);
+    if (confirmed)
+        (void)FlushVol(0, prefs.vRefNum);
 }
 
 /* What became of reading the record. */

@@ -204,9 +204,31 @@
  * lines) and the new QuickTimePanel.pef and ControlStripDisplay.pef; then the review repairs (RAM disk server and
  * library, the mail account, held Return in Theming Studio; no more ops): the value below; not promoted.
  * 2026-12-25: with appleevents_resend_keeps_reply (174 OP lines) and the Control Strip helper Display Manager
- * aware (F-81): the value below, the golden of B4 batch 20. */
-#define PM7500_GOLDEN_SHA256 "614148d1aea260de2aa010725b35cbf7ac7c508b89562afd2a439a843605aa72"
-#define PM7500_OPS 174
+ * aware (F-81): the value below, the golden of B4 batch 20.
+ * F-82: synchronization_waiter_leave makes 175 OP lines.
+ * Then numbers_panel_install and euro_fonts_install (177 OP lines).
+ * Then pc_volumes_install with the new BSPCPar.pef (178 OP lines).
+ * Then system_machine_names (179 OP lines), before euro_fonts_install.
+ * Then viewer_install (180 OP lines).
+ * The assembled batch 21 candidate (all parts, TM-2 and "Revamped Copper" last; 182 OP lines), not promoted: the
+ * value below (fc3cf03f…).
+ * With the review repair of BSPCVolStore.pef (requests wait while the volume is mounted), still 182 OP lines.
+ * Then panel_icons_install (B4 batch 21, last op; 183 OP lines): the custom icons (ID -16455) that a contributor redrew for
+ * seven control panels, and the PlaceholderPanels program that draws that icon in its window (the 14,096-byte build).
+ * The five panel programs Appearance, Control Strip, Extensions Manager, Keyboard and Apple Menu Options draw that icon
+ * in their header too (own resource fork, ID -16455; the drawing stays without it). The value below is the FINAL hash
+ * of the full run on 2026-12-26; not promoted (de253cef... had an Apple Menu Options program that never loaded the icon, c2491913... was without the five programs, 6a686c6d... had the
+ * operation with the old placeholder program). */
+/* The TCP/IP panel (placeholder, creator CpTC) gets its icon too, from the eighth picture by a contributor (183 OP lines
+ * still: one more row of panel_icons_install). FINAL hash of the full run on 2026-12-26 (was 1dbfe0c7... with seven). */
+/* Then finder_about_layout (B4 batch 21, last op; 184 OP lines): the new text and the taller top part of the About
+ * This Macintosh window (the Finder's two 'fvew' views). FINAL hash of the full run on 2026-12-26 (was e9c0feb1... without it). */
+/* Five more panels get their icons (Date & Time, DialAssist, File Sharing, File Synchronization, Speech: pictures by a
+ * contributor, 184 OP lines still; the two own panels draw it in their header too). FINAL hash of the full run WITHOUT
+ * --file-exchange-icon (the committed drawing for File Exchange) on 2026-12-26; was 25b9469e... without them.
+ * Then finder_dead_port_restore (failure F-83; one more op, 185 OP lines): the value below, not promoted. */
+#define PM7500_GOLDEN_SHA256 "12c26ea557fb068023a9f4b851a1f843b75cd70e2ab9686f2a4e98c8cc82744f"
+#define PM7500_OPS 185
 
 static int file_exists(const char *path)
 {

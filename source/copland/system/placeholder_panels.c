@@ -5,8 +5,9 @@
  * the bottom. The program holds no panel data. Without a description it can use, it shows only the
  * disclaimer. The family of "Energy" (panel_kit.h).
  *
- * A copy may also carry an icon family 128 ('ICN#', and 'icl4' / 'icl8' with it; tools/host/mkicon makes
- * them from a picture). It is then drawn in the header strip in place of the description's art, so real
+ * A copy may also carry an icon family ('ICN#', and 'icl4' / 'icl8' with it; tools/host/mkicon makes
+ * them from a picture): the file's custom icon, ID -16455 (the one the Finder shows; B4 batch 21), or else ID 128.
+ * It is then drawn in the header strip in place of the description's art, so real
  * artwork needs no change to the program.
  *
  * An ordinary program kept in "Control Panels": one movable window with a close box and its own event
@@ -148,11 +149,14 @@ static const PpPanel *load_panel(void)
     return &g_described;
 }
 
-/* Resource `type` 128 of this copy's own fork (Get1Resource: the System file has icons 128 too), if it is
- * `bytes` long. The handle stays the Resource Manager's. */
+/* Resource `type` of this copy's own fork (Get1Resource: the System file has icons 128 too), if it is `bytes`
+ * long: the custom icon ID -16455 first (what the Finder shows), then ID 128. The handle stays the Resource
+ * Manager's. */
 static Handle own_icon(uint32_t type, int32_t bytes)
 {
-    Handle h = Get1Resource(type, 128);
+    Handle h = Get1Resource(type, -16455);
+    if (!h || !*h || GetHandleSize(h) != bytes)
+        h = Get1Resource(type, 128);
     return h && *h && GetHandleSize(h) == bytes ? h : 0;
 }
 

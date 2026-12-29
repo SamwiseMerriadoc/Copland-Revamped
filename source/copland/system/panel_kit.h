@@ -378,7 +378,11 @@ static void make_menus(void)
     MenuRef m = NewMenu(kAppleMenu, (const uint8_t *)"\x01\x14");
     InsertMenu(m, 0);
     m = NewMenu(kFileMenu, (const uint8_t *)"\x04" "File");
+#ifdef PK_FILE_ITEMS /* a program with more in its File menu */
+    AppendMenu(m, PK_FILE_ITEMS);
+#else
     AppendMenu(m, (const uint8_t *)"\x15" "Close Window/W;Quit/Q");
+#endif
     InsertMenu(m, 0);
     m = NewMenu(kEditMenu, (const uint8_t *)"\x04" "Edit");
     AppendMenu(m, (const uint8_t *)"\x1E" "Undo/Z;(-;Cut/X;Copy/C;Paste/V");

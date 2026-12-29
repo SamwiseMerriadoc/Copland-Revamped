@@ -6,6 +6,7 @@
 
 #include "coplandhost/hfs_check.h"
 #include "coplandhost/buf.h"
+#include "hfs_name_order.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -237,24 +238,6 @@ static void claim(ck_t *c, uint32_t code, uint16_t st, uint16_t cnt)
 
 /* ------------------------------------------------------------------ key comparison */
 
-static uint8_t fold(uint8_t ch)
-{
-    static const struct { uint8_t lo, up; } m[] = {
-        {0x87, 0xE7}, {0x88, 0xCB}, {0x89, 0xE5}, {0x8A, 0x80}, {0x8B, 0xCC}, {0x8C, 0x81}, {0x8D, 0x82},
-        {0x8E, 0x83}, {0x8F, 0xE9}, {0x90, 0xE6}, {0x91, 0xE8}, {0x92, 0xEA}, {0x93, 0xED}, {0x94, 0xEB},
-        {0x95, 0xEC}, {0x96, 0x84}, {0x97, 0xEE}, {0x98, 0xF1}, {0x99, 0xEF}, {0x9A, 0x85}, {0x9B, 0xCD},
-        {0x9C, 0xF2}, {0x9D, 0xF4}, {0x9E, 0xF3}, {0x9F, 0x86}, {0xBE, 0xAE}, {0xBF, 0xAF}, {0xCF, 0xCE},
-        {0xD8, 0xD9}};
-    size_t i;
-    if (ch >= 'a' && ch <= 'z')
-        return (uint8_t)(ch - 32);
-    if (ch >= 0x80)
-        for (i = 0; i < sizeof m / sizeof m[0]; i++)
-            if (m[i].lo == ch)
-                return m[i].up;
-    return ch;
-}
-
 /* a, b point at the key length byte. *unsure is set when the order was decided by a Mac Roman high byte. */
 static int cmp_cat(const uint8_t *a, const uint8_t *b, int *unsure)
 {
@@ -263,9 +246,9 @@ static int cmp_cat(const uint8_t *a, const uint8_t *b, int *unsure)
     if (pa != pb)
         return pa < pb ? -1 : 1;
     for (i = 0; i < n; i++) {
-        uint8_t x = fold(a[7 + i]), y = fold(b[7 + i]);
+        uint8_t x = hfs_name_weight[a[7 + i]], y = hfs_name_weight[b[7 + i]];
         if (x != y) {
-            if (x >= 0x80 || y >= 0x80)
+            if (a[7 + i] >= 0x80 || b[7 + i] >= 0x80)
                 *unsure = 1;
             return x < y ? -1 : 1;
         }
@@ -763,8 +746,10 @@ static void check_catalog_content(ck_t *c)
             PROBLEM(c, "cnid-twice", "Folder ID %lu appears in two catalog records.", (unsigned long)c->dirs[i].id);
     {
         file_t *tmp = (file_t *)ch_xmalloc(c->nfiles * sizeof *tmp + 1);
-        memcpy(tmp, c->files, c->nfiles * sizeof *tmp);
-        qsort(tmp, c->nfiles, sizeof *tmp, file_id_cmp);
+        if (c->nfiles > 0) { /* a volume without files has no array */
+            memcpy(tmp, c->files, c->nfiles * sizeof *tmp);
+            qsort(tmp, c->nfiles, sizeof *tmp, file_id_cmp);
+        }
         for (i = 1; i < c->nfiles; i++)
             if (tmp[i].id == tmp[i - 1].id)
                 PROBLEM(c, "cnid-twice", "File ID %lu appears in two catalog records.", (unsigned long)tmp[i].id);
@@ -1014,7 +999,8 @@ static void check_volume(ck_t *c)
         PROBLEM(c, "mdb-btree", "The extents file cannot be read.");
     } else {
             walk_tree(c, "Extents", 0, xtb.p, xtb.len);
-        qsort(c->ovf, c->novf, sizeof *c->ovf, ovf_cmp);
+        if (c->novf > 0) /* an empty tree has no array */
+            qsort(c->ovf, c->novf, sizeof *c->ovf, ovf_cmp);
     }
     ch_buf_free(&xtb);
     /* catalog file (may continue in the extents file) */

@@ -2,7 +2,7 @@
 
 > **One page, current truth only: rewritten when the state changes, never appended to** ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). What happened and when is in the [CHANGELOG](../../CHANGELOG.md), the [development log](development-log.md) and the [chronological history](../history/chronology.md). The log this page used to be (2026-11-22 to 2026-12-17) is archived verbatim at [archive/progress/current-status_log_2026-11-22_to_2026-12-17.md](../archive/progress/current-status_log_2026-11-22_to_2026-12-17.md).
 
-**As of 2026-12-25.**
+**As of 2026-12-29.**
 
 ## Stage
 
@@ -14,21 +14,22 @@
 
 ## Golden images
 
-Promoted 2026-12-25 23:14 (B4 batch 20): request checks in the system servers (F-73), a closed network endpoint closing its stream (F-78), "Shut Down" not waiting for our control panels (F-79), no hang at a change of color depth (F-81), RAM disks, seven more control panels wired ("Startup Disk" among them), the menu bar clock and Control Strip, recent items, the paging file limit and folder protection, and Theming Studio. Before it: batch 19, 2026-12-25 09:22.
+Promoted 2026-12-29 (B4 batch 21): lock waiter repair (F-82), Finder closed-window port repair (F-83), read-only PC disks and CDs, "Numbers" control panel with the euro glyph, "Viewer", Theming Studio TM-2 and "Revamped Copper", 13 control panel icons by a contributor (Apple's File Exchange icon remains local-only), and the updated "About This Macintosh" window. Before it: batch 20, 2026-12-25 23:14.
 
 | Machine | Image | SHA-256 |
 | --- | --- | --- |
-| Power Mac 7500 (`pm7500`) | `copland_b3_piedmont_256mb_pm7500.img` | `614148d1…` |
-| Beige Power Mac G3 (`pmg3dt`) | `copland_b3_piedmont_256mb_gossamer.img` | `fa50d261…` |
-| Power Mac 7100/80 (`pm7100`) | `copland_b3_piedmont_256mb_pm7100.img`, built from the `pm7500` image by the local 7100 builder | `bf2f2b0e…` |
+| Power Mac 7500 (`pm7500`) | `copland_b3_piedmont_256mb_pm7500.img` | `12c26ea5…` |
+| Beige Power Mac G3 (`pmg3dt`) | `copland_b3_piedmont_256mb_gossamer.img` | `3576298b…` |
+| Power Mac 7100/80 (`pm7100`) | `copland_b3_piedmont_256mb_pm7100.img`, built from the `pm7500` image by the local 7100 builder | `20b608bc…` |
 
 - **Reproducible:** the C99 `goldenpatch` rebuilds the `pm7500` and Gossamer images byte for byte from the tracked [canonical PEFs](../../config/pef/canonical/README.md), and `make check` checks the `pm7500` result on every run. The 7100 builder is not bit-reproducible: it writes the date (4 to 6 bytes differ), so the tested 7100 image is promoted.
-- **Latest gate** (batch 20, 2026-12-25, 16:44 to 23:03; [development log](../history/development-log/2026-12.md#2026-12-25--b4-batch-20-promoted)): 390 jobs, 380 right at the first try, 1 known limit (the G3 with 32 MB), 9 looked at again. CST 15 of 15 (13 of 13 on the `pm7100`) and WS-R 126 of 126 case files on all three. Emulator only.
-- **Not run:** real hardware; a USB card; PC disks on USB sticks; a network job; the malformed server requests (ISO-7) on these images.
+- **Latest gate** (batch 21, 2026-12-26/27; [development log](../history/development-log/2026-12.md#2026-12-29--b4-batch-21-promoted)): 448/448 jobs accounted for across `out`, `out_rest`, and `out_retry`; stage menu `"Appalachia"` visually confirmed on all three builds (Rule 23); `alloc pm7500` confirmed `ALLOC bad=0`; the sporadic `cmp-A-01 pm7500` ResEdit 2nd-launch crash (`0xC0018594` `GetStackFromFreeList`, pre-existing KernelCore race) was assigned `D-91` and did not reproduce in 0/15 repeats (`b21`: 10/10, `b20`: 5/5; retry PASS). Host CTest: 1080/1080 runnable PASS (1 skipped: `unit_goldenpatch_rsrc_synlock_real_ok`), including `unit_sha256_golden_match` after promotion. Emulator only.
+- **Not run:** real hardware; a USB card; PC disks on USB sticks; TCP/IP on promoted images (verified separately in local `build/net8_wt`).
 - **Disk check:** `fsck.hfs` finds the `pm7500` and Gossamer goldens' volumes OK since the catalog clean-up step (2026-12-20).
 
 ## Not in the images, and limits to know
 
+- **"Viewer"** (2026-12-25): a small program that only reads, showing texts and pictures and playing sounds and movies, installed by `goldenpatch` operation `viewer_install` (which also writes its entry into the volume's `Desktop` file). First live runs on `pm7500` and the beige G3 (2026-12-25/26): WAV, which failed there, played on 2026-12-26. Its icon did not show; the fix (an own icon family in the program) is host-tested only, as are the stricter checks of pictures, AIFF and JPEG files (2026-12-26). On no promoted image.
 - In the source tree only: the developer kit, the 68K toolchain work, the 7100 sound input driver and the ISO isolation suite ([CHANGELOG](../../CHANGELOG.md)).
 - The beige G3 does not start with 32 MB ("Memory allocation failed"); earlier images did the same.
 - A change of resolution does not work fully ([F-81 report](../failures/F-81_resent-appleevent-loses-reply.md), section 4): on the 7500 the menu bar stays 640 pixels wide after a change to 832 × 624 (batch 19 too) and the change back is not kept; on the G3 the change to 832 × 624 was not kept. No number yet.

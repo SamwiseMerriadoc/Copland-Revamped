@@ -120,7 +120,8 @@ static void ts_io_remove_temp(void)
     g_removed++;
 }
 
-/* The smallest theme: the four resources the loader needs and a table of one gray. */
+/* The smallest sound theme: the four resources the loader needs and a table of one gray, which a text slot
+ * shares with another slot. */
 static void make_base(void)
 {
     static const char types[5][5] = {"tdat", "idoi", "plut", "clr#", "clut"};
@@ -130,12 +131,19 @@ static void make_base(void)
     uint32_t data = 0;
     uint32_t at[5];
     for (int i = 0; i < 5; i++) {
-        uint32_t len = i == 4 ? 16 : 0;
+        static const uint32_t lens[5] = {16, 0, 8, 12, 16};
+        uint32_t len = lens[i];
         at[i] = data;
         tr_put16(f + 16 + data + 2, len);
         data += 4 + len;
     }
-    uint8_t *clut = f + 16 + at[4] + 4;
+    uint8_t *tdat = f + 16 + at[0] + 4, *clr = f + 16 + at[3] + 4, *clut = f + 16 + at[4] + 4;
+    memcpy(tdat, "clut", 4);
+    tr_put16(tdat + 4, 7000);
+    tr_put16(tdat + 6, 7000);
+    tr_put16(clr + 2, 2);
+    tr_put16(clr + 4, 7000);
+    tr_put16(clr + 8, 7000);
     tr_put16(clut + 10, 0x8888);
     tr_put16(clut + 12, 0x8888);
     tr_put16(clut + 14, 0x8888);
@@ -147,6 +155,7 @@ static void make_base(void)
         memcpy(t, types[i], 4);
         tr_put16(t + 6, (uint32_t)(70 - 28 + 12 * i));
         tr_put16(ref, ids[i]);
+        tr_put16(ref + 2, 0xFFFF);
         tr_put16(ref + 6, at[i]);
     }
     tr_put16(f + 2, 16);
@@ -173,6 +182,8 @@ static void test_make(void)
     make_base();
     uint8_t base[512];
     memcpy(base, g_base, sizeof base);
+    /* goldenpatch revamped_copper_install writes "Revamped Copper" with these two choices as constants */
+    CHECK(kTsColorValue[0] == 0xCC7733u && strcmp(kTsColorName[0], "Copper") == 0 && kTsStrength[1] == 55);
     CHECK(make("Copper Theme", kFailNone) == kTsDone);
     CHECK(g_made == 1 && !g_temp && !g_removed);
     CHECK(g_disk_len == g_base_len && memcmp(g_disk, g_base, (size_t)g_base_len) != 0);
@@ -195,19 +206,59 @@ static void test_make(void)
         CHECK(g_creates - creates == cases[i].created && g_removed - removed == cases[i].created);
         CHECK(!g_temp && g_made == 1); /* nothing is left behind */
     }
-    { /* a text color for a theme that has no entry for it (its 'clr#' is empty: not readable) */
+    { /* a text color for a theme that has no entry for it */
         static uint8_t fork[512], back[512];
         TrScheme s = {kTrText, 55, {0, 0, 0}, {0, 0, 0}, {0, 0, 0x8000}};
         g_fail = kFailNone;
         int creates = g_creates;
-        CHECK(ts_make("New", 3, &s, fork, back, sizeof fork) == kTsNotRecolored && g_creates == creates);
+        CHECK(ts_make("New", 3, &s, fork, back, sizeof fork) == kTsNoTextColor && g_creates == creates);
     }
-    g_base[3] = 0xFF; /* a damaged base */
     int creates = g_creates;
-    CHECK(make("New", kFailNone) == kTsNotRecolored && g_creates == creates);
+    g_base[19 + 4 + 1] = 1; /* 'tdat' names a resource that is not there */
+    g_base[19 + 4 + 2] = 1;
+    CHECK(make("New", kFailNone) == kTsDamaged && g_creates == creates);
+    make_base();
+    g_base[3] = 0xFF; /* a damaged header */
+    CHECK(make("New", kFailNone) == kTsDamaged && g_creates == creates);
     for (int i = 0; i < kTsReasons; i++)
         CHECK(strlen(ts_message(i)) > 0 && strlen(ts_message(i)) < 45);
     CHECK(!*ts_message(-1) && !*ts_message(kTsReasons));
+}
+
+/* The window's choices into a shared file and back. */
+static void test_shared(void)
+{
+    static const uint8_t base[] = "\x0D" "Default Theme";
+    TsColors c, back;
+    TsName n;
+    TpRecipe r, read;
+    char file[kTpMax];
+    int strength = 0;
+    ts_colors_start(&c);
+    ts_set_color(&c, kTsWindows, 2, ts_color(0));
+    TrColor custom = {0x1234, 0x5678, 0x9ABC};
+    ts_set_color(&c, kTsText, kTsOther, custom);
+    CHECK(ts_recipe_of(&r, "Mine", 4, base, 0xDEADBEEFu, &c, 30));
+    int len = tp_write(&r, file);
+    CHECK(len > 0 && tp_parse(file, len, &read));
+    CHECK(strcmp(read.name, "Mine") == 0 && strcmp(read.base, "Default Theme") == 0 && read.basesum == 0xDEADBEEFu);
+    CHECK(read.set[0] && !read.set[1] && read.set[2]);
+    memset(&n, 0, sizeof n);
+    ts_colors_start(&back);
+    ts_set_color(&back, kTsBoth, 7, ts_color(0));
+    ts_recipe_take(&read, &back, &n, &strength);
+    CHECK(back.color[0] == 2 && back.color[1] == kTsOriginal && back.color[2] == kTsOther);
+    CHECK(back.other[2].r == 0x1234 && back.other[2].g == 0x5678 && back.other[2].b == 0x9ABC);
+    CHECK(strength == 30 && n.typed && !n.all && n.len == 4 && n.caret == 4 && strcmp(n.text, "Mine") == 0);
+    /* a swatch's name color is kept: "Other..." of the same color is that swatch */
+    ts_set_color(&c, kTsBoth, kTsOther, ts_color(kTsColorValue[5]));
+    CHECK(ts_recipe_of(&r, "Mine", 4, base, 1, &c, 77));
+    ts_recipe_take(&r, &back, &n, &strength);
+    CHECK(back.color[0] == 5 && back.color[1] == 5 && strength == 77);
+    CHECK(!ts_recipe_of(&r, "a:b", 3, base, 1, &c, 55));
+    CHECK(!ts_recipe_of(&r, "", 0, base, 1, &c, 55));
+    /* another sum is a notice, not a refusal */
+    CHECK(ts_base_notice(7, 7) == -1 && ts_base_notice(7, 8) == kTsBaseDiffers);
 }
 
 static void type(TsName *n, const char *s)
@@ -342,6 +393,137 @@ static void test_layout(void)
     CHECK(kTsMakeBottom < kTsHeight && kTsHeight + 42 <= 480 && kTsWidth <= 640);
 }
 
+/* ---- "Save for Sharing": a folder of up to three files (the target, the new one, the old one) ---- */
+enum { kShareTarget, kShareNew, kShareOld, kShareFiles };
+enum {
+    kShareOk,
+    kShareNotOurs,
+    kShareCreate,
+    kShareWrite, /* the disk is full part way */
+    kShareRead,
+    kShareDiffers,
+    kShareSetAside,
+    kShareTake,
+    kShareTakeAndPutBack,
+    kShareCases
+};
+static struct {
+    int there;
+    long len;
+    uint8_t data[64];
+} g_share_file[kShareFiles];
+static int g_share_fail;
+
+static void share_move(int from, int to)
+{
+    CHECK(g_share_file[from].there && !g_share_file[to].there);
+    g_share_file[to] = g_share_file[from];
+    g_share_file[from].there = 0;
+}
+
+static int ts_io_share_is_ours(void)
+{
+    return g_share_fail != kShareNotOurs;
+}
+
+static int ts_io_share_create(void)
+{
+    if (g_share_fail == kShareCreate)
+        return -1;
+    g_share_file[kShareNew].there = 1;
+    g_share_file[kShareNew].len = 0;
+    return 0;
+}
+
+static int ts_io_share_write(const uint8_t *text, long n)
+{
+    CHECK(g_share_file[kShareNew].there);
+    long put = g_share_fail == kShareWrite ? n / 2 : n;
+    memcpy(g_share_file[kShareNew].data, text, (size_t)put);
+    g_share_file[kShareNew].len = put;
+    return put == n ? 0 : -1;
+}
+
+static long ts_io_share_read(uint8_t *buf, long max)
+{
+    if (g_share_fail == kShareRead)
+        return -1;
+    long n = g_share_file[kShareNew].len < max ? g_share_file[kShareNew].len : max;
+    memcpy(buf, g_share_file[kShareNew].data, (size_t)n);
+    if (g_share_fail == kShareDiffers)
+        buf[0] ^= 1;
+    return n;
+}
+
+static int ts_io_share_set_aside(void)
+{
+    if (g_share_fail == kShareSetAside)
+        return -1;
+    share_move(kShareTarget, kShareOld);
+    return 0;
+}
+
+static int ts_io_share_put_back(void)
+{
+    if (g_share_fail == kShareTakeAndPutBack)
+        return -1;
+    share_move(kShareOld, kShareTarget);
+    return 0;
+}
+
+static int ts_io_share_take(void)
+{
+    if (g_share_fail == kShareTake || g_share_fail == kShareTakeAndPutBack)
+        return -1;
+    share_move(kShareNew, kShareTarget);
+    return 0;
+}
+
+static void ts_io_share_remove_new(void)
+{
+    CHECK(g_share_file[kShareNew].there);
+    g_share_file[kShareNew].there = 0;
+}
+
+static void ts_io_share_remove_old(void)
+{
+    CHECK(g_share_file[kShareOld].there && g_share_file[kShareTarget].there);
+    g_share_file[kShareOld].there = 0;
+}
+
+static int share_holds(int f, const char *what)
+{
+    return g_share_file[f].there && g_share_file[f].len == (long)strlen(what) &&
+           memcmp(g_share_file[f].data, what, strlen(what)) == 0;
+}
+
+static void test_save_shared(void)
+{
+    static const char old[] = "the old recipe", text[] = "the new, longer recipe";
+    uint8_t back[sizeof text];
+    for (int replacing = 0; replacing < 2; replacing++)
+        for (int fail = 0; fail < kShareCases; fail++) {
+            memset(g_share_file, 0, sizeof g_share_file);
+            if (replacing) {
+                g_share_file[kShareTarget].there = 1;
+                g_share_file[kShareTarget].len = (long)strlen(old);
+                memcpy(g_share_file[kShareTarget].data, old, strlen(old));
+            }
+            g_share_fail = fail;
+            /* the failures that only a replacement can meet */
+            int fails = fail != kShareOk && (replacing || (fail != kShareNotOurs && fail != kShareSetAside));
+            int got = ts_share((const uint8_t *)text, (long)strlen(text), replacing, back);
+            CHECK(got == (fails ? kTsShareFailed : kTsDone));
+            CHECK(!g_share_file[kShareNew].there);
+            if (!fails)
+                CHECK(share_holds(kShareTarget, text) && !g_share_file[kShareOld].there);
+            else if (replacing) /* the old bytes are whole, under one of the two names */
+                CHECK(share_holds(fail == kShareTakeAndPutBack ? kShareOld : kShareTarget, old));
+            else
+                CHECK(!g_share_file[kShareTarget].there);
+        }
+}
+
 int main(void)
 {
     test_name();
@@ -350,6 +532,8 @@ int main(void)
     test_repeat();
     test_overlaps();
     test_make();
+    test_shared();
+    test_save_shared();
     printf("theming_studio: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

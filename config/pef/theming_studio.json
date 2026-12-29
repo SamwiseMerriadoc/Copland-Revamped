@@ -5,6 +5,7 @@
   "imports": {
     "BackPat": "InterfaceLib",
     "BackPixPat": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
     "GetThemeColor": "Appearance",
     "GetThemePixPat": "Appearance",
     "AEInstallEventHandler": "InterfaceLib",
@@ -67,6 +68,8 @@
     "SelectWindow": "InterfaceLib",
     "SetEOF": "InterfaceLib",
     "SetPort": "InterfaceLib",
+    "StandardGetFile": "InterfaceLib",
+    "StandardPutFile": "InterfaceLib",
     "StillDown": "InterfaceLib",
     "StringWidth": "InterfaceLib",
     "TEInit": "InterfaceLib",

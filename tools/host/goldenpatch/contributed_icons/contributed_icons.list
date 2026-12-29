@@ -1,0 +1,17 @@
+# Icons that people drew for the project (ADR-0013). One row for each picture, fields separated by '|':
+#   file | panel (the control panel's file name) | creator code | contributor | SHA-256 of the file
+# The picture is 32 x 32 pixels, PNG, RGB or RGBA, 8 bits. tools/host/mkicon --list turns this list into
+# tools/host/goldenpatch/panel_icons_data.h; to add an icon: put the PNG here, add a row, run mkicon --list.
+Icon-Control-Panel-Appearance.png|Appearance|CpAp|a contributor|a990c36d3ce307f739ec7ddccbf6401298883243c1a5bd2493acfaddc416f24a
+Icon-Control-Panel-Control-Strip.png|Control Strip|CpCS|a contributor|8c5d7df4a65f2e8c51ba84445c7baa5ee95d3286a9af0bd5520bdfda20da820c
+Icon-Control-Panel-Extensions-Manager.png|Extensions Manager|CpXM|a contributor|046083e811dda8e6cc04039bd1306f79d381b8ce266ff13b3e09113dc1f2530a
+Icon-Control-Panel-File-Exchange.png|File Exchange|CpFX|a contributor|4055c04a290c56a1c37540ae127d198518d0ddac5e27e0a38f1d60f6cab0cd69
+Icon-Control-Panel-Keyboard.png|Keyboard|CpKb|a contributor|3e52ad3e7fd20d965d12168eedce1c913eb041df6592ec5d37ea8b6ee9cc6dbe
+Icon-Control-Panel-Keychain-Access.png|Keychain Access|CpKC|a contributor|4c464e055e563d157a0c831c44f129b417d6f3456867c037b888a3d3806e55c9
+Icon-Control-Panel-Apple-Menu-Options.png|Apple Menu Options|CpAM|a contributor|f34a1970510617bfb93a94a441e063faece0beb8fd0a62e75237d7262661e2fd
+Icon-Control-Panel-TCP-IP.png|TCP/IP|CpTC|a contributor|9d0e18c2ae16adfbbbd17bbb475484080c5b95efa7f201d3b968635e6803ff40
+Icon-Control-Panel-Date-and-Time.png|Date & Time|CpDT|a contributor|f11653c4d781821e5ec9987bec93494a17df2e55713dbb3fb95b81b909e8153b
+Icon-Control-Panel-DialAssist.png|DialAssist|CpDA|a contributor|7e7aaab24fb1f3e6d77cfe6a6cd54b043fa353331db8656ba6ff677e76504e04
+Icon-Control-Panel-File-Sharing.png|File Sharing|CpFS|a contributor|dd6d3544eda538d13c162e7cf73bffff6004b43d1f77d49d4cca20f422b084de
+Icon-Control-Panel-File-Synchronization.png|File Synchronization|CpSy|a contributor|b6215f51199a09837309559fe9c5340ab9991d763daaaa7d6b45d54bef974c23
+Icon-Control-Panel-Speech.png|Speech|CpSp|a contributor|d76895542ec851968b694e58b1ae7a6fd6fdd3d8ccc912dc872ae7526679680c

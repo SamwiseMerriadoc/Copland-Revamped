@@ -22,6 +22,8 @@ PIN_DEF := -DGP_PATCH_COMMIT=\"$(GP_PATCH_COMMIT)\"
 # libhfs's headers are for "hfs.h" only (-iquote): on a file system that ignores case (Mac OS X,
 # Windows) its block.h would otherwise answer the system's own <Block.h>
 CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter -iquote $(LIBHFS)
+# stage_info.h: the stage name, version and batch, one place for goldenpatch (Finder menu title, About window) and this program
+CFLAGS  += -iquote $(REPO)/tools/host/goldenpatch
 CORE    := gp_core.c gp_fetch.c gp_selfstart.c gp_sit.c sha256.c
 HDRS    := gp_core.h gp_fetch.h gp_selfstart.h gp_sit.h sha256.h
 # the beige G3's start script, built into the program as bytes (od and sed: no assembler, no Python)

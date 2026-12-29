@@ -1,0 +1,42 @@
+# mkpcdisk and pcvdump never write over a file, also not one that they cannot read (they create the output
+# exclusively). Run: cmake -DMKPCDISK=... -DPCVDUMP=... -DWORK=... -P test_create_new.cmake
+file(REMOVE_RECURSE ${WORK})
+file(MAKE_DIRECTORY ${WORK})
+
+function(run expect)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE r OUTPUT_QUIET ERROR_VARIABLE err)
+    if(expect STREQUAL "ok" AND NOT r EQUAL 0)
+        message(FATAL_ERROR "${ARGN}: exit ${r}: ${err}")
+    elseif(expect STREQUAL "refused" AND r EQUAL 0)
+        message(FATAL_ERROR "${ARGN}: an existing file was written over")
+    endif()
+endfunction()
+
+function(precious path writeonly)
+    file(WRITE ${path} "precious\n")
+    if(writeonly AND UNIX) # file(CHMOD) takes a file that cannot be read for a missing one
+        execute_process(COMMAND chmod 0200 ${path})
+    endif()
+endfunction()
+
+function(unchanged path)
+    if(UNIX)
+        execute_process(COMMAND chmod 0600 ${path})
+    endif()
+    file(READ ${path} text)
+    if(NOT text STREQUAL "precious\n")
+        message(FATAL_ERROR "${path} was changed")
+    endif()
+endfunction()
+
+run(ok ${MKPCDISK} fat12 ${WORK}/fat.img)
+run(ok ${PCVDUMP} ${WORK}/fat.img ${WORK}/fat.hfs)
+foreach(writeonly FALSE TRUE)
+    precious(${WORK}/keep-${writeonly} ${writeonly})
+    run(refused ${MKPCDISK} fat12 ${WORK}/keep-${writeonly})
+    unchanged(${WORK}/keep-${writeonly})
+    precious(${WORK}/keep-${writeonly} ${writeonly})
+    run(refused ${PCVDUMP} ${WORK}/fat.img ${WORK}/keep-${writeonly})
+    unchanged(${WORK}/keep-${writeonly})
+endforeach()
+file(REMOVE_RECURSE ${WORK})

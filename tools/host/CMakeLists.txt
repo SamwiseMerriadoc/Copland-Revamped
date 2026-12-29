@@ -30,6 +30,8 @@ if(NOT WIN32)
 endif()
 add_library(coplandhost STATIC ${COPLANDHOST_SOURCES})
 target_include_directories(coplandhost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/libcoplandhost/include)
+# hfs_name_order.h: the catalog order of HFS names, shared with the PC disk core (source/copland/pcdisk).
+target_include_directories(coplandhost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include/copland)
 if(MSVC)
     target_compile_definitions(coplandhost PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
@@ -40,8 +42,9 @@ target_link_libraries(elf2pef PRIVATE coplandhost)
 add_executable(mkcfmapp mkcfmapp/mkcfmapp.c)
 target_link_libraries(mkcfmapp PRIVATE coplandhost)
 
-# mkicon: a 32 x 32 PAM picture to 'ICN#', 'icl4' and 'icl8' resource data (placeholder panels' real art).
-add_executable(mkicon mkicon/mkicon.c)
+# mkicon: a 32 x 32 PAM or PNG picture to 'ICN#', 'icl4', 'icl8', 'ics#', 'ics4', 'ics8' resource data (placeholder
+# panels' real art; --list makes tools/host/goldenpatch/panel_icons_data.h from contributed_icons/).
+add_executable(mkicon mkicon/mkicon.c mkicon/icon_derive.c mkicon/png_read.c)
 target_link_libraries(mkicon PRIVATE coplandhost)
 
 # stub2h (68K toolchain Phase 2, B4): assembled 68K stub -> C header (standard C only, no library).
@@ -111,7 +114,7 @@ file(CONFIGURE OUTPUT "${RDL_GEN_DIR}/resource_decompress_limits_blob.h"
      @ONLY)
 
 add_executable(goldenpatch goldenpatch/goldenpatch.c goldenpatch/golden_prepatches.c
-               goldenpatch/golden_b2s.c goldenpatch/b2s_apply.c goldenpatch/stage4b.c
+               goldenpatch/golden_b2s.c goldenpatch/b2s_apply.c goldenpatch/stage4b.c goldenpatch/euro_fonts.c
                goldenpatch/hfs_hcopy.c)
 target_link_libraries(goldenpatch PRIVATE coplandhost)
 target_include_directories(goldenpatch PRIVATE "${RDL_GEN_DIR}")
@@ -164,3 +167,20 @@ target_link_libraries(sdkheaders PRIVATE coplandhost)
 # BSPCPar (B4 F4).
 add_executable(mkpcdisk mkpcdisk/mkpcdisk.c)
 target_link_libraries(mkpcdisk PRIVATE coplandhost)
+
+# B4: reading PC disks and CDs, read only. The portable core (the guest plug-in compiles the same text) and
+# pcvdump, which turns a FAT or ISO 9660 image into the synthesized HFS volume.
+set(PCVOLUME_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../source/copland/pcdisk)
+add_library(copland_pc_volume STATIC
+    ${PCVOLUME_DIR}/pcv_fat.c
+    ${PCVOLUME_DIR}/pcv_hfs.c
+    ${PCVOLUME_DIR}/pcv_icons.c
+    ${PCVOLUME_DIR}/pcv_iso.c
+    ${PCVOLUME_DIR}/pcv_mem.c
+    ${PCVOLUME_DIR}/pcv_names.c
+    ${PCVOLUME_DIR}/pcv_tree.c
+    ${PCVOLUME_DIR}/pcv_volume.c
+)
+target_include_directories(copland_pc_volume PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../../include/copland)
+add_executable(pcvdump pcvdump/pcvdump.c)
+target_link_libraries(pcvdump PRIVATE copland_pc_volume coplandhost) # coplandhost: ch_create_new

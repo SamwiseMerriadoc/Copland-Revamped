@@ -111,7 +111,7 @@ static struct {
     int32_t own_len;
     /* bookkeeping */
     int open, alias_live, writing;
-    int new_has;
+    int new_has, changes;
     uint8_t new_sthm[32];
     int16_t res_error;
 } gFs;
@@ -283,6 +283,7 @@ static void SetHandleSize(Handle h, int32_t size)
 static void ChangedResource(Handle h)
 {
     CHECK(h == &gResMaster);
+    gFs.changes++;
     gFs.res_error = gFs.change_fails ? -34 : 0;
     if (!gFs.change_fails)
         memcpy(gFs.new_sthm, gResData, 32);
@@ -331,7 +332,8 @@ static OSErr NewAliasMinimal(const FSSpec *target, Handle *alias)
 {
     if (gFs.no_alias)
         return -108;
-    memcpy(gTarget, target->name, 32);
+    memcpy(gTarget, "junk", 4); /* the writer has to make it 0 */
+    memcpy(gTarget + 4, target->name, 28);
     gFs.alias_live++;
     *alias = &gMaster;
     return noErr;
@@ -346,7 +348,7 @@ static OSErr FollowFinderAlias(const FSSpec *from, Handle alias, Boolean logon, 
     *changed = 0;
     if (gFs.sthm_broken)
         return fnfErr;
-    memcpy(target->name, gFs.new_sthm, 32);
+    memcpy(target->name, gFs.new_sthm + 4, 28);
     return noErr;
 }
 
@@ -404,7 +406,7 @@ static void z_chosen(void)
     memset(&gFs, 0, sizeof gFs);
     gFs.cur = 2;
     gFs.lib_there = gFs.has_sthm = 1;
-    memcpy(gFs.sthm, kZ, sizeof kZ - 1);
+    memcpy(gFs.sthm + 4, kZ, sizeof kZ - 1);
 }
 
 /* A start of the system, as "Control Panels Startup" sees it. */
@@ -483,6 +485,48 @@ static void test_system_start(void)
     gFs.write_fails = 1;
     system_start();
     CHECK(gFs.writes == 1 && gFs.own_len == 0);
+}
+
+/* The count of a start on trial, in the alias's first long word. */
+static void test_trial(void)
+{
+    /* 0 is also what the panel of batch 20 stored (NewAliasMinimal). Anything but 0, 1 and 2 is not a count. */
+    static const uint32_t counts[] = {0, 1, 2, 3, 0x00010000u, 0x7474686Du /* 'tthm' */, 0xFFFFFFFFu};
+    Run r;
+    for (size_t i = 0; i < sizeof counts / sizeof counts[0]; i++) {
+        uint32_t n = counts[i];
+        uint8_t stored[4]; /* assigned one by one: MSVC's C4204 */
+        for (int k = 0; k < 4; k++)
+            stored[k] = (uint8_t)(n >> (24 - 8 * k));
+        z_chosen();
+        memcpy(gFs.sthm, stored, 4);
+        start(&r); /* 2: the default is what the start takes */
+        CHECK(r.read && is(r.chosen, n == 2 ? kDef : kZ) && gFs.changes == 0);
+        system_start();
+        CHECK(record_is(n == 2 ? "inuse=Default Theme\n" : "inuse=Z Theme\n"));
+        ap_confirm_start(); /* only a 1 is set back */
+        CHECK(gFs.open == 0 && gFs.cur == 2 && gFs.changes == (n == 1));
+        CHECK(memcmp(gFs.sthm, n == 1 ? (const uint8_t *)"\0\0\0\0" : stored, 4) == 0);
+        CHECK(memcmp(gFs.sthm + 4, kZ, sizeof kZ - 1) == 0);
+        /* choosing it again writes 0 */
+        CHECK(pick(&r, kZ) == 0 && is(r.chosen, kZ) && memcmp(gFs.sthm, "\0\0\0\0", 4) == 0);
+    }
+    z_chosen(); /* a locked file keeps its 1; nothing else happens */
+    gFs.sthm[3] = 1;
+    gFs.lib_locked = 1;
+    ap_confirm_start();
+    CHECK(gFs.open == 0 && gFs.sthm[3] == 1);
+    z_chosen(); /* no resource, no file, a file that does not open */
+    gFs.has_sthm = 0;
+    ap_confirm_start();
+    CHECK(gFs.open == 0 && gFs.changes == 0 && !gFs.has_sthm);
+    gFs.lib_there = 0;
+    ap_confirm_start();
+    CHECK(gFs.open == 0 && !gFs.lib_there);
+    z_chosen();
+    gFs.lib_unopenable = 1;
+    ap_confirm_start();
+    CHECK(gFs.open == 0 && gFs.changes == 0 && gFs.cur == 2);
 }
 
 static void test_line(void)
@@ -575,13 +619,13 @@ static void test_library_file_failures(void)
         gFs.resize_fails = i == 1;
         start(&r);
         CHECK(pick(&r, kOther) == 1 && gFs.open == 0 && gFs.has_sthm && gFs.alias_live == 0);
-        CHECK(memcmp(gFs.sthm, kZ, sizeof kZ - 1) == 0);
+        CHECK(memcmp(gFs.sthm + 4, kZ, sizeof kZ - 1) == 0);
     }
     z_chosen(); /* it is changed in place, not removed and added again */
     gFs.add_fails = 1;
     start(&r);
     CHECK(pick(&r, kOther) == 0 && gFs.has_sthm && gFs.alias_live == 0);
-    CHECK(memcmp(gFs.sthm, kOther, sizeof kOther - 1) == 0);
+    CHECK(memcmp(gFs.sthm + 4, kOther, sizeof kOther - 1) == 0);
     memset(&gFs, 0, sizeof gFs); /* the file without a resource map gets one */
     gFs.cur = 2;
     gFs.lib_there = gFs.no_map = 1;
@@ -688,6 +732,7 @@ int main(int argc, char **argv)
     test_mark_and_restart();
     test_record_text();
     test_system_start();
+    test_trial();
     test_line();
     test_keep_in_use();
     test_library_file_failures();

@@ -51,6 +51,8 @@
  *  - the last install takes the frozen end-user branch when the volume lacks its golden sibling
  *    file; the folders it needs must already exist (the frozen code would create them with
  *    hfsutils; the patcher builds them into the volume).
+ *  - viewer_install: a "Desktop" file that is damaged, fragmented or cannot grow is left as it is and the
+ *    step ends with a line "WARNING: ..." on stderr; on the golden path the same stops the build.
  *  - the output may not lie under assets/disk-images (Rule 15: goldens stay untouched).
  * Everything else (256 MiB expansion, perm-pool off, "Appalachia", classic compat, canonical PEFs,
  * the per-op list) is the golden path's. Without --end-user, --files-root and --gossamer-identity
@@ -86,6 +88,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "stage_info.h" /* the stage name, version and batch: one place (Rule 23) */
 #include "coplandhost/buf.h"
 #include "coplandhost/sha256.h"
 #include "coplandhost/hfs.h"
@@ -114,6 +117,7 @@ typedef struct {
     const char *bss_pef;      /* --block-storage-server; must hash canonical */
     const char *system_dir;   /* --system-files; each file is pinned in stage4b.c */
     const char *quicktime_library; /* --quicktime-library; both forks are pinned in stage4b.c */
+    const char *file_exchange_icon; /* --file-exchange-icon: local picture (Apple Inc.), SHA-256 checked; absent = committed drawing */
     long long ram_ceiling_mb; /* --ram-ceiling-mb; absent = machine default (frozen `or`) */
     int ram_ceiling_given;    /* distinguishes absent from an explicit value */
     const char *json_report;  /* --json-report; still refused (report not ported) */
@@ -163,6 +167,8 @@ static void usage(FILE *f)
           "                              (config/pef/canonical)\n"
           "  --quicktime-library PATH    Data fork of \"Optional Pieces/QuickTimeLib\" in your D11E4\n"
           "                              release; PATH.rsrc holds its resource fork\n"
+          "  --file-exchange-icon PATH   Local picture (Apple Inc., not in the repository) for the File\n"
+          "                              Exchange panel's icon; SHA-256 checked; default: committed drawing\n"
           "  --ram-ceiling-mb MB         Size the early kernel pool for this much RAM at most\n"
           "  --json-report PATH          Optional path to write JSON build report\n"
           "  --end-user                  End-user build of a fresh volume (the end-user patcher's\n"
@@ -351,6 +357,8 @@ int main(int argc, char **argv)
             o.system_dir = want_value(argc, argv, &i, "--system-files", val);
         } else if (flag_is(a, "--quicktime-library", &val)) {
             o.quicktime_library = want_value(argc, argv, &i, "--quicktime-library", val);
+        } else if (flag_is(a, "--file-exchange-icon", &val)) {
+            o.file_exchange_icon = want_value(argc, argv, &i, "--file-exchange-icon", val);
         } else if (flag_is(a, "--block-storage-server", &val)) {
             o.bss_pef = want_value(argc, argv, &i, "--block-storage-server", val);
         } else if (flag_is(a, "--ram-ceiling-mb", &val)) {
@@ -429,10 +437,12 @@ int main(int argc, char **argv)
     if (o.perm_pool_2mb)
         ch_die("--perm-pool-2mb: the stage-4b+ tables were captured on the perm-pool-off "
                "path (the golden default); the BASE-PermPool-* batch must stay off");
-    if (!o.finder_title || strcmp(o.finder_title, "Appalachia") != 0)
-        ch_die("--finder-menu-title must be \"Appalachia\" (the golden-path title baked into "
+    if (!o.finder_title || strcmp(o.finder_title, CH_STAGE_NAME) != 0)
+        ch_die("--finder-menu-title must be \"%s\" (the golden-path title baked into "
                "the stage-4b+ tables); got %s",
-               o.finder_title ? o.finder_title : "(absent)");
+               CH_STAGE_NAME, o.finder_title ? o.finder_title : "(absent)");
+    fprintf(stderr, "goldenpatch: STAGE version \"%s\", name \"%s\", batch \"%s\"\n", CH_STAGE_VERSION,
+            CH_STAGE_NAME, CH_STAGE_BATCH);
     if (!o.classic_compat)
         ch_die("--classic-compat is required: the stage-4b+ tables include all classic-compat "
                "installs (the golden path passes the flag)");
@@ -594,6 +604,7 @@ int main(int argc, char **argv)
         in4b.bss_pef = o.bss_pef;
         in4b.system_dir = o.system_dir;
         in4b.quicktime_library = o.quicktime_library;
+        in4b.file_exchange_icon = o.file_exchange_icon;
         in4b.ram_ceiling_mb = o.ram_ceiling_given ? o.ram_ceiling_mb
                                                   : (o.gossamer ? 768 : 1024);
         in4b.gossamer = o.gossamer || o.gossamer_identity;

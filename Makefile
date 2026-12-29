@@ -68,6 +68,8 @@ PEF_TARGETS  := \
 	$(PEF_DIR)/BSRAMDisk.pef \
 	$(PEF_DIR)/BSPCPar.pef \
 	$(PEF_DIR)/BSPCSubStore.pef \
+	$(PEF_DIR)/BSPCVolPar.pef \
+	$(PEF_DIR)/BSPCVolStore.pef \
 	$(PEF_DIR)/RAMDisk.pef \
 	$(PEF_DIR)/RAMDiskServer.pef \
 	$(PEF_DIR)/NameRegistryServer.pef \
@@ -102,6 +104,7 @@ endif
 PEF_TARGETS  += $(PEF_DIR)/MousePanel.pef $(PEF_DIR)/GeneralControls.pef
 PEF_TARGETS  += $(PEF_DIR)/ShutdownWarning.pef
 PEF_TARGETS  += $(PEF_DIR)/StartupDiskPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/NumbersPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/LauncherPanel.pef $(PEF_DIR)/ColorSyncPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/ControlStrip.pef $(PEF_DIR)/ControlStripHelper.pef $(PEF_DIR)/ControlStripPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/ControlStripSound.pef $(PEF_DIR)/ControlStripDisplay.pef
@@ -114,6 +117,7 @@ PEF_TARGETS  += $(PEF_DIR)/InternetConfig.pef $(PEF_DIR)/InternetPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/FontSyncPanel.pef $(PEF_DIR)/QuickTimePanel.pef
 PEF_TARGETS  += $(PEF_DIR)/AppleMenuOptions.pef $(PEF_DIR)/AppleMenuOptionsPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/ThemingStudio.pef
+PEF_TARGETS  += $(PEF_DIR)/Viewer.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
         test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
@@ -419,6 +423,11 @@ $(PEF_DIR)/startup_disk_panel.ppc.o: source/copland/system/startup_disk_panel.c 
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/StartupDiskPanel.pef: $(PEF_DIR)/startup_disk_panel.ppc.o config/pef/startup_disk_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/startup_disk_panel.json
+# Numbers: the number format in "International Resources"..
+$(PEF_DIR)/numbers_panel.ppc.o: source/copland/system/numbers_panel.c source/copland/system/numbers_logic.h source/copland/system/numbers_intl.h $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/NumbersPanel.pef: $(PEF_DIR)/numbers_panel.ppc.o config/pef/numbers_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/numbers_panel.json
 $(PEF_DIR)/shutdown_warning.ppc.o: source/copland/system/shutdown_warning.c $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ShutdownWarning.pef: $(PEF_DIR)/shutdown_warning.ppc.o config/pef/shutdown_warning.json $(ELF2PEF)
@@ -454,7 +463,7 @@ $(PEF_DIR)/ColorSyncPanel.pef: $(PEF_DIR)/colorsync_panel.ppc.o config/pef/color
 
 # Appearance: the themes in a list.
 AT_HEADERS   = source/copland/system/appearance_theme.h source/copland/system/appearance_theme_files.h
-$(PEF_DIR)/appearance_panel.ppc.o: source/copland/system/appearance_panel.c source/copland/system/appearance_panel_logic.h source/copland/system/appearance_panel_store.h $(AT_HEADERS) $(LS_HEADERS) | $(PEF_DIR)
+$(PEF_DIR)/appearance_panel.ppc.o: source/copland/system/appearance_panel.c source/copland/system/appearance_panel_logic.h source/copland/system/appearance_panel_store.h source/copland/system/theme_check.h source/copland/system/theme_recolor.h $(AT_HEADERS) $(LS_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/AppearancePanel.pef: $(PEF_DIR)/appearance_panel.ppc.o config/pef/appearance_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/appearance_panel.json
@@ -546,10 +555,18 @@ placeholder-cppd: configure
 	$(CURDIR)/$(BUILD_DIR)/$(BUILD_TYPE)/test_placeholder_panels_host --emit $(CURDIR)/$(PP_DIR)
 
 # Theming Studio: a program that writes a recoloured copy of a theme (theme_recolor.h, shared with tools/host/themingstudio).
-$(PEF_DIR)/theming_studio.ppc.o: source/copland/system/theming_studio.c source/copland/system/theming_studio_logic.h source/copland/system/theme_recolor.h $(LS_HEADERS) | $(PEF_DIR)
+$(PEF_DIR)/theming_studio.ppc.o: source/copland/system/theming_studio.c source/copland/system/theming_studio_logic.h source/copland/system/theme_recolor.h source/copland/system/theme_check.h source/copland/system/theme_recipe.h $(LS_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ThemingStudio.pef: $(PEF_DIR)/theming_studio.ppc.o config/pef/theming_studio.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/theming_studio.json
+
+# Viewer: shows texts and pictures, plays sounds and movies; reads only.
+VW_HEADERS   = source/copland/system/viewer_text.h source/copland/system/viewer_formats.h source/copland/system/viewer_pict.h \
+               source/copland/system/viewer_gif.h source/copland/system/panel_kit.h source/copland/system/required_events.h
+$(PEF_DIR)/viewer.ppc.o: source/copland/system/viewer.c $(VW_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/Viewer.pef: $(PEF_DIR)/viewer.ppc.o config/pef/viewer.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/viewer.json
 
 # Control Panels Startup (type 'appe'): sets again what the two panels keep over a restart.
 $(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/control_panels_startup.c $(SM_HEADERS) $(EN_HEADERS) | $(PEF_DIR)
@@ -559,7 +576,8 @@ $(PEF_DIR)/ControlPanelsStartup.pef: $(PEF_DIR)/control_panels_startup.ppc.o con
 
 # Shut Down Helper (F-58): one program, installed as "Shut Down Helper" and as "Restart Helper"; the patched Finder
 # starts it, and it asks every open program to quit.
-$(PEF_DIR)/shutdown_helper.ppc.o: source/copland/system/shutdown_helper.c | $(PEF_DIR)
+$(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/finder_ping.h source/copland/system/finder_watch.h
+$(PEF_DIR)/shutdown_helper.ppc.o: source/copland/system/shutdown_helper.c $(AT_HEADERS) source/copland/system/small_panel_names.h source/copland/system/finder_ping.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ShutdownHelper.pef: $(PEF_DIR)/shutdown_helper.ppc.o config/pef/shutdown_helper.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/shutdown_helper.json
@@ -674,7 +692,7 @@ $(PEF_DIR)/bs_ram_disk.ppc.o: source/copland/drivers/bs_ram_disk.c include/copla
 $(PEF_DIR)/BSRAMDisk.pef: $(PEF_DIR)/bs_ram_disk.ppc.o config/pef/bs_ram_disk.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_ram_disk.json
 
-$(PEF_DIR)/bs_pc_par.ppc.o: source/copland/drivers/bs_pc_par.c include/copland/block_storage_server_d11e4.h include/copland/bs_pc.h include/copland/pc_partition.h | $(PEF_DIR)
+$(PEF_DIR)/bs_pc_par.ppc.o: source/copland/drivers/bs_pc_par.c include/copland/block_storage_server_d11e4.h include/copland/bs_pc.h include/copland/bs_pcvol.h include/copland/pc_partition.h include/copland/pc_volume_probe.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/BSPCPar.pef: $(PEF_DIR)/bs_pc_par.ppc.o config/pef/bs_pc_par.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_pc_par.json
@@ -683,6 +701,25 @@ $(PEF_DIR)/bs_pc_substore.ppc.o: source/copland/drivers/bs_pc_substore.c include
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/BSPCSubStore.pef: $(PEF_DIR)/bs_pc_substore.ppc.o config/pef/bs_pc_substore.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_pc_substore.json
+
+# Reading PC disks and CDs (B4): the partitioning plug-in of disks and CDs without a partition table, and the
+# mapping plug-in that shows a volume as a Mac one (the plug-in and the reader core, linked into one object).
+PCV_SOURCES := pcv_fat pcv_hfs pcv_icons pcv_iso pcv_mem pcv_names pcv_tree pcv_volume
+PCV_OBJECTS := $(PCV_SOURCES:%=$(PEF_DIR)/%.ppc.o)
+$(PCV_OBJECTS): $(PEF_DIR)/%.ppc.o: source/copland/pcdisk/%.c $(wildcard source/copland/pcdisk/*.h) \
+		include/copland/pc_volume.h include/copland/pc_volume_probe.h include/copland/hfs_name_order.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -fno-tree-loop-distribute-patterns -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/bs_pcvol.ppc.o: source/copland/drivers/bs_pcvol.c include/copland/block_storage_server_d11e4.h include/copland/bs_pc.h include/copland/bs_pcvol.h include/copland/pc_volume.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/bs_pcvol_link.ppc.o: $(PEF_DIR)/bs_pcvol.ppc.o $(PCV_OBJECTS)
+	$(PPC_CC) -m32 -mbig-endian -nostdlib -r -o $(CURDIR)/$@ $(addprefix $(CURDIR)/,$^)
+$(PEF_DIR)/BSPCVolStore.pef: $(PEF_DIR)/bs_pcvol_link.ppc.o config/pef/bs_pcvol.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_pcvol.json
+
+$(PEF_DIR)/bs_pcvol_par.ppc.o: source/copland/drivers/bs_pcvol_par.c include/copland/block_storage_server_d11e4.h include/copland/bs_pc.h include/copland/bs_pcvol.h include/copland/pc_volume_probe.h | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/BSPCVolPar.pef: $(PEF_DIR)/bs_pcvol_par.ppc.o config/pef/bs_pcvol_par.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/bs_pcvol_par.json
 
 $(PEF_DIR)/ramdisk_library.ppc.o: source/copland/system/ramdisk_library.c include/copland/ramdisk.h | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-jump-tables -c $(CURDIR)/$< -o $(CURDIR)/$@

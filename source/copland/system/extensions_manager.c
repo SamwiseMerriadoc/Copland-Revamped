@@ -175,8 +175,12 @@ static void em_text(int h, int v, const char *s, int align, int width)
     DrawString(p);
 }
 
+#include "panel_own_icon.h" /* the custom icon of the panel's own file, else the drawing */
+
 static void em_art(const uint8_t *art, int left, int top)
 {
+    if (poi_plot(left, top))
+        return;
     draw_art(art, 32, left, top, 0, 0);
 }
 
@@ -512,6 +516,7 @@ void ExtensionsManagerMain(void)
     InitDialogs(0);
     InitCursor();
     FlushEvents(0xFFFF, 0);
+    poi_load(); /* first: while the program's own file is the current resource file */
     install_handler(FOURCC('o', 'a', 'p', 'p'), open_proc);
     install_handler(FOURCC('q', 'u', 'i', 't'), quit_proc);
 

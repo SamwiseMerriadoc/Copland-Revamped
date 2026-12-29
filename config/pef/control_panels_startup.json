@@ -5,6 +5,15 @@
   "imports": {
     "LaunchApplication": "InterfaceLib",
     "WaitNextEvent": "InterfaceLib",
+    "AECreateDesc": "InterfaceLib",
+    "AEDisposeDesc": "InterfaceLib",
+    "AECreateAppleEvent": "InterfaceLib",
+    "AESend": "InterfaceLib",
+    "AEGetAttributePtr": "InterfaceLib",
+    "AEInstallEventHandler": "InterfaceLib",
+    "AERemoveEventHandler": "InterfaceLib",
+    "AEProcessAppleEvent": "InterfaceLib",
+    "TickCount": "InterfaceLib",
     "NewRoutineDescriptor": "InterfaceLib",
     "FindFolder": "InterfaceLib",
     "FSMakeFSSpec": "InterfaceLib",
@@ -39,7 +48,9 @@
     "LMSetKeyThresh": "InterfaceLib",
     "LMSetKeyRepThresh": "InterfaceLib",
     "InputDevGetSettings": "InputDevices",
-    "InputDevSetSettings": "InputDevices"
+    "InputDevSetSettings": "InputDevices",
+    "GetHandleSize": "InterfaceLib",
+    "ChangedResource": "InterfaceLib"
   },
   "exports": []
 }

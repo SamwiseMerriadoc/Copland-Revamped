@@ -1,0 +1,27 @@
+{
+  "elf": "build/lockprobe/lockprobe.ppc.o",
+  "out_pef": "build/lockprobe/LockProbe.pef",
+  "main": "LockProbeMain",
+  "imports": {
+    "LLDebugStr": "Debugger",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "TerminateTask": "Kernel",
+    "DelayFor": "Kernel",
+    "CreateReadWriteLock": "Synchronization",
+    "BeginReadLockedSection": "Synchronization",
+    "BeginWriteLockedSection": "Synchronization",
+    "EndReadLockedSection": "Synchronization",
+    "EndWriteLockedSection": "Synchronization",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "SetEOF": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib"
+  },
+  "import_stack_words": { "CreateTask": 1 },
+  "exports": [ "LP_Task" ]
+}

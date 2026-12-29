@@ -16,6 +16,10 @@
  * system started: "Control Panels Startup" records it then, and this program reads the record
  * (appearance_theme.h).
  *
+ * A clicked theme is read and checked first (theme_check.h): a damaged one is not chosen, and the line
+ * under the list says so. "Default Theme" is not read: choosing it only removes the stored choice, it is
+ * the way back and must work when memory is short.
+ *
  * Keys: Command-W and Command-Q close.
  * --------------------------------------------------------------------------------------------------- */
 #include <stdint.h>
@@ -26,8 +30,13 @@
 #include "panel_kit.h"
 #include "appearance_panel_logic.h"
 #include "small_panel_files.h"
+#include "theme_check.h"
 
 extern void SysBeep(int16_t duration);
+extern void *NewPtr(int32_t byteCount);
+extern void DisposePtr(void *p);
+extern OSErr FSpOpenRF(const FSSpec *spec, int8_t permission, int16_t *refNum);
+extern OSErr GetEOF(int16_t refNum, int32_t *logEOF);
 
 /* Resource Manager and Alias Manager, for writing (reading: appearance_theme_files.h) */
 extern void FSpCreateResFile(const FSSpec *spec, uint32_t creator, uint32_t fileType, int16_t scriptTag);
@@ -42,8 +51,10 @@ extern OSErr NewAliasMinimal(const FSSpec *target, Handle *alias);
 _Static_assert(sizeof(FSSpec) == 70, "FSSpec");
 
 enum { kRepeatDelay = 15, kRepeatTicks = 3 };
+enum { kForkMax = 0x40000 }; /* the largest theme taken, as "Theming Studio" (kTsForkMax) */
 
 #define SP_PANEL_REFRESH
+#define SP_OWN_ICON
 #include "small_panel_program.h"
 #include "appearance_panel_logic.h"
 
@@ -58,6 +69,7 @@ static int g_chosen_read;                  /* 0: it could not be read */
 static uint8_t g_in_use[kSpNameBytes + 1]; /* the theme the system started with; empty: not known */
 static int16_t g_volume;   /* the system volume */
 static int32_t g_folder;   /* "Themes"; 0: not there */
+static const char *g_note; /* why the last click chose nothing; NULL: nothing to say */
 
 /* ---- the themes ---- */
 static void read_themes(void)
@@ -104,12 +116,44 @@ static int sp_panel_refresh(void)
     uint32_t sum = ap_sum(&g_list, g_current, ap_needs_restart(g_chosen_read, g_chosen, g_in_use));
     int changed = sum != before;
     before = sum;
+    if (changed)
+        g_note = 0;
     return changed;
+}
+
+/* NULL if the theme `name` of the folder is sound, else what to say. */
+static const char *refusal(const uint8_t *name)
+{
+    static FSSpec spec;
+    int16_t ref;
+    int32_t size = 0, got;
+    const char *why = AP_UNREADABLE;
+    if (FSMakeFSSpec(g_volume, g_folder, name, &spec) != noErr || FSpOpenRF(&spec, fsRdPerm, &ref) != noErr)
+        return why;
+    if (GetEOF(ref, &size) == noErr) {
+        uint8_t *fork = size > 0 && size <= kForkMax ? NewPtr(size) : 0;
+        got = size;
+        if (size <= 0 || size > kForkMax)
+            why = AP_DAMAGED;
+        else if (!fork)
+            why = AP_NO_MEMORY;
+        else if (FSRead(ref, &got, fork) == noErr && got == size)
+            why = tc_check(fork, (uint32_t)size, 0) == kTcOk ? 0 : AP_DAMAGED;
+        if (fork)
+            DisposePtr(fork);
+    }
+    (void)FSClose(ref);
+    return why;
 }
 
 /* Chooses the theme of row i for the next start; the mark is read back from the file. */
 static void choose(int i)
 {
+    g_note = ap_is_default(ap_name(&g_list, i)) ? 0 : refusal(ap_name(&g_list, i));
+    if (g_note) {
+        redraw(kApHeight);
+        return;
+    }
     int failed = ap_write_chosen(g_volume, g_folder, ap_name(&g_list, i));
     g_chosen_read = ap_read_chosen(g_chosen) == kApChoiceRead;
     g_current = ap_find(&g_list, g_chosen);
@@ -126,7 +170,11 @@ static uint32_t sp_panel_state(void)
 
 static void sp_panel_draw(void)
 {
-    ap_draw_window(&g_list, g_top, g_current, ap_needs_restart(g_chosen_read, g_chosen, g_in_use));
+    ap_draw_window(&g_list, g_top, g_current, !g_note && ap_needs_restart(g_chosen_read, g_chosen, g_in_use));
+    if (g_note) {
+        sp_face_ink();
+        sp_text(kApListLeft, kApNoteBase, g_note, 0);
+    }
 }
 
 static void show_top(int top)

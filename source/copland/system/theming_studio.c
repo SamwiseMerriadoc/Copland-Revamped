@@ -11,14 +11,25 @@
  * The new file is written under a temporary name and a type "Appearance" does not list, read back and
  * compared, given type 'thme' and the base's creator, and only then renamed (theming_studio_logic.h).
  *
+ * The theme to start with is checked before it is used, and the new one before it gets its name
+ * (theme_check.h).
+ *
+ * File menu: "Open Shared Theme..." fills the window from a shared file (theme_recipe.h), "Save for
+ * Sharing..." writes one; neither makes a theme. A base that is not there or is damaged changes nothing; one
+ * that is another theme of that name (a later release's) is used, and a line says so. A file is replaced only if Standard File asked and it is a
+ * shared theme.
+ *
  * Keys: Return makes the theme, the up and down arrows choose the theme to start with, the other keys go
- * to the name, Command-W and Command-Q close.
+ * to the name, Command-O opens, Command-S saves, Command-W and Command-Q close.
  * --------------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 
 #define PK_FN static inline
 #include "display_bw.h"
 #define PANEL_KIT_TOOLBOX
+/* "Open Shared Theme...;Save for Sharing...;(-;Close Window/W;Quit/Q", MacRoman ellipses */
+#define PK_FILE_ITEMS \
+    ((const uint8_t *)"\x41" "Open Shared Theme\xC9/O;Save for Sharing\xC9/S;(-;Close Window/W;Quit/Q")
 #include "panel_kit.h"
 #include "theming_studio_logic.h"
 #include "small_panel_files.h"
@@ -43,10 +54,29 @@ extern Boolean GetColor(uint32_t where, const uint8_t *prompt, const RGBColor *i
 
 _Static_assert(sizeof(FInfo) == 16, "FInfo");
 
+/* Standard File (StandardFile.h), 68K alignment */
+typedef struct PACK68K {
+    uint8_t good, replacing;
+    uint32_t type;
+    FSSpec file;
+    int16_t script, flags;
+    uint8_t isFolder, isVolume;
+    int32_t reserved1;
+    int16_t reserved2;
+} StandardFileReply;
+extern void StandardGetFile(void *fileFilter, int16_t numTypes, const uint32_t *typeList, StandardFileReply *reply);
+extern void StandardPutFile(const uint8_t *prompt, const uint8_t *defaultName, StandardFileReply *reply);
+extern OSErr FSpOpenDF(const FSSpec *spec, int8_t permission, int16_t *refNum);
+_Static_assert(sizeof(FSSpec) == 70, "FSSpec");
+_Static_assert(sizeof(StandardFileReply) == 88, "StandardFileReply");
+
+enum { kFileOpenShared = 1, kFileSaveShared = 2 }; /* items of the File menu; the others quit */
+
 enum { kMaxThemes = 32, kKeyEnter = 3, kKeyReturn = 13, kKeyUp = 30, kKeyDown = 31 };
 
 #define SP_PANEL_REFRESH
 #define SP_PANEL_KEY
+#define SP_PANEL_MENU
 #include "small_panel_program.h"
 #include "small_panel_names.h" /* again: now with sp_fit */
 
@@ -61,13 +91,13 @@ static int g_count, g_top, g_current = -1;
 static uint8_t g_base[kSpNameBytes + 1]; /* the theme to start with */
 static int16_t g_volume;                 /* the system volume */
 static int32_t g_folder;                 /* "Themes"; 0: not there */
-static int g_applies = kTsBoth, g_strength = 1;
+static int g_applies = kTsBoth, g_strength = 55; /* the strength in percent */
 static TsColors g_colors;
 static int g_screen256;  /* the check box */
 static int g_no_text;    /* a text color is set and the theme to start with cannot take one */
 static TsName g_name;
 static int g_message = -1;                  /* a kTs reason; -1: nothing to say */
-static char g_saved[kTsNameMax + 1];        /* the name "Saved:" shows */
+static char g_saved[kTsNameMax + 1];        /* the name the message ends with */
 static FSSpec g_temp;                       /* the file being written */
 static uint32_t g_creator;                  /* the base's */
 
@@ -252,7 +282,7 @@ static void check_text(void)
 /* ---- the window ---- */
 static TrScheme scheme_now(void)
 {
-    return ts_scheme(&g_colors, kTsStrength[g_strength]);
+    return ts_scheme(&g_colors, g_strength);
 }
 
 /* The screen has 256 colors or fewer: the preview shows what it shows, and the box cannot be changed. */
@@ -471,6 +501,7 @@ static void draw_name(void)
     }
 }
 
+/* The text left of "Make Theme"; a base's name goes on a second line. */
 static void draw_message(void)
 {
     char words[96];
@@ -481,10 +512,13 @@ static void draw_message(void)
     if (g_message == kTsDone)
         n = sm_put(words, n, g_saved);
     words[n] = 0;
-    if (sp_width(words) > kTsMakeLeft - 24)
+    int two = g_message == kTsBaseAbsent || g_message == kTsBaseDiffers;
+    if (two || sp_width(words) > kTsMakeLeft - 24)
         small_font(1);
     sp_face_ink();
-    sp_text(kSpGroupLeft + 7, kTsMakeTop + 14, words, 0);
+    sp_text(kSpGroupLeft + 7, two ? kTsMakeTop + 9 : kTsMakeTop + 14, words, 0);
+    if (two)
+        sp_text(kSpGroupLeft + 7, kTsMakeTop + 23, g_saved, 0);
     small_font(0);
 }
 
@@ -498,7 +532,7 @@ static void sp_panel_draw(void)
     sp_text(16, kTsStrengthMid + 4, "Strength:", 0);
     for (int i = 0; i < kTsStrengths; i++) {
         SpControl c = {kTsStrengthLeft[i], kTsStrengthMid, 76, kTsStrengthName[i]};
-        sp_radio(&c, i == g_strength, 0, 0);
+        sp_radio(&c, kTsStrength[i] == g_strength, 0, 0);
     }
     draw_preview();
     sp_face_ink();
@@ -597,6 +631,214 @@ static void pick_other(void)
     }
 }
 
+/* ---- shared themes (theme_recipe.h) ---- */
+/* The sum of the theme g_base names into *sum, and whether it is sound: kTsDone or the reason. */
+static int base_sum(uint32_t *sum)
+{
+    uint8_t *buf = NewPtr(kTsForkMax);
+    if (!buf)
+        return kTsNoMemory;
+    long n = ts_io_read_base(buf, kTsForkMax);
+    int reason = n <= 0                                  ? kTsReadFailed
+                 : tc_check(buf, (uint32_t)n, 0) != kTcOk ? kTsDamaged
+                                                          : kTsDone;
+    if (reason == kTsDone)
+        *sum = tp_crc32(buf, (uint32_t)n);
+    DisposePtr(buf);
+    return reason;
+}
+
+/* Takes the choices of the shared theme in `spec`. -1, or kTsBaseDiffers as a notice: taken. Any other
+ * reason: nothing was changed. */
+static int take_shared(const FSSpec *spec)
+{
+    static char text[kTpMax];
+    static TpRecipe recipe;
+    int16_t ref;
+    int32_t size = 0, got;
+    int reason = kTsReadFailed;
+    if (FSpOpenDF(spec, fsRdPerm, &ref) != noErr)
+        return kTsReadFailed;
+    if (GetEOF(ref, &size) == noErr) {
+        got = size;
+        if (size <= 0 || size > kTpMax)
+            reason = kTsNotShared;
+        else if (FSRead(ref, &got, (uint8_t *)text) == noErr && got == size)
+            reason = tp_parse(text, size, &recipe) ? kTsDone : kTsNotShared;
+    }
+    (void)FSClose(ref);
+    if (reason != kTsDone)
+        return reason;
+
+    uint8_t base[kSpNameBytes + 1], before[kSpNameBytes + 1];
+    sp_name_copy(base, (const uint8_t *)recipe.base, recipe.base_len);
+    for (int i = 0; i <= recipe.base_len; i++)
+        g_saved[i] = recipe.base[i];
+    read_themes();
+    int i = find_theme(base);
+    if (i < 0)
+        return kTsBaseAbsent;
+    uint32_t sum = 0;
+    sp_name_copy(before, g_base + 1, g_base[0]);
+    sp_name_copy(g_base, theme_name(i) + 1, theme_name(i)[0]);
+    reason = base_sum(&sum);
+    if (reason != kTsDone) {
+        sp_name_copy(g_base, before + 1, before[0]);
+        return reason;
+    }
+    g_current = i;
+    g_top = ts_scroll(g_top, g_current, g_count);
+    ts_recipe_take(&recipe, &g_colors, &g_name, &g_strength);
+    check_text();
+    return ts_base_notice(sum, recipe.basesum);
+}
+
+static void open_shared(void)
+{
+    static StandardFileReply reply;
+    StandardGetFile(0, -1 /* every type: a transfer may lose it */, 0, &reply);
+    if (reply.good)
+        g_message = take_shared(&reply.file);
+    SetPort(g_window);
+    redraw(kTsHeight);
+}
+
+/* "Save for Sharing": the file operations of ts_share. */
+static const StandardFileReply *g_share;  /* the file the user named */
+static FSSpec g_share_new, g_share_old;   /* beside it: what is being written, what is replaced */
+
+/* *spec: the first "Theming Studio New 1" (or "Old") beside the target that is not taken; 0 or -1. */
+static int share_beside(FSSpec *spec, const char *word)
+{
+    uint8_t name[kSpNameBytes + 1];
+    sp_name_copy(name, (const uint8_t *)word + 1, (uint8_t)word[0]);
+    for (int digit = '1'; digit <= '9'; digit++) {
+        name[name[0]] = (uint8_t)digit;
+        OSErr err = FSMakeFSSpec(g_share->file.vRefNum, g_share->file.parID, name, spec);
+        if (err == noErr)
+            continue; /* left from an earlier time: not ours to replace */
+        return err == fnfErr ? 0 : -1;
+    }
+    return -1;
+}
+
+static int ts_io_share_is_ours(void)
+{
+    FInfo info;
+    return FSpGetFInfo(&g_share->file, &info) == noErr && info.type == FOURCC('T', 'h', 'S', 'h');
+}
+
+static int ts_io_share_create(void)
+{
+    if (share_beside(&g_share_new, "\x14" "Theming Studio New 1") != 0)
+        return -1;
+    OSErr err = FSpCreate(&g_share_new, FOURCC('T', 'h', 'S', 't'), FOURCC('T', 'h', 'S', 'h'), g_share->script);
+    return err == noErr ? 0 : -1;
+}
+
+static int ts_io_share_write(const uint8_t *text, long n)
+{
+    int16_t ref;
+    int32_t got = (int32_t)n;
+    if (FSpOpenDF(&g_share_new, fsRdWrPerm, &ref) != noErr)
+        return -1;
+    int ok = FSWrite(ref, &got, text) == noErr && got == (int32_t)n && SetEOF(ref, got) == noErr;
+    ok = FSClose(ref) == noErr && ok;
+    ok = FlushVol(0, g_share_new.vRefNum) == noErr && ok;
+    return ok ? 0 : -1;
+}
+
+static long ts_io_share_read(uint8_t *buf, long max)
+{
+    int16_t ref;
+    int32_t got = (int32_t)max;
+    if (FSpOpenDF(&g_share_new, fsRdPerm, &ref) != noErr)
+        return -1;
+    int ok = FSRead(ref, &got, buf) == noErr;
+    ok = FSClose(ref) == noErr && ok;
+    return ok ? got : -1;
+}
+
+static int ts_io_share_set_aside(void)
+{
+    if (share_beside(&g_share_old, "\x14" "Theming Studio Old 1") != 0)
+        return -1;
+    return FSpRename(&g_share->file, g_share_old.name) == noErr ? 0 : -1;
+}
+
+static int ts_io_share_put_back(void)
+{
+    int err = FSpRename(&g_share_old, g_share->file.name) == noErr ? 0 : -1;
+    (void)FlushVol(0, g_share_old.vRefNum);
+    return err;
+}
+
+static int ts_io_share_take(void)
+{
+    if (FSpRename(&g_share_new, g_share->file.name) != noErr)
+        return -1;
+    (void)FlushVol(0, g_share_new.vRefNum);
+    return 0;
+}
+
+static void ts_io_share_remove_new(void)
+{
+    (void)FSpDelete(&g_share_new);
+    (void)FlushVol(0, g_share_new.vRefNum);
+}
+
+static void ts_io_share_remove_old(void)
+{
+    (void)FSpDelete(&g_share_old);
+    (void)FlushVol(0, g_share_old.vRefNum);
+}
+
+static void save_shared(void)
+{
+    static StandardFileReply reply;
+    static TpRecipe recipe;
+    static char text[kTpMax];
+    uint8_t suggested[kSpNameBytes + 1];
+    uint32_t sum = 0;
+    int n = -1;
+    int reason = !g_folder || g_current < 0 ? kTsNoBase : base_sum(&sum);
+    if (reason == kTsDone && ts_recipe_of(&recipe, g_name.text, g_name.len, g_base, sum, &g_colors, g_strength))
+        n = tp_write(&recipe, text);
+    if (reason == kTsDone && n < 0)
+        reason = kTsBadName;
+    if (reason == kTsDone) {
+        reason = -1; /* cancelled: nothing to say */
+        sp_name_copy(suggested, (const uint8_t *)g_name.text, g_name.len);
+        StandardPutFile((const uint8_t *)"\x14" "Save for Sharing as:", suggested, &reply);
+        if (reply.good) {
+            static uint8_t back[kTpMax];
+            g_share = &reply;
+            reason = ts_share((const uint8_t *)text, n, reply.replacing, back);
+            int len = reply.file.name[0] > kTsNameMax ? kTsNameMax : reply.file.name[0];
+            for (int i = 0; i < len; i++)
+                g_saved[i] = (char)reply.file.name[i + 1];
+            g_saved[len] = 0;
+        }
+    }
+    g_message = reason;
+    read_themes();
+    SetPort(g_window);
+    redraw(kTsHeight);
+}
+
+static int sp_panel_menu(int item)
+{
+    if (item != kFileOpenShared && item != kFileSaveShared)
+        return 1;
+    SetPort(g_window);
+    small_font(0);
+    if (item == kFileOpenShared)
+        open_shared();
+    else
+        save_shared();
+    return 0;
+}
+
 /* Follows the mouse on a push button until it goes up; 1 if it went up on it. */
 static int track_button(int left, int top, int right, int bottom, const char *title, int ring)
 {
@@ -645,8 +887,8 @@ static void sp_panel_click(int h, int v)
             pick_other();
     } else if ((i = ts_strength_at(h, v)) >= 0) {
         SpControl c = {kTsStrengthLeft[i], kTsStrengthMid, 76, kTsStrengthName[i]};
-        if (sp_track(&c, i == g_strength)) {
-            g_strength = i;
+        if (sp_track(&c, kTsStrength[i] == g_strength)) {
+            g_strength = kTsStrength[i];
             changed();
         }
     } else if (ts_inside(h, v, kTsNameLeft, kTsNameTop, kTsNameRight, kTsNameBottom)) {

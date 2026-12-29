@@ -97,6 +97,13 @@ def asset(name: str) -> Path:
     raise ValueError(name)
 
 
+def _check_targets(*points: tuple[int, int]) -> None:
+    """ValueError for a click or drag target off the screen, before anything reaches a machine."""
+    from copland_stress_env import check_pointer_target
+    for x, y in points:
+        check_pointer_target(x, y)
+
+
 class HFSImage:
     """hfsutils session on partition 1 of an image (never use it on a golden or reference master)."""
 
@@ -270,12 +277,14 @@ class Ref68K(Machine):
         self._sh("type68.py", s)
 
     def click(self, x: int, y: int, how: str = "click") -> None:
+        _check_targets((x, y))
         # mp68.py always seeks the arrow cursor, so Copland's "arrow" mode is its plain click; an "@x,y"
         # waypoint suffix is for the PPC reference's seek only
         how = how.split("@")[0]
         self._sh("mp68.py", str(x), str(y), "click" if how == "arrow" else how)
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        _check_targets((x1, y1), (x2, y2))
         self._sh("mp68.py", str(x1), str(y1), "down")
         self._sh("mp68.py", str(x2), str(y2), "up")
 
@@ -380,6 +389,7 @@ class RefPPC(Machine):
         self._sh("type.sh", s)
 
     def click(self, x: int, y: int, how: str = "click") -> None:
+        _check_targets((x, y))
         # macpoint.py always seeks the arrow cursor, so Copland's "arrow" mode is its plain click.
         # "how@vx,vy": approach the target through waypoint (vx, vy), for targets whose straight path from
         # (0,0) crosses text fields (the I-beam cursor hides the arrow from macpoint's seek)
@@ -388,6 +398,7 @@ class RefPPC(Machine):
         self._sh("macpoint.py", *args)
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        _check_targets((x1, y1), (x2, y2))
         self._sh("macpoint.py", str(x1), str(y1), "down")
         self._sh("macpoint.py", str(x2), str(y2), "up")
 
@@ -700,6 +711,7 @@ class Copland(Machine):
 
     def click(self, x: int, y: int, how: str = "click") -> None:
         from copland_stress_env import xdo
+        _check_targets((x, y))
         how = how.split("@")[0]   # "@x,y" waypoints are for the PPC reference's seek only
         # "down" with the button already held moves it (a menu item); "up" releases it; anything else would search
         # for the cursor or press again while it is held
@@ -765,6 +777,7 @@ class Copland(Machine):
 
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
         from copland_stress_env import xdo
+        _check_targets((x1, y1), (x2, y2))   # before the button goes down
         self._require_seek(x1, y1, "drag")
         xdo(self.s.cfg.display, "mousedown", "1")
         self.s.drain(0.5, handle_llnub=True)

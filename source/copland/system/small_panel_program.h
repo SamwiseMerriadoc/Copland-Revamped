@@ -14,6 +14,9 @@
  *   sp_panel_tick()        called about ten times a second, to draw what changes by itself (a clock)
  * With SP_PANEL_KEY defined it also defines
  *   sp_panel_key(c)        a key without Command; held keys repeat, except Return, Enter and Escape
+ * With SP_PANEL_MENU defined it also defines
+ *   sp_panel_menu(item)    an item of the File menu; 1 if the program is to quit
+ * (and PK_FILE_ITEMS, the items). Without it every item of that menu quits.
  * The family of "Energy".
  * --------------------------------------------------------------------------------------------------- */
 #ifndef COPLAND_SMALL_PANEL_PROGRAM_H
@@ -93,8 +96,15 @@ static void sp_group(int left, int top, int right, int bottom, const char *title
     group(left, top, right, bottom, title);
 }
 
+#ifdef SP_OWN_ICON
+#include "panel_own_icon.h" /* the custom icon of the panel's own file, else the drawing */
+#endif
 static void sp_art(const uint8_t *art, int left, int top)
 {
+#ifdef SP_OWN_ICON
+    if (poi_plot(left, top))
+        return;
+#endif
     draw_art(art, 32, left, top, 0, 0);
 }
 
@@ -135,6 +145,9 @@ static void sp_panel_key(uint8_t c);
 #endif
 #ifdef SP_PANEL_REFRESH
 static int sp_panel_refresh(void);
+#endif
+#ifdef SP_PANEL_MENU
+static int sp_panel_menu(int item);
 #endif
 #ifdef SP_PANEL_TICK
 static void sp_panel_tick(void);
@@ -215,7 +228,12 @@ static void handle(EventRecord *ev, int height)
         WindowRef w = 0;
         int16_t part = FindWindow(ev->where, &w);
         if (part == 1) { /* inMenuBar */
+#ifdef SP_PANEL_MENU
+            uint32_t pick = MenuSelect(ev->where);
+            if ((pick >> 16) == kFileMenu && sp_panel_menu((int)(pick & 0xFFFFu)))
+#else
             if ((MenuSelect(ev->where) >> 16) == kFileMenu)
+#endif
                 g_quit = 1;
             HiliteMenu(0);
         } else if (w != g_window) {
@@ -234,7 +252,12 @@ static void handle(EventRecord *ev, int height)
         }
     } else if (ev->what == 3) { /* keyDown */
         if (ev->modifiers & 0x0100u) {
+#ifdef SP_PANEL_MENU
+            uint32_t pick = MenuKey((uint8_t)ev->message);
+            if ((pick >> 16) == kFileMenu && sp_panel_menu((int)(pick & 0xFFFFu)))
+#else
             if ((MenuKey((uint8_t)ev->message) >> 16) == kFileMenu)
+#endif
                 g_quit = 1;
             HiliteMenu(0);
 #ifdef SP_PANEL_KEY
@@ -275,6 +298,9 @@ static void sp_run(const uint8_t *title, int height)
     InitDialogs(0);
     InitCursor();
     FlushEvents(0xFFFF, 0);
+#ifdef SP_OWN_ICON
+    poi_load(); /* first: while the program's own file is the current resource file */
+#endif
     install_handler(FOURCC('o', 'a', 'p', 'p'), open_proc);
     install_handler(FOURCC('q', 'u', 'i', 't'), quit_proc);
     make_menus();

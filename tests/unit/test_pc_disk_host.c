@@ -61,8 +61,9 @@ BSOSStatus BSStoreConnGetInfo(uint32_t connection, void *info)
     uint8_t *i = (uint8_t *)info;
     CHECK(connection == 77u);
     memset(i, 0, 0x208);
-    be32(i + 0x0C, gDiskSectors >> 23);
-    be32(i + 0x10, gDiskSectors << 9);
+    /* as D11E4's SCSI disk reports it: the number of the last block, times the block size */
+    be32(i + 0x0C, (gDiskSectors - 1u) >> 23);
+    be32(i + 0x10, (gDiskSectors - 1u) << 9);
     be32(i + 0x18, (uint32_t)gBlockSize);
     return 0;
 }
@@ -169,6 +170,36 @@ static void tables(void)
     gDiskSectors = PCD_SECTORS;
 }
 
+/* A table that uses the disk up to its last sector, which is one more than D11E4 reports for a SCSI disk. The
+ * partition is taken, and published no longer than the Store: the server has no sector beyond that. */
+static void to_the_end(void)
+{
+    uint32_t certainty = 0;
+    BSPCTable t;
+
+    pcd_build(gDisk, PCD_EMPTY);
+    pcd_entry(gDisk, 0, 0, 0x06, 63, PCD_SECTORS - 63u);
+    CHECK(BSPCExamine(77u, &certainty) == 0 && certainty == 2);
+    CHECK(BSPCInit(NULL) == 0 && gNumPartitions == 1u);
+    if (gPPrivate != NULL) {
+        t = *(BSPCTable *)gPPrivate;
+        CHECK(t.count == 1 && t.parts[0].start == 63u && t.parts[0].len == PCD_SECTORS - 64u);
+        CHECK(BSPCCleanup(NULL) == 0);
+    }
+    /* two sectors past what is reported is no such disk */
+    gDiskSectors = PCD_SECTORS - 1u;
+    CHECK(BSPCExamine(77u, &certainty) == 0 && certainty == 0);
+    gDiskSectors = PCD_SECTORS;
+    /* a partition of the last sector alone has nothing the Store can give: it is left out */
+    pcd_build(gDisk, PCD_EMPTY);
+    pcd_entry(gDisk, 0, 0, 0x06, 63, 100);
+    pcd_entry(gDisk, 0, 1, 0x83, PCD_SECTORS - 1u, 1);
+    CHECK(BSPCExamine(77u, &certainty) == 0 && certainty == 2);
+    CHECK(BSPCInit(NULL) == 0 && gNumPartitions == 1u);
+    CHECK(BSPCCleanup(NULL) == 0);
+    CHECK(gAlloc == 0);
+}
+
 /* Random tables: whatever is accepted stays inside the disk and does not overlap. */
 static void random_tables(void)
 {
@@ -203,7 +234,7 @@ static void random_tables(void)
                 CHECK(t.count <= PCP_MAX);
                 for (i = 0; i < (uint32_t)t.count; i++) {
                     CHECK(t.parts[i].start >= 1 && t.parts[i].len >= 1 &&
-                          (uint64_t)t.parts[i].start + t.parts[i].len <= PCD_SECTORS);
+                          (uint64_t)t.parts[i].start + t.parts[i].len <= PCD_SECTORS - 1u);
                     for (j = 0; j < i; j++)
                         CHECK((uint64_t)t.parts[i].start >= (uint64_t)t.parts[j].start + t.parts[j].len ||
                               (uint64_t)t.parts[j].start >= (uint64_t)t.parts[i].start + t.parts[i].len);
@@ -341,6 +372,7 @@ int main(int argc, char **argv)
     if (gDisk == NULL)
         return 1;
     tables();
+    to_the_end();
     random_tables();
     no_write_path();
     if (argc > 1)

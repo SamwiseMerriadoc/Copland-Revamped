@@ -45,3 +45,6 @@ third_party/dingusppc
 *.log
 nvram.bin
 pram.bin
+
+# LOCAL-ONLY picture (Apple Inc., never committed; goldenpatch --file-exchange-icon, ADR-0013): this exact file only
+/tools/host/goldenpatch/local_icons/Icon-Control-Panel-File-Exchange-Apple-OS9.png

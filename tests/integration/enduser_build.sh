@@ -51,6 +51,11 @@ failed=0
 for job in "pm7500:$p1" "pmg3dt:$p2" "pm7100:$p3"; do
     machine=${job%:*}
     if wait "${job#*:}"; then
+        # a fresh disk must take every entry: a step that was left out with a warning fails here
+        if grep "WARNING:" "$OUT/$machine.log"; then
+            echo "enduser-build: FAIL for $machine, a warning in $OUT/$machine.log"
+            failed=1
+        fi
         echo "enduser-build: $machine built"
         rm -f "$OUT/$machine"/*.img
     else

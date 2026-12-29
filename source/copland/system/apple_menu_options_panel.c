@@ -23,6 +23,7 @@ extern OSErr AMOGetOptions(AMOOptions *out);
 extern OSErr AMOSetOptions(const AMOOptions *in);
 
 #define SP_PANEL_REFRESH
+#define SP_OWN_ICON
 #include "small_panel_program.h"
 #include "apple_menu_options_panel_logic.h"
 
@@ -124,6 +125,7 @@ void AppleMenuOptionsMain(void)
     InitDialogs(0);
     InitCursor();
     FlushEvents(0xFFFF, 0);
+    poi_load(); /* this program has its own start-up, not sp_run: the custom icon is loaded here, first */
     install_handler(FOURCC('o', 'a', 'p', 'p'), open_proc);
     install_handler(FOURCC('q', 'u', 'i', 't'), quit_proc);
     make_menus();

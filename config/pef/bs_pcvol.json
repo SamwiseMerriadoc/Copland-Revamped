@@ -1,0 +1,36 @@
+{
+  "elf": "build/pef/bs_pcvol_link.ppc.o",
+  "out_pef": "build/pef/BSPCVolStore.pef",
+  "code_addresses": true,
+  "exports": [
+    "BlockStorageMappingPIOps",
+    "TheDriverDescription"
+  ],
+  "imports": {
+    "BSStoreGetNumComponents": "BlockStorageServer",
+    "BSStoreGetComponent": "BlockStorageServer",
+    "BSStoreGetPPIConnection": "BlockStorageServer",
+    "BSStoreGetMPIInfo": "BlockStorageServer",
+    "BSGetMappingPIPrivateData": "BlockStorageServer",
+    "BSSetMappingPIPrivateData": "BlockStorageServer",
+    "BSTrackOtherFamilyRequest": "BlockStorageServer",
+    "BSStoreConnRead": "BlockStorage",
+    "BSBlockListDescriptorGetExtent": "BlockStorage",
+    "MemListDescriptorDataCopyFromMemory": "IOMemoryLists",
+    "CreateKernelQueue": "Kernel",
+    "DeleteKernelQueue": "Kernel",
+    "WaitOnKernelQueue": "Kernel",
+    "NotifyKernelQueue": "Kernel",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "PoolAllocateResident": "Pools",
+    "PoolDeallocate": "Pools",
+    "CreateLock": "Synchronization",
+    "DeleteLock": "Synchronization",
+    "BeginLockedSection": "Synchronization",
+    "EndLockedSection": "Synchronization"
+  },
+  "import_stack_words": {
+    "CreateTask": 1
+  }
+}

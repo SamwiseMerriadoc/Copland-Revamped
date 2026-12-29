@@ -4,7 +4,16 @@
  *
  * usage: themingstudio --in FILE --out FILE --name NAME [--color RRGGBB] [--windows RRGGBB]
  *                   [--highlights RRGGBB] [--text RRGGBB] [--strength 0..100]
+ *        themingstudio --check FILE
+ *        themingstudio --recipe FILE --in FILE --out FILE
+ *        themingstudio --write-recipe FILE --in FILE --name NAME [colors, --strength, --base NAME]
  *
+ * A --recipe base of another sum than the file's is used, with a warning.
+ *
+ * --check says whether a theme is sound (theme_check.h); exit status 1 if not. --recipe makes the theme a
+ * shared theme file asks for (theme_recipe.h) from its base; both themes are checked. --write-recipe writes
+ * such a file from the options instead of a theme; the base's name is that in the MacBinary file, else the
+ * file's own, or --base.
  * FILE in: a raw resource fork, an AppleDouble file or a MacBinary file of a theme. FILE out: MacBinary II,
  * type 'thme', with an empty data fork and the creator of the input ('tthm' if the input does not say).
  * --in is only read; an existing --out, --in among them, is refused. NAME: 1..31 printable ASCII
@@ -15,6 +24,8 @@
 #include "coplandhost/buf.h"
 #include "coplandhost/rsrc.h"
 
+#include "../../../source/copland/system/theme_check.h"
+#include "../../../source/copland/system/theme_recipe.h"
 #include "../../../source/copland/system/theme_recolor.h"
 
 #include <stdio.h>
@@ -24,7 +35,10 @@
 static void usage(void)
 {
     fprintf(stderr, "usage: themingstudio --in FILE --out FILE --name NAME [--color RRGGBB] [--windows RRGGBB]\n"
-                    "                  [--highlights RRGGBB] [--text RRGGBB] [--strength 0..100]\n");
+                    "                  [--highlights RRGGBB] [--text RRGGBB] [--strength 0..100]\n"
+                    "       themingstudio --check FILE\n"
+                    "       themingstudio --recipe FILE --in FILE --out FILE\n"
+                    "       themingstudio --write-recipe FILE --in FILE --name NAME [colors] [--strength N] [--base NAME]\n");
     exit(2);
 }
 
@@ -32,6 +46,7 @@ typedef struct {
     const uint8_t *fork;
     size_t len;
     char creator[4];
+    char name[64]; /* from a MacBinary file */
 } Theme;
 
 /* 1 if the file is AppleDouble; then its resource fork and, from the Finder info, its creator. */
@@ -73,6 +88,8 @@ static int mac_binary(const uint8_t *p, size_t len, Theme *t)
     t->fork = p + at;
     t->len = rlen;
     memcpy(t->creator, p + 69, 4);
+    memcpy(t->name, p + 2, p[1]);
+    t->name[p[1]] = 0;
     return 1;
 }
 
@@ -112,11 +129,53 @@ static void option_color(const char *option, const char *text, TrColor *c)
         ch_die("%s: six hexadecimal digits, not '%s'", option, text);
 }
 
+/* The theme in the file at path; *file keeps the bytes t points into. */
+static void read_theme(const char *path, ch_buf *file, Theme *t)
+{
+    static const Theme none = {NULL, 0, {'t', 't', 'h', 'm'}, {0}};
+    if (ch_read_file(path, file) != 0)
+        ch_die("cannot read %s", path);
+    *t = none;
+    if (!apple_double(file->p, file->len, t) && !mac_binary(file->p, file->len, t)) {
+        t->fork = file->p;
+        t->len = file->len;
+    }
+    if (t->len == 0 || t->len > 0x1000000u)
+        ch_die("%s: no resource fork of a theme's size", path);
+}
+
+/* 1 if the fork is sound; else says what was found where. */
+static int sound(const char *path, const uint8_t *fork, size_t len)
+{
+    TcWhere where;
+    int reason = tc_check(fork, (uint32_t)len, &where);
+    if (reason == kTcOk)
+        return 1;
+    fprintf(stderr, "themingstudio: %s: %s", path, tc_reason_text(reason));
+    if (where.type)
+        fprintf(stderr, " ('%c%c%c%c' %d)", (int)(where.type >> 24), (int)(where.type >> 16 & 0xFF),
+                (int)(where.type >> 8 & 0xFF), (int)(where.type & 0xFF), (int)(int16_t)where.id);
+    fputc('\n', stderr);
+    return 0;
+}
+
+static const char *base_name(const char *path, const Theme *t)
+{
+    if (t->name[0])
+        return t->name;
+    const char *s = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\')
+            s = p + 1;
+    return s;
+}
+
 int main(int argc, char **argv)
 {
     ch_set_progname("themingstudio");
     const char *in_path = NULL, *out_path = NULL, *name = NULL, *strength_text = NULL;
     const char *color = NULL, *windows = NULL, *highlights = NULL, *text = NULL;
+    const char *check_path = NULL, *recipe_path = NULL, *write_path = NULL, *base = NULL;
     for (int i = 1; i < argc; i += 2) {
         const char *a = argv[i];
         const char **slot = strcmp(a, "--in") == 0           ? &in_path
@@ -127,12 +186,30 @@ int main(int argc, char **argv)
                             : strcmp(a, "--highlights") == 0 ? &highlights
                             : strcmp(a, "--text") == 0       ? &text
                             : strcmp(a, "--strength") == 0   ? &strength_text
+                            : strcmp(a, "--check") == 0      ? &check_path
+                            : strcmp(a, "--recipe") == 0     ? &recipe_path
+                            : strcmp(a, "--write-recipe") == 0 ? &write_path
+                            : strcmp(a, "--base") == 0       ? &base
                                                              : NULL;
         if (!slot || *slot || i + 1 >= argc)
             usage();
         *slot = argv[i + 1];
     }
-    if (!in_path || !out_path || !name)
+    int choices = color || windows || highlights || text || strength_text;
+    if (check_path) {
+        if (in_path || out_path || name || choices || recipe_path || write_path || base)
+            usage();
+        ch_buf file;
+        Theme t;
+        read_theme(check_path, &file, &t);
+        int ok = sound(check_path, t.fork, t.len);
+        if (ok)
+            printf("themingstudio: %s: sound\n", check_path);
+        ch_buf_free(&file);
+        return ok ? 0 : 1;
+    }
+    if (recipe_path ? (!in_path || !out_path || name || choices || write_path || base)
+                    : (!in_path || !name || (write_path ? out_path != NULL : !out_path || base != NULL)))
         usage();
     if (color && (windows || highlights))
         ch_die("--color is --windows and --highlights: give it or them");
@@ -162,22 +239,68 @@ int main(int argc, char **argv)
             ch_die("--strength: a number from 0 to 100, not '%s'", strength_text);
         scheme.strength = (int)strength;
     }
-    check_name(name);
-    if (strcmp(in_path, out_path) == 0)
-        ch_die("--in and --out are the same file");
-    if (ch_path_exists(out_path))
-        ch_die("%s exists already", out_path);
+    TpRecipe recipe;
+    memset(&recipe, 0, sizeof recipe);
+    if (recipe_path) {
+        ch_buf shared;
+        if (ch_read_file(recipe_path, &shared) != 0)
+            ch_die("cannot read %s", recipe_path);
+        if (!tp_parse((const char *)shared.p, (long)shared.len, &recipe))
+            ch_die("%s: not a shared theme", recipe_path);
+        ch_buf_free(&shared);
+        scheme = tp_scheme(&recipe);
+        name = recipe.name;
+    } else if (!write_path) {
+        check_name(name);
+    }
+    const char *target = write_path ? write_path : out_path;
+    if (strcmp(in_path, target) == 0)
+        ch_die("--in and %s are the same file", write_path ? "--write-recipe" : "--out");
+    if (ch_path_exists(target))
+        ch_die("%s exists already", target);
 
     ch_buf file;
-    if (ch_read_file(in_path, &file) != 0)
-        ch_die("cannot read %s", in_path);
-    Theme t = {NULL, 0, {'t', 't', 'h', 'm'}};
-    if (!apple_double(file.p, file.len, &t) && !mac_binary(file.p, file.len, &t)) {
-        t.fork = file.p;
-        t.len = file.len;
+    Theme t;
+    read_theme(in_path, &file, &t);
+
+    if (write_path) {
+        if (!base)
+            base = base_name(in_path, &t);
+        if (strlen(name) > kTpNameMax || strlen(base) > kTpNameMax)
+            ch_die("--name and --base: 1 to 31 bytes");
+        recipe.name_len = (int)strlen(name);
+        recipe.base_len = (int)strlen(base);
+        memcpy(recipe.name, name, (size_t)recipe.name_len);
+        memcpy(recipe.base, base, (size_t)recipe.base_len);
+        recipe.basesum = tp_crc32(t.fork, (uint32_t)t.len);
+        recipe.set[0] = (scheme.parts & kTrWindows) != 0;
+        recipe.set[1] = (scheme.parts & kTrHighlights) != 0;
+        recipe.set[2] = (scheme.parts & kTrText) != 0;
+        recipe.color[0] = scheme.windows;
+        recipe.color[1] = scheme.highlights;
+        recipe.color[2] = scheme.text;
+        recipe.strength = scheme.strength;
+        char out[kTpMax];
+        int n = tp_write(&recipe, out);
+        if (n < 0)
+            ch_die("--name and --base: 1 to 31 bytes without ':' and control characters");
+        if (!sound(in_path, t.fork, t.len))
+            return 1;
+        if (ch_write_file(write_path, (const uint8_t *)out, (size_t)n) != 0) {
+            remove(write_path);
+            ch_die("cannot write %s", write_path);
+        }
+        printf("themingstudio: %s: shared theme \"%s\" from \"%s\"\n", write_path, recipe.name, recipe.base);
+        ch_buf_free(&file);
+        return 0;
     }
-    if (t.len == 0 || t.len > 0x1000000u)
-        ch_die("%s: no resource fork of a theme's size", in_path);
+    if (recipe_path) {
+        if (!sound(in_path, t.fork, t.len))
+            return 1;
+        if (tp_crc32(t.fork, (uint32_t)t.len) != recipe.basesum)
+            fprintf(stderr, "themingstudio: warning: %s: the theme it starts with is different: %s\n", in_path,
+                    recipe.base);
+    }
 
     uint8_t *fork = ch_xmalloc(t.len);
     memcpy(fork, t.fork, t.len);
@@ -185,6 +308,8 @@ int main(int argc, char **argv)
     int err = tr_recolor(fork, (uint32_t)t.len, &scheme, (const uint8_t *)name, (int)strlen(name), &result);
     if (err != kTrOk)
         ch_die("%s: %s", in_path, tr_error_text(err));
+    if (recipe_path && !sound(out_path, fork, t.len))
+        return 1;
 
     ch_buf out;
     static const uint8_t none[1] = {0};

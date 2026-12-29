@@ -63,11 +63,6 @@ typedef struct __attribute__((packed, aligned(2))) {
     uint16_t modifiers;
 } EventRecord;
 
-typedef struct {
-    uint32_t descriptorType;
-    void *dataHandle;
-} AEDesc;
-
 /* ProcessInfoRec, 60 bytes. */
 typedef struct {
     uint32_t length;
@@ -79,11 +74,14 @@ typedef struct {
 
 #define FOUR(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
-/* FSSpec, 70 bytes: only the volume is looked at here (shutdown_state.h). */
+/* FSSpec, 70 bytes: only the volume is looked at here (shutdown_state.h; the name for
+ * appearance_theme_files.h, whose reader of the chosen theme is not used). */
 typedef struct {
     int16_t vRefNum;
-    uint16_t rest[34];
+    uint16_t parID[2];
+    uint8_t name[64];
 } FSSpec;
+typedef char **Handle;
 
 enum { noErr = 0, fnfErr = -43, dupFNErr = -48 };
 enum { fsRdPerm = 1, fsRdWrPerm = 3 };
@@ -92,24 +90,28 @@ enum { kOnSystemDisk = -32768 };
 #define SM_FN static inline
 #define FOURCC(a, b, c, d) FOUR(a, b, c, d)
 #include "shutdown_state.h"
+#include "appearance_theme_files.h"
 
+
+#define FP_SIGNATURE(info) ((info).signature)
+extern OSErr GetNextProcess(ProcessSerialNumber *psn);
+extern OSErr GetProcessInformation(const ProcessSerialNumber *psn, ProcessInfoRec *info);
+extern uint8_t WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *mouseRgn);
+extern uint32_t TickCount(void);
+#include "finder_ping.h"
 
 enum {
     kModeHighLevelEventAware = 0x40,
     kModeOnlyBackground = 0x400,
-    kQueueReply = 0x02,
-    kEveryEvent = 0xFFFF, /* a background program without windows gets null and high-level events only */
-    kHighLevelEvent = 23,
     kDialogKind = 2,
     kPowerPCISA = 1,
     kAfterReplyTicks = 60,             /* a program that replies on its way out is gone by then */
     kSilentAfterDialogTicks = 10 * 60, /* the dialog gone, no reply, no sign of saving */
     kMostTicksPerLook = 20,            /* what one look adds to the two times at most */
     kMaxWindows = 16,
-    kErrNotHandled = -1708,
     /* kAENoReply | kAEAlwaysInteract. D11E4 ignores the interaction bits: the attribute 'inte' counts. */
     kNoReplyAlwaysInteract = 0x31,
-    kTicksBetweenLooks = 10,
+    kThemePingTicks = 2 * 60, /* for the Finder's answer before a theme is confirmed (TM-2) */
     kFrontWaitTicks = 5 * 60,  /* for a program to come to the front before it is asked */
     kOtherFrontTicks = 3 * 60, /* another program in front this long: the user's choice. A program that is slow
                                   to quit may lose the front well before it is gone */
@@ -124,28 +126,11 @@ enum {
 };
 
 extern OSErr GetCurrentProcess(ProcessSerialNumber *psn);
-extern OSErr GetNextProcess(ProcessSerialNumber *psn);
-extern OSErr GetProcessInformation(const ProcessSerialNumber *psn, ProcessInfoRec *info);
 extern OSErr GetFrontProcess(ProcessSerialNumber *psn);
 extern OSErr SetFrontProcess(const ProcessSerialNumber *psn);
-extern uint8_t WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *mouseRgn);
-extern uint32_t TickCount(void);
-extern OSErr AECreateDesc(uint32_t type, const void *data, int32_t size, AEDesc *desc);
-extern OSErr AEDisposeDesc(AEDesc *desc);
-extern OSErr AECreateAppleEvent(uint32_t eventClass, uint32_t eventID, const AEDesc *target, int16_t returnID,
-                                int32_t transactionID, AEDesc *event);
 extern OSErr AEPutAttributePtr(AEDesc *event, uint32_t keyword, uint32_t type, const void *data, int32_t size);
 extern OSErr AEPutParamPtr(AEDesc *event, uint32_t keyword, uint32_t type, const void *data, int32_t size);
-extern OSErr AESend(const AEDesc *event, AEDesc *reply, int32_t mode, int16_t priority, int32_t timeOut,
-                    void *idleProc, void *filterProc);
-extern OSErr AEGetAttributePtr(const AEDesc *event, uint32_t keyword, uint32_t want, uint32_t *type, void *data,
-                               int32_t max, int32_t *size);
-typedef OSErr (*ReplyProc)(const AEDesc *event, AEDesc *reply, int32_t refcon);
 extern void *NewRoutineDescriptor(ReplyProc proc, uint32_t procInfo, int8_t isa);
-extern OSErr AEInstallEventHandler(uint32_t eventClass, uint32_t eventID, void *handler, int32_t refcon,
-                                   uint8_t isSysHandler);
-extern OSErr AERemoveEventHandler(uint32_t eventClass, uint32_t eventID, void *handler, uint8_t isSysHandler);
-extern OSErr AEProcessAppleEvent(const EventRecord *event);
 /* From "Windows". EachWindow with -1 walks the windows of every program (read at code+0x2EDC). */
 typedef int16_t (*WindowProc)(void *window, void *layer, void *refcon);
 extern int16_t EachWindow(void *first, void *stop, void *layer, WindowProc proc, void *refcon);
@@ -241,32 +226,6 @@ static int look(const ProcessSerialNumber *psn, ProcessInfoRec *info, uint8_t *n
     for (int i = 0; i < 8; i++)
         info->rest[i] = 0; /* no FSSpec wanted */
     return GetProcessInformation(psn, info) == 0;
-}
-
-/* The reply to the ping: the handler takes the one with the number last sent, and nothing else. */
-static int16_t ping_id;
-static int ping_answered;
-
-static OSErr ping_reply(const AEDesc *event, AEDesc *reply, int32_t refcon)
-{
-    uint32_t type = 0;
-    int32_t id = 0, size = 0;
-    (void)reply;
-    (void)refcon;
-    if (AEGetAttributePtr(event, FOUR('r', 't', 'i', 'd'), FOUR('l', 'o', 'n', 'g'), &type, &id, 4, &size) ||
-        id != ping_id)
-        return kErrNotHandled;
-    ping_answered = 1;
-    return 0;
-}
-
-static void give_time(void)
-{
-    EventRecord ev;
-    ev.what = 0;
-    (void)WaitNextEvent(kEveryEvent, &ev, kTicksBetweenLooks, 0);
-    if (ev.what == kHighLevelEvent)
-        (void)AEProcessAppleEvent(&ev);
 }
 
 typedef struct {
@@ -444,18 +403,6 @@ static int new_dialog(const Windows *before, const Windows *now)
 }
 
 /* ====================================================================== Apple events */
-static OSErr create_event(uint32_t eventClass, uint32_t eventID, const ProcessSerialNumber *to, int16_t returnID,
-                          AEDesc *event)
-{
-    AEDesc target;
-    OSErr err = AECreateDesc(FOUR('p', 's', 'n', ' '), to, (int32_t)sizeof *to, &target);
-    if (err)
-        return err;
-    err = AECreateAppleEvent(eventClass, eventID, &target, returnID, 0, event);
-    (void)AEDisposeDesc(&target);
-    return err;
-}
-
 /* 'aevt' with 'inte' = 'alwi' */
 static OSErr make_event(uint32_t eventID, const ProcessSerialNumber *to, AEDesc *event)
 {
@@ -474,21 +421,6 @@ static OSErr send_and_dispose(AEDesc *event)
     AEDesc reply = {0, 0};
     OSErr err = AESend(event, &reply, kNoReplyAlwaysInteract, 0, -1, 0, 0);
     (void)AEDisposeDesc(event);
-    return err;
-}
-
-/* An event of our own, which no program knows: the reply says only that it was read. */
-static OSErr send_ping(const ProcessSerialNumber *to)
-{
-    AEDesc event, reply = {0, 0};
-    OSErr err;
-    ping_id = (int16_t)(ping_id >= 32000 ? 1 : ping_id + 1);
-    ping_answered = 0;
-    err = create_event(FOUR('S', 'd', 'H', 'p'), FOUR('p', 'i', 'n', 'g'), to, ping_id, &event);
-    if (err)
-        return err;
-    err = AESend(&event, &reply, kQueueReply, 0, -1, 0, 0);
-    (void)AEDisposeDesc(&event);
     return err;
 }
 
@@ -597,6 +529,21 @@ static int ask(Helper *h, const ProcessSerialNumber *target, int takes_events, i
     }
 }
 
+/* A theme on trial is confirmed (TM-2) only if the Finder answers a ping and is still the same program when the
+ * whole wait is over: a theme whose drawing crashes the Finder lets every program agree all the same. Silent,
+ * kThemePingTicks at most, and nothing but the confirmation depends on it. */
+static void confirm_theme(const Helper *h)
+{
+    ProcessSerialNumber before, after;
+    uint32_t start;
+    if (!ap_trial_running() || !h->handler || !finder_psn(&before) || send_ping(&before))
+        return;
+    for (start = TickCount(); TickCount() - start < kThemePingTicks;)
+        give_time();
+    if (ping_answered && finder_psn(&after) && same_psn(&before, &after))
+        ap_confirm_start();
+}
+
 /* ====================================================================== the program */
 static int name_is(const uint8_t *name, const char *want)
 {
@@ -654,6 +601,7 @@ static void run_helper(void *handler)
                 return;
             if (choose(&h, &list_now) >= 0)
                 continue;
+            confirm_theme(&h);      /* all agreed: a theme on trial may be confirmed (TM-2); silent */
             shutdown_session_end(); /* before the answer: the Finder switches off on it */
             answer_finder(&h, command, 0, &h.self);
             return;
@@ -680,7 +628,7 @@ static const ReplyProc volatile reply_proc = ping_reply;
 
 void ShutdownHelperMain(void)
 {
-    void *handler = NewRoutineDescriptor(reply_proc, 0x0FE0u /* uppAEEventHandlerProcInfo */, kPowerPCISA);
+    void *handler = NewRoutineDescriptor(reply_proc, kUppAEHandler, kPowerPCISA);
     if (handler && AEInstallEventHandler(FOUR('a', 'e', 'v', 't'), FOUR('a', 'n', 's', 'r'), handler, 0, 0))
         handler = 0; /* no ping: programs are waited for as before */
     run_helper(handler);

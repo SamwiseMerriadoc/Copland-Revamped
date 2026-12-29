@@ -96,6 +96,65 @@ if(COPLAND_BUILD_TESTS)
     target_include_directories(test_pc_disk_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/copland)
     target_link_libraries(test_pc_disk_host PRIVATE coplandhost)
     add_test(NAME unit_pc_disk_host COMMAND test_pc_disk_host ${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical)
+    # The Block Storage side of it (BSPCPar's volume mark, BSPCVolPar, BSPCVolStore) against a made-up Block
+    # Storage and kernel. Asset-free; the imports are checked when the PEFs are committed as canonical.
+    add_executable(test_pc_volume_plugin_host tests/unit/test_pc_volume_plugin_host.c)
+    target_include_directories(test_pc_volume_plugin_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/copland)
+    target_link_libraries(test_pc_volume_plugin_host PRIVATE copland_pc_volume coplandhost)
+    # The import audit of the three canonical fragments: none may import a write to the medium.
+    add_test(NAME unit_pc_volume_plugin_host
+             COMMAND test_pc_volume_plugin_host ${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical)
+    # B4: reading PC disks and CDs. FAT and ISO 9660 images made by the test, the synthesized HFS volume read
+    # back with libcoplandhost and checked with its checker; damaged and random-damaged images. Asset-free.
+    add_test(NAME unit_pc_tools_create_new
+             COMMAND ${CMAKE_COMMAND} -DMKPCDISK=$<TARGET_FILE:mkpcdisk> -DPCVDUMP=$<TARGET_FILE:pcvdump>
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/create_new_work
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_create_new.cmake)
+    add_executable(test_pc_volume_host tests/unit/test_pc_volume_host.c)
+    target_link_libraries(test_pc_volume_host PRIVATE copland_pc_volume coplandhost)
+    add_test(NAME unit_pc_volume_host COMMAND test_pc_volume_host)
+    set_tests_properties(unit_pc_volume_host PROPERTIES TIMEOUT 600)
+    # The same volumes, byte for byte, from a big-endian build: digests of the native program and of a
+    # freestanding PowerPC one (under qemu-ppc) must be equal.
+    add_executable(pc_volume_digest tests/unit/test_pc_volume_digest.c)
+    target_link_libraries(pc_volume_digest PRIVATE copland_pc_volume)
+    if(MSVC)
+        target_compile_definitions(pc_volume_digest PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME unit_pc_volume_digest COMMAND pc_volume_digest)
+    find_program(COPLAND_PPC_CC NAMES powerpc-linux-gnu-gcc powerpc64-linux-gnu-gcc)
+    find_program(COPLAND_QEMU_PPC NAMES qemu-ppc-static qemu-ppc)
+    if(COPLAND_PPC_CC AND COPLAND_QEMU_PPC)
+        set(pcv_ppc ${CMAKE_CURRENT_BINARY_DIR}/test_pc_volume_digest_ppc)
+        file(GLOB pcv_sources ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/pcdisk/*.c)
+        file(GLOB pcv_headers ${CMAKE_CURRENT_SOURCE_DIR}/source/copland/pcdisk/*.h
+             ${CMAKE_CURRENT_SOURCE_DIR}/tools/host/mkpcdisk/pcfs_*.h)
+        add_custom_command(
+            OUTPUT ${pcv_ppc}
+            COMMAND ${COPLAND_PPC_CC} -m32 -mbig-endian -mcpu=601 -msoft-float -msdata=none -ffreestanding
+                    -fno-pic -fno-tree-loop-distribute-patterns -O2 -std=c99 -Wall -Wextra -Werror
+                    -DUSB_TEST_BARE -nostdlib -static -I${CMAKE_CURRENT_SOURCE_DIR}/include/copland
+                    ${pcv_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_pc_volume_digest.c -o ${pcv_ppc}
+            DEPENDS ${pcv_sources} ${pcv_headers} tests/unit/test_pc_volume_digest.c tests/unit/usb_test_bare.h
+                    tests/unit/pc_volume_test_dev.h include/copland/pc_volume.h include/copland/hfs_name_order.h
+            VERBATIM)
+        add_custom_target(test_pc_volume_digest_ppc_bin ALL DEPENDS ${pcv_ppc})
+        add_test(NAME unit_pc_volume_ppc_bigendian
+                 COMMAND ${CMAKE_COMMAND} -DNATIVE=$<TARGET_FILE:pc_volume_digest> -DQEMU=${COPLAND_QEMU_PPC}
+                         -DPPC=${pcv_ppc} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/pc_volume_compare.cmake)
+        set_tests_properties(unit_pc_volume_ppc_bigendian PROPERTIES TIMEOUT 600)
+    else()
+        message(STATUS "SKIP: the big-endian PC disk test needs a PowerPC cross compiler and qemu-ppc")
+    endif()
+    # Extra checks against other people's tools (mkfs.vfat, mtools, genisoimage, hfsutils) where they are
+    # installed; never a requirement.
+    if(NOT WIN32)
+        add_test(NAME unit_pc_volume_external
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_pc_volume_external.sh
+                         $<TARGET_FILE:pcvdump> ${CMAKE_CURRENT_BINARY_DIR}/pc_volume_external)
+        set_tests_properties(unit_pc_volume_external PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+
     add_executable(test_ramdisk_library_host tests/unit/test_ramdisk_library_host.c
                    source/copland/system/ramdisk_server.c)
     target_include_directories(test_ramdisk_library_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/copland)
@@ -380,6 +439,12 @@ if(COPLAND_BUILD_TESTS)
                              PASS_REGULAR_EXPRESSION "${pr_msg}")
     endforeach()
 
+    # The seven own control panel programs draw the custom icon in their window header (B4 batch 21): each must import the
+    # calls that do it (asset-free; reads config/pef/canonical/*.pef with pefdump).
+    add_test(NAME unit_pef_panel_icon_imports
+             COMMAND ${CMAKE_COMMAND} -DPEFDUMP=$<TARGET_FILE:pefdump> -DDIR=${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/check_pef_icon_imports.cmake)
+
     # stub2h (68K toolchain Phase 2, B4, 2026-12-19): asset-free; synthetic gPack7Stub words, the exact
     # header text, two-dimensional output and the refusals.
     add_executable(test_stub2h tests/unit/test_stub2h.c)
@@ -454,8 +519,32 @@ if(COPLAND_BUILD_TESTS)
     endif()
     add_test(NAME unit_theme_recolor COMMAND test_theme_recolor
              ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img)
+    # The theme checker: each fault and its reason, damage and truncation, and the image's themes as above.
+    add_executable(test_theme_check tests/unit/test_theme_check.c)
+    target_link_libraries(test_theme_check PRIVATE coplandhost)
+    add_test(NAME unit_theme_check COMMAND test_theme_check
+             ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img)
+    # The shared theme file: round trip, line ends, refusals, truncation and damage. Asset-free.
+    add_executable(test_theme_recipe tests/unit/test_theme_recipe.c)
+    add_test(NAME unit_theme_recipe COMMAND test_theme_recipe)
+    # The host tool: a shared theme file gives the bytes its options give; a damaged fork is refused; a base of
+    # another sum only warns. On a synthetic theme, and on the image's "Default Theme" when the golden is there.
+    add_executable(test_themingstudio_tool tests/unit/test_themingstudio_tool.c)
+    target_link_libraries(test_themingstudio_tool PRIVATE coplandhost)
+    add_test(NAME unit_themingstudio_tool
+             COMMAND test_themingstudio_tool $<TARGET_FILE:themingstudio>
+                     ${CMAKE_CURRENT_BINARY_DIR}/themingstudio_tool_test
+                     ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img)
     add_executable(test_theming_studio_host tests/unit/test_theming_studio_host.c)
     add_test(NAME unit_theming_studio_host COMMAND test_theming_studio_host)
+    # Viewer: text conversion and wrapping, the GIF decoder, the checks of pictures, sounds and movies, and mutated
+    # files through every parser. Asset-free.
+    add_executable(test_viewer_host tests/unit/test_viewer_host.c)
+    add_test(NAME unit_viewer_host COMMAND test_viewer_host)
+    # The Finder's "Desktop" file: the program entry and bundle viewer_install writes. Asset-free.
+    add_executable(test_desktop_file_host tests/unit/test_desktop_file_host.c)
+    target_link_libraries(test_desktop_file_host PRIVATE coplandhost)
+    add_test(NAME unit_desktop_file_host COMMAND test_desktop_file_host)
     # Date & Time, Keyboard and Memory: the calendar, the megabytes, the greyed parts. Asset-free.
     add_executable(test_date_time_panel_host tests/unit/test_date_time_panel_host.c)
     add_test(NAME unit_date_time_panel_host COMMAND test_date_time_panel_host)
@@ -470,6 +559,12 @@ if(COPLAND_BUILD_TESTS)
         target_compile_options(test_control_strip_calls PRIVATE -Wno-unused-function)
         add_test(NAME unit_control_strip_calls COMMAND test_control_strip_calls)
     endif()
+    # Numbers: the formats, the preferences file, the bytes of 'itl0' and 'itl4', keys and the window. Asset-free.
+    add_executable(test_euro_fonts_host tests/unit/test_euro_fonts_host.c tools/host/goldenpatch/euro_fonts.c)
+    target_link_libraries(test_euro_fonts_host PRIVATE coplandhost)
+    add_test(NAME unit_euro_fonts_host COMMAND test_euro_fonts_host)
+    add_executable(test_numbers_panel_host tests/unit/test_numbers_panel_host.c)
+    add_test(NAME unit_numbers_panel_host COMMAND test_numbers_panel_host)
     add_executable(test_keyboard_panel_host tests/unit/test_keyboard_panel_host.c)
     add_test(NAME unit_keyboard_panel_host COMMAND test_keyboard_panel_host)
     add_executable(test_memory_panel_host tests/unit/test_memory_panel_host.c)
@@ -498,6 +593,20 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_mkicon_host PRIVATE coplandhost)
     add_test(NAME unit_mkicon_host
              COMMAND test_mkicon_host $<TARGET_FILE:mkicon> ${CMAKE_CURRENT_BINARY_DIR}/mkicon_test)
+    # mkicon's PNG reader, the derived 16 x 16 icons and --list; and the contributed pictures: their SHA-256,
+    # the resources made from them, and that tools/host/goldenpatch/panel_icons_data.h (compiled into goldenpatch) is
+    # what mkicon --list makes from them now. Asset-free.
+    # About This Macintosh layout (B4 batch 21): pure layout rules + stage constants, asset-free
+    add_executable(test_goldenpatch_about_layout tests/unit/test_goldenpatch_about_layout.c)
+    add_test(NAME unit_goldenpatch_about_layout COMMAND test_goldenpatch_about_layout)
+    add_executable(test_mkicon_png tests/unit/test_mkicon_png.c tools/host/mkicon/png_read.c)
+    target_include_directories(test_mkicon_png PRIVATE tools/host/mkicon)
+    target_link_libraries(test_mkicon_png PRIVATE coplandhost)
+    add_dependencies(test_mkicon_png mkicon)
+    add_test(NAME unit_mkicon_png
+             COMMAND test_mkicon_png $<TARGET_FILE:mkicon> ${CMAKE_CURRENT_BINARY_DIR}/mkicon_png_test
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/host/goldenpatch/contributed_icons
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/host/goldenpatch/panel_icons_data.h)
     # Start library: parameter RAM and Open Firmware's "boot-device" against a fake NVRAM family. Asset-free.
     add_executable(test_start_library_host tests/unit/test_start_library_host.c)
     target_include_directories(test_start_library_host PRIVATE include/copland)
@@ -511,6 +620,8 @@ if(COPLAND_BUILD_TESTS)
     add_test(NAME unit_panel_settings_host COMMAND test_panel_settings_host)
     add_executable(test_shutdown_helper_host tests/unit/test_shutdown_helper_host.c)
     add_test(NAME unit_shutdown_helper_host COMMAND test_shutdown_helper_host)
+    add_executable(test_finder_watch_host tests/unit/test_finder_watch_host.c)
+    add_test(NAME unit_finder_watch_host COMMAND test_finder_watch_host)
     add_executable(test_sleep_helper_host tests/unit/test_sleep_helper_host.c)
     target_include_directories(test_sleep_helper_host PRIVATE include/copland)
     add_test(NAME unit_sleep_helper_host COMMAND test_sleep_helper_host)
@@ -575,8 +686,13 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (614148d1… = sha256sum,
-    # the pm7500 golden of B4 batch 20); before it 2ab0ba5c…, kept as *.pre_b4b20.img, the golden of B4 batch 19, promoted 2026-12-25 (USB family, F-72, F-74 to F-77, the
+    # at configure time; on this machine it runs against the tracked golden (12c26ea5… = sha256sum, the pm7500 image
+    # of the assembled B4 batch 21 candidate with every merged branch, not promoted); before it 25b9469e…,
+    # the pm7500 image of the assembled B4 batch 21 candidate with finder_about_layout (the About This Macintosh window; before it e9c0feb1…, without it), panel_icons_install, the placeholder program that
+    # draws the custom icon and the five panel programs that do (header picture), not promoted; the check fails until that image is the golden in assets/); before it
+    # de253cef…, the same with an Apple Menu Options program that did not load the icon; before it c2491913…, without the five panel programs; before that fc3cf03f…, without the icons (6a686c6d… had the
+    # operation but still the old placeholder program);
+    # before it 614148d1…, the pm7500 golden of B4 batch 20; before it 2ab0ba5c…, kept as *.pre_b4b20.img, the golden of B4 batch 19, promoted 2026-12-25 (USB family, F-72, F-74 to F-77, the
     # settings work, IMA 4:1 recording); before it 3ca09ba8…, kept as *.pre_b4b19.img, the golden of B4 batch 18 (the
     # Apple menu's "Control Panels" submenu and folder aliases as submenus, the scroll arrow
     # of long menus, "Appearance" and "Map", the recording window, F-71, 2026-12-24); the previous pins start with 252dffd0…, kept as
@@ -604,7 +720,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         614148d1aea260de2aa010725b35cbf7ac7c508b89562afd2a439a843605aa72)
+                         12c26ea557fb068023a9f4b851a1f843b75cd70e2ab9686f2a4e98c8cc82744f)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not
@@ -648,11 +764,13 @@ if(COPLAND_BUILD_TESTS)
     add_executable(test_goldenpatch_rsrc_guard
                  tests/unit/test_goldenpatch_rsrc_guard.c
                  tools/host/goldenpatch/stage4b.c
+                 tools/host/goldenpatch/euro_fonts.c
                  tools/host/goldenpatch/hfs_hcopy.c)
     target_compile_definitions(test_goldenpatch_rsrc_guard PRIVATE GOLDENPATCH_RSRC_TEST
         GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
-        GOLDENPATCH_TEST_HFSCHECK="$<TARGET_FILE:hfscheck>")
-    add_dependencies(test_goldenpatch_rsrc_guard hfscheck)
+        GOLDENPATCH_TEST_HFSCHECK="$<TARGET_FILE:hfscheck>"
+        GOLDENPATCH_TEST_THEMINGSTUDIO="$<TARGET_FILE:themingstudio>")
+    add_dependencies(test_goldenpatch_rsrc_guard hfscheck themingstudio)
     target_link_libraries(test_goldenpatch_rsrc_guard PRIVATE coplandhost)
     if(GP_QUICKTIME_LIB)
         target_compile_definitions(test_goldenpatch_rsrc_guard PRIVATE
@@ -663,11 +781,25 @@ if(COPLAND_BUILD_TESTS)
     add_executable(test_goldenpatch_hfs_limits
                  tests/unit/test_goldenpatch_hfs_limits.c
                  tools/host/goldenpatch/stage4b.c
+                 tools/host/goldenpatch/euro_fonts.c
                  tools/host/goldenpatch/hfs_hcopy.c)
     target_compile_definitions(test_goldenpatch_hfs_limits PRIVATE GOLDENPATCH_RSRC_TEST
         GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(test_goldenpatch_hfs_limits PRIVATE coplandhost)
     target_include_directories(test_goldenpatch_hfs_limits PRIVATE tools/host/goldenpatch "${RDL_GEN_DIR}")
+    # goldenpatch panel_icons_install (B4 batch 21): the contributed control panel icons, on a synthetic volume. Asset-free;
+    # the test starts a child process for each case (a refusal ends through ch_die).
+    add_executable(test_goldenpatch_panel_icons
+                 tests/unit/test_goldenpatch_panel_icons.c
+                 tools/host/goldenpatch/stage4b.c
+                 tools/host/goldenpatch/euro_fonts.c
+                 tools/host/goldenpatch/hfs_hcopy.c)
+    target_compile_definitions(test_goldenpatch_panel_icons PRIVATE GOLDENPATCH_RSRC_TEST
+        GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(test_goldenpatch_panel_icons PRIVATE coplandhost)
+    target_include_directories(test_goldenpatch_panel_icons PRIVATE tools/host/goldenpatch "${RDL_GEN_DIR}")
+    add_test(NAME unit_goldenpatch_panel_icons
+             COMMAND test_goldenpatch_panel_icons ${CMAKE_CURRENT_BINARY_DIR}/goldenpatch_panel_icons)
     foreach(gp_case patch_ok limit_rules protect_rules second_run wrong_hash wrong_result wrong_site wrong_context)
         add_test(NAME unit_goldenpatch_hfs_limits_${gp_case}
                  COMMAND test_goldenpatch_hfs_limits --child ${gp_case})
@@ -761,6 +893,26 @@ if(COPLAND_BUILD_TESTS)
         sysmenu_wrong_hash
         sysmenu_has_menu
         sysmenu_too_big
+        sysname_wrong_hash
+        sysname_wrong_str
+        sysname_no_str
+        sysname_two_str
+        sysname_too_big
+        sysname_already
+        sysname_dirty_slack
+        about_wrong_hash
+        about_no_view
+        about_two_views
+        about_no_list
+        about_list_inset_wrong
+        about_already
+        about_name_too_wide
+        about_name_non_ascii
+        about_empty_credit
+        about_credit_too_wide
+        about_credit_non_ascii
+        about_nine_credits
+        about_dirty_slack
         mapbody_wrong_hash
         mapbody_wrong_stwu
         mapbody_wrong_this
@@ -834,6 +986,11 @@ if(COPLAND_BUILD_TESTS)
         tharrow_no_tdat
         tharrow_no_room tharrow_exact_no_room
         tharrow_twice
+        trial_wrong_hash
+        trial_wrong_first
+        trial_wrong_last
+        trial_wrong_result
+        trial_twice
         framerings_wrong_hash
         framerings_wrong_first
         framerings_wrong_last
@@ -987,6 +1144,9 @@ if(COPLAND_BUILD_TESTS)
         aeresend_wrong_hash
         aeresend_wrong_word
         aeresend_wrong_result
+        synlock_wrong_hash
+        synlock_wrong_word
+        synlock_wrong_result
         gxclip_wrong_hash
         gxclip_wrong_word
         gxclip_wrong_result
@@ -1133,19 +1293,19 @@ if(COPLAND_BUILD_TESTS)
                 plinst_twice plinst_wrong_pef plinst_clash plinst_no_room
                 smallinst_twice smallinst_wrong_pef smallinst_no_room
                 amalias_no_room amalias_no_panels
-                oldpanel_no_ours palunlock_real_twice b20inst_twice b20inst_wrong_pef b20inst_changed b20inst_no_placeholder cstrip_lib_twice cstrip_twice cstrip_lib_wrong_pef cstrip_wrong_pef cstrip_wrong_module cstrip_no_library cstrip_foreign_panel cstrip_no_room aminst_twice aminst_not_placeholder aminst_wrong_pef aminst_no_room aminst_no_panels
+                oldpanel_no_ours palunlock_real_twice b20inst_twice b20inst_wrong_pef b20inst_changed b20inst_no_placeholder cstrip_lib_twice cstrip_twice cstrip_lib_wrong_pef cstrip_wrong_pef cstrip_wrong_module cstrip_no_library cstrip_foreign_panel cstrip_no_room aminst_twice aminst_not_placeholder aminst_wrong_pef aminst_no_room aminst_no_panels numinst_twice numinst_wrong_pef numinst_no_placeholder
                         soundinst_unpatched sfoutput_without_soundfpi sbvolume_without_soundfpi
                         shutinst_twice shutinst_wrong_pef shutfnd_no_helper diskrest_no_power diskrest_unknown
                         diskrest_wrong_pef diskrest_no_dir diskrest_part diskrest_no_room
                         sleepinst_twice sleepinst_wrong_pef sleepfnd_no_helper
                         usbinst_twice usbinst_wrong_pef usbinst_no_dir
                         startinst_twice startinst_wrong_pef warninst_twice warninst_wrong_pef navdocs_unpatched
-                        navdocs_twice nvreply_twice bsx_no_dir bsx_wrong_pef bsx_wrong_last_pef bsx_other_file bsx_part bsx_no_room bsx_startup sdpanelinst_twice sdpanelinst_wrong_pef sdpanelinst_no_library runop_unknown themeinst_twice themeinst_wrong_pef themeinst_no_repair)
+                        navdocs_twice nvreply_twice bsx_no_dir bsx_wrong_pef bsx_wrong_last_pef bsx_other_file bsx_part bsx_no_room bsx_startup pv_no_dir pv_wrong_pef pv_wrong_par_pef pv_missing pv_wrong_old pv_other_file pv_part pv_no_room pv_no_extras sdpanelinst_twice sdpanelinst_wrong_pef sdpanelinst_no_library runop_unknown themeinst_twice themeinst_wrong_pef themeinst_no_repair copper_twice copper_wrong_input copper_no_room viewerinst_twice viewerinst_wrong_pef viewerinst_damaged viewerinst_pieces viewerinst_full)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
             set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
         endforeach()
-        foreach(gp_case powerinst_ok panelinst_ok energyinst_ok plinst_ok smallinst_ok amalias_ok amalias_again amalias_user_folder oldpanel_ok oldpanel_twice oldpanel_changed palunlock_real_ok shutinst_ok usbinst_ok startinst_ok warninst_ok navdocs_real_ok navdocs_paths nvreply_real_ok sleepinst_ok diskrest_ok diskrest_twice b20inst_ok cstrip_ok cstrip_no_placeholders aminst_ok aminst_no_placeholder bsx_ok bsx_twice sdpanelinst_ok themeinst_ok)
+        foreach(gp_case powerinst_ok panelinst_ok energyinst_ok plinst_ok smallinst_ok amalias_ok amalias_again amalias_user_folder oldpanel_ok oldpanel_twice oldpanel_changed palunlock_real_ok shutinst_ok usbinst_ok startinst_ok warninst_ok navdocs_real_ok navdocs_paths nvreply_real_ok sleepinst_ok diskrest_ok diskrest_twice b20inst_ok cstrip_ok cstrip_no_placeholders aminst_ok aminst_no_placeholder bsx_ok bsx_twice pv_ok pv_upgrade pv_twice sdpanelinst_ok themeinst_ok copper_real_ok viewerinst_ok viewerinst_no_desktop viewerinst_user_no_desktop viewerinst_user_damaged viewerinst_user_pieces viewerinst_user_full numinst_ok)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
         endforeach()
@@ -1171,6 +1331,19 @@ if(COPLAND_BUILD_TESTS)
         foreach(gp_case fres_wrong_hash fres_wrong_word fres_wrong_callee fres_wrong_result fres_twice
                          apmenu_wrong_hash apmenu_wrong_context apmenu_wrong_site
                          fsub_wrong_hash fsub_wrong_word fsub_wrong_callee fsub_wrong_result fsub_twice)
+            add_test(NAME unit_goldenpatch_rsrc_${gp_case}
+                     COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
+            set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
+        endforeach()
+    endif()
+    # finder_dead_port_restore (F-83): the caves are run asset-free; the rest needs the Finder's data fork after
+    # finder_recent_items.
+    add_test(NAME unit_goldenpatch_rsrc_deadport_caves COMMAND test_goldenpatch_rsrc_guard --child deadport_caves)
+    add_test(NAME unit_goldenpatch_rsrc_deadport_edges COMMAND test_goldenpatch_rsrc_guard --child deadport_edges)
+    add_test(NAME unit_goldenpatch_rsrc_deadport_real_ok COMMAND test_goldenpatch_rsrc_guard --child deadport_real_ok)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build/x1r/Finder_recent_out.data")
+        foreach(gp_case deadport_wrong_hash deadport_wrong_word deadport_wrong_context deadport_wrong_result
+                         deadport_twice)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
             set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
@@ -1240,7 +1413,7 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
              COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
-    foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length tharrow_real_ok tharrow_v1_unregistered treelinks_patch_ok treelinks_tree lastclick_twice lastclick_patch_ok lastclick_glue lastclick_real_ok structres_patch_ok structres_real_ok rsrcren_patch_ok rsrcren_rules rsrcren_real_ok rsrcmap_patch_ok rsrcmap_rules rsrcmap_real_ok growfork_ok celllen_twice celllen_patch_ok celllen_real_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok setsyncs_patch_ok setsyncs_real_ok itemtitle_patch_ok itemtitle_real_ok aeresend_patch_ok aeresend_real_ok gxclip_patch_ok gxclip_cave gxclip_real_ok gxdepth_patch_ok gxdepth_real_ok nvdirect_patch_ok nvdirect_real_ok sfoutput_patch_ok sfoutput_real_ok sbvolume_real_ok asyncrec_patch_ok asyncrec_real_ok dispprefs_patch_ok dispprefs_real_ok qdtext_real_ok themebw_patch_ok themebw_zero_tail themebw_real_ok framerings_patch_ok framerings_real_ok cliprow_patch_ok cliprow_real_ok qd1632_patch_ok qd1632_real_ok shutfnd_real_ok sleepfnd_real_ok gcbat_patch_ok gcbat_real_ok alcnt_twice alcnt_patch_ok alcnt_real_ok complist_twice complist_patch_ok complist_real_ok sndshared_twice sndshared_patch_ok sndshared_routine sndshared_callback sndshared_real_ok sndrate_twice sndrate_patch_ok sndrate_route sndrate_real_ok hfsum_patch_ok hfsum_rules hfsum_real_ok aedml_patch_ok aedml_real_ok hfsgd_patch_ok hfsgd_marked_ok hfsgd_rules hfsgd_marked_rules hfsgd_real_ok indev_code indev_real_ok fsrr_real_ok hfsgc_stream hfsgc_mapped hfsgc_marked indev_return_real sbinput_real_ok fsub_open_flow apmenu_ok palunlock_patch_ok palunlock_branch_words compmoved_patch_ok compmoved_real_ok compinst_twice compinst_patch_ok stclose_patch_ok stclose_window_ok stclose_real_ok eppcsrv_rules adbsrv_rules eppcsrv_real_ok adbsrv_real_ok eppcsrv_strings eppcsrv_notify eppcsrv_sel1 adbsrv_group sfchk_patch_ok sfchk_rules sfchk_real_ok nvrq_patch_ok nvrq_accept nvrq_read_copy nvrq_queued nvrq_copy nvrq_nomem nvrq_real_ok dmq_patch_ok dmq_accept dmq_admin dmq_unit dmq_entry dmq_reply dmq_real_ok psrv_patch_ok psrv_rules psrv_real_ok fsd_patch_ok fsd_real_ok indevchk_patch_ok indevchk_rules indevchk_real_ok fmcchk_patch_ok fmcchk_rules fmcchk_real_ok hfsbnd_patch_ok hfsbnd_rules hfsbnd_real_ok)
+    foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length tharrow_real_ok tharrow_v1_unregistered treelinks_patch_ok treelinks_tree lastclick_twice lastclick_patch_ok lastclick_glue lastclick_real_ok structres_patch_ok structres_real_ok rsrcren_patch_ok rsrcren_rules rsrcren_real_ok rsrcmap_patch_ok rsrcmap_rules rsrcmap_real_ok growfork_ok celllen_twice celllen_patch_ok celllen_real_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok sysname_ok sysname_exact_end eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok setsyncs_patch_ok setsyncs_real_ok itemtitle_patch_ok itemtitle_real_ok aeresend_patch_ok aeresend_real_ok synlock_patch_ok synlock_real_ok gxclip_patch_ok gxclip_cave gxclip_real_ok gxdepth_patch_ok gxdepth_real_ok nvdirect_patch_ok nvdirect_real_ok sfoutput_patch_ok sfoutput_real_ok sbvolume_real_ok asyncrec_patch_ok asyncrec_real_ok dispprefs_patch_ok dispprefs_real_ok qdtext_real_ok themebw_patch_ok themebw_zero_tail themebw_real_ok trial_patch_ok trial_counts trial_real_ok framerings_patch_ok framerings_real_ok cliprow_patch_ok cliprow_real_ok qd1632_patch_ok qd1632_real_ok shutfnd_real_ok sleepfnd_real_ok gcbat_patch_ok gcbat_real_ok alcnt_twice alcnt_patch_ok alcnt_real_ok complist_twice complist_patch_ok complist_real_ok sndshared_twice sndshared_patch_ok sndshared_routine sndshared_callback sndshared_real_ok sndrate_twice sndrate_patch_ok sndrate_route sndrate_real_ok hfsum_patch_ok hfsum_rules hfsum_real_ok aedml_patch_ok aedml_real_ok hfsgd_patch_ok hfsgd_marked_ok hfsgd_rules hfsgd_marked_rules hfsgd_real_ok indev_code indev_real_ok fsrr_real_ok hfsgc_stream hfsgc_mapped hfsgc_marked indev_return_real sbinput_real_ok fsub_open_flow apmenu_ok palunlock_patch_ok palunlock_branch_words compmoved_patch_ok compmoved_real_ok compinst_twice compinst_patch_ok stclose_patch_ok stclose_window_ok stclose_real_ok eppcsrv_rules adbsrv_rules eppcsrv_real_ok adbsrv_real_ok eppcsrv_strings eppcsrv_notify eppcsrv_sel1 adbsrv_group sfchk_patch_ok sfchk_rules sfchk_real_ok nvrq_patch_ok nvrq_accept nvrq_read_copy nvrq_queued nvrq_copy nvrq_nomem nvrq_real_ok dmq_patch_ok dmq_accept dmq_admin dmq_unit dmq_entry dmq_reply dmq_real_ok psrv_patch_ok psrv_rules psrv_real_ok fsd_patch_ok fsd_real_ok indevchk_patch_ok indevchk_rules indevchk_real_ok fmcchk_patch_ok fmcchk_rules fmcchk_real_ok hfsbnd_patch_ok hfsbnd_rules hfsbnd_real_ok about_ok about_ok_grow about_ok_table about_ok_three about_ok_eight)
         add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
     endforeach()
@@ -1268,6 +1441,7 @@ if(COPLAND_BUILD_TESTS)
         add_executable(test_goldenpatch_moved_file
                      tests/unit/test_goldenpatch_moved_file.c
                      tools/host/goldenpatch/stage4b.c
+                     tools/host/goldenpatch/euro_fonts.c
                      tools/host/goldenpatch/b2s_apply.c
                      tools/host/goldenpatch/golden_b2s.c
                      tools/host/goldenpatch/golden_prepatches.c
@@ -1355,6 +1529,7 @@ if(COPLAND_BUILD_TESTS)
         add_executable(test_goldenpatch_hfs_exchange
                        tests/unit/test_goldenpatch_hfs_exchange.c
                        tools/host/goldenpatch/stage4b.c
+                       tools/host/goldenpatch/euro_fonts.c
                        tools/host/goldenpatch/hfs_hcopy.c)
         target_compile_definitions(test_goldenpatch_hfs_exchange PRIVATE GOLDENPATCH_RSRC_TEST
             GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")

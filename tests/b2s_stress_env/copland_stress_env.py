@@ -450,6 +450,16 @@ def decode_0451_message(pay: bytes) -> str:
     return " ".join(cleaned.split())
 
 
+SCREEN_SIZE = (640, 480)   # the guest screen of every machine here
+
+
+def check_pointer_target(x: int, y: int, screen: tuple[int, int] = SCREEN_SIZE) -> None:
+    """A pointer target off the screen is an error in the test's script: the window would clamp it silently and
+    the click or drag would land somewhere else."""
+    if not (0 <= x < screen[0] and 0 <= y < screen[1]):
+        raise ValueError(f"pointer target ({x},{y}) is outside the screen 0..{screen[0] - 1} x 0..{screen[1] - 1}")
+
+
 def analyze_framebuffer(png_path: Path) -> dict[str, Any]:
     """Classify a captured Copland framebuffer PNG for pre-LLNub halts (Sad Picasso Mac,
     black screen, missing Platinum menu bar) and compute a deterministic frame hash for
@@ -1441,6 +1451,7 @@ class CoplandStressSession:
         return bytes(buf)
 
     def move_to(self, tx: int, ty: int, step: int = 4) -> None:
+        check_pointer_target(tx, ty)
         if not self.wid:
             return
         cx, cy = self.cur_x, self.cur_y
@@ -1522,6 +1533,7 @@ class CoplandStressSession:
         """Closed-loop pointer placement: the guest cursor drifts from the host pointer (Mac OS
         mouse acceleration; observed ~(+15, +23) px on pmg3dt), so open-loop move_to() misses
         small targets such as menu titles. Returns True when within `tol` pixels."""
+        check_pointer_target(tx, ty)
         if not self.wid:
             return False
         self.move_to(tx, ty)
@@ -1594,6 +1606,7 @@ class CoplandStressSession:
     def menu_select(self, title_x: int, item_y: int, hold_sec: float = 0.8) -> bool:
         """Pull down the menu whose title is at (title_x, 10) and release on the item at item_y,
         using closed-loop placement on the title and slow vertical steps inside the menu."""
+        check_pointer_target(title_x, item_y)
         ok = self.seek_pointer(title_x, 10)
         xdo(self.cfg.display, "mousedown", "1")
         self.drain(0.6, handle_llnub=True)
@@ -1604,6 +1617,8 @@ class CoplandStressSession:
         return ok
 
     def drag_menu(self, x1: int, y1: int, x2: int, y2: int, hold_sec: float = 0.8) -> None:
+        check_pointer_target(x1, y1)
+        check_pointer_target(x2, y2)   # before the button goes down
         self.move_to(x1, y1)
         xdo(self.cfg.display, "mousedown", "1")
         self.drain(0.8, handle_llnub=True)

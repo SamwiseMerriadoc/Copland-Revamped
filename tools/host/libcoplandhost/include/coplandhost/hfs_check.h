@@ -14,10 +14,9 @@
  * folder counts, the extents-overflow records); the volume bitmap against the claimed blocks and
  * drFreeBks.
  *
- * Catalog key order: parent ID, then the name compared byte by byte after upper-casing (ASCII and
- * the Mac Roman accented lower-case letters). Where the deciding byte is a Mac Roman high byte the
- * Apple table (which puts accents next to their base letters) is not reproduced, so a pair that
- * differs there is accepted in either order.
+ * Catalog key order: parent ID, then the name compared byte by byte with the weights of
+ * include/copland/hfs_name_order.h (case folded, accents next to their base letters). Where the deciding
+ * byte is a Mac Roman high byte a pair is accepted in either order, as before that table was here.
  *
  * Not a problem, only a note: file records with a nonzero filStBlk/filRStBlk (what fsck.hfs used
  * to complain about; ch_hfs_clear_start_blocks() clears them).

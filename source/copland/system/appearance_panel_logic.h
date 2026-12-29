@@ -52,6 +52,10 @@ enum {
 #define AP_DISCLAIMER "The greyed parts are nonfunctional placeholder prototypes."
 /* Shown while the chosen theme is not the one in use. */
 #define AP_RESTART "The new theme requires a restart."
+/* In the same place, after a click on a theme that was not chosen. */
+#define AP_DAMAGED "This theme is damaged and cannot be used."
+#define AP_NO_MEMORY "There is not enough memory."
+#define AP_UNREADABLE "The theme could not be read."
 typedef struct {
     uint8_t names[kApMaxThemes][kSpNameBytes + 1]; /* Pascal strings */
     uint16_t order[kApMaxThemes];

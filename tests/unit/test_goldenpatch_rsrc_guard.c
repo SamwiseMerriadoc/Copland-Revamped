@@ -50,6 +50,7 @@
 # define fd_fileno(f) fileno(f)
 #endif
 
+#include "../../source/copland/system/viewer_name.h"
 #include "coplandhost/hfs_write.h"
 #include "coplandhost/rsrc.h"
 #include "coplandhost/sha256.h"
@@ -1599,6 +1600,796 @@ static void case_sysmenu_ok(void)
             return;
         }
     g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ system_machine_names
+ * A synthetic System resource fork (three old resources plus STR# -16395 with the known one-item list) gets
+ * the 510-item machine-name list as a NEW resource data block; the old 19 bytes stay as dead data. The
+ * expected names are typed in here, apart from the table in stage4b.c. */
+static const uint8_t sn_old[19] = { 0x00, 0x01, 0x10, 'M', 'o', 'd', 'e', 'r', 'n', ' ',
+                                    'M',  'a',  'c',  'i', 'n', 't', 'o', 's', 'h' };
+static const uint8_t sn_other[] = { 0x00, 0x02, 0x01, 'A', 0x01, 'B' };
+
+/* variant 0: as the real System; 1: STR# -16395 holds something else; 2: no STR# -16395; 3: STR# -16395 twice */
+static size_t sn_build(uint8_t **buf, size_t slack, int variant)
+{
+    static const uint8_t other_str[] = { 0x00, 0x01, 0x03, 'a', 'b', 'c' };
+    tf_res r[5] = { { { 'S', 'T', 'R', ' ' }, 128, sm_p1, sizeof sm_p1 },
+                    { { 'S', 'T', 'R', '#' }, 200, sn_other, sizeof sn_other },
+                    { { 'S', 'T', 'R', '#' }, -16395, sn_old, sizeof sn_old },
+                    { { 'c', 'u', 'r', 's' }, -4000, sm_p3, sizeof sm_p3 },
+                    { { 'S', 'T', 'R', '#' }, -16395, sn_old, sizeof sn_old } };
+    size_t n = 4;
+    if (variant == 1)
+        r[2].payload = other_str, r[2].plen = sizeof other_str;
+    if (variant == 2)
+        r[2].id = -16394;
+    if (variant == 3)
+        n = 5;
+    return build_fork(r, n, slack, buf);
+}
+
+/* item `item` (1-based) of an STR# body: returns its length (0 = empty) or -1 when the list is damaged */
+static long sn_item(const uint8_t *d, size_t n, unsigned item, const uint8_t **text)
+{
+    size_t pos = 2;
+    unsigned i;
+    if (n < 2)
+        return -1;
+    for (i = 1; i <= item; i++) {
+        if (pos >= n)
+            return -1;
+        if (i == item) {
+            if (pos + 1 + d[pos] > n)
+                return -1;
+            *text = d + pos + 1;
+            return (long)d[pos];
+        }
+        pos += 1u + d[pos];
+    }
+    return -1;
+}
+
+static int sn_is(const uint8_t *d, size_t n, unsigned item, const char *want)
+{
+    const uint8_t *t = NULL;
+    long len = sn_item(d, n, item, &t);
+    return len == (long)strlen(want) && (len == 0 || memcmp(t, want, (size_t)len) == 0);
+}
+
+static void case_sysname_wrong_hash(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 1000, 0);
+    ch_buf out;
+    ch_stage4b_test_system_machine_names(f, n, NULL, &out);
+    g_hook_returned = 1;
+}
+
+static void case_sysname_wrong_str(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 1000, 1);
+    char sha[65];
+    ch_buf out;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_sysname_no_str(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 1000, 2);
+    char sha[65];
+    ch_buf out;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_sysname_two_str(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 1000, 3);
+    char sha[65];
+    ch_buf out;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* 804 B of growth, 500 B of slack: refused, the fork's length is not allowed to change. */
+static void case_sysname_too_big(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 500, 0);
+    char sha[65];
+    ch_buf out;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    g_hook_returned = 1;
+}
+
+/* no slack at all, as in the release's System file: the fork grows by the appended resource and nothing else */
+static void case_sysname_exact_end(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 0, 0), dn;
+    char sha[65];
+    ch_buf out;
+    const uint8_t *d;
+
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    if (out.len != n + 804u || ch_rsrc_get(out.p, out.len, "STR#", -16395, &d, &dn) != 1 || dn != 800 ||
+        ch_rd32(out.p + 4) + ch_rd32(out.p + 12) != out.len) {
+        fprintf(stderr, "sysname_exact_end: the grown fork is wrong (%lu -> %lu)\n", (unsigned long)n,
+                (unsigned long)out.len);
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* the second run is on the first run's output (its own hash as the pin): refused with its own message */
+static void case_sysname_already(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 1000, 0);
+    char sha[65];
+    ch_buf out, again;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    ch_sha256_hex(out.p, out.len, sha);
+    ch_stage4b_test_system_machine_names(out.p, out.len, sha, &again);
+    g_hook_returned = 1;
+}
+
+/* one byte in the slack: refused */
+static void case_sysname_dirty_slack(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 1000, 0);
+    char sha[65];
+    ch_buf out;
+    f[n - 1] = 1;
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    g_hook_returned = 1;
+}
+
+static void case_sysname_ok(void)
+{
+    uint8_t *f;
+    size_t n = sn_build(&f, 1000, 0), i, mlen, changed_ref_bytes = 0;
+    char sha[65];
+    ch_buf out;
+    const uint8_t *d, *od;
+    size_t dn, odn;
+    uint32_t doff, moff, mo_new, ro = 0, nt, tl;
+    unsigned it;
+    static const struct { const char *t; int id; const uint8_t *p; size_t n; } old[3] = {
+        { "STR ", 128, sm_p1, sizeof sm_p1 }, { "STR#", 200, sn_other, sizeof sn_other },
+        { "curs", -4000, sm_p3, sizeof sm_p3 }
+    };
+
+    ch_sha256_hex(f, n, sha);
+    ch_stage4b_test_system_machine_names(f, n, sha, &out);
+    if (out.len != n) {
+        fprintf(stderr, "sysname_ok: the fork length changed (%lu -> %lu)\n", (unsigned long)n,
+                (unsigned long)out.len);
+        return;
+    }
+    /* the other resources, found through the REAL parser, are the same */
+    for (i = 0; i < 3; i++) {
+        if (ch_rsrc_get(out.p, out.len, old[i].t, (int16_t)old[i].id, &d, &dn) != 1 || dn != old[i].n ||
+            memcmp(d, old[i].p, dn) != 0) {
+            fprintf(stderr, "sysname_ok: old resource %lu changed\n", (unsigned long)i);
+            return;
+        }
+    }
+    /* STR# -16395: 510 items, found through the real parser */
+    if (ch_rsrc_get(out.p, out.len, "STR#", -16395, &d, &dn) != 1 || dn != 800 || d[0] != 0x01 || d[1] != 0xFE) {
+        fprintf(stderr, "sysname_ok: STR# -16395 is not a 510-item list of 800 bytes (%lu)\n", (unsigned long)dn);
+        return;
+    }
+    if (ch_rsrc_count(out.p, out.len, "STR#", NULL) != 2) {
+        fprintf(stderr, "sysname_ok: the number of STR# resources changed\n");
+        return;
+    }
+    {
+        static const struct { unsigned item; const char *text; } want[] = {
+            { 1, "Modern Macintosh" }, { 40, "Power Macintosh 8100/110" }, { 47, "Power Macintosh 7100/80" },
+            { 55, "Power Macintosh 8100/100" }, { 65, "Power Macintosh 8100/80" }, { 67, "Power Macintosh 9500" },
+            { 68, "Power Macintosh 7500/100" }, { 69, "Power Macintosh 8500" }, { 75, "Power Macintosh 6100/60" },
+            { 100, "Power Macintosh 6100/66" }, { 108, "Power Macintosh 7200 Series" },
+            { 112, "Power Macintosh 7100/66" }, { 510, "Power Macintosh G3" }
+        };
+        size_t w;
+        for (it = 1; it <= 510; it++) {
+            const char *text = "";
+            for (w = 0; w < sizeof want / sizeof want[0]; w++)
+                if (want[w].item == it)
+                    text = want[w].text;
+            if (!sn_is(d, dn, it, text)) {
+                fprintf(stderr, "sysname_ok: item %u is wrong\n", it);
+                return;
+            }
+        }
+    }
+    {
+        const uint8_t *t;
+        if (sn_item(d, dn, 511, &t) != -1 || sn_item(d, dn, 510, &t) < 0 ||
+            (size_t)(t + (size_t)sn_item(d, dn, 510, &t) - d) != dn) {
+            fprintf(stderr, "sysname_ok: the list does not end after item 510\n");
+            return;
+        }
+    }
+    /* header: data grew by 804 (the 4-byte length included), map the same size, moved behind the new data */
+    doff = get32(f);
+    moff = get32(f + 4);
+    mlen = get32(f + 12);
+    mo_new = get32(out.p + 4);
+    if (get32(out.p) != doff || get32(out.p + 8) != get32(f + 8) + 804 || get32(out.p + 12) != mlen ||
+        mo_new != moff + 804 || memcmp(out.p, out.p + mo_new, 16) != 0) {
+        fprintf(stderr, "sysname_ok: fork header or the map's header copy is wrong\n");
+        return;
+    }
+    /* everything before the old map is the same, byte for byte; the 19 old bytes are still there */
+    if (memcmp(out.p + 16, f + 16, moff - 16) != 0) {
+        fprintf(stderr, "sysname_ok: the old data section changed\n");
+        return;
+    }
+    if (ch_rsrc_get(f, n, "STR#", -16395, &od, &odn) != 1 || odn != 19 || memcmp(od, sn_old, 19) != 0) {
+        fprintf(stderr, "sysname_ok: test setup: the old list is not there\n");
+        return;
+    }
+    /* the new map differs from the old one in the header copy and in ONE reference's 4-byte offset field */
+    tl = (uint32_t)((f[moff + 24] << 8) | f[moff + 25]);
+    nt = (uint32_t)((f[moff + tl] << 8) | f[moff + tl + 1]) + 1;
+    for (i = 0; i < nt; i++) {
+        const uint8_t *te = f + moff + tl + 2 + 8 * i;
+        uint32_t cnt = (uint32_t)((te[4] << 8) | te[5]) + 1, k, base = tl + (uint32_t)((te[6] << 8) | te[7]);
+        for (k = 0; k < cnt; k++) {
+            const uint8_t *re = f + moff + base + 12 * k;
+            if (memcmp(te, "STR#", 4) == 0 && (int16_t)((re[0] << 8) | re[1]) == -16395)
+                ro = base + 12 * (uint32_t)k;
+        }
+    }
+    if (ro == 0) {
+        fprintf(stderr, "sysname_ok: test setup: no reference for STR# -16395\n");
+        return;
+    }
+    for (i = 16; i < mlen; i++) {
+        if (f[moff + i] != out.p[mo_new + i]) {
+            if (i < (size_t)ro + 5 || i > (size_t)ro + 7) {
+                fprintf(stderr, "sysname_ok: map byte %lu changed\n", (unsigned long)i);
+                return;
+            }
+            changed_ref_bytes++;
+        }
+    }
+    if (changed_ref_bytes == 0 || get32(out.p + mo_new + ro + 4) != ((0x20u << 24) | (moff - doff)) ||
+        out.p[mo_new + ro + 4] != f[moff + ro + 4]) {
+        fprintf(stderr, "sysname_ok: the reference of STR# -16395 does not point at the new data\n");
+        return;
+    }
+    for (i = mo_new + mlen; i < out.len; i++)
+        if (out.p[i] != 0) {
+            fprintf(stderr, "sysname_ok: slack after the map is not zero\n");
+            return;
+        }
+    g_hook_returned = 1;
+}
+
+/* ------------------------------------------------------------------ finder_about_layout
+ * A synthetic Finder resource fork: 'fvew' 4000 and 4001 built here from numbers (header rectangles at 0x04, 0x1A and
+ * the window's at 0x24, count word at 0x28, then items: rectangle + 8 zero bytes + id + 0 + kind, then body), plus an
+ * 'STR ' resource. The expected result is typed out below, apart from the code in stage4b.c: the item list of each
+ * view (top, left, text) is compared with what the layout says in the window's template dots; the stage text comes
+ * from stage_info.h, the one place that Rule 23's menu title, the Power Patcher and this window all read. */
+#include "../../tools/host/goldenpatch/stage_info.h"
+
+static void fv_w16(ch_buf *b, unsigned v)
+{
+    ch_buf_u8(b, (uint8_t)(v >> 8));
+    ch_buf_u8(b, (uint8_t)v);
+}
+
+/* kind 0x08FC: a picture (body 00 00); 0x044C: a text the Finder fills in; 0x0B54: fixed text (+ Pascal string, padded) */
+static void fv_item(ch_buf *b, unsigned t, unsigned l, unsigned bo, unsigned r, unsigned id, unsigned kind,
+                    unsigned w2, const char *text)
+{
+    unsigned k;
+    size_t len = text ? strlen(text) : 0;
+
+    fv_w16(b, t);
+    fv_w16(b, l);
+    fv_w16(b, bo);
+    fv_w16(b, r);
+    for (k = 0; k < 8; k++)
+        ch_buf_u8(b, 0);
+    fv_w16(b, id);
+    fv_w16(b, 0);
+    fv_w16(b, kind);
+    if (kind == 0x08FC) {
+        fv_w16(b, 0);
+        return;
+    }
+    fv_w16(b, 1);
+    fv_w16(b, 9);
+    fv_w16(b, 0);
+    fv_w16(b, w2);
+    if (kind == 0x0B54) {
+        ch_buf_u8(b, (uint8_t)len);
+        ch_buf_put(b, text, len);
+        if ((len + 1) % 2)
+            ch_buf_u8(b, 0);
+    }
+}
+
+/* variant 0: 4000 (header 71; 9 items); 1: 4001 (header 83; 11 items, with the built-in memory rows) */
+static void fv_view(ch_buf *b, int variant)
+{
+    unsigned h = variant ? 83 : 71, k;
+
+    ch_buf_init(b);
+    fv_w16(b, 0);
+    fv_w16(b, 0);
+    fv_w16(b, h);
+    fv_w16(b, 378);
+    for (k = 0; k < 14; k++)
+        ch_buf_u8(b, 0x11); /* 0x08..0x15: whatever the template keeps there */
+    fv_w16(b, 0);
+    fv_w16(b, 0);
+    fv_w16(b, h);
+    fv_w16(b, 378); /* 0x16..0x1D */
+    fv_w16(b, 8);   /* 0x1E */
+    fv_w16(b, 0);
+    fv_w16(b, 0);
+    fv_w16(b, h + 72);
+    fv_w16(b, 378); /* 0x20..0x27 */
+    fv_w16(b, variant ? 11u : 9u); /* 0x28: the count */
+    fv_item(b, 8, 16, 40, 48, 0xFC4, 0x08FC, 0, NULL);
+    fv_item(b, 27, 52, 39, 175, 0xFC2, 0x044C, 1, NULL);
+    fv_item(b, 12, 191, 24, 287, 0xFC1, 0x0B54, 1, "System Software");
+    fv_item(b, 12, 287, 24, 362, 0xFC1, 0x044C, 1, NULL);
+    fv_item(b, 27, 191, 39, 362, 0xFFFF, 0x0B54, 0, " (c) test copyright line");
+    fv_item(b, 55, 16, 67, 127, 0xFFFF, 0x0B54, 1, "Total Memory:");
+    fv_item(b, 55, 127, 67, 175, 0xFBE, 0x044C, 0, NULL);
+    fv_item(b, 55, 191, 67, 314, 0xFFFF, 0x0B54, 1, "Largest Unused Block:");
+    fv_item(b, 55, 314, 67, 362, 0xFC0, 0x044C, 0, NULL);
+    if (variant) {
+        fv_item(b, 67, 16, 79, 127, 0xFFFF, 0x0B54, 1, "Built-in Memory:");
+        fv_item(b, 67, 191, 79, 376, 0xFC3, 0x044C, 0, NULL);
+    }
+}
+
+/* The list's own template ('fvew' 4020 / 4021): rectangle (0,0,18,362), flags, then at 0x16 the position record whose first word
+ * is the list's top inset (the old height of the top part: 71 / 83), four items. Typed from the real template's layout. */
+static void fv_list(ch_buf *b, int variant, unsigned top_inset)
+{
+    unsigned k;
+
+    ch_buf_init(b);
+    fv_w16(b, 0);
+    fv_w16(b, 0);
+    fv_w16(b, 18);
+    fv_w16(b, 362);
+    for (k = 0; k < 14; k++)
+        ch_buf_u8(b, 0x22); /* 0x08..0x15 */
+    fv_w16(b, top_inset); /* 0x16 */
+    fv_w16(b, 0);
+    fv_w16(b, 0);
+    fv_w16(b, 0xFFF1); /* 0x1C: -15, the scroll bar's width */
+    for (k = 0; k < 10; k++)
+        ch_buf_u8(b, 0); /* 0x1E..0x27 */
+    fv_w16(b, 4);
+    for (k = 0; k < 4; k++)
+        fv_item(b, 3, 40 + 20 * k, 15, 127 + 20 * k, 0xFC6, 0x044C, 0, NULL);
+    (void)variant;
+}
+
+static size_t fv_build(uint8_t **buf, size_t slack, int variant)
+{
+    static const uint8_t other[] = { 3, 'a', 'b', 'c' };
+    ch_buf v0, v1, l0, l1;
+    tf_res r[6];
+    size_t n = 5, got;
+
+    fv_view(&v0, 0);
+    fv_view(&v1, 1);
+    memcpy(r[0].type, "STR ", 4), r[0].id = 128, r[0].payload = other, r[0].plen = sizeof other;
+    memcpy(r[1].type, "fvew", 4), r[1].id = 4000, r[1].payload = v0.p, r[1].plen = v0.len;
+    memcpy(r[2].type, "fvew", 4), r[2].id = 4001, r[2].payload = v1.p, r[2].plen = v1.len;
+    fv_list(&l0, 0, variant == 3 ? 70 : 71); /* variant 3: a list whose inset is not the old header height */
+    fv_list(&l1, 1, 83);
+    memcpy(r[3].type, "fvew", 4), r[3].id = 4020, r[3].payload = l0.p, r[3].plen = l0.len;
+    memcpy(r[4].type, "fvew", 4), r[4].id = 4021, r[4].payload = l1.p, r[4].plen = l1.len;
+    if (variant == 1) /* no 4001 */
+        r[2].id = 4002;
+    if (variant == 4) /* no 4020 */
+        r[3].id = 4022;
+    if (variant == 2) { /* 4000 twice */
+        memcpy(r[5].type, "fvew", 4), r[5].id = 4000, r[5].payload = v0.p, r[5].plen = v0.len;
+        n = 6;
+    }
+    got = build_fork(r, n, slack, buf);
+    ch_buf_free(&v0);
+    ch_buf_free(&v1);
+    ch_buf_free(&l0);
+    ch_buf_free(&l1);
+    return got;
+}
+
+/* the SHA-256 of 'fvew' 4000 / 4001 of a fork, through the real parser */
+typedef struct {
+    char h[4][65];
+    const char *p[4];
+} fv_pins;
+
+static void fv_shas(const uint8_t *f, size_t n, fv_pins *pins)
+{
+    static const int ids[4] = { 4000, 4001, 4020, 4021 };
+    const uint8_t *d;
+    size_t dn;
+    int k;
+
+    for (k = 0; k < 4; k++) {
+        if (ch_rsrc_get(f, n, "fvew", (int16_t)ids[k], &d, &dn) != 1) {
+            pins->h[k][0] = 0; /* a view this fork lacks: the pin stays the real one, the guard fires on the view */
+            pins->p[k] = NULL;
+            continue;
+        }
+        ch_sha256_hex(d, dn, pins->h[k]);
+        pins->p[k] = pins->h[k];
+    }
+}
+
+static const char *const fv_names1[1] = { "a contributor" };
+static const char *const fv_whats1[1] = { "Icons" };
+
+static void fv_run(int variant, size_t slack, const char *stage, const char *const *names, const char *const *whats,
+                   size_t cnt, ch_buf *out, int use_real_pins)
+{
+    uint8_t *f;
+    size_t n = fv_build(&f, slack, variant);
+    fv_pins pins;
+
+    fv_shas(f, n, &pins);
+    ch_stage4b_test_about_layout(f, n, stage, names, whats, cnt, use_real_pins ? NULL : pins.p, out);
+}
+
+static void case_about_wrong_hash(void)
+{
+    ch_buf out;
+    fv_run(0, 1000, CH_STAGE_NAME, fv_names1, fv_whats1, 1, &out, 1);
+    g_hook_returned = 1;
+}
+
+static void case_about_no_view(void)
+{
+    ch_buf out;
+    fv_run(1, 1000, CH_STAGE_NAME, fv_names1, fv_whats1, 1, &out, 0); /* no 4001 */
+    g_hook_returned = 1;
+}
+
+static void case_about_no_list(void)
+{
+    ch_buf out;
+    fv_run(4, 1000, CH_STAGE_NAME, fv_names1, fv_whats1, 1, &out, 0); /* no 4020: the list would stay under the text */
+    g_hook_returned = 1;
+}
+
+static void case_about_list_inset_wrong(void)
+{
+    ch_buf out;
+    fv_run(3, 1000, CH_STAGE_NAME, fv_names1, fv_whats1, 1, &out, 0); /* 4020's inset is 70, the header's 71 */
+    g_hook_returned = 1;
+}
+
+static void case_about_two_views(void)
+{
+    ch_buf out;
+    fv_run(2, 1000, CH_STAGE_NAME, fv_names1, fv_whats1, 1, &out, 0);
+    g_hook_returned = 1;
+}
+
+static void case_about_already(void)
+{
+    ch_buf out, again;
+    uint8_t *f;
+    size_t n = fv_build(&f, 1000, 0);
+    fv_pins pins;
+
+    fv_shas(f, n, &pins);
+    ch_stage4b_test_about_layout(f, n, CH_STAGE_NAME, fv_names1, fv_whats1, 1, pins.p, &out);
+    ch_stage4b_test_about_layout(out.p, out.len, CH_STAGE_NAME, fv_names1, fv_whats1, 1, pins.p, &again); /* old pins */
+    g_hook_returned = 1;
+}
+
+static void case_about_name_too_wide(void)
+{
+    ch_buf out;
+    fv_run(0, 1000, "The Fix-Up Edition And A Great Many More Words", fv_names1, fv_whats1, 1, &out, 0);
+    g_hook_returned = 1;
+}
+
+static void case_about_name_non_ascii(void)
+{
+    ch_buf out;
+    fv_run(0, 1000, "Appalachi\xA5", fv_names1, fv_whats1, 1, &out, 0);
+    g_hook_returned = 1;
+}
+
+static void case_about_empty_credit(void)
+{
+    static const char *const nm[1] = { "" };
+    ch_buf out;
+    fv_run(0, 1000, CH_STAGE_NAME, nm, fv_whats1, 1, &out, 0);
+    g_hook_returned = 1;
+}
+
+static void case_about_credit_too_wide(void)
+{
+    static const char *const nm[1] = { "A Contributor With A Very Long Name Indeed" };
+    ch_buf out;
+    fv_run(0, 1000, CH_STAGE_NAME, nm, fv_whats1, 1, &out, 0);
+    g_hook_returned = 1;
+}
+
+static void case_about_credit_non_ascii(void)
+{
+    static const char *const nm[1] = { "A Contri\xA9" "butor" };
+    ch_buf out;
+    fv_run(0, 1000, CH_STAGE_NAME, nm, fv_whats1, 1, &out, 0);
+    g_hook_returned = 1;
+}
+
+static void case_about_nine_credits(void)
+{
+    static const char *const nm[9] = { "A", "B", "C", "D", "E", "F", "G", "H", "I" };
+    static const char *const wh[9] = { "Icons", "Icons", "Icons", "Icons", "Icons", "Icons", "Icons", "Icons", "Icons" };
+    ch_buf out;
+    fv_run(0, 1000, CH_STAGE_NAME, nm, wh, 9, &out, 0); /* the most that fit: eight; the window never overlaps its list */
+    g_hook_returned = 1;
+}
+
+static void case_about_dirty_slack(void)
+{
+    uint8_t *f;
+    size_t n = fv_build(&f, 1000, 0);
+    fv_pins pins;
+    ch_buf out;
+
+    fv_shas(f, n, &pins);
+    f[n - 3] = 1;
+    ch_stage4b_test_about_layout(f, n, CH_STAGE_NAME, fv_names1, fv_whats1, 1, pins.p, &out);
+    g_hook_returned = 1;
+}
+
+/* One expected text item of the new views: top, left, text. */
+typedef struct {
+    unsigned top, left;
+    const char *text;
+} fv_exp;
+
+/* Find, in the new view d (length dn), the item that has exactly this top, left and text (fixed-text items only);
+ * the item's bottom must be top + 12 and its right the right edge given. 1 = found. */
+static int fv_has(const uint8_t *d, size_t dn, unsigned top, unsigned left, unsigned right, const char *text)
+{
+    size_t p = 0x2A, cnt = ((size_t)d[0x28] << 8) | d[0x29], i;
+
+    for (i = 0; i < cnt && p + 22 <= dn; i++) {
+        unsigned t = (d[p] << 8) | d[p + 1], l = (d[p + 2] << 8) | d[p + 3], b = (d[p + 4] << 8) | d[p + 5],
+                 r = (d[p + 6] << 8) | d[p + 7], kind = (d[p + 20] << 8) | d[p + 21];
+        size_t q = p + 22;
+
+        if (kind == 0x08FC) {
+            q += 2;
+        } else {
+            q += 8;
+            if (kind == 0x0B54) {
+                size_t len = d[q];
+
+                if (t == top && l == left && b == top + 12 && r == right && len == strlen(text) &&
+                    memcmp(d + q + 1, text, len) == 0)
+                    return 1;
+                q += 1 + len;
+                q += q & 1u;
+            }
+        }
+        p = q;
+    }
+    return 0;
+}
+
+/* The top of the first item with this id and kind, or -1. */
+static int fv_top_of(const uint8_t *d, size_t dn, unsigned id, unsigned kind_want, unsigned left_want)
+{
+    size_t p = 0x2A, cnt = ((size_t)d[0x28] << 8) | d[0x29], i;
+
+    for (i = 0; i < cnt && p + 22 <= dn; i++) {
+        unsigned t = (d[p] << 8) | d[p + 1], l = (d[p + 2] << 8) | d[p + 3], iid = (d[p + 16] << 8) | d[p + 17],
+                 kind = (d[p + 20] << 8) | d[p + 21];
+        size_t q = p + 22;
+
+        if (iid == id && kind == kind_want && l == left_want)
+            return (int)t;
+        if (kind == 0x08FC) {
+            q += 2;
+        } else {
+            q += 8;
+            if (kind == 0x0B54) {
+                q += 1 + (size_t)d[q];
+                q += q & 1u;
+            }
+        }
+        p = q;
+    }
+    return -1;
+}
+
+/* Check one finished fork. delta = growth of the top part; one_line = "Beta 4 <name>" on one line; copy_top and
+ * cred_top the rows of the copyright line and of the first credit; texts[] the credit lines. */
+static int fv_check(const char *tag, const uint8_t *f0, size_t n0, const ch_buf *out, const char *stage, int one_line,
+                    int delta, unsigned copy_top, unsigned cred_top, size_t lines, const char *const *texts,
+                    int expect_grow)
+{
+    int view;
+    uint32_t doff, moff, dlen, mlen;
+    const uint8_t *d, *od;
+    size_t dn, odn, k;
+    char buf[120];
+    unsigned added = 3 + 1 + (one_line ? 2u : 3u) + (unsigned)lines;
+
+    for (view = 0; view < 2; view++) {
+        unsigned h = view ? 83u : 71u, memtop;
+
+        if (ch_rsrc_get(f0, n0, "fvew", (int16_t)(4000 + view), &od, &odn) != 1 ||
+            ch_rsrc_get(out->p, out->len, "fvew", (int16_t)(4000 + view), &d, &dn) != 1) {
+            fprintf(stderr, "%s: a view is missing\n", tag);
+            return 0;
+        }
+        if (((d[0x28] << 8) | d[0x29]) != ((od[0x28] << 8) | od[0x29]) + (int)added) {
+            fprintf(stderr, "%s: view %d: wrong item count\n", tag, 4000 + view);
+            return 0;
+        }
+        if ((unsigned)((d[4] << 8) | d[5]) != h + (unsigned)delta || (unsigned)((d[0x1A] << 8) | d[0x1B]) != h + (unsigned)delta ||
+            (unsigned)((d[0x24] << 8) | d[0x25]) != h + 72u + (unsigned)delta || memcmp(d, od, 4) != 0 ||
+            memcmp(d + 6, od + 6, 0x1A - 6) != 0 || memcmp(d + 0x1C, od + 0x1C, 0x24 - 0x1C) != 0) {
+            fprintf(stderr, "%s: view %d: header sizes wrong (want %u / window %u)\n", tag, 4000 + view,
+                    h + (unsigned)delta, h + 72u + (unsigned)delta);
+            return 0;
+        }
+        /* the program list: its template's top inset (word at 0x16) must be the new height of the top part, or the rows
+         * stay under the text (live, 2026-12-26) */
+        {
+            const uint8_t *ld, *old_ld;
+            size_t ldn, old_ldn;
+
+            if (ch_rsrc_get(out->p, out->len, "fvew", (int16_t)(4020 + view), &ld, &ldn) != 1 ||
+                ch_rsrc_get(f0, n0, "fvew", (int16_t)(4020 + view), &old_ld, &old_ldn) != 1 || ldn != old_ldn ||
+                (unsigned)((ld[0x16] << 8) | ld[0x17]) != h + (unsigned)delta ||
+                (unsigned)((ld[0x16] << 8) | ld[0x17]) != (unsigned)((d[4] << 8) | d[5]) ||
+                memcmp(ld, old_ld, 0x16) != 0 || memcmp(ld + 0x18, old_ld + 0x18, ldn - 0x18) != 0) {
+                fprintf(stderr, "%s: view %d: the list's top inset is not the new height of the top part\n", tag,
+                        4020 + view);
+                return 0;
+            }
+        }
+        /* the old items: picture, name and System Software stay; the memory row and below move by delta */
+        memtop = (unsigned)(55 + delta);
+        if (fv_top_of(d, dn, 0xFC4, 0x08FC, 16) != 8 || fv_top_of(d, dn, 0xFC2, 0x044C, 52) != 27 ||
+            fv_top_of(d, dn, 0xFC1, 0x0B54, 191) != 12 || fv_top_of(d, dn, 0xFC1, 0x044C, 287) != 12 ||
+            fv_top_of(d, dn, 0xFBE, 0x044C, 127) != (int)memtop || fv_top_of(d, dn, 0xFC0, 0x044C, 314) != (int)memtop ||
+            (view && fv_top_of(d, dn, 0xFC3, 0x044C, 191) != (int)memtop + 12)) {
+            fprintf(stderr, "%s: view %d: an old item is at the wrong row\n", tag, 4000 + view);
+            return 0;
+        }
+        if (!fv_has(d, dn, copy_top, 191, 362, " (c) test copyright line") ||
+            !fv_has(d, dn, memtop, 16, 127, "Total Memory:") || !fv_has(d, dn, memtop, 191, 314, "Largest Unused Block:") ||
+            (view && !fv_has(d, dn, memtop + 12, 16, 127, "Built-in Memory:"))) {
+            fprintf(stderr, "%s: view %d: copyright or memory text at the wrong place\n", tag, 4000 + view);
+            return 0;
+        }
+        /* the new lines */
+        if (!fv_has(d, dn, 40, 52, 188, "Reworked & Restored by") ||
+            !fv_has(d, dn, 52, 52, 188, "Copland Revamped Project,") || !fv_has(d, dn, 64, 52, 188, "2026-2027") ||
+            !fv_has(d, dn, 25, 191, 281, "Revamped Version:")) {
+            fprintf(stderr, "%s: view %d: a left line or the version label is missing\n", tag, 4000 + view);
+            return 0;
+        }
+        if (one_line) {
+            snprintf(buf, sizeof buf, "%s %s", CH_STAGE_VERSION, stage);
+            if (!fv_has(d, dn, 25, 281, 376, buf) || !fv_has(d, dn, 38, 281, 376, CH_STAGE_BATCH)) {
+                fprintf(stderr, "%s: view %d: version/stage/batch line wrong\n", tag, 4000 + view);
+                return 0;
+            }
+        } else {
+            if (!fv_has(d, dn, 25, 281, 376, CH_STAGE_VERSION) || !fv_has(d, dn, 51, 281, 376, CH_STAGE_BATCH) ||
+                !(fv_has(d, dn, 38, 281, 376, stage) || fv_has(d, dn, 38, 191, 376, stage))) {
+                fprintf(stderr, "%s: view %d: three-line version/stage/batch wrong\n", tag, 4000 + view);
+                return 0;
+            }
+        }
+        for (k = 0; k < lines; k++)
+            if (!fv_has(d, dn, cred_top + 12u * (unsigned)k, 191, 376, texts[k])) {
+                fprintf(stderr, "%s: view %d: credit line %lu missing\n", tag, 4000 + view, (unsigned long)k);
+                return 0;
+            }
+    }
+    if (ch_rsrc_get(out->p, out->len, "STR ", 128, &d, &dn) != 1 || dn != 4 || memcmp(d, "\x03" "abc", 4) != 0) {
+        fprintf(stderr, "%s: the other resource changed\n", tag);
+        return 0;
+    }
+    doff = ch_rd32(out->p);
+    moff = ch_rd32(out->p + 4);
+    dlen = ch_rd32(out->p + 8);
+    mlen = ch_rd32(out->p + 12);
+    if (moff != doff + dlen || memcmp(out->p, out->p + moff, 16) != 0 || out->len < (size_t)moff + mlen ||
+        (expect_grow && out->len <= n0) || (!expect_grow && out->len != n0)) {
+        fprintf(stderr, "%s: fork header, map copy or length is wrong (%lu -> %lu)\n", tag, (unsigned long)n0,
+                (unsigned long)out->len);
+        return 0;
+    }
+    for (k = (size_t)moff + mlen; k < out->len; k++)
+        if (out->p[k] != 0) {
+            fprintf(stderr, "%s: slack after the map is not zero\n", tag);
+            return 0;
+        }
+    return 1;
+}
+
+static void about_run_ok(const char *tag, size_t slack, const char *stage, const char *const *nm,
+                         const char *const *wh, size_t cnt, int one_line, const char *const *texts, int grow)
+{
+    uint8_t *f;
+    size_t n = fv_build(&f, slack, 0);
+    fv_pins pins;
+    ch_buf out;
+    /* delta = last credit's row + 12 + 8 - 55; the credits start at 65 (one line) or 77 (three lines) */
+    unsigned cred = one_line ? 65u : 77u, copy = one_line ? 53u : 65u;
+    size_t eff = nm ? cnt : 1; /* the real table has one entry */
+    int delta = (int)(cred + 12u * (unsigned)eff + 8u) - 55;
+
+    fv_shas(f, n, &pins);
+    ch_stage4b_test_about_layout(f, n, stage, nm, wh, cnt, pins.p, &out);
+    if (fv_check(tag, f, n, &out, stage, one_line, delta, copy, cred, eff, texts, grow))
+        g_hook_returned = 1;
+}
+
+static void case_about_ok(void)
+{
+    static const char *const t[1] = { "Icons by a contributor" };
+    about_run_ok("about_ok", 4000, CH_STAGE_NAME, fv_names1, fv_whats1, 1, 1, t, 0);
+}
+
+static void case_about_ok_grow(void)
+{
+    static const char *const t[1] = { "Icons by a contributor" };
+    about_run_ok("about_ok_grow", 0, CH_STAGE_NAME, fv_names1, fv_whats1, 1, 1, t, 1);
+}
+
+static void case_about_ok_table(void)
+{
+    static const char *const t[1] = { "Icons by a contributor" };
+    about_run_ok("about_ok_table", 4000, CH_STAGE_NAME, NULL, NULL, 0, 1, t, 0); /* the real table */
+}
+
+static void case_about_ok_three(void)
+{
+    static const char *const t[1] = { "Icons by a contributor" };
+    about_run_ok("about_ok_three", 4000, "The Fix-Up Edition", fv_names1, fv_whats1, 1, 0, t, 0);
+}
+
+static void case_about_ok_eight(void)
+{
+    static const char *const nm[8] = { "a contributor", "B", "C", "D", "E", "F", "G", "H" };
+    static const char *const wh[8] = { "Icons", "Icons", "Icons", "Icons", "Icons", "Icons", "Icons", "Icons" };
+    static const char *const t[8] = { "Icons by a contributor", "Icons by B", "Icons by C", "Icons by D",
+                                      "Icons by E",           "Icons by F", "Icons by G", "Icons by H" };
+    about_run_ok("about_ok_eight", 4000, CH_STAGE_NAME, nm, wh, 8, 1, t, 0);
 }
 
 /* ------------------------------------------------------------------ soundbundle_queue_full_interrupts
@@ -10910,6 +11701,104 @@ static void case_framerings_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* AppearanceBundle: GetStartupTheme's count of a start on trial (TM-2 B1). */
+static const uint32_t trial_at[] = {
+    0x1E9Cu, 0x1EA0u, 0x1EA4u, 0x1EA8u, 0x1EACu, 0x1EB0u, 0x1EB4u, 0x1EB8u, 0x1EBCu, 0x1EC0u, 0x1EC4u, 0x1EC8u,
+    0x1ECCu, 0x1ED0u,
+};
+static const uint32_t trial_before[] = {
+    0x41820038u, 0x80A2FF74u, 0x30850844u, 0x30C5084Cu, 0x30E50870u, 0x8062FFFCu, 0x80A1003Cu, 0x390001D8u,
+    0x4800D609u, 0x60000000u, 0x8062FFFCu, 0x4800DC31u, 0x80410014u, 0x48000004u,
+};
+static const uint32_t trial_after[] = {
+    0x40820038u, 0x80610040u, 0x80830000u, 0x80A40000u, 0x90A1003Cu, 0x28050002u, 0x41820020u, 0x41800008u,
+    0x38A00000u, 0x90A1003Cu, 0x38A50001u, 0x90A40000u, 0x4800E4FDu, 0x80410014u,
+};
+static const b11_op b11_trial = { trial_at, trial_before, trial_after, sizeof trial_at / sizeof trial_at[0],
+    ch_stage4b_test_startup_trial_patch };
+static void case_trial_wrong_hash(void) { b11_case(&b11_trial, 0, 1); }
+static void case_trial_wrong_first(void) { b11_case(&b11_trial, 1, 0); }
+static void case_trial_wrong_last(void) { b11_case(&b11_trial, 14, 0); }
+static void case_trial_wrong_result(void) { b11_case(&b11_trial, 0, 0); }
+static void case_trial_patch_ok(void) { b11_patch_ok(&b11_trial); }
+
+/* What the patched words do with the count they find: run from 0x1EA0 (the alias resolved) to 0x1ED4. Only the
+ * instructions the patch uses are known here; any other one fails the case. */
+static int trial_run(uint32_t count, uint32_t *result, uint32_t *stored, int *changed)
+{
+    enum { kSlot = 0x40, kResult = 0x3C };
+    uint32_t r[32] = {0}, handle = 0x1000, alias = 0x2000, at = 0x1EA0u;
+    int lt = 0, eq = 0;
+    *result = 0xDEADBEEFu;
+    *stored = count;
+    *changed = 0;
+    for (int steps = 0; at != 0x1ED4u; steps++) {
+        uint32_t w, op, rt, ra, ea;
+        int32_t d;
+        if (steps > 32 || at < 0x1EA0u || at > 0x1ED0u)
+            return 0;
+        w = trial_after[(at - 0x1E9Cu) / 4u];
+        op = w >> 26, rt = (w >> 21) & 31u, ra = (w >> 16) & 31u;
+        d = (int16_t)(w & 0xFFFFu);
+        ea = (ra == 1 ? 0 : r[ra]) + (uint32_t)d;
+        if (op == 32 && ra == 1 && d == kSlot) /* lwz */
+            r[rt] = handle;
+        else if (op == 32 && ra == 1 && d == 0x14) /* lwz r2: the TOC back */
+            r[rt] = 0;
+        else if (op == 32 && ra != 1 && ea == handle)
+            r[rt] = alias;
+        else if (op == 32 && ra != 1 && ea == alias)
+            r[rt] = *stored;
+        else if (op == 36 && ra == 1 && d == kResult) /* stw */
+            *result = r[rt];
+        else if (op == 36 && ra != 1 && ea == alias)
+            *stored = r[rt];
+        else if (op == 14) /* addi, li */
+            r[rt] = (ra ? r[ra] : 0) + (uint32_t)d;
+        else if (op == 10) /* cmplwi cr0 */
+            lt = r[ra] < (w & 0xFFFFu), eq = r[ra] == (w & 0xFFFFu);
+        else if (w == 0x41820020u || w == 0x41800008u) { /* beq, blt */
+            if (w == 0x41820020u ? eq : lt) {
+                at += (uint32_t)d;
+                continue;
+            }
+        } else if (w == 0x4800E4FDu && at == 0x1ECCu && r[3] == handle) /* bl ChangedResource */
+            *changed = 1;
+        else
+            return 0;
+        at += 4;
+    }
+    return 1;
+}
+
+static void case_trial_counts(void)
+{
+    static const uint32_t in[] = {0, 1, 2, 3, 0x00010000u, 0x7474686Du /* 'tthm' */, 0x80000000u, 0xFFFFFFFFu};
+    for (size_t i = 0; i < sizeof in / sizeof in[0]; i++) {
+        uint32_t n = in[i], seen = n <= 2 ? n : 0, result, stored;
+        int changed;
+        if (!trial_run(n, &result, &stored, &changed) || changed != (seen < 2) || result != seen ||
+            stored != (seen < 2 ? seen + 1 : n)) {
+            fprintf(stderr, "TM-2: count 0x%08X handled wrongly (result 0x%X, stored 0x%X)\n", (unsigned)n,
+                    (unsigned)result, (unsigned)stored);
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+static void case_trial_twice(void) { b11_twice(&b11_trial); }
+static void case_trial_real_ok(void)
+{
+    ch_buf b, r, frame;
+
+    /* the input is what appearancebundle_frame_rings leaves of Apple's fork */
+    if (!fbb20_read_pair("trial_real_ok", "/build/b12ops/AB_pm7500.data", "/build/b12ops/AB_pm7500.data", &b, &r))
+        return;
+    ch_stage4b_test_frame_patch(&b, NULL, NULL, &frame);
+    ch_stage4b_test_startup_trial_patch(&frame, NULL, NULL);
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ sound_family_output_info */
 static const uint32_t sfoi_at[] = {
     0x00001888u, 0x0000188Cu, 0x00001890u, 0x00001894u, 0x00001898u, 0x0000189Cu, 0x000018A0u, 0x000018A4u,
@@ -12369,6 +13258,155 @@ static void case_bsx_part(void) { bsx_run(BX_PART); }
 static void case_bsx_no_room(void) { bsx_run(BX_NO_ROOM); }
 static void case_bsx_startup(void) { bsx_run(BX_STARTUP); }
 
+/* ------------------------------------------------------------------ pc_volumes_install (batch 21), on the B2 source
+ * disk after the operations it builds on. PV_UPGRADE puts the "BSPCPar" of block_storage_extras_install's first
+ * build (the fixture) back first, as a disk patched before this operation has it. */
+enum { PV_OK, PV_UPGRADE, PV_TWICE, PV_NO_DIR, PV_WRONG_PEF, PV_WRONG_PAR_PEF, PV_MISSING, PV_WRONG_OLD,
+       PV_OTHER_FILE, PV_PART, PV_NO_ROOM, PV_NO_EXTRAS };
+
+#define PV_OLD_PAR GOLDENPATCH_SOURCE_ROOT "/tests/unit/fixtures/bspcpar_7d8dc72c.pef"
+
+/* A copy of the canonical files "pc_volumes_install" reads, one of them left out or made wrong. */
+static const char *pv_dir(const char *dir, const char *spoiled, int leave_out)
+{
+    static const char *const pefs[3] = { "BSPCVolStore.pef", "BSPCVolPar.pef", "BSPCPar.pef" };
+    int i;
+
+    if (ch_mkdirs(dir) != 0)
+        ch_die("test: cannot create %s", dir);
+    for (i = 0; i < 3; i++) {
+        ch_buf b;
+        char from[4096], to[128];
+
+        snprintf(to, sizeof to, "%s/%s", dir, pefs[i]);
+        remove(to);
+        ch_buf_init(&b);
+        snprintf(from, sizeof from, "%s/%s", OWN_DIR, pefs[i]);
+        if (ch_read_file(from, &b) != 0)
+            ch_die("test: cannot read %s", pefs[i]);
+        if (strcmp(pefs[i], spoiled) == 0) {
+            if (!leave_out && ch_write_file(to, (const uint8_t *)"Joy!peff", 8) != 0)
+                ch_die("test: cannot write %s", to);
+        } else if (ch_write_file(to, b.p, b.len) != 0) {
+            ch_die("test: cannot write %s", to);
+        }
+        ch_buf_free(&b);
+    }
+    return dir;
+}
+
+static void pv_put_old_par(ch_buf *img, ch_hfs *v)
+{
+    ch_buf ct, old, padded;
+    ch_hfs_file f = dr_file(img, v, ":Hardware Support:BSPCPar", &ct);
+
+    ch_buf_init(&old);
+    ch_buf_init(&padded);
+    if (ch_read_file(PV_OLD_PAR, &old) != 0 || old.len > f.d_py_len)
+        ch_die("test: the old BSPCPar does not fit");
+    ch_buf_put(&padded, old.p, old.len);
+    ch_buf_zero(&padded, f.d_py_len - old.len);
+    ch_hfs_write_fork(v, img, f.d_exts, padded.p, padded.len);
+    ch_wr32(ct.p + (size_t)f.leaf_node * 512 + f.data_off + 26, (uint32_t)old.len);
+    ch_hfs_write_fork(v, img, v->ct_exts, ct.p, ct.len);
+    ch_buf_free(&old);
+    ch_buf_free(&padded);
+    ch_buf_free(&ct);
+}
+
+static void pv_run(int mode)
+{
+    static const char *const want[3][2] = {
+        { ":Hardware Support:BSPCVolStore", "BSPCVolStore.pef" },
+        { ":Hardware Support:BSPCVolPar", "BSPCVolPar.pef" },
+        { ":Hardware Support:BSPCPar", "BSPCPar.pef" },
+    };
+    static ch_buf img, before;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    int i;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    ch_stage4b_test_run_op("power_family_install", &img, &v, &in);
+    ch_stage4b_test_run_op("sounds_monitors_install", &img, &v, &in);
+    if (mode != PV_NO_EXTRAS)
+        ch_stage4b_test_run_op("block_storage_extras_install", &img, &v, &in);
+    if (mode == PV_UPGRADE || mode == PV_WRONG_PAR_PEF)
+        pv_put_old_par(&img, &v);
+    if (mode == PV_WRONG_OLD)
+        dr_spoil(&img, &v, ":Hardware Support:BSPCPar");
+    if (mode == PV_NO_DIR)
+        in.system_dir = NULL;
+    if (mode == PV_WRONG_PEF)
+        in.system_dir = pv_dir("gp_pv_wrong", "BSPCVolStore.pef", 0);
+    if (mode == PV_WRONG_PAR_PEF)
+        in.system_dir = pv_dir("gp_pv_wrong_par", "BSPCPar.pef", 0);
+    if (mode == PV_MISSING)
+        in.system_dir = pv_dir("gp_pv_missing", "BSPCVolPar.pef", 1);
+    if (mode == PV_NO_ROOM)
+        ch_wr16(img.p + v.hfs_base + 1024 + 34, 4); /* drFreeBks */
+    ch_stage4b_test_run_op("pc_volumes_install", &img, &v, &in);
+    for (i = 0; i < 3; i++) {
+        ch_buf ours, got;
+        char from[4096];
+
+        ch_buf_init(&ours);
+        dr_fork(&img, &v, want[i][0], 0, &got);
+        snprintf(from, sizeof from, "%s/%s", OWN_DIR, want[i][1]);
+        if (ch_read_file(from, &ours) != 0 || !dr_same(&got, &ours)) {
+            fprintf(stderr, "pv: %s is not the canonical file\n", want[i][0]);
+            return;
+        }
+        ch_buf_free(&got);
+        ch_buf_free(&ours);
+        dr_fork(&img, &v, want[i][0], 1, &got);
+        if (got.len == 0) {
+            fprintf(stderr, "pv: %s has no 'cfrg'\n", want[i][0]);
+            return;
+        }
+        ch_buf_free(&got);
+    }
+    if (mode == PV_OTHER_FILE)
+        dr_spoil(&img, &v, ":Hardware Support:BSPCVolPar");
+    if (mode == PV_PART) {
+        ch_buf ct;
+        ch_hfs_file f = dr_file(&img, &v, ":Hardware Support:BSPCVolPar", &ct);
+
+        ch_hcopy_delete_file(&img, &v, &ct, &f);
+        ch_buf_free(&ct);
+    }
+    before.len = 0;
+    ch_buf_put(&before, img.p, img.len);
+    if (mode == PV_TWICE || mode == PV_OTHER_FILE || mode == PV_PART)
+        ch_stage4b_test_run_op("pc_volumes_install", &img, &v, &in);
+    if (mode == PV_UPGRADE) /* the earlier operation takes the upgraded disk as complete */
+        ch_stage4b_test_run_op("block_storage_extras_install", &img, &v, &in);
+    if (!dr_same(&before, &img)) {
+        fprintf(stderr, "pv: the second run changed the disk\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+static void case_pv_ok(void) { pv_run(PV_OK); }
+static void case_pv_upgrade(void) { pv_run(PV_UPGRADE); }
+static void case_pv_twice(void) { pv_run(PV_TWICE); }
+static void case_pv_no_dir(void) { pv_run(PV_NO_DIR); }
+static void case_pv_wrong_pef(void) { pv_run(PV_WRONG_PEF); }
+static void case_pv_wrong_par_pef(void) { pv_run(PV_WRONG_PAR_PEF); }
+static void case_pv_missing(void) { pv_run(PV_MISSING); }
+static void case_pv_wrong_old(void) { pv_run(PV_WRONG_OLD); }
+static void case_pv_other_file(void) { pv_run(PV_OTHER_FILE); }
+static void case_pv_part(void) { pv_run(PV_PART); }
+static void case_pv_no_room(void) { pv_run(PV_NO_ROOM); }
+static void case_pv_no_extras(void) { pv_run(PV_NO_EXTRAS); }
+
 static void case_diskrest_golden_ok(void) { disk_rest_run(DR_GOLDEN); }
 
 /* ------------------------------------------------------------------ shutdown_helper_install and
@@ -12581,6 +13619,417 @@ static void case_themeinst_twice(void) { theming_studio_run(TSI_TWICE); }
 static void case_themeinst_wrong_pef(void) { theming_studio_run(TSI_WRONG_PEF); }
 static void case_themeinst_no_repair(void) { theming_studio_run(TSI_NO_REPAIR); }
 
+/* ------------------------------------------------------------------ viewer_install, on the B2 source disk: "Viewer"
+ * is in "Mac OS 8 Applications" with both forks, its bundle and icons, the "Desktop" file names it as the
+ * program of 'CpVw' (also on a disk that had no such file), and the disk is clean by hfscheck.
+ * A "Desktop" file that is damaged, in more pieces than its catalog record holds, or cannot grow on a full
+ * disk: on a user's disk (--end-user) the program is installed and the file is left as it is; on an image the
+ * project builds the op dies. */
+enum { VWI_OK, VWI_TWICE, VWI_WRONG_PEF, VWI_NO_DESKTOP, VWI_USER_NO_DESKTOP, VWI_USER_DAMAGED,
+       VWI_USER_PIECES, VWI_USER_FULL, VWI_DAMAGED, VWI_PIECES, VWI_FULL };
+
+/* The root's "Desktop" file as the Finder reads it: 'APPL' 0 names Viewer in folder folder_id, and 'CpVw' 0
+ * leads to a bundle of our creator. */
+static int viewer_registered(ch_buf *img, ch_hfs *v, const ch_hfs_file *files, size_t n_files, uint32_t folder_id)
+{
+    const uint8_t *a, *s, *b;
+    size_t i, al, sl, bl;
+    ch_buf fork;
+    int ok = 0;
+
+    for (i = 0; i < n_files && !(files[i].par_id == 2 && strcmp(files[i].name, "Desktop") == 0); i++)
+        ;
+    if (i == n_files)
+        return 0;
+    ch_buf_init(&fork);
+    ch_hfs_read_fork_buf(v, img, files[i].r_exts, files[i].r_lg_len, &fork);
+    if (ch_rsrc_get(fork.p, fork.len, "APPL", 0, &a, &al) == 1 && al >= 9 + sizeof VIEWER_NAME - 1 && memcmp(a, "CpVw", 4) == 0 &&
+        ch_rd32(a + 4) == folder_id && a[8] == sizeof VIEWER_NAME - 1 && memcmp(a + 9, VIEWER_NAME, sizeof VIEWER_NAME - 1) == 0 &&
+        ch_rsrc_get(fork.p, fork.len, "CpVw", 0, &s, &sl) == 1 && sl == 6 && ch_rd32(s) == 0x77231199u &&
+        ch_rsrc_get(fork.p, fork.len, "BNDL", (int16_t)ch_rd16(s + 4), &b, &bl) == 1 && bl > 4 &&
+        memcmp(b, "CpVw", 4) == 0)
+        ok = 1;
+    ch_buf_free(&fork);
+    return ok;
+}
+
+/* The catalog record of the root's "Desktop" file, and its resource fork's first byte in the image. */
+typedef struct {
+    ch_hfs_file e;
+    size_t rec;    /* in the catalog fork */
+    size_t fork;   /* in the image */
+} viewer_desk;
+
+static viewer_desk viewer_find_desktop(ch_buf *img, ch_hfs *v, ch_buf *ct)
+{
+    ch_hfs_file *files = NULL;
+    viewer_desk d;
+    size_t n, i;
+
+    ct->len = 0;
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, ct);
+    n = ch_hfs_parse_catalog(ct->p, ct->len, &files);
+    for (i = 0; i < n && !(files[i].par_id == 2 && strcmp(files[i].name, "Desktop") == 0); i++)
+        ;
+    if (i == n)
+        ch_die("the source disk has no Desktop file");
+    d.e = files[i];
+    d.rec = (size_t)files[i].leaf_node * 512 + files[i].data_off;
+    d.fork = (size_t)v->ab_base + (size_t)files[i].r_exts[0] * v->dr_al_blk_siz;
+    ch_hfs_free_catalog(files, n);
+    return d;
+}
+
+/* Every free block but one run of keep blocks is marked used (taken gets them), as on a nearly full disk. */
+static size_t viewer_fill(ch_buf *img, ch_hfs *v, uint32_t keep, uint32_t *taken)
+{
+    uint8_t *vbm = img->p + v->hfs_base + (size_t)v->dr_vbm_st * 512u, *mdb = img->p + v->hfs_base + 1024;
+    uint32_t b, run = 0, first;
+    size_t n = 0;
+
+    for (b = 0; b < v->dr_nm_al_blks && run < keep; b++)
+        run = (vbm[b >> 3] & (0x80u >> (b & 7u))) ? 0u : run + 1u;
+    if (run < keep)
+        ch_die("no free run on the source disk");
+    first = b - keep;
+    for (b = 0; b < v->dr_nm_al_blks; b++)
+        if (!(vbm[b >> 3] & (0x80u >> (b & 7u))) && !(b >= first && b < first + keep)) {
+            vbm[b >> 3] = (uint8_t)(vbm[b >> 3] | (0x80u >> (b & 7u)));
+            taken[n++] = b;
+        }
+    ch_wr16(mdb + 34, (uint16_t)keep);
+    return n;
+}
+
+static void viewer_unfill(ch_buf *img, ch_hfs *v, const uint32_t *taken, size_t n)
+{
+    uint8_t *vbm = img->p + v->hfs_base + (size_t)v->dr_vbm_st * 512u, *mdb = img->p + v->hfs_base + 1024;
+    size_t i;
+
+    for (i = 0; i < n; i++)
+        vbm[taken[i] >> 3] = (uint8_t)(vbm[taken[i] >> 3] & ~(0x80u >> (taken[i] & 7u)));
+    ch_wr16(mdb + 34, (uint16_t)(ch_rd16(mdb + 34) + n));
+}
+
+static void viewer_run(int mode)
+{
+    static const char *const want[] = { "cfrg", "SIZE", "BNDL", "FREF", "ICN#", "icl4", "icl8", "ics#", "ics4",
+                                        "ics8", "CpVw", "vers" };
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    ch_buf ct, pef, data, rsrc;
+    ch_hfs_file *files = NULL;
+    const ch_hfs_file *f;
+    const uint8_t *res;
+    size_t n_files, len, i, n_taken = 0;
+    ch_buf desk_ct, desk_before;
+    viewer_desk desk;
+    uint32_t *taken = NULL, keep;
+
+    memset(&desk, 0, sizeof desk);
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    in.end_user = mode >= VWI_USER_NO_DESKTOP && mode <= VWI_USER_FULL;
+    if (mode == VWI_WRONG_PEF)
+        in.system_dir = bad_dir("Viewer.pef");
+    ch_buf_init(&desk_ct);
+    ch_buf_init(&desk_before);
+    if (mode == VWI_USER_DAMAGED || mode == VWI_DAMAGED) {
+        desk = viewer_find_desktop(&img, &v, &desk_ct);
+        memset(img.p + desk.fork + ch_rd32(img.p + desk.fork + 4) + 24, 0xFF, 2); /* the map's type list */
+    }
+    if (mode == VWI_USER_PIECES || mode == VWI_PIECES) {
+        /* four more blocks than the record's three extents hold: the rest is in the extents file */
+        desk = viewer_find_desktop(&img, &v, &desk_ct);
+        ch_wr32(desk_ct.p + desk.rec + 40, desk.e.r_py_len + 4 * v.dr_al_blk_siz);
+        ch_hfs_write_fork(&v, &img, v.ct_exts, desk_ct.p, desk_ct.len);
+    }
+    if (mode == VWI_USER_FULL || mode == VWI_FULL) {
+        static ch_buf trial;
+        static ch_hfs tv;
+        ch_stage4b_inputs tin = in;
+
+        ch_hfs_open(path, &tv);
+        if (ch_read_file(path, &trial) != 0)
+            ch_die("cannot read %s", path);
+        ch_stage4b_test_run_op("viewer_install", &trial, &tv, &tin);
+        ct.len = 0;
+        ch_buf_init(&ct);
+        ch_hfs_read_fork_buf(&tv, &trial, tv.ct_exts, tv.ct_fl_sz, &ct);
+        n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+        f = ch_hfs_find(files, n_files, ":Mac OS 8 Applications:" VIEWER_NAME);
+        if (f == NULL)
+            ch_die("no program on the trial disk");
+        keep = (f->d_py_len + f->r_py_len) / tv.dr_al_blk_siz;
+        ch_hfs_free_catalog(files, n_files);
+        ch_buf_free(&ct);
+        taken = (uint32_t *)ch_xmalloc_array(v.dr_nm_al_blks, sizeof *taken);
+        n_taken = viewer_fill(&img, &v, keep, taken);
+    }
+    if (in.end_user || mode >= VWI_DAMAGED) {
+        desk = viewer_find_desktop(&img, &v, &desk_ct);
+        ch_buf_put(&desk_before, img.p + desk.fork, desk.e.r_lg_len);
+    }
+    if (mode == VWI_NO_DESKTOP || mode == VWI_USER_NO_DESKTOP) {
+        ch_buf before;
+
+        ch_buf_init(&before);
+        ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &before);
+        n_files = ch_hfs_parse_catalog(before.p, before.len, &files);
+        for (i = 0; i < n_files && !(files[i].par_id == 2 && strcmp(files[i].name, "Desktop") == 0); i++)
+            ;
+        if (i == n_files)
+            ch_die("the source disk has no Desktop file");
+        ch_hcopy_delete_file(&img, &v, &before, &files[i]);
+        ch_hfs_free_catalog(files, n_files);
+        ch_buf_free(&before);
+    }
+    ch_stage4b_test_run_op("viewer_install", &img, &v, &in);
+    if (mode == VWI_TWICE)
+        ch_stage4b_test_run_op("viewer_install", &img, &v, &in);
+    if (mode == VWI_USER_DAMAGED || mode == VWI_USER_PIECES || mode == VWI_USER_FULL) {
+        /* the "Desktop" file is exactly as it was: its record and every byte */
+        viewer_desk now = viewer_find_desktop(&img, &v, &desk_ct);
+
+        if (now.e.r_lg_len != desk.e.r_lg_len || now.e.r_py_len != desk.e.r_py_len ||
+            memcmp(now.e.r_exts, desk.e.r_exts, sizeof now.e.r_exts) != 0 ||
+            memcmp(img.p + now.fork, desk_before.p, desk_before.len) != 0) {
+            fprintf(stderr, "viewer_install: the Desktop file was changed\n");
+            return;
+        }
+        if (mode == VWI_USER_PIECES) { /* take back the made-up length, for hfscheck */
+            ch_wr32(desk_ct.p + now.rec + 40, desk.e.r_py_len - 4 * v.dr_al_blk_siz);
+            ch_hfs_write_fork(&v, &img, v.ct_exts, desk_ct.p, desk_ct.len);
+        }
+        if (mode == VWI_USER_FULL) {
+            if (ch_rd16(img.p + v.hfs_base + 1024 + 34) != 0) {
+                fprintf(stderr, "viewer_install: the disk was not full\n");
+                return;
+            }
+            viewer_unfill(&img, &v, taken, n_taken);
+        }
+    }
+
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    f = ch_hfs_find(files, n_files, ":Mac OS 8 Applications:" VIEWER_NAME);
+    ch_buf_init(&pef);
+    ch_buf_init(&data);
+    ch_buf_init(&rsrc);
+    if (ch_read_file(OWN_DIR "/Viewer.pef", &pef) != 0 || f == NULL)
+        ch_die("no program");
+    ch_hfs_read_fork_buf(&v, &img, f->d_exts, f->d_lg_len, &data);
+    ch_hfs_read_fork_buf(&v, &img, f->r_exts, f->r_lg_len, &rsrc);
+    for (i = 0; i < sizeof want / sizeof want[0]; i++)
+        if (ch_rsrc_count(rsrc.p, rsrc.len, want[i], NULL) < 1) {
+            fprintf(stderr, "viewer_install: no '%s' resource\n", want[i]);
+            return;
+        }
+    if (data.len != pef.len || memcmp(data.p, pef.p, pef.len) != 0 ||
+        ch_rsrc_count(rsrc.p, rsrc.len, "FREF", NULL) != 11 || ch_rsrc_count(rsrc.p, rsrc.len, "ICN#", NULL) != 3 ||
+        ch_rsrc_get(rsrc.p, rsrc.len, "BNDL", 128, &res, &len) != 1 || len < 4 || memcmp(res, "CpVw", 4) != 0) {
+        fprintf(stderr, "viewer_install: the program is not as it should be\n");
+        return;
+    }
+    /* The Finder's own icon: Icon Services reads it from the program itself (id -16455, finder flag 0x0400),
+     * as these disks have no desktop database for a bundle's icons. */
+    {
+        static const char *const own[] = { "ICN#", "icl4", "icl8", "ics#", "ics4", "ics8" };
+        const uint8_t *a, *b;
+        size_t al, bl;
+
+        for (i = 0; i < sizeof own / sizeof own[0]; i++)
+            if (ch_rsrc_get(rsrc.p, rsrc.len, own[i], -16455, &a, &al) != 1 ||
+                ch_rsrc_get(rsrc.p, rsrc.len, own[i], 128, &b, &bl) != 1 || al != bl || memcmp(a, b, al) != 0) {
+                fprintf(stderr, "viewer_install: the program has no icon of its own ('%s')\n", own[i]);
+                return;
+            }
+        if (ch_rd16(ct.p + (size_t)f->leaf_node * 512 + f->data_off + 12) != 0x2400u) {
+            fprintf(stderr, "viewer_install: the finder flags are not hasBundle and hasCustomIcon\n");
+            return;
+        }
+    }
+    if (mode != VWI_USER_DAMAGED && mode != VWI_USER_PIECES && mode != VWI_USER_FULL &&
+        !viewer_registered(&img, &v, files, n_files, f->par_id)) {
+        fprintf(stderr, "viewer_install: the Desktop file does not name the program\n");
+        return;
+    }
+    char check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80], name[32];
+    snprintf(name, sizeof name, "gp_viewer%d.img", mode); /* the cases may run at the same time */
+    snprintf(check, sizeof check, "\"%s\" %s", GOLDENPATCH_TEST_HFSCHECK, name);
+    if (ch_write_file(name, img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system(check) != 0) {
+        fprintf(stderr, "viewer_install: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove(name);
+    {
+        /* one line of warning where the file was left alone, none elsewhere (stderr is in g_errfile) */
+        static char said[4096];
+        const char *w;
+        size_t got;
+        int left = mode == VWI_USER_DAMAGED || mode == VWI_USER_PIECES || mode == VWI_USER_FULL;
+
+        fflush(stderr);
+        rewind(g_errfile);
+        got = fread(said, 1, sizeof said - 1, g_errfile);
+        said[got] = '\0';
+        fseek(g_errfile, 0, SEEK_END);
+        w = strstr(said, "WARNING:");
+        if (left ? w == NULL || strstr(w + 1, "WARNING:") != NULL || strstr(w, "was left as it is") == NULL
+                 : w != NULL) {
+            fprintf(stderr, "viewer_install: the warning is not as it should be: %s\n", said);
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+static void case_viewerinst_ok(void) { viewer_run(VWI_OK); }
+static void case_viewerinst_twice(void) { viewer_run(VWI_TWICE); }
+static void case_viewerinst_wrong_pef(void) { viewer_run(VWI_WRONG_PEF); }
+static void case_viewerinst_no_desktop(void) { viewer_run(VWI_NO_DESKTOP); }
+static void case_viewerinst_user_no_desktop(void) { viewer_run(VWI_USER_NO_DESKTOP); }
+static void case_viewerinst_user_damaged(void) { viewer_run(VWI_USER_DAMAGED); }
+static void case_viewerinst_user_pieces(void) { viewer_run(VWI_USER_PIECES); }
+static void case_viewerinst_user_full(void) { viewer_run(VWI_USER_FULL); }
+static void case_viewerinst_damaged(void) { viewer_run(VWI_DAMAGED); }
+static void case_viewerinst_pieces(void) { viewer_run(VWI_PIECES); }
+static void case_viewerinst_full(void) { viewer_run(VWI_FULL); }
+
+/* ------------------------------------------------------------------ revamped_copper_install, on the B2 source disk
+ * with "Default Theme" as the two theme operations leave it: "Revamped Copper" is in the Themes folder with the
+ * resource fork the host tool themingstudio makes from the same base and choices, type 'thme', the base's creator,
+ * no Finder flags and the folder's dates; "Default Theme" is as it was, a second build is the same disk and the disk
+ * is clean by hfscheck. Refused: another "Default Theme", the name in use, a full disk. */
+enum { RCI_OK, RCI_TWICE, RCI_WRONG_INPUT, RCI_NO_ROOM };
+
+#define RCI_BASE ":Themes:Default Theme"
+#define RCI_NEW ":Themes:Revamped Copper"
+
+static const ch_hfs_file *rci_parse(ch_hfs *v, const ch_buf *img, ch_buf *ct, ch_hfs_file **files, size_t *n,
+                                    const char *path)
+{
+    ch_buf_init(ct);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, ct);
+    *n = ch_hfs_parse_catalog(ct->p, ct->len, files);
+    return ch_hfs_find(*files, *n, path);
+}
+
+/* The disk with the two theme operations run, then the operation; mode says what is wrong first. */
+static void rci_build(ch_buf *img, ch_hfs *v, int mode, ch_buf *base_before)
+{
+    ch_stage4b_inputs in;
+    char path[4096];
+    ch_buf ct;
+    ch_hfs_file *files = NULL;
+    const ch_hfs_file *base;
+    size_t n_files;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, v);
+    if (ch_read_file(path, img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    ch_stage4b_test_run_op("theme_bw_picture_lists", img, v, &in);
+    ch_stage4b_test_run_op("themes_default_menu_scroll_arrows", img, v, &in);
+    base = rci_parse(v, img, &ct, &files, &n_files, RCI_BASE);
+    if (base == NULL)
+        ch_die("no Default Theme");
+    ch_buf_init(base_before);
+    ch_hfs_read_fork_buf(v, img, base->r_exts, base->r_lg_len, base_before);
+    if (mode == RCI_WRONG_INPUT) {
+        base_before->p[1000] ^= 1u;
+        ch_hfs_write_fork(v, img, base->r_exts, base_before->p, base_before->len);
+    }
+    if (mode == RCI_NO_ROOM)
+        ch_wr16(img->p + v->hfs_base + 1024 + 34, 0); /* drFreeBks */
+    ch_stage4b_test_run_op("revamped_copper_install", img, v, &in);
+    if (mode == RCI_TWICE)
+        ch_stage4b_test_run_op("revamped_copper_install", img, v, &in);
+}
+
+static void revamped_copper_run(int mode)
+{
+    static ch_buf img, img2, base_before, base_before2;
+    static ch_hfs v, v2;
+    ch_buf ct, fork, after, tool;
+    ch_hfs_file *files = NULL;
+    const ch_hfs_file *theme, *base;
+    size_t n_files, rec, folder;
+    char cmd[sizeof GOLDENPATCH_TEST_THEMINGSTUDIO + 160], check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80];
+    const uint8_t *d;
+
+    rci_build(&img, &v, mode, &base_before);
+    theme = rci_parse(&v, &img, &ct, &files, &n_files, RCI_NEW);
+    base = ch_hfs_find(files, n_files, RCI_BASE);
+    if (theme == NULL || base == NULL || theme->par_id != base->par_id || theme->d_lg_len != 0) {
+        fprintf(stderr, "revamped_copper_install: no theme in the Themes folder\n");
+        return;
+    }
+    rec = (size_t)theme->leaf_node * 512u + theme->data_off;
+    folder = ch_hcopy_folder_record(&ct, theme->par_id);
+    d = ct.p + rec;
+    if (memcmp(d + 4, "thmetthm", 8) != 0 || ch_rd16(d + 12) != 0 ||
+        ch_rd32(d + 44) != ch_rd32(ct.p + folder + 10) || ch_rd32(d + 48) != ch_rd32(ct.p + folder + 14)) {
+        fprintf(stderr, "revamped_copper_install: type, creator, flags or dates are wrong\n");
+        return;
+    }
+    ch_buf_init(&after);
+    ch_hfs_read_fork_buf(&v, &img, base->r_exts, base->r_lg_len, &after);
+    if (after.len != base_before.len || memcmp(after.p, base_before.p, after.len) != 0) {
+        fprintf(stderr, "revamped_copper_install: \"Default Theme\" changed\n");
+        return;
+    }
+
+    /* the same bytes as the host tool makes of the same base */
+    ch_buf_init(&fork);
+    ch_hfs_read_fork_buf(&v, &img, theme->r_exts, theme->r_lg_len, &fork);
+    remove("gp_copper.bin");
+    if (ch_write_file("gp_copper_base.rsrc", after.p, after.len) != 0)
+        ch_die("cannot write the base theme");
+    snprintf(cmd, sizeof cmd,
+             "\"%s\" --in gp_copper_base.rsrc --out gp_copper.bin --name \"Revamped Copper\" --color CC7733",
+             GOLDENPATCH_TEST_THEMINGSTUDIO);
+    ch_buf_init(&tool);
+    if (system(cmd) != 0 || ch_read_file("gp_copper.bin", &tool) != 0)
+        ch_die("themingstudio did not make the theme");
+    if (tool.len < 128u + fork.len || ch_rd32(tool.p + 83) != 0 || ch_rd32(tool.p + 87) != fork.len ||
+        memcmp(tool.p + 128, fork.p, fork.len) != 0 || memcmp(tool.p + 65, "thmetthm", 8) != 0 || tool.p[73] != 0) {
+        fprintf(stderr, "revamped_copper_install: not the theme themingstudio makes\n");
+        return;
+    }
+
+    rci_build(&img2, &v2, RCI_OK, &base_before2);
+    if (img2.len != img.len || memcmp(img2.p, img.p, img.len) != 0) {
+        fprintf(stderr, "revamped_copper_install: two builds differ\n");
+        return;
+    }
+    snprintf(check, sizeof check, "\"%s\" gp_revamped_copper.img", GOLDENPATCH_TEST_HFSCHECK);
+    if (ch_write_file("gp_revamped_copper.img", img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system(check) != 0) {
+        fprintf(stderr, "revamped_copper_install: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove("gp_revamped_copper.img");
+    remove("gp_copper_base.rsrc");
+    remove("gp_copper.bin");
+    g_hook_returned = 1;
+}
+static void case_copper_real_ok(void) { revamped_copper_run(RCI_OK); }
+static void case_copper_twice(void) { revamped_copper_run(RCI_TWICE); }
+static void case_copper_wrong_input(void) { revamped_copper_run(RCI_WRONG_INPUT); }
+static void case_copper_no_room(void) { revamped_copper_run(RCI_NO_ROOM); }
+
+
 /* ------------------------------------------------------------------ startup_disk_panel_install, on the B2 source
  * disk after the placeholders and the Start library: "Startup Disk" is our program, the other placeholders are
  * as they were, the disk is clean by hfscheck. */
@@ -12647,6 +14096,68 @@ static void startup_panel_run(int mode)
     remove("gp_startup_panel.img");
     g_hook_returned = 1;
 }
+/* ------------------------------------------------------------------ numbers_panel_install, on the B2 source disk
+ * after the panel, its start-up program and the placeholders: "Numbers" is our program, the start-up program is
+ * as it was, the disk is clean by hfscheck. */
+enum { NUM_OK, NUM_TWICE, NUM_WRONG_PEF, NUM_NO_PLACEHOLDER };
+
+static void numbers_panel_run(int mode)
+{
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    ch_buf ct, pef, data;
+    ch_hfs_file *files = NULL;
+    const ch_hfs_file *f;
+    size_t n_files;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    ch_stage4b_test_run_op("sounds_monitors_install", &img, &v, &in);
+    if (mode != NUM_NO_PLACEHOLDER)
+        ch_stage4b_test_run_op("placeholder_panels_install", &img, &v, &in);
+
+    if (mode == NUM_WRONG_PEF)
+        in.system_dir = bad_dir("NumbersPanel.pef");
+    ch_stage4b_test_run_op("numbers_panel_install", &img, &v, &in);
+    if (mode == NUM_TWICE)
+        ch_stage4b_test_run_op("numbers_panel_install", &img, &v, &in);
+
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    f = ch_hfs_find(files, n_files, ":" PL_PANELS "Numbers");
+    ch_buf_init(&pef);
+    ch_buf_init(&data);
+    if (ch_read_file(OWN_DIR "/NumbersPanel.pef", &pef) != 0 || f == NULL)
+        ch_die("no panel");
+    ch_hfs_read_fork_buf(&v, &img, f->d_exts, f->d_lg_len, &data);
+    if (data.len != pef.len || memcmp(data.p, pef.p, pef.len) != 0 || f->r_lg_len == 0) {
+        fprintf(stderr, "numbers_panel_install: the panel is not as it should be\n");
+        return;
+    }
+    char check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80];
+    snprintf(check, sizeof check, "\"%s\" gp_numbers_panel.img", GOLDENPATCH_TEST_HFSCHECK);
+    if (ch_write_file("gp_numbers_panel.img", img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system(check) != 0) {
+        fprintf(stderr, "numbers_panel_install: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove("gp_numbers_panel.img");
+    g_hook_returned = 1;
+}
+
+static void case_numinst_ok(void) { numbers_panel_run(NUM_OK); }
+static void case_numinst_twice(void) { numbers_panel_run(NUM_TWICE); }
+static void case_numinst_wrong_pef(void) { numbers_panel_run(NUM_WRONG_PEF); }
+static void case_numinst_no_placeholder(void) { numbers_panel_run(NUM_NO_PLACEHOLDER); }
+
 static void case_sdpanelinst_ok(void) { startup_panel_run(SDP_OK); }
 static void case_sdpanelinst_twice(void) { startup_panel_run(SDP_TWICE); }
 static void case_sdpanelinst_wrong_pef(void) { startup_panel_run(SDP_WRONG_PEF); }
@@ -14398,6 +15909,838 @@ static void case_aeresend_real_ok(void)
     }
     g_hook_returned = 1;
 }
+
+/* ------------------------------------------------------------------ synchronization_waiter_leave
+ * Synthetic library of the real code length holding the words the op checks, replaced and appends. Then the appended words
+ * (the same array the op writes) run in an interpreter inside a model of the lock's functions that explores EVERY
+ * interleaving of two readers and two writers with one task ended (TerminateTask: gone; or its wait returning an error), with
+ * timeouts of the bounded wait at any time. Safety: never a reader and a writer together, never two writers, +16 / +12 equal
+ * the holders, no count below 0, every store to the lock inside the critical section. Liveness: from every reachable state
+ * an end state with all tasks done is reachable (a state without one = a task asleep for ever). The model is run on the
+ * library as D11E4 has it as the control: it must find the leak (this is what the repair is judged against). */
+#define SYN_CODE_OFF 0x80u
+#define SYN_CODE_LEN 0x2520u
+#define SYN_TAIL 8u
+#define SYN_BASE 0x2520u
+static uint32_t g_syn_n;
+
+static const uint32_t syn_guard_words[][2] = {
+    { 0x420u, 0x7C0802A6u }, { 0x588u, 0x7C0802A6u }, { 0x23D0u, 0x8182FFD0u }, { 0xA00u, 0x80810040u },
+    { 0xA04u, 0x2C040000u }, { 0xA08u, 0x4182000Cu }, { 0xA10u, 0x480000A0u }, { 0xA60u, 0xA0C5000Eu },
+    { 0xA68u, 0xB0C5000Eu }, { 0xA6Cu, 0x4BFFFDC4u }, { 0x91Cu, 0x80E10068u }, { 0xE70u, 0x90610058u },
+    { 0xEB4u, 0x2F080000u }, { 0xEBCu, 0x81210058u }, { 0xED0u, 0x8961005Fu }, { 0xF28u, 0x3C848000u },
+    { 0xF2Cu, 0x38A02000u }, { 0x9E4u, 0x3C848000u }, { 0x9E8u, 0x38A04000u }, { 0xF44u, 0x80810038u }, { 0xF48u, 0x2C040000u }, { 0xF4Cu, 0x4182000Cu },
+    { 0xF54u, 0x48000044u }, { 0xF58u, 0x80610058u }, { 0xF80u, 0xA0C50012u }, { 0xF88u, 0xB0C50012u },
+    { 0xF8Cu, 0x4BFFFF10u },
+    { 0xF90u, 0x80610058u }, { 0xF94u, 0x4BFFF5F5u }, { 0x970u, 0x38800000u }, { 0x974u, 0x48001AA5u }, { 0x9B0u, 0x88A1003Cu },
+};
+
+static void syn_fork(ch_buf *b, int corrupt)
+{
+    uint32_t n_words, n_sites, i;
+    const uint32_t (*sites)[4];
+    uint8_t *p;
+
+    (void)ch_stage4b_test_synchronization_words(&n_words, &n_sites, &sites);
+    ch_buf_init(b);
+    ch_buf_zero(b, SYN_CODE_OFF + SYN_CODE_LEN + SYN_TAIL);
+    p = b->p;
+    memcpy(p, "Joy!peffpwpc", 12);
+    put16(p + 32, 2);
+    put16(p + 34, 2);
+    ae_sechdr(p + 40, SYN_CODE_LEN, SYN_CODE_LEN, SYN_CODE_LEN, SYN_CODE_OFF, 0);
+    ae_sechdr(p + 68, SYN_TAIL, SYN_TAIL, SYN_TAIL, SYN_CODE_OFF + SYN_CODE_LEN, 1);
+    memset(p + SYN_CODE_OFF + SYN_CODE_LEN, 0x5A, SYN_TAIL);
+    for (i = 0; i < sizeof syn_guard_words / sizeof syn_guard_words[0]; i++)
+        put32(p + SYN_CODE_OFF + syn_guard_words[i][0], syn_guard_words[i][1]);
+    for (i = 0; i < n_sites; i++)
+        put32(p + SYN_CODE_OFF + sites[i][0], sites[i][1] ^ (corrupt && sites[i][0] == 0xF50u ? 1u : 0u));
+}
+
+static void syn_refused(int corrupt, int wrong_in, int wrong_out)
+{
+    ch_buf b;
+    char sha[65];
+
+    syn_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_stage4b_test_synchronization_waiter_patch(&b, wrong_in ? NULL : sha, wrong_out ? NULL : sha);
+    g_hook_returned = 1;
+}
+
+static void case_synlock_wrong_hash(void) { syn_refused(0, 1, 1); }
+static void case_synlock_wrong_word(void) { syn_refused(1, 0, 1); }
+static void case_synlock_wrong_result(void) { syn_refused(0, 0, 1); }
+
+/* ---- interpreter for the appended words */
+typedef struct {
+    uint8_t *lk;           /* the lock's 20 bytes */
+    int in_cs;             /* the task holds the critical section */
+    int store_outside_cs;  /* a store to the lock outside it */
+    int calls_enter, calls_exit;
+    int enter_fail;        /* EnterCriticalSection returns -2417 */
+    uint32_t setev;        /* events passed to SetEvents (OR) */
+    int bad;               /* unknown instruction / address */
+    int immediate_setev;   /* 1: SetEvents inside the critical section is applied at once through the callback */
+    void (*cb)(void *ctx, uint32_t events);
+    void *ctx;
+} SynIO;
+
+static long g_syn_cs;             /* Enter/Exit calls made by the appended words */
+static uint32_t syn_exec(const uint32_t *words, uint32_t entry, uint8_t *fr, SynIO *io, uint32_t *r)
+{
+    const uint32_t LOCK = 0x10000u;
+    uint32_t pc = entry;
+    int cmp = 0, step;
+
+    for (step = 0; step < 400; step++) {
+        uint32_t w, op, rd, ra, ea;
+        int32_t d;
+
+        if (pc < SYN_BASE || pc >= SYN_BASE + 4u * g_syn_n)
+            return pc;
+        w = words[(pc - SYN_BASE) / 4u];
+        op = w >> 26;
+        rd = (w >> 21) & 31;
+        ra = (w >> 16) & 31;
+        d = (int16_t)(w & 0xFFFF);
+        if (w == 0x60000000u) { pc += 4; continue; }
+        if (op == 32 || op == 36 || op == 34 || op == 38 || op == 40 || op == 44) {
+            uint8_t *base = NULL;
+            ea = (uint32_t)d;
+            if (ra == 1) {
+                base = fr;
+            } else if (r[ra] == LOCK) {
+                base = io->lk;
+                if (ea >= 20u) { io->bad = 1; return 0xBAD; }
+            } else {
+                io->bad = 2;
+                return 0xBAD;
+            }
+            if (ra == 1 && ea > 250u) { io->bad = 3; return 0xBAD; }
+            if (op == 32) r[rd] = get32(base + ea);
+            else if (op == 36) put32(base + ea, r[rd]);
+            else if (op == 34) r[rd] = base[ea];
+            else if (op == 38) base[ea] = (uint8_t)r[rd];
+            else if (op == 40) r[rd] = ((uint32_t)base[ea] << 8) | base[ea + 1];
+            else {
+                if (base == io->lk && !io->in_cs)
+                    io->store_outside_cs++;
+                base[ea] = (uint8_t)(r[rd] >> 8);
+                base[ea + 1] = (uint8_t)r[rd];
+            }
+        } else if (op == 14) { r[rd] = (ra ? r[ra] : 0) + (uint32_t)d; }
+        else if (op == 15) { r[rd] = (ra ? r[ra] : 0) + ((uint32_t)d << 16); }
+        else if (op == 11) { cmp = (int32_t)r[ra] < d ? -1 : (int32_t)r[ra] > d ? 1 : 0; }
+        else if (op == 31 && ((w >> 1) & 0x3FF) == 0) { cmp = (int32_t)r[ra] < (int32_t)r[(w >> 11) & 31] ? -1 : r[ra] == r[(w >> 11) & 31] ? 0 : 1; }          /* cmpw */
+        else if (op == 31 && ((w >> 1) & 0x3FF) == 444) { r[ra] = r[rd]; }                          /* mr */
+        else if (op == 26) { r[ra] = r[rd] ^ (uint32_t)(w & 0xFFFF); }                              /* xori */
+        else if (op == 21) {                                                                         /* rlwinm */
+            uint32_t sh = (w >> 11) & 31, mb = (w >> 6) & 31, me = (w >> 1) & 31, m = 0, x, i;
+            x = r[rd];
+            x = sh ? (x << sh) | (x >> (32 - sh)) : x;
+            for (i = mb; ; i = (i + 1) & 31) { m |= 0x80000000u >> i; if (i == me) break; }
+            r[ra] = x & m;
+        } else if (op == 16) {
+            uint32_t bo = (w >> 21) & 31;
+            uint32_t bi = (w >> 16) & 31;
+            int cond = bi == 0 ? cmp < 0 : bi == 1 ? cmp > 0 : bi == 2 ? cmp == 0 : -1;
+            int take = bo == 12 ? cond : !cond;
+            if ((w & 3) || (bo != 12 && bo != 4) || cond < 0) { io->bad = 4; return 0xBAD; }
+            if (take) { pc += (uint32_t)(int32_t)(int16_t)(w & 0xFFFCu); continue; }
+        } else if (op == 18) {
+            uint32_t to = pc + (uint32_t)((int32_t)((w & 0x03FFFFFCu) << 6) >> 6);
+            if (!(w & 1u)) {
+                if (to >= SYN_BASE && to < SYN_BASE + 4u * g_syn_n) { pc = to; continue; }
+                return to;
+            }
+            if (to == 0x420u) {
+                io->calls_enter++; g_syn_cs++;
+                r[3] = io->enter_fail ? (uint32_t)-2417 : 0;
+                if (!r[3]) io->in_cs = 1;
+            } else if (to == 0x588u) { io->calls_exit++; g_syn_cs++; io->in_cs = 0; r[3] = 0; }
+            else if (to == 0x23D0u) {
+                io->setev |= r[4];
+                if (io->cb) io->cb(io->ctx, r[4]);
+                r[3] = 0;
+            } else { io->bad = 5; return 0xBAD; }
+        } else { io->bad = 6; return 0xBAD; }
+        pc += 4u;
+    }
+    io->bad = 7;
+    return 0xBAD;
+}
+
+/* ---- the model: every interleaving.
+ * SetEvents semantics VERIFIED by running KernelCore SetFlagsAndScan (0xADC4) in an interpreter: option "any, clear" wakes ONE
+ * waiter (not all) per call and consumes the bits it matched; bits nobody matched stay set; a waiter that arrives and finds its
+ * bit set takes it and goes on. Which blocked waiter is woken is not known to the model: every choice is explored. */
+enum { P_START, P_PREWAIT, P_ENTERWAIT, P_BLOCKED, P_WOKE, P_ERR, P_HAVE, P_ENDSET, P_DONE, P_KILLED, P_DELERR, P_CHAINSET };
+enum { K_R, K_RT, K_W, K_WN, K_WD };     /* reader, reader that only tries, writer, writer that nests, writer that downgrades */
+#define SYN_NT 5
+typedef struct {
+    uint8_t lk[20];
+    uint8_t ev, kills, uf, deleted;
+    struct { uint8_t pc, bounded, pass, pend, sub; } t[SYN_NT];
+} SynS;
+
+static const uint32_t *g_syn_w;       /* the appended words, or NULL: the library as D11E4 has it */
+static long g_syn_bad, g_syn_outside, g_syn_delbad;
+static int g_syn_nt, g_syn_kind[SYN_NT];
+static int g_syn_nokill;              /* 1: nobody is ended */
+static int g_syn_kill_woke;           /* 1: a task may also be ended after it was woken and before it acts */
+static int g_syn_notimeout;           /* 1: no wait ends by its time-out (a wait that needs it is stuck) */
+static int g_syn_delete;              /* 1: the event group may be deleted at any time */
+static int g_syn_trace;
+static uint32_t g_syn_entry_site[16], g_syn_entry_to[16], g_syn_entries;
+
+static int syn_has(uint32_t site)
+{
+    uint32_t i;
+    for (i = 0; i < g_syn_entries; i++) if (g_syn_entry_site[i] == site) return 1;
+    return 0;
+}
+static uint32_t syn_entry(uint32_t site)
+{
+    uint32_t i;
+    for (i = 0; i < g_syn_entries; i++) if (g_syn_entry_site[i] == site) return g_syn_entry_to[i];
+    g_syn_bad++;
+    return 0;
+}
+static uint32_t syn_hh(const SynS *s, int o) { return ((uint32_t)s->lk[o] << 8) | s->lk[o + 1]; }
+static void syn_sh(SynS *s, int o, uint32_t v) { s->lk[o] = (uint8_t)(v >> 8); s->lk[o + 1] = (uint8_t)v; }
+static int syn_rkind(int i) { return g_syn_kind[i] == K_R || g_syn_kind[i] == K_RT; }          /* waits as a reader */
+static int syn_hrole(const SynS *s, int i) { return syn_rkind(i) || (g_syn_kind[i] == K_WD && s->t[i].sub == 3); } /* holds as a reader */
+
+typedef struct { uint8_t *pend; } SynCtx;
+static void syn_cb_pend(void *c, uint32_t ev) { *((SynCtx *)c)->pend |= (uint8_t)((ev & 0x2000u ? 1 : 0) | (ev & 0x4000u ? 2 : 0)); }
+
+/* runs one appended routine on a copy of the lock; returns the address it branches to; registers in rr */
+static uint32_t syn_stub(SynS *s, uint32_t entry, uint8_t *fr, int in_cs, uint32_t *rr, uint8_t *pend)
+{
+    SynIO io;
+    SynCtx cx;
+    uint32_t r[32], ret;
+    uint8_t lk[20], dummy = 0;
+
+    memset(&io, 0, sizeof io);
+    memcpy(lk, s->lk, 20);
+    io.lk = lk;
+    io.in_cs = in_cs;
+    cx.pend = pend ? pend : &dummy;
+    io.ctx = &cx;
+    io.cb = syn_cb_pend;
+    memset(r, 0, sizeof r);
+    if (rr) memcpy(r, rr, sizeof r);
+    ret = syn_exec(g_syn_w, entry, fr, &io, r);
+    memcpy(s->lk, lk, 20);
+    if (io.bad) g_syn_bad++;
+    g_syn_outside += io.store_outside_cs;
+    if (rr) memcpy(rr, r, sizeof r);
+    return ret;
+}
+
+#define SYN_LOCKTOK 0x10000u
+static void syn_frame(uint8_t *fr, uint32_t slot)
+{
+    memset(fr, 0, 256);
+    put32(fr + slot, SYN_LOCKTOK);
+}
+
+/* the gate of EnterReadLockedSection; returns the new pc; try: wait flag 0 */
+static uint8_t syn_rd_gate(SynS *s, int i, int try)
+{
+    uint32_t w12 = syn_hh(s, 12), w14 = syn_hh(s, 14);
+    int take = 0;
+    if (w12 == 0 && w14 == 0) {
+        take = 1;
+    } else if (w12 == 0 && g_syn_w) {
+        uint8_t fr[256];
+        uint32_t r[32] = { 0 }, ret;
+        syn_frame(fr, 88);
+        fr[61] = s->t[i].pass;
+        ret = syn_stub(s, syn_entry(0xEB8u), fr, 1, r, NULL);
+        if (ret == 0xEBCu) take = 1;
+        else if (ret != 0xED0u) g_syn_bad++;
+    }
+    if (take) {
+        syn_sh(s, 16, syn_hh(s, 16) + 1);
+        s->t[i].pend = 0;
+        if (g_syn_w && syn_has(0xECCu)) {          /* the chain wake: leaves the critical section itself */
+            uint8_t fr[256];
+            uint32_t r[32] = { 0 }, ret;
+            syn_frame(fr, 88);
+            ret = syn_stub(s, syn_entry(0xECCu), fr, 1, r, &s->t[i].pend);
+            if (ret != 0xF98u) g_syn_bad++;
+            return s->t[i].pend ? P_CHAINSET : P_HAVE;
+        }
+        return P_HAVE;
+    }
+    if (try)
+        return P_DONE;
+    syn_sh(s, 18, syn_hh(s, 18) + 1);
+    return P_PREWAIT;
+}
+
+static uint8_t syn_wr_gate(SynS *s)
+{
+    if (syn_hh(s, 12) == 0 && syn_hh(s, 16) == 0) {
+        syn_sh(s, 12, 1);
+        return P_HAVE;
+    }
+    syn_sh(s, 14, syn_hh(s, 14) + 1);
+    return P_ENTERWAIT;
+}
+
+static int syn_check(const SynS *s)
+{
+    int i, nr = 0, nw = 0, w12 = 0;
+    for (i = 0; i < g_syn_nt; i++)
+        if (s->t[i].pc == P_HAVE || s->t[i].pc == P_CHAINSET || (s->t[i].pc == P_ENDSET && g_syn_kind[i] == K_WD && s->t[i].sub == 3)) {
+            if (syn_hrole(s, i)) nr++;
+            else { nw++; w12 += (g_syn_kind[i] == K_WN && s->t[i].sub == 1) ? 2 : 1; }
+        }
+    if (s->uf) return 1;
+    if ((nr && nw) || nw > 1) return 2;
+    if ((int)syn_hh(s, 16) != nr || (int)syn_hh(s, 12) != w12) return 3;
+    return 0;
+}
+
+/* delivers the pending events of task i (bit 1: readers 0x2000, bit 2: writers 0x4000): every choice of the woken waiter */
+static int syn_deliver(const SynS *t0, int i, SynS *out, uint8_t next_pc)
+{
+    SynS cur[SYN_NT * SYN_NT + 4], nxt[SYN_NT * SYN_NT + 4];
+    int n = 1, k, j, m;
+    uint8_t pend = t0->t[i].pend;
+
+    cur[0] = *t0;
+    cur[0].t[i].pend = 0;
+    cur[0].t[i].pc = next_pc;
+    for (k = 0; k < 2; k++) {
+        int rd = k == 0;
+        if (!(pend & (rd ? 1 : 2))) continue;
+        m = 0;
+        for (j = 0; j < n; j++) {
+            int c, any = 0;
+            for (c = 0; c < g_syn_nt; c++)
+                if (cur[j].t[c].pc == P_BLOCKED && syn_rkind(c) == rd) {
+                    nxt[m] = cur[j];
+                    nxt[m].t[c].pc = P_WOKE;
+                    m++;
+                    any = 1;
+                }
+            if (!any) {
+                nxt[m] = cur[j];
+                nxt[m].ev |= (uint8_t)(rd ? 1 : 2);
+                m++;
+            }
+        }
+        memcpy(cur, nxt, (size_t)m * sizeof(SynS));
+        n = m;
+    }
+    memcpy(out, cur, (size_t)n * sizeof(SynS));
+    return n;
+}
+
+#define SYN_MAXSUCC 96
+static int syn_succ(const SynS *s0, SynS *out)
+{
+    int n = 0, i;
+    if (g_syn_delete && !s0->deleted) {                       /* DeleteEventGroup: every blocked task gets -2401 */
+        SynS t = *s0;
+        t.deleted = 1;
+        for (i = 0; i < g_syn_nt; i++) if (t.t[i].pc == P_BLOCKED) t.t[i].pc = P_DELERR;
+        out[n++] = t;
+    }
+    for (i = 0; i < g_syn_nt; i++) {
+        int rd = syn_rkind(i), pc = s0->t[i].pc;
+        SynS t;
+#define NEW() do { memcpy(&t, s0, sizeof t); } while (0)
+#define EMIT() do { out[n++] = t; } while (0)
+        if (pc == P_DONE || pc == P_KILLED)
+            continue;
+        if (!g_syn_nokill && s0->kills == 0 &&
+            (pc == P_PREWAIT || pc == P_ENTERWAIT || pc == P_BLOCKED || (pc == P_WOKE && g_syn_kill_woke))) {
+            NEW(); t.t[i].pc = P_KILLED; t.kills = 1; EMIT();
+            if (pc == P_BLOCKED) { NEW(); t.t[i].pc = P_ERR; t.kills = 1; EMIT(); }
+        }
+        switch (pc) {
+        case P_START:
+            NEW();
+            if (rd) {
+                t.t[i].pass = 0;
+                if (g_syn_w) {
+                    uint8_t fr[256];
+                    uint32_t r[32] = { 0 }, ret;
+                    syn_frame(fr, 88);
+                    fr[61] = 77;
+                    r[4] = 1;
+                    ret = syn_stub(&t, syn_entry(0xE74u), fr, 0, r, NULL);
+                    if (ret != 0xE78u || fr[61] != 0) g_syn_bad++;
+                }
+                t.t[i].pc = syn_rd_gate(&t, i, g_syn_kind[i] == K_RT);
+            } else {
+                t.t[i].pc = syn_wr_gate(&t);
+            }
+            EMIT();
+            break;
+        case P_PREWAIT:
+            NEW();
+            t.t[i].bounded = 0;
+            if (g_syn_w) {
+                uint8_t fr[256];
+                uint32_t r[32] = { 0 }, ret;
+                syn_frame(fr, 88);
+                ret = syn_stub(&t, syn_entry(0xF24u), fr, 0, r, NULL);
+                t.t[i].bounded = r[4] == 1000u;
+                if (ret != 0xF2Cu || r[4] != 1000u) g_syn_bad++;
+            }
+            t.t[i].pc = P_ENTERWAIT;
+            EMIT();
+            break;
+        case P_ENTERWAIT: {
+            uint8_t bit = rd ? 1 : 2;
+            NEW();
+            if (!rd && g_syn_w) {
+                uint8_t fr[256];
+                uint32_t r[32] = { 0 }, ret;
+                memset(fr, 0, 256);
+                ret = syn_stub(&t, syn_entry(0x9E0u), fr, 0, r, NULL);
+                if (ret != 0x9E8u || r[4] != 1000u) g_syn_bad++;
+                t.t[i].bounded = 1;
+            }
+            if (t.deleted) t.t[i].pc = P_DELERR;
+            else if (t.ev & bit) { t.ev &= (uint8_t)~bit; t.t[i].pc = P_WOKE; }
+            else t.t[i].pc = P_BLOCKED;
+            EMIT();
+            break;
+        }
+        case P_BLOCKED:
+            if (s0->t[i].bounded && !g_syn_notimeout) {                 /* the bounded wait times out */
+                uint8_t fr[256];
+                uint32_t r[32] = { 0 }, ret;
+                NEW();
+                memset(fr, 0, 256);
+                if (rd) {
+                    syn_frame(fr, 88);
+                    put32(fr + 56, (uint32_t)-2415);
+                    ret = syn_stub(&t, syn_entry(0xF50u), fr, 0, r, NULL);
+                    t.t[i].pass = fr[61];
+                    if (ret != 0xF58u) g_syn_bad++;
+                } else {
+                    put32(fr + 104, SYN_LOCKTOK);
+                    put32(fr + 64, (uint32_t)-2415);
+                    ret = syn_stub(&t, syn_entry(0xA0Cu), fr, 0, r, NULL);
+                    if (ret != 0xA14u) g_syn_bad++;
+                }
+                t.t[i].pc = P_WOKE;
+                EMIT();
+            }
+            break;
+        case P_WOKE:
+            NEW();
+            if (rd) {
+                uint32_t v = syn_hh(&t, 18);
+                if (g_syn_w) {
+                    uint8_t fr[256];
+                    uint32_t r[32] = { 0 }, ret;
+                    memset(fr, 0, 256);
+                    fr[61] = t.t[i].pass;
+                    r[5] = SYN_LOCKTOK;
+                    r[6] = v;
+                    ret = syn_stub(&t, syn_entry(0xF84u), fr, 1, r, NULL);
+                    t.t[i].pass = fr[61];
+                    if (ret != 0xF8Cu) g_syn_bad++;
+                } else if (v == 0) t.uf = 1; else syn_sh(&t, 18, v - 1);
+                t.t[i].pc = syn_rd_gate(&t, i, 0);
+            } else {
+                uint32_t v = syn_hh(&t, 14);
+                if (g_syn_w) {
+                    uint8_t fr[256];
+                    uint32_t r[32] = { 0 }, ret;
+                    memset(fr, 0, 256);
+                    r[5] = SYN_LOCKTOK;
+                    r[6] = v;
+                    ret = syn_stub(&t, syn_entry(0xA64u), fr, 1, r, NULL);
+                    if (ret != 0xA6Cu) g_syn_bad++;
+                } else if (v == 0) t.uf = 1; else syn_sh(&t, 14, v - 1);
+                t.t[i].pc = syn_wr_gate(&t);
+            }
+            EMIT();
+            break;
+        case P_DELERR: {                                              /* the group is gone: return at once, touch nothing */
+            uint8_t fr[256];
+            uint32_t r[32] = { 0 }, ret;
+            uint8_t before[20];
+            long cs0 = g_syn_cs;
+            NEW();
+            memset(fr, 0, 256);
+            memcpy(before, t.lk, 20);
+            if (g_syn_w) {
+                if (rd) { syn_frame(fr, 88); put32(fr + 56, (uint32_t)-2401); ret = syn_stub(&t, syn_entry(0xF50u), fr, 0, r, NULL); if (ret != 0xF98u) g_syn_delbad++; }
+                else { put32(fr + 104, SYN_LOCKTOK); put32(fr + 64, (uint32_t)-2419); ret = syn_stub(&t, syn_entry(0xA0Cu), fr, 0, r, NULL); if (ret != 0xAB0u) g_syn_delbad++; }
+                if (r[3] != (rd ? (uint32_t)-2401 : (uint32_t)-2419) || memcmp(before, t.lk, 20) != 0 || g_syn_cs != cs0) g_syn_delbad++;
+            }
+            t.t[i].pc = P_DONE;
+            EMIT();
+            break;
+        }
+        case P_ERR:
+            NEW();
+            t.t[i].pend = 0;
+            if (g_syn_w) {
+                uint8_t fr[256];
+                uint32_t r[32] = { 0 }, ret;
+                memset(fr, 0, 256);
+                if (rd) {
+                    put32(fr + 88, SYN_LOCKTOK); put32(fr + 56, (uint32_t)-2417);
+                    ret = syn_stub(&t, syn_entry(0xF50u), fr, 0, r, &t.t[i].pend);
+                    if (ret != 0xF98u || r[3] != (uint32_t)-2417) g_syn_bad++;
+                } else {
+                    put32(fr + 104, SYN_LOCKTOK); put32(fr + 64, (uint32_t)-2417);
+                    ret = syn_stub(&t, syn_entry(0xA0Cu), fr, 0, r, &t.t[i].pend);
+                    if (ret != 0xAB0u || r[3] != (uint32_t)-2417) g_syn_bad++;
+                }
+            }
+            t.t[i].pc = t.t[i].pend ? P_ENDSET : P_DONE;
+            EMIT();
+            break;
+        case P_HAVE:
+            NEW();
+            t.t[i].pend = 0;
+            if (syn_hrole(&t, i)) {                                            /* EndReadLockedSection */
+                uint32_t v = syn_hh(&t, 16);
+                if (v == 0) t.uf = 1; else syn_sh(&t, 16, v - 1);
+                if (g_syn_kind[i] == K_WD) t.t[i].sub = 4;
+                t.t[i].pend = (uint8_t)((syn_hh(&t, 14) != 0 && syn_hh(&t, 16) == 0) ? 2 : 0);
+                t.t[i].pc = t.t[i].pend ? P_ENDSET : P_DONE;
+            } else if (g_syn_kind[i] == K_WN && t.t[i].sub == 0) {               /* nested BeginWrite */
+                syn_sh(&t, 12, 2);
+                t.t[i].sub = 1;
+            } else if (g_syn_kind[i] == K_WN && t.t[i].sub == 1) {               /* inner EndWrite: no wake */
+                syn_sh(&t, 12, 1);
+                t.t[i].sub = 2;
+            } else if (g_syn_kind[i] == K_WD && t.t[i].sub == 0) {               /* ChangeWriteLockToReadLock */
+                syn_sh(&t, 12, 0);
+                syn_sh(&t, 16, 1);
+                t.t[i].sub = 3;
+                t.t[i].pend = (uint8_t)(syn_hh(&t, 18) != 0 ? 1 : 0);
+                if (t.t[i].pend) t.t[i].pc = P_ENDSET;
+            } else {                                                           /* EndWriteLockedSection */
+                syn_sh(&t, 12, 0);
+                t.t[i].pend = (uint8_t)((syn_hh(&t, 14) ? 2 : 0) | (syn_hh(&t, 18) ? 1 : 0));
+                t.t[i].pc = t.t[i].pend ? P_ENDSET : P_DONE;
+            }
+            EMIT();
+            break;
+        case P_ENDSET:
+        case P_CHAINSET: {
+            SynS v[SYN_NT * SYN_NT + 4];
+            int nv, k;
+            NEW();
+            nv = syn_deliver(&t, i, v, (uint8_t)((pc == P_CHAINSET || (g_syn_kind[i] == K_WD && t.t[i].sub == 3)) ? P_HAVE : P_DONE));
+            for (k = 0; k < nv; k++) out[n++] = v[k];
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    return n;
+}
+
+typedef struct { long n_states, n_edges, n_doomed, n_viol, n_bad_end; int first_viol; } SynResult;
+
+static uint64_t syn_hash(const SynS *s)
+{
+    const uint8_t *p = (const uint8_t *)s;
+    uint64_t h = 1469598103934665603ull;
+    size_t i;
+    for (i = 0; i < sizeof *s; i++) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+static void syn_print_path(const SynS *st, const int32_t *par, int32_t j)
+{
+    int32_t x = j, path[96], np = 0;
+    int i;
+    while (x > 0 && np < 96) { path[np++] = x; x = par[x]; }
+    while (np--) {
+        const SynS *q = &st[path[np]];
+        fprintf(stderr, "  [%d] +12=%u +14=%u +16=%u +18=%u ev=%u kills=%u del=%u |", path[np], (unsigned)syn_hh(q, 12), (unsigned)syn_hh(q, 14),
+                (unsigned)syn_hh(q, 16), (unsigned)syn_hh(q, 18), q->ev, q->kills, q->deleted);
+        for (i = 0; i < g_syn_nt; i++) fprintf(stderr, " %c%d:pc%d/b%d/p%d/s%d", "RTWND"[g_syn_kind[i]], i, q->t[i].pc, q->t[i].bounded, q->t[i].pass, q->t[i].sub);
+        fprintf(stderr, "\n");
+    }
+}
+
+static void syn_explore(const uint32_t *words, SynResult *res)
+{
+    enum { CAP = 6000000 };
+    SynS *st = malloc((size_t)CAP * sizeof(SynS));
+    int32_t *tab = malloc((size_t)(1u << 24) * sizeof(int32_t));
+    int32_t *first = malloc((size_t)(CAP + 1) * sizeof(int32_t));
+    int32_t *eto = malloc((size_t)CAP * 6 * sizeof(int32_t));
+    int32_t *par = malloc((size_t)CAP * sizeof(int32_t));
+    long n = 0, ne = 0, qi;
+    SynS s0, succ[SYN_MAXSUCC];
+    int i, k;
+
+    memset(res, 0, sizeof *res);
+    res->first_viol = -1;
+    g_syn_w = words;
+    g_syn_bad = g_syn_outside = g_syn_delbad = 0;
+    if (!st || !tab || !first || !eto || !par) { fprintf(stderr, "synlock: no memory\n"); res->n_viol = 1; goto out; }
+    memset(tab, 0xFF, (size_t)(1u << 24) * sizeof(int32_t));
+    memset(&s0, 0, sizeof s0);
+    s0.lk[7] = 0x77; /* the event group id */
+    st[0] = s0;
+    tab[syn_hash(&s0) & ((1u << 24) - 1)] = 0;
+    n = 1;
+    for (qi = 0; qi < n; qi++) {
+        int ns;
+        first[qi] = (int32_t)ne;
+        if (syn_check(&st[qi])) {
+            res->n_viol++;
+            if (res->first_viol < 0) res->first_viol = (int)qi;
+        }
+        ns = syn_succ(&st[qi], succ);
+        for (k = 0; k < ns; k++) {
+            uint64_t h = syn_hash(&succ[k]) & ((1u << 24) - 1);
+            int32_t idx;
+            while ((idx = tab[h]) >= 0 && memcmp(&st[idx], &succ[k], sizeof(SynS)) != 0)
+                h = (h + 1) & ((1u << 24) - 1);
+            if (idx < 0) {
+                if (n >= CAP) { fprintf(stderr, "synlock: state limit\n"); res->n_viol++; goto done; }
+                st[n] = succ[k];
+                par[n] = (int32_t)qi;
+                tab[h] = (int32_t)n;
+                idx = (int32_t)n++;
+            }
+            if (ne >= (long)CAP * 6) { fprintf(stderr, "synlock: edge limit\n"); res->n_viol++; goto done; }
+            eto[ne++] = idx;
+        }
+    }
+done:
+    first[n] = (int32_t)ne;
+    res->n_states = n;
+    res->n_edges = ne;
+    {   /* liveness: backward from the end states (every task done or ended) */
+        uint8_t *good = calloc((size_t)n, 1);
+        int32_t *rcount = calloc((size_t)n + 1, sizeof(int32_t)), *radj = malloc((size_t)(ne ? ne : 1) * sizeof(int32_t)), *queue = malloc((size_t)n * sizeof(int32_t));
+        long qh = 0, qt = 0, j;
+        if (good && rcount && radj && queue) {
+            int32_t *fill = calloc((size_t)n, sizeof(int32_t));
+            for (j = 0; j < ne; j++) rcount[eto[j] + 1]++;
+            for (j = 0; j < n; j++) rcount[j + 1] += rcount[j];
+            for (i = 0; i < n && fill; i++)
+                for (j = first[i]; j < first[i + 1]; j++) radj[rcount[eto[j]] + fill[eto[j]]++] = i;
+            free(fill);
+            for (j = 0; j < n; j++) {
+                int all = 1;
+                for (i = 0; i < g_syn_nt; i++) if (st[j].t[i].pc != P_DONE && st[j].t[i].pc != P_KILLED) all = 0;
+                if (all) {
+                    good[j] = 1; queue[qt++] = (int32_t)j;
+                    if (syn_hh(&st[j], 12) || syn_hh(&st[j], 16) || (!st[j].kills && !st[j].deleted && (syn_hh(&st[j], 14) || syn_hh(&st[j], 18)))) {
+                        if (g_syn_trace && res->n_bad_end == 0) { fprintf(stderr, " bad end:\n"); syn_print_path(st, par, (int32_t)j); }
+                        res->n_bad_end++;
+                    }
+                }
+            }
+            while (qh < qt) {
+                int32_t u = queue[qh++];
+                for (j = rcount[u]; j < rcount[u + 1]; j++)
+                    if (!good[radj[j]]) { good[radj[j]] = 1; queue[qt++] = radj[j]; }
+            }
+            /* a state with a task ended already has no kill left to rescue it; without kills every state counts */
+            for (j = 0; j < n; j++)
+                if (!good[j] && (st[j].kills || g_syn_nokill)) {
+                    if (g_syn_trace && res->n_doomed == 0) { fprintf(stderr, " stuck:\n"); syn_print_path(st, par, (int32_t)j); }
+                    res->n_doomed++;
+                }
+        }
+        free(good); free(rcount); free(radj); free(queue);
+    }
+out:
+    free(st); free(tab); free(first); free(eto); free(par);
+}
+
+/* one configuration: the kinds of the tasks and the switches */
+static void syn_cfg(const char *name, const char *kinds, int nokill, int notimeout, int del, const uint32_t *words, SynResult *res)
+{
+    int i;
+    g_syn_nt = (int)strlen(kinds);
+    for (i = 0; i < g_syn_nt; i++)
+        g_syn_kind[i] = kinds[i] == 'R' ? K_R : kinds[i] == 'T' ? K_RT : kinds[i] == 'W' ? K_W : kinds[i] == 'N' ? K_WN : K_WD;
+    g_syn_nokill = nokill;
+    g_syn_notimeout = notimeout;
+    g_syn_delete = del;
+    g_syn_kill_woke = !nokill;
+    g_syn_trace = getenv("SYN_TRACE") != NULL;
+    syn_explore(words, res);
+    fprintf(stdout, "synlock %s %-9s %-6s %s%s%s%s: states %ld violations %ld stuck %ld bad-end %ld (faults %ld, outside CS %ld, deletion %ld)\n",
+            name, words ? "repaired" : "D11E4", kinds, nokill ? "no kill" : "one kill", notimeout ? ", no time-outs" : "", del ? ", deletion" : "", "",
+            res->n_states, res->n_viol, res->n_doomed, res->n_bad_end, g_syn_bad, g_syn_outside, g_syn_delbad);
+    fflush(stdout);
+}
+
+static int syn_expect(const char *what, int ok)
+{
+    if (!ok) fprintf(stderr, "synlock: FAILED: %s\n", what);
+    return ok;
+}
+
+static void case_synlock_patch_ok(void)
+{
+    ch_buf b, t;
+    char sha_in[65], out[65];
+    uint32_t n_words, n_sites, i;
+    const uint32_t (*sites)[4];
+    const uint32_t *words;
+    SynResult r, r0;
+
+    words = ch_stage4b_test_synchronization_words(&n_words, &n_sites, &sites);
+    g_syn_n = n_words;
+    g_syn_entries = n_sites;
+    for (i = 0; i < n_sites; i++) { g_syn_entry_site[i] = sites[i][0]; g_syn_entry_to[i] = sites[i][2]; }
+    syn_fork(&b, 0);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    ch_buf_init(&t);
+    ch_buf_put(&t, b.p, SYN_CODE_OFF + SYN_CODE_LEN);
+    for (i = 0; i < n_words; i++) ch_buf_u32(&t, words[i]);
+    ch_buf_put(&t, b.p + SYN_CODE_OFF + SYN_CODE_LEN, SYN_TAIL);
+    for (i = 48; i <= 56; i += 4) put32(t.p + i, SYN_CODE_LEN + 4u * n_words);
+    put32(t.p + 88, SYN_CODE_OFF + SYN_CODE_LEN + 4u * n_words);
+    for (i = 0; i < n_sites; i++) {
+        uint32_t w = sites[i][3];
+        if (sites[i][1] == 0x409A0018u ? ((w >> 16) != 0x409Au || (int16_t)(w & 0xFFFCu) + sites[i][0] != sites[i][2])
+                                       : (w != kt_branch(sites[i][0], sites[i][2], 0))) {
+            fprintf(stderr, "synlock: site 0x%x does not lead to 0x%x\n", (unsigned)sites[i][0], (unsigned)sites[i][2]);
+            return;
+        }
+        put32(t.p + SYN_CODE_OFF + sites[i][0], w);
+    }
+    ch_sha256_hex(t.p, t.len, out);
+    ch_stage4b_test_synchronization_waiter_patch(&b, sha_in, out);
+    ch_stage4b_test_synchronization_waiter_patch(&b, sha_in, out); /* a second run leaves it */
+    if (b.len != t.len || memcmp(b.p, t.p, t.len) != 0) {
+        fprintf(stderr, "synlock: not the expected bytes\n");
+        return;
+    }
+    ch_buf_free(&t);
+
+    /* D1: option 2, readers hold (writer id 0): no SetTaskPriority; a writer that holds: the call as before */
+    {
+        uint8_t lk[20] = { 0 }, fr[256] = { 0 };
+        SynIO io;
+        uint32_t rr[32] = { 0 }, ret;
+        memset(&io, 0, sizeof io);
+        io.lk = lk;
+        g_syn_w = words;
+        rr[4] = 0x10000u;
+        ret = syn_exec(words, syn_entry(0x96Cu), fr, &io, rr);
+        if (!syn_expect("option 2, readers hold (id 0): the wait goes on at 0x9B0 without the priority call", ret == 0x9B0u && !io.bad))
+            return;
+        lk[10] = 0x12; lk[11] = 0x34;
+        memset(rr, 0, sizeof rr); rr[4] = 0x10000u;
+        ret = syn_exec(words, syn_entry(0x96Cu), fr, &io, rr);
+        if (!syn_expect("option 2, a writer holds: the priority call as before (0x970, r3 = the writer's id)", ret == 0x970u && rr[3] == 0x1234u && !io.bad))
+            return;
+    }
+
+    /* B: the stale count is healed after bounded time also when every wait ends by a wake: three passes through the wait */
+    {
+        uint8_t lk[20] = { 0 }, fr[256] = { 0 };
+        SynIO io;
+        uint32_t rr[32] = { 0 }, ret;
+        int pass;
+        memset(&io, 0, sizeof io);
+        io.lk = lk;
+        lk[15] = 1;                                          /* +14 = 1, nobody writes, nobody reads */
+        for (pass = 0; pass < 4; pass++) {
+            memset(fr, 0, sizeof fr);
+            put32(fr + 88, 0x10000u);
+            fr[61] = (uint8_t)pass;
+            memset(rr, 0, sizeof rr);
+            lk[15] = 1;
+            ret = syn_exec(words, syn_entry(0xEB8u), fr, &io, rr);
+            if (!syn_expect("gate: +14 stale is taken out from the third pass on, not before",
+                            (pass < 3 ? ret == 0xED0u && lk[15] == 1 : ret == 0xEBCu && lk[15] == 0) && !io.bad))
+                return;
+        }
+        for (pass = 0; pass < 4; pass++) {                   /* R4 counts the passes, saturating at 3, +18 never below 0 */
+            memset(fr, 0, sizeof fr);
+            fr[61] = (uint8_t)pass;
+            memset(rr, 0, sizeof rr);
+            rr[5] = 0x10000u; rr[6] = 0;
+            lk[19] = 0;
+            ret = syn_exec(words, syn_entry(0xF84u), fr, &io, rr);
+            if (!syn_expect("R4: pass count up to 3, +18 stays 0", ret == 0xF8Cu && fr[61] == (pass < 3 ? pass + 1 : 3) && lk[18] == 0 && lk[19] == 0))
+                return;
+        }
+    }
+
+    /* the model, every interleaving. A: the claim of the review: two or more readers asleep behind one writer, nobody ended,
+     * no time-out: the D11E4 code leaves one asleep for ever */
+    syn_cfg("A", "RRRWW", 1, 1, 0, NULL, &r0);
+    if (!syn_expect("control: the D11E4 code leaves a reader (or writer) asleep for ever with nobody ended (lost chain wake)", r0.n_doomed > 0))
+        return;
+    syn_cfg("A", "RRRWW", 1, 1, 0, words, &r);
+    if (!syn_expect("repaired, 3 readers 2 writers, nobody ended, NO time-out: nothing stuck, nothing violated (the time-out is only the safety net)",
+                    r.n_viol == 0 && r.n_doomed == 0 && r.n_bad_end == 0 && g_syn_bad == 0 && g_syn_outside == 0))
+        return;
+    syn_cfg("B", "RRRWW", 1, 0, 0, words, &r);
+    if (!syn_expect("repaired, nobody ended, with time-outs", r.n_viol == 0 && r.n_doomed == 0 && r.n_bad_end == 0 && g_syn_bad == 0 && g_syn_outside == 0))
+        return;
+    syn_cfg("C", "RRWW", 0, 0, 0, NULL, &r0);
+    if (!syn_expect("control: one ended task leaves tasks asleep for ever", r0.n_doomed > 0))
+        return;
+    syn_cfg("C", "RRRWW", 0, 0, 0, words, &r);
+    if (!syn_expect("repaired, 3 readers 2 writers, one task ended (waiting, in transit, after its wake)", r.n_viol == 0 && r.n_doomed == 0 && r.n_bad_end == 0 && g_syn_bad == 0 && g_syn_outside == 0))
+        return;
+    syn_cfg("D", "TRNDW", 1, 1, 0, words, &r);
+    if (!syn_expect("repaired, a Try reader, a nesting writer, a downgrading writer, no time-out", r.n_viol == 0 && r.n_doomed == 0 && r.n_bad_end == 0 && g_syn_bad == 0 && g_syn_outside == 0))
+        return;
+    syn_cfg("D", "TRNDW", 0, 0, 0, words, &r);
+    if (!syn_expect("repaired, the same with one task ended", r.n_viol == 0 && r.n_doomed == 0 && r.n_bad_end == 0 && g_syn_bad == 0 && g_syn_outside == 0))
+        return;
+    syn_cfg("E", "RRWW", 1, 0, 1, words, &r);
+    if (!syn_expect("repaired, the event group deleted at any time: the waiters return at once and touch nothing", r.n_viol == 0 && r.n_doomed == 0 && g_syn_bad == 0 && g_syn_delbad == 0 && g_syn_outside == 0))
+        return;
+    {   /* the model has teeth: the same repair without the chain wake must get stuck in config A */
+        uint32_t keep = g_syn_entries, k;
+        for (k = 0; k < g_syn_entries; k++)
+            if (g_syn_entry_site[k] == 0xECCu) g_syn_entry_site[k] = 0xFFFFu;
+        syn_cfg("A-no-chain", "RRRWW", 1, 1, 0, words, &r);
+        g_syn_entries = keep;
+        for (k = 0; k < g_syn_entries; k++)
+            if (g_syn_entry_site[k] == 0xFFFFu) g_syn_entry_site[k] = 0xECCu;
+        if (!syn_expect("mutant without the chain wake is caught", r.n_doomed > 0))
+            return;
+    }
+    g_hook_returned = 1;
+}
+
+static void case_synlock_real_ok(void)
+{
+    static const char *const rel = "/build/ghidra/bin/Mac_OS_Folder__System_Libraries__Synchronization.pef";
+    ch_buf b, r;
+    char sha[65];
+    uint32_t n_words, n_sites;
+    const uint32_t (*sites)[4];
+
+    if (!fbb20_read_pair("synlock_real_ok", rel, rel, &b, &r))
+        return;
+    (void)ch_stage4b_test_synchronization_words(&n_words, &n_sites, &sites);
+    ch_stage4b_test_synchronization_waiter_patch(&b, NULL, NULL); /* dies unless input and output have their pins */
+    ch_sha256_hex(b.p, b.len, sha);
+    if (b.len != r.len + 4u * n_words) {
+        fprintf(stderr, "synlock_real_ok: wrong length (sha256 %s)\n", sha);
+        return;
+    }
+    g_hook_returned = 1;
+}
+
 
 /* ------------------------------------------------------------------ gx_window_clip_follows_visrgn (F-72)
  * Synthetic library: a code section of the real length holding only the words the op checks. Then the appended words
@@ -16831,7 +19174,7 @@ static void appmenu_inst_run(int mode)
     ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
     n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
     if (!ar_file_is(&img, &v, files, n_files, ":System Libraries:AppleMenuOptions", "5ab888cfab84afa7a9b0b17c1e9e6f16bd3f0204bde44b6aa800ea991fe4b52c") ||
-        !ar_file_is(&img, &v, files, n_files, ":Mac OS Folder:Control Panels:Apple Menu Options", "dbeaa5d56c8248b98a8c572911fcc345e54cfb07633b85abdc7c63a0f5b8edd3")) {
+        !ar_file_is(&img, &v, files, n_files, ":Mac OS Folder:Control Panels:Apple Menu Options", "e11e698d51bf3d157271128340eb987a808e00be1c6d401860ca865fb40872d8")) {
         fprintf(stderr, "apple menu options: the library or the panel is not as it should be\n");
         return;
     }
@@ -16953,7 +19296,7 @@ static void finder_recent_run(const char *name, int mode)
 enum { RC_BASE = 0x184000, RC_SP = 0x70000, RC_R2 = 0x50000, RC_HOLD = 0x60000, RC_MENU = 0x61000,
        RC_OLD = 0x62000, RC_NEW = 0x63000, RC_DONE = 0x14AF20 };
 typedef struct {
-    uint32_t r[32], addr[64], val[64];
+    uint32_t r[32], addr[256], val[256];
     int n, eq;
     /* what the Finder's routines answer, and what they were asked */
     uint32_t date, count, alloc;
@@ -16975,7 +19318,7 @@ static void rc_put(rc_cpu *c, uint32_t a, uint32_t v)
     int i;
     for (i = 0; i < c->n && c->addr[i] != a; i++)
         ;
-    if (i == 64) {
+    if (i == 256) {
         c->bad = 1;
         return;
     }
@@ -17187,6 +19530,278 @@ static void case_recent_wrong_word(void) { finder_recent_run("recent_wrong_word"
 static void case_recent_wrong_context(void) { finder_recent_run("recent_wrong_context", 5); }
 static void case_recent_wrong_result(void) { finder_recent_run("recent_wrong_result", 3); }
 static void case_recent_twice(void) { finder_recent_run("recent_twice", 4); }
+
+/* ------------------------------------------------------------------ finder_dead_port_restore (F-83)
+ * The four caves run by a small interpreter of the instructions they use (asset-free) on an invented stack; the real
+ * cases need a scratch copy of the Finder's data fork after finder_recent_items (not in the repository). */
+enum { DPT_BASE = 0x1A0000, DPT_SETGWORLD = 0x173EA0, DPT_WMGR = 0x211D0, DPT_LR = 0x1234,
+       DPT_LIVE = 0x46383373, DPT_DEAD = 0x46383364, DPT_WINDOW = 0x500000, DPT_PORT = 0x02AB97C0 };
+
+/* Runs from `pc` until the code is left (blr or a branch out of the caves); returns where it went, 0 on a fault. */
+static uint32_t dpt_run(rc_cpu *c, const ch_buf *code, uint32_t pc)
+{
+    int steps;
+
+    for (steps = 0; steps < 2000; steps++) {
+        uint32_t w, op, d, a, imm, next = pc + 4;
+
+        if (pc < DPT_BASE || pc >= DPT_BASE + code->len)
+            return pc;
+        w = get32(code->p + (pc - DPT_BASE));
+        op = w >> 26;
+        d = (w >> 21) & 31;
+        a = (w >> 16) & 31;
+        imm = w & 0xFFFFu;
+        if (w == 0x4E800020u) {
+            return DPT_LR;
+        } else if (op == 32) { /* lwz */
+            c->r[d] = rc_get(c, (a ? c->r[a] : 0) + (uint32_t)(int16_t)imm);
+        } else if (op == 36) { /* stw */
+            rc_put(c, c->r[a] + (uint32_t)(int16_t)imm, c->r[d]);
+        } else if (op == 10) { /* cmplwi */
+            c->eq = c->r[a] == imm;
+        } else if (op == 31 && ((w >> 1) & 1023u) == 32) { /* cmplw */
+            c->eq = c->r[a] == c->r[(w >> 11) & 31];
+        } else if (op == 27) { /* xoris */
+            c->r[a] = c->r[d] ^ (imm << 16);
+        } else if (op == 15) { /* lis */
+            c->r[d] = (a ? c->r[a] : 0) + (imm << 16);
+        } else if (op == 24) { /* ori */
+            c->r[a] = c->r[d] | imm;
+        } else if (op == 14) { /* li / addi */
+            c->r[d] = (a ? c->r[a] : 0) + (uint32_t)(int16_t)imm;
+        } else if (op == 13) { /* addic. */
+            c->r[d] = c->r[a] + (uint32_t)(int16_t)imm;
+            c->eq = c->r[d] == 0;
+        } else if (op == 31 && ((w >> 1) & 1023u) == 40) { /* subf */
+            c->r[d] = c->r[(w >> 11) & 31] - c->r[a];
+        } else if (w == 0x54E8001Fu) { /* rlwinm. r8,r7,0,0,15 */
+            c->r[8] = c->r[7] & 0xFFFF0000u;
+            c->eq = c->r[8] == 0;
+        } else if (op == 31 && ((w >> 1) & 1023u) == 444 && d == ((w >> 11) & 31)) { /* mr */
+            c->r[a] = c->r[d];
+        } else if (op == 16) { /* beq / bne */
+            if (c->eq == (int)((w >> 24) & 1u))
+                next = pc + (uint32_t)(int16_t)(w & 0xFFFCu);
+        } else if (op == 18) { /* b */
+            next = pc + (uint32_t)(((int32_t)(w << 6)) >> 6 & ~3);
+        } else {
+            return 0;
+        }
+        pc = next;
+    }
+    return 0;
+}
+
+static void case_deadport_caves(void)
+{
+    /* frames from the destroying function (r1) outwards: the close's own save (same port), another window's save, a
+     * frame without a mark that happens to hold the port, the command's save (same port), the end */
+    static const uint32_t frame[6] = { 0x70000, 0x70040, 0x70090, 0x700F0, 0x70200, 0x70360 };
+    static const uint32_t mark[6] = { 0, DPT_LIVE, DPT_LIVE, 0, DPT_LIVE, 0 };
+    static const uint32_t port[6] = { 0, DPT_PORT, DPT_PORT + 0x180, DPT_PORT, DPT_PORT, 0 };
+    static const uint32_t after[6] = { 0, DPT_DEAD, DPT_LIVE, 0, DPT_DEAD, 0 };
+    uint32_t at[4], to;
+    ch_buf code;
+    rc_cpu c;
+    int k, far_end;
+
+    ch_stage4b_test_finder_deadport_caves(DPT_BASE, at, &code);
+    /* mark: the chain ends once with a back chain of 0, once with one that points far away */
+    for (far_end = 0; far_end < 2; far_end++) {
+        memset(&c, 0, sizeof c);
+        for (k = 0; k < 6; k++) {
+            rc_put(&c, frame[k], k < 5 ? frame[k + 1] : far_end ? 0x7F000000u : 0u);
+            rc_put(&c, frame[k] + 12, mark[k]);
+            rc_put(&c, frame[k] + 16, port[k]);
+        }
+        rc_put(&c, DPT_WINDOW + 28, DPT_PORT);
+        c.r[1] = frame[0];
+        c.r[4] = DPT_WINDOW;
+        to = dpt_run(&c, &code, at[0]);
+        if (to != DPT_LR || c.r[3] != DPT_PORT || c.bad) {
+            fprintf(stderr, "deadport_caves: mark ended at %#x, r3 %#x\n", (unsigned)to, (unsigned)c.r[3]);
+            return;
+        }
+        for (k = 0; k < 6; k++)
+            if (rc_get(&c, frame[k] + 12) != after[k] || rc_get(&c, frame[k] + 16) != port[k]) {
+                fprintf(stderr, "deadport_caves: frame %d has %#x\n", k, (unsigned)rc_get(&c, frame[k] + 12));
+                return;
+            }
+    }
+    /* mark with no window reference marks nothing */
+    memset(&c, 0, sizeof c);
+    rc_put(&c, frame[0], frame[1]);
+    rc_put(&c, frame[1] + 12, DPT_LIVE);
+    c.r[1] = frame[0];
+    c.r[4] = DPT_WINDOW;
+    if (dpt_run(&c, &code, at[0]) != DPT_LR || c.r[3] != 0 || rc_get(&c, frame[1] + 12) != DPT_LIVE) {
+        fprintf(stderr, "deadport_caves: an empty window reference\n");
+        return;
+    }
+    /* the two saves: the register move D11E4 had, then the mark and the port; then the restore both ways */
+    for (k = 0; k < 2; k++) {
+        int reg = k ? 30 : 31, dead;
+
+        for (dead = 0; dead < 2; dead++) {
+            memset(&c, 0, sizeof c);
+            c.r[1] = frame[1];
+            c.r[3] = DPT_PORT;
+            if (dpt_run(&c, &code, at[1 + k]) != DPT_LR || c.r[reg] != DPT_PORT ||
+                rc_get(&c, frame[1] + 12) != DPT_LIVE || rc_get(&c, frame[1] + 16) != DPT_PORT || c.n != 2) {
+                fprintf(stderr, "deadport_caves: save of r%d\n", reg);
+                return;
+            }
+            if (dead)
+                rc_put(&c, frame[1] + 12, DPT_DEAD);
+            c.r[3] = DPT_PORT;
+            c.r[4] = 0;
+            to = dpt_run(&c, &code, at[3]);
+            if (to != (dead ? DPT_WMGR : DPT_SETGWORLD) || c.r[3] != DPT_PORT || c.r[4] != 0) {
+                fprintf(stderr, "deadport_caves: restore (dead %d) went to %#x\n", dead, (unsigned)to);
+                return;
+            }
+        }
+    }
+    g_hook_returned = 1;
+}
+
+/* the limits of the walk: how many frames, how large a step, whose marks */
+static void case_deadport_edges(void)
+{
+    uint32_t at[4], sp, got, want;
+    ch_buf code;
+    rc_cpu c;
+    int k, step;
+
+    ch_stage4b_test_finder_deadport_caves(DPT_BASE, at, &code);
+    /* 70 frames that all saved the window's port: the walk takes the 64 above its own (r1) */
+    memset(&c, 0, sizeof c);
+    for (k = 0; k < 70; k++) {
+        sp = 0x70000u + (uint32_t)k * 0x40u;
+        rc_put(&c, sp, k < 69 ? sp + 0x40u : 0u);
+        rc_put(&c, sp + 12, DPT_LIVE);
+        rc_put(&c, sp + 16, DPT_PORT);
+    }
+    rc_put(&c, DPT_WINDOW + 28, DPT_PORT);
+    c.r[1] = 0x70000u;
+    c.r[4] = DPT_WINDOW;
+    if (dpt_run(&c, &code, at[0]) != DPT_LR || c.bad) {
+        fprintf(stderr, "deadport_edges: 70 frames\n");
+        return;
+    }
+    for (k = 0; k < 70; k++) {
+        got = rc_get(&c, 0x70000u + (uint32_t)k * 0x40u + 12);
+        want = k >= 1 && k <= 64 ? DPT_DEAD : DPT_LIVE;
+        if (got != want) {
+            fprintf(stderr, "deadport_edges: of 70 frames, frame %d has %#x\n", k, (unsigned)got);
+            return;
+        }
+    }
+    /* between two walked frames a step of 65536 bytes is walked, one of 65537 ends the walk */
+    for (step = 0x10000; step <= 0x10001; step++) {
+        const uint32_t near = 0x70000u, far = 0x70000u + (uint32_t)step;
+
+        memset(&c, 0, sizeof c);
+        rc_put(&c, 0x60000u, near);
+        rc_put(&c, near, far);
+        rc_put(&c, far, 0);
+        rc_put(&c, far + 12, DPT_LIVE);
+        rc_put(&c, far + 16, DPT_PORT);
+        rc_put(&c, DPT_WINDOW + 28, DPT_PORT);
+        c.r[1] = 0x60000u;
+        c.r[4] = DPT_WINDOW;
+        want = step == 0x10000 ? DPT_DEAD : DPT_LIVE;
+        if (dpt_run(&c, &code, at[0]) != DPT_LR || rc_get(&c, far + 12) != want) {
+            fprintf(stderr, "deadport_edges: a step of %d bytes\n", step);
+            return;
+        }
+    }
+    /* a mark with another port stays; a stale "dead" mark of an earlier call is overwritten by the next save */
+    memset(&c, 0, sizeof c);
+    rc_put(&c, 0x70000u, 0x70040u);
+    rc_put(&c, 0x70040u, 0);
+    rc_put(&c, 0x70040u + 12, DPT_LIVE);
+    rc_put(&c, 0x70040u + 16, DPT_PORT + 4);
+    rc_put(&c, DPT_WINDOW + 28, DPT_PORT);
+    c.r[1] = 0x70000u;
+    c.r[4] = DPT_WINDOW;
+    if (dpt_run(&c, &code, at[0]) != DPT_LR || rc_get(&c, 0x70040u + 12) != DPT_LIVE) {
+        fprintf(stderr, "deadport_edges: a mark with another port\n");
+        return;
+    }
+    for (k = 0; k < 2; k++) {
+        memset(&c, 0, sizeof c);
+        rc_put(&c, 0x70040u + 12, DPT_DEAD);
+        rc_put(&c, 0x70040u + 16, DPT_PORT);
+        c.r[1] = 0x70040u;
+        c.r[3] = DPT_PORT;
+        if (dpt_run(&c, &code, at[1 + k]) != DPT_LR || dpt_run(&c, &code, at[3]) != DPT_SETGWORLD) {
+            fprintf(stderr, "deadport_edges: a stale mark before save %d\n", k);
+            return;
+        }
+    }
+    g_hook_returned = 1;
+}
+
+static void finder_deadport_run(const char *name, int mode)
+{
+    static const struct {
+        uint32_t off, word;
+    } site[5] = { { 0xD2DA8U, 0 }, { 0xD3A78U, 1 }, { 0xD3B74U, 3 }, { 0xA1D3CU, 2 }, { 0xA1E8CU, 3 } };
+    ch_buf d, unused, out, again, code;
+    uint32_t at[4], co, ocode;
+    char sha[65];
+    size_t i, k;
+
+    if (!fbb20_read_pair(name, "/build/x1r/Finder_recent_out.data", "/build/x1r/Finder_recent_out.data", &d, &unused))
+        return;
+    if (mode == 1)
+        d.p[d.len - 1] ^= 1;
+    if (mode == 2 || mode == 5) {
+        ch_wr32(d.p + ch_rd32(d.p + 40 + 20) + (mode == 2 ? 0xD3B74U : 0xD3B6CU), 0x60000000u);
+        ch_sha256_hex(d.p, d.len, sha);
+    }
+    ch_stage4b_test_finder_deadport(&d, (mode == 2 || mode == 5) ? sha : NULL,
+                                    mode == 3 ? "0000000000000000000000000000000000000000000000000000000000000000"
+                                              : NULL,
+                                    &out);
+    if (mode == 4)
+        ch_stage4b_test_finder_deadport(&out, NULL, NULL, &again);
+    co = get32(out.p + 40 + 20);
+    ocode = get32(d.p + 40 + 16);
+    ch_stage4b_test_finder_deadport_caves(ocode, at, &code);
+    if (get32(out.p + 40 + 16) != ocode + ((code.len + 15) & ~(size_t)15) ||
+        memcmp(out.p + co + ocode, code.p, code.len) != 0) {
+        fprintf(stderr, "%s: the appended code differs\n", name);
+        return;
+    }
+    for (i = 0, k = 0; i < ocode; i += 4) { /* nothing but the five sites changes, each to a call of its cave */
+        uint32_t was = get32(d.p + get32(d.p + 40 + 20) + i), is = get32(out.p + co + i);
+        size_t h;
+
+        if (was == is)
+            continue;
+        for (h = 0; h < 5 && site[h].off != i; h++)
+            ;
+        if (h == 5 || is != ch_ppc_branch((uint32_t)i, at[site[h].word], 1)) {
+            fprintf(stderr, "%s: unexpected change at code+0x%x\n", name, (unsigned)i);
+            return;
+        }
+        k++;
+    }
+    if (k != 5) {
+        fprintf(stderr, "%s: %u sites changed, not 5\n", name, (unsigned)k);
+        return;
+    }
+    g_hook_returned = 1;
+}
+static void case_deadport_real_ok(void) { finder_deadport_run("deadport_real_ok", 0); }
+static void case_deadport_wrong_hash(void) { finder_deadport_run("deadport_wrong_hash", 1); }
+static void case_deadport_wrong_word(void) { finder_deadport_run("deadport_wrong_word", 2); }
+static void case_deadport_wrong_context(void) { finder_deadport_run("deadport_wrong_context", 5); }
+static void case_deadport_wrong_result(void) { finder_deadport_run("deadport_wrong_result", 3); }
+static void case_deadport_twice(void) { finder_deadport_run("deadport_twice", 4); }
 
 /* NotificationServer's functions as shipped (level 0) and patched (1: default, 2: both) */
 static int sq_ns_real(const ch_buf *d, int level)
@@ -18740,6 +21355,14 @@ static const tc_case g_cases[] = {
     { "themebw_data_tail", 1, "has data after its resource map", case_themebw_data_tail },
     { "themebw_patch_ok", 0, NULL, case_themebw_patch_ok },
     { "themebw_real_ok", 0, NULL, case_themebw_real_ok },
+    { "trial_wrong_hash", 1, "refusing the TM-2 patch", case_trial_wrong_hash },
+    { "trial_wrong_first", 1, "unexpected AppearanceBundle bytes at code+0x1e9c", case_trial_wrong_first },
+    { "trial_wrong_last", 1, "unexpected AppearanceBundle bytes at code+0x1ed0", case_trial_wrong_last },
+    { "trial_wrong_result", 1, "result is not the expected bytes", case_trial_wrong_result },
+    { "trial_twice", 1, "refusing the TM-2 patch", case_trial_twice },
+    { "trial_patch_ok", 0, NULL, case_trial_patch_ok },
+    { "trial_counts", 0, NULL, case_trial_counts },
+    { "trial_real_ok", 0, NULL, case_trial_real_ok },
     { "framerings_wrong_hash", 1, "refusing the frame ring patch", case_framerings_wrong_hash },
     { "framerings_wrong_first", 1, "unexpected AppearanceBundle bytes at code+0xa554", case_framerings_wrong_first },
     { "framerings_wrong_last", 1, "unexpected AppearanceBundle bytes at code+0xa580", case_framerings_wrong_last },
@@ -19016,6 +21639,11 @@ static const tc_case g_cases[] = {
     { "aeresend_wrong_result", 1, "not the expected bytes", case_aeresend_wrong_result },
     { "aeresend_patch_ok", 0, NULL, case_aeresend_patch_ok },
     { "aeresend_real_ok", 0, NULL, case_aeresend_real_ok },
+    { "synlock_wrong_hash", 1, "refusing the waiter patch", case_synlock_wrong_hash },
+    { "synlock_wrong_word", 1, "unexpected Synchronization bytes at code+0xf50", case_synlock_wrong_word },
+    { "synlock_wrong_result", 1, "not the expected bytes", case_synlock_wrong_result },
+    { "synlock_patch_ok", 0, NULL, case_synlock_patch_ok },
+    { "synlock_real_ok", 0, NULL, case_synlock_real_ok },
     { "gxdepth_wrong_hash", 1, "refusing the GX entry depth patch", case_gxdepth_wrong_hash },
     { "gxdepth_wrong_first", 1, "unexpected GXCoreGraphics bytes at code+0x3f6d8", case_gxdepth_wrong_first },
     { "gxdepth_wrong_last", 1, "unexpected GXCoreGraphics bytes at code+0x3f6fc", case_gxdepth_wrong_last },
@@ -19106,6 +21734,33 @@ static const tc_case g_cases[] = {
     { "sysmenu_has_menu", 1, "System already has MENU resources", case_sysmenu_has_menu },
     { "sysmenu_too_big", 1, "more bytes than the System fork's logical length", case_sysmenu_too_big },
     { "sysmenu_ok", 0, NULL, case_sysmenu_ok },
+    { "sysname_wrong_hash", 1, "System is not the known D11E4 original", case_sysname_wrong_hash },
+    { "sysname_wrong_str", 1, "STR# -16395 is not the known one-item list", case_sysname_wrong_str },
+    { "sysname_no_str", 1, "System has no STR# -16395", case_sysname_no_str },
+    { "sysname_two_str", 1, "System has more than one STR# -16395", case_sysname_two_str },
+    { "sysname_too_big", 1, "more bytes than the System fork's logical length", case_sysname_too_big },
+    { "sysname_already", 1, "System already holds the machine-name list", case_sysname_already },
+    { "sysname_dirty_slack", 1, "data after the map", case_sysname_dirty_slack },
+    { "sysname_ok", 0, NULL, case_sysname_ok },
+    { "about_wrong_hash", 1, "is not the known D11E4 original; refusing the finder_about_layout", case_about_wrong_hash },
+    { "about_no_view", 1, "the Finder has no 'fvew' 4001", case_about_no_view },
+    { "about_no_list", 1, "the Finder has no 'fvew' 4020", case_about_no_list },
+    { "about_list_inset_wrong", 1, "top inset is not the old height", case_about_list_inset_wrong },
+    { "about_two_views", 1, "more than one 'fvew' 4000", case_about_two_views },
+    { "about_already", 1, "already carries the revamped lines", case_about_already },
+    { "about_name_too_wide", 1, "wider than the right column", case_about_name_too_wide },
+    { "about_name_non_ascii", 1, "not plain ASCII", case_about_name_non_ascii },
+    { "about_empty_credit", 1, "empty or too long", case_about_empty_credit },
+    { "about_credit_too_wide", 1, "wider than the right column", case_about_credit_too_wide },
+    { "about_credit_non_ascii", 1, "not plain ASCII", case_about_credit_non_ascii },
+    { "about_nine_credits", 1, "between 1 and 8", case_about_nine_credits },
+    { "about_dirty_slack", 1, "data after the map", case_about_dirty_slack },
+    { "about_ok", 0, NULL, case_about_ok },
+    { "about_ok_grow", 0, NULL, case_about_ok_grow },
+    { "about_ok_table", 0, NULL, case_about_ok_table },
+    { "about_ok_three", 0, NULL, case_about_ok_three },
+    { "about_ok_eight", 0, NULL, case_about_ok_eight },
+    { "sysname_exact_end", 0, NULL, case_sysname_exact_end },
     { "sfoutput_wrong_hash", 1, "refusing the sound output setting patch", case_sfoutput_wrong_hash },
     { "sfoutput_wrong_first", 1, "unexpected SoundFamily bytes at code+0x1888", case_sfoutput_wrong_first },
     { "sfoutput_wrong_last", 1, "unexpected SoundFamily bytes at code+0x18a4", case_sfoutput_wrong_last },
@@ -19168,11 +21823,30 @@ static const tc_case g_cases[] = {
     { "usbinst_twice", 1, "refusing to install the USB family again", case_usbinst_twice },
     { "usbinst_wrong_pef", 1, "does not match its pinned hash", case_usbinst_wrong_pef },
     { "usbinst_no_dir", 1, "--system-files DIR is required", case_usbinst_no_dir },
+    { "numinst_ok", 0, NULL, case_numinst_ok },
+    { "numinst_twice", 1, "is not the placeholder panel", case_numinst_twice },
+    { "numinst_wrong_pef", 1, "does not match its pinned hash", case_numinst_wrong_pef },
+    { "numinst_no_placeholder", 1, "has no \"Numbers\" placeholder", case_numinst_no_placeholder },
     { "sdpanelinst_ok", 0, NULL, case_sdpanelinst_ok },
     { "themeinst_ok", 0, NULL, case_themeinst_ok },
     { "themeinst_twice", 1, "already has", case_themeinst_twice },
     { "themeinst_wrong_pef", 1, "does not match its pinned hash", case_themeinst_wrong_pef },
     { "themeinst_no_repair", 1, "Component Manager", case_themeinst_no_repair },
+    { "viewerinst_ok", 0, NULL, case_viewerinst_ok },
+    { "viewerinst_twice", 1, "already has", case_viewerinst_twice },
+    { "viewerinst_wrong_pef", 1, "does not match its pinned hash", case_viewerinst_wrong_pef },
+    { "viewerinst_no_desktop", 0, NULL, case_viewerinst_no_desktop },
+    { "viewerinst_user_no_desktop", 0, NULL, case_viewerinst_user_no_desktop },
+    { "viewerinst_user_damaged", 0, NULL, case_viewerinst_user_damaged },
+    { "viewerinst_user_pieces", 0, NULL, case_viewerinst_user_pieces },
+    { "viewerinst_user_full", 0, NULL, case_viewerinst_user_full },
+    { "viewerinst_damaged", 1, "file is damaged", case_viewerinst_damaged },
+    { "viewerinst_pieces", 1, "in more pieces", case_viewerinst_pieces },
+    { "viewerinst_full", 1, "cannot be enlarged", case_viewerinst_full },
+    { "copper_real_ok", 0, NULL, case_copper_real_ok },
+    { "copper_twice", 1, "already has", case_copper_twice },
+    { "copper_wrong_input", 1, "is not the known input", case_copper_wrong_input },
+    { "copper_no_room", 1, "no room on the disk", case_copper_no_room },
     { "sdpanelinst_twice", 1, "is not the placeholder panel", case_sdpanelinst_twice },
     { "sdpanelinst_wrong_pef", 1, "does not match its pinned hash", case_sdpanelinst_wrong_pef },
     { "sdpanelinst_no_library", 1, "is not the project's library", case_sdpanelinst_no_library },
@@ -19219,6 +21893,14 @@ static const tc_case g_cases[] = {
     { "recent_wrong_context", 1, "unexpected Finder bytes at code+0x29b44", case_recent_wrong_context },
     { "recent_wrong_result", 1, "not the expected bytes", case_recent_wrong_result },
     { "recent_twice", 1, "refusing the recent items patch", case_recent_twice },
+    { "deadport_caves", 0, NULL, case_deadport_caves },
+    { "deadport_edges", 0, NULL, case_deadport_edges },
+    { "deadport_real_ok", 0, NULL, case_deadport_real_ok },
+    { "deadport_wrong_hash", 1, "refusing the dead port patch", case_deadport_wrong_hash },
+    { "deadport_wrong_word", 1, "unexpected Finder bytes at code+0xd3b74", case_deadport_wrong_word },
+    { "deadport_wrong_context", 1, "unexpected Finder bytes at code+0xd3b6c", case_deadport_wrong_context },
+    { "deadport_wrong_result", 1, "not the expected bytes", case_deadport_wrong_result },
+    { "deadport_twice", 1, "refusing the dead port patch", case_deadport_twice },
     { "fsub_real_ok", 0, NULL, case_fsub_real_ok },
     { "fsub_open_flow", 0, NULL, case_fsub_open_flow },
     { "fsub_wrong_hash", 1, "refusing the folder alias submenu patch", case_fsub_wrong_hash },
@@ -19258,6 +21940,18 @@ static const tc_case g_cases[] = {
     { "bsx_part", 1, "only part of the block storage extras", case_bsx_part },
     { "bsx_no_room", 1, "no room on the disk for the block storage extras", case_bsx_no_room },
     { "bsx_startup", 1, "is not a known build; refusing the block storage extras", case_bsx_startup },
+    { "pv_ok", 0, NULL, case_pv_ok },
+    { "pv_upgrade", 0, NULL, case_pv_upgrade },
+    { "pv_twice", 0, NULL, case_pv_twice },
+    { "pv_no_dir", 1, "--system-files DIR is required", case_pv_no_dir },
+    { "pv_wrong_pef", 1, "does not match its pinned hash", case_pv_wrong_pef },
+    { "pv_wrong_par_pef", 1, "does not match its pinned hash", case_pv_wrong_par_pef },
+    { "pv_missing", 1, "cannot read gp_pv_missing", case_pv_missing },
+    { "pv_wrong_old", 1, "is not a known build; refusing", case_pv_wrong_old },
+    { "pv_other_file", 1, "is on the disk with other contents", case_pv_other_file },
+    { "pv_part", 1, "only one of the two PC volume plug-ins", case_pv_part },
+    { "pv_no_room", 1, "no room on the disk for the PC volume plug-ins", case_pv_no_room },
+    { "pv_no_extras", 1, "need the block storage extras first", case_pv_no_extras },
     { "diskrest_golden_ok", 0, NULL, case_diskrest_golden_ok },
     { "diskrest_no_power", 1, "power_family_install goes first", case_diskrest_no_power },
     { "diskrest_unknown", 1, "BSSCSIDisk is not the D11E4 plug-in", case_diskrest_unknown },

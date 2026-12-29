@@ -25,6 +25,7 @@ static int ap_write_chosen(int16_t volume, int32_t folder, const uint8_t *name)
         if (FSMakeFSSpec(volume, folder, name, &theme) != noErr || NewAliasMinimal(&theme, &alias) != noErr ||
             !alias)
             return 1;
+        ap_trial_clear(alias); /* chosen: no start is on trial */
     }
     OSErr err = ap_prefs_file((const uint8_t *)"\x16" "Appearance Preferences", &prefs, 1);
     if (err == fnfErr) {

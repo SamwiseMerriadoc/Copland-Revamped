@@ -479,12 +479,23 @@ TR_FN int tr_find_table(uint32_t type, const uint8_t *p, uint32_t n, uint32_t *o
     return 1;
 }
 
+/* The overlap test below compares every resource with every later one. The themes of the system have at
+ * most 380 resources; a fork with more than this is refused, so that a hostile file cannot stall a panel. */
+enum { kTrMaxResources = 2048 };
+
 /* Everything that can refuse the fork. */
 TR_FN int tr_check(const TrFork *f)
 {
     TrAt at = {0, 0};
     TrItem item, other;
-    int more, need = 0;
+    int more, need = 0, count = 0;
+    while ((more = tr_next(f, &at, &item)) == 1)
+        if (++count > kTrMaxResources)
+            return kTrMalformed;
+    if (more < 0)
+        return kTrMalformed;
+    at.type = 0;
+    at.ref = 0;
     while ((more = tr_next(f, &at, &item)) == 1) {
         if (item.type == TR_TYPE('t', 'd', 'a', 't') && item.id == 1)
             need |= 1;

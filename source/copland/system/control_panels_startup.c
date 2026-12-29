@@ -20,6 +20,12 @@
  * For 1 and 2 a missing file or key means that nothing is done; without a library that part is left out. It
  * never sounds or shows an error.
  *
+ * A theme on trial ("Appearance Preferences", TM-2) is confirmed once the desktop works: the Finder, the same
+ * program, answers two pings (finder_watch.h). It is tried for 30 s before these settings and, if need be, for
+ * 150 s after them. Without an answer the start stays unconfirmed: the next one takes the default theme.
+ * The first watch is before the settings so that a fault in a settings step does not count against the theme.
+ * For this the program takes high-level events (its SIZE resource).
+ *
  * It always waits for the desktop before anything else, also with nothing to do:
  *  - a display change while the system was still starting left the Power Mac 7500 on a gray screen with
  *    no desktop (SetDepth, emulator run 20261222_203209_c75_2_pm7500);
@@ -50,7 +56,8 @@ typedef struct {
     uint32_t rest[13];
 } ProcessInfoRec;
 
-enum { kWaitMostSeconds = 180, kSettleSeconds = 5 };
+enum { kWaitMostSeconds = 180, kSettleSeconds = 5, kConfirmFirstTicks = 30 * 60, kConfirmLastTicks = 150 * 60,
+       kPowerPCCode = 1 };
 
 extern OSErr GetNextProcess(ProcessSerialNumber *psn);
 extern OSErr GetProcessInformation(const ProcessSerialNumber *psn, ProcessInfoRec *info);
@@ -63,6 +70,16 @@ static UniversalProcPtr g_family_set, g_family_get; /* 0 where SoundFPI has no s
 
 #define SM_SHARED_SOUND
 #include "sounds_monitors_shared.h"
+#include "appearance_theme_files.h"
+
+#define FOUR(a, b, c, d) FOURCC(a, b, c, d)
+#define FP_SIGNATURE(info) ((info).rest[3])
+#define FP_KEEPS_EARLIER_PINGS /* for finder_watch.h */
+#include "finder_ping.h"
+#include "finder_watch.h"
+
+/* elf2pef gives a function's address through a data word only (a TVector). */
+static const ReplyProc volatile reply_proc = ping_reply;
 
 /* The bytes of a preferences file in the Preferences folder, at most 128; 0 without one. */
 static int32_t load(const char *name, char *out)
@@ -197,8 +214,6 @@ static void input_settings(void)
     }
 }
 
-#include "appearance_theme_files.h"
-
 /* "Appearance": records the theme that the system started with, for the panel to read. */
 static void theme_in_use(void)
 {
@@ -273,6 +288,20 @@ void ControlPanelsStartupMain(void)
     }
     int unclean = shutdown_session_begin(); /* first, so that a power loss from here on is noticed */
     sleep_seconds(kSettleSeconds); /* the desktop is drawn just after the Finder appears */
+    /* a theme on trial: confirmed only on the Finder's answer; with no way to hear it, never */
+    static FinderWatch watch;
+    void *handler = 0;
+    int trial = ap_trial_running();
+    if (trial) {
+        handler = NewRoutineDescriptor((void *)(uintptr_t)reply_proc, kUppAEHandler, kPowerPCCode);
+        if (handler && AEInstallEventHandler(FOURCC('a', 'e', 'v', 't'), FOURCC('a', 'n', 's', 'r'), handler, 0, 0))
+            handler = 0;
+    }
+    trial = handler != 0;
+    if (trial && watch_finder(&watch, kConfirmFirstTicks)) {
+        ap_confirm_start();
+        trial = 0;
+    }
     sounds_and_monitors();
     energy();
     mouse_and_general_controls();
@@ -281,4 +310,8 @@ void ControlPanelsStartupMain(void)
     if (unclean && shutdown_warning_is_on())
         start_warning();
     ram_disk();
+    if (trial && watch_finder(&watch, kConfirmLastTicks))
+        ap_confirm_start();
+    if (handler)
+        (void)AERemoveEventHandler(FOURCC('a', 'e', 'v', 't'), FOURCC('a', 'n', 's', 'r'), handler, 0);
 }

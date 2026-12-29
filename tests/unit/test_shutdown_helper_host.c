@@ -82,6 +82,8 @@ static int injected(void)
 
 static void check_name(const uint8_t *name)
 {
+    if (name[0] == 22 && memcmp(name + 1, "Appearance Preferences", 22) == 0)
+        return;
     if (name[0] != 15 || memcmp(name + 1, "Shut Down State", 15) != 0)
         printf("FAIL: an unexpected file name\n"), failures++;
 }
@@ -153,6 +155,48 @@ OSErr FlushVol(const uint8_t *name, int16_t vref)
     return noErr;
 }
 
+/* The Finder (program 2) on the theme's ping. CRASH_LOOP: it dies without reading and is started again, with a
+ * new serial number, every 4 s. ANSWER_THEN_CRASH: it reads the ping and dies half a second later. */
+enum { FINDER_ANSWERS, FINDER_SILENT, FINDER_CRASH_LOOP, FINDER_ANSWER_THEN_CRASH };
+static int finder_does;
+static uint32_t finder_starts, finder_dies_at;
+/* "Appearance Preferences" (appearance_theme_files.h): the alias's first long word is all that counts. */
+static char theme_alias[8];
+static char *theme_master = theme_alias;
+static int theme_open, theme_changes, theme_changed_after_answers, theme_unopenable, theme_absent;
+
+int16_t CurResFile(void) { return 2; }
+void UseResFile(int16_t ref) { (void)ref; }
+int16_t FSpOpenResFile(const FSSpec *spec, int8_t permission)
+{
+    (void)spec;
+    if (theme_unopenable || (permission != fsRdPerm && permission != fsRdWrPerm))
+        return -1;
+    theme_open++;
+    return 5;
+}
+void CloseResFile(int16_t ref)
+{
+    (void)ref;
+    theme_open--;
+}
+Handle Get1Resource(uint32_t type, int16_t id)
+{
+    (void)type, (void)id;
+    return theme_absent ? 0 : &theme_master;
+}
+int32_t GetHandleSize(Handle h)
+{
+    (void)h;
+    return (int32_t)sizeof theme_alias;
+}
+void ChangedResource(Handle h)
+{
+    (void)h;
+    theme_changes++;
+    theme_changed_after_answers = answers;
+}
+
 static int add(const char *name, const char *sig, uint32_t mode, int does, uint32_t after)
 {
     Proc *p = &proc[nproc];
@@ -192,6 +236,11 @@ static void reset(void)
     strcpy_state("running=1\n");
     state_writes = state_written_after_answers = state_flushed = state_open = 0;
     handler = 0;
+    memset(theme_alias, 0, sizeof theme_alias);
+    theme_alias[3] = 1; /* a start on trial */
+    theme_open = theme_changes = theme_changed_after_answers = theme_unopenable = theme_absent = 0;
+    finder_does = FINDER_ANSWERS;
+    finder_starts = finder_dies_at = 0;
     add("SystemProcess", "proc", 0x5CE0, STAYS, 0);
     add("NotificationServer", "noti", 0x1480, STAYS, 0);
     front_i = add("Finder", "MACS", 0x7BE0, STAYS, 0);
@@ -285,10 +334,28 @@ static void step_world(void)
 /* As D11E4's ProcessServer: serial numbers {kernel id, low word}; the list in the order of starting; -600 at its
  * end; -50 for a process that has ended; no low word while a program is being started. */
 static int loading(int i) { return ticks - proc[i].born < proc[i].loading; }
+static uint32_t finder_number(void)
+{
+    if (finder_does == FINDER_CRASH_LOOP)
+        return (ticks - ticks_at_reset) / (4 * 60);
+    return finder_dies_at && ticks >= finder_dies_at ? finder_starts + 1 : finder_starts;
+}
+static void step_finder(void)
+{
+    Proc *p = &proc[2];
+    if (!p->ping)
+        return;
+    if (finder_does == FINDER_ANSWERS || finder_does == FINDER_ANSWER_THEN_CRASH) {
+        reply_id = p->ping;
+        p->ping = 0;
+        if (finder_does == FINDER_ANSWER_THEN_CRASH)
+            finder_dies_at = ticks + 30;
+    }
+}
 static void psn_of(int i, ProcessSerialNumber *psn)
 {
     psn->hi = 500 - (uint32_t)i; /* kernel ids say nothing about age */
-    psn->lo = loading(i) ? 0 : (uint32_t)i + 1;
+    psn->lo = loading(i) ? 0 : (uint32_t)i + 1 + (i == 2 ? 1000 * finder_number() : 0);
 }
 static int index_of(const ProcessSerialNumber *psn)
 {
@@ -347,6 +414,7 @@ uint8_t WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *m
     (void)mouseRgn;
     ticks += sleep;
     step_world();
+    step_finder();
     event->what = 0;
     if (ticks - ticks_at_reset > 1000000) {
         printf("FAIL: the helper waits for ever\n");
@@ -756,6 +824,7 @@ static void test_cancel(void)
         waited = ticks - t0 - LONG_WAIT;
         CHECK(answers == 0 && norder == 1 && proc[a].alive && !finder_fronted);
         CHECK(state_writes == 0 && !strcmp(state_text, "running=1\n")); /* cancelled: not ended */
+        CHECK(theme_changes == 0 && theme_alias[3] == 1);                /* nor a theme confirmed */
         CHECK(kind == 2 ? waited >= 10 * 60 && waited < 11 * 60 : waited >= 60 && waited < 100);
         /* and a second Shut Down asks again */
         proc[a].last_answer = DONT_SAVE;
@@ -827,11 +896,47 @@ static void test_nothing_open(void)
     run(helper("Shut Down Helper"));
     CHECK(norder == 0 && answers == 1 && ans_rtid == FOUR('s', 'h', 'u', 't') && ans_errn == 0);
     /* the state is written and flushed before the Finder is answered, and the file is closed */
-    CHECK(state_writes == 1 && state_written_after_answers == 0 && state_flushed == 1 && state_open == 0);
+    CHECK(state_writes == 1 && state_written_after_answers == 0 && state_flushed == 2 && state_open == 0); /* 2: the theme too */
     CHECK(!strcmp(state_text, "running=0\n"));
+    /* a theme on trial is confirmed, before the Finder is answered */
+    CHECK(theme_changes == 1 && theme_changed_after_answers == 0 && theme_alias[3] == 0 && theme_open == 0);
+    for (int kind = 0; kind < 4; kind++) { /* a failed start stays; no file, no resource: silent */
+        reset();
+        theme_alias[3] = (char)(kind == 0 ? 2 : 1);
+        theme_unopenable = kind == 1;
+        theme_absent = kind == 2;
+        if (kind == 3)
+            theme_alias[3] = 0;
+        run(helper("Shut Down Helper"));
+        CHECK(answers == 1 && ans_errn == 0 && theme_changes == 0 && theme_open == 0);
+        CHECK(theme_alias[3] == (kind == 0 ? 2 : kind == 3 ? 0 : 1));
+    }
     reset();
     run(helper("Restart Helper"));
     CHECK(norder == 0 && answers == 1 && ans_rtid == FOUR('r', 'e', 's', 't') && ans_errn == 0);
+}
+
+/* The theme's confirmation at Shut Down needs the Finder's answer (TM-2); the switch-off does not. */
+static void test_theme_needs_the_finder(void)
+{
+    static const int kinds[] = {FINDER_ANSWERS, FINDER_SILENT, FINDER_CRASH_LOOP, FINDER_ANSWER_THEN_CRASH};
+    for (int k = 0; k < 4; k++) {
+        reset();
+        finder_does = kinds[k];
+        uint32_t t0 = ticks;
+        run(helper("Restart Helper"));
+        CHECK(answers == 1 && ans_errn == 0 && !strcmp(state_text, "running=0\n"));
+        CHECK(pings == 1 && ticks - t0 >= 2 * 60 && ticks - t0 < 3 * 60);
+        CHECK(theme_changes == (k == 0) && theme_alias[3] == (k != 0) && theme_open == 0);
+    }
+    for (int count = 0; count <= 2; count += 2) { /* no start on trial: no ping, no wait */
+        reset();
+        theme_alias[3] = (char)count;
+        finder_does = FINDER_SILENT;
+        uint32_t t0 = ticks;
+        run(helper("Shut Down Helper"));
+        CHECK(answers == 1 && pings == 0 && theme_changes == 0 && ticks - t0 < 60);
+    }
 }
 
 static void test_other_name(void)
@@ -876,6 +981,24 @@ static void test_long_wait(void)
     CHECK(ticks - t0 >= LONG_WAIT);
     CHECK(norder == 2 && order[0] == a && order[1] == b && !proc[a].alive && !proc[b].alive);
     CHECK(answers == 1 && ans_errn == 0 && ans_rtid == FOUR('r', 'e', 's', 't') && !finder_fronted);
+}
+
+/* A program that is only slow is not judged before it answers, and a question that stands for 10 minutes is
+ * waited for. */
+static void test_slow_and_asking(void)
+{
+    StopState st = {0};
+    StopInputs in = asked_program();
+    in.dialog = 0;
+    CHECK(looks(&st, &in, 700, 10) == kGoOn);
+    in.replied = 1;
+    CHECK(looks(&st, &in, 7, 10) == kStopQuietly);
+    reset();
+    int a = add("SimpleText", "ttxt", 0x58F0, ASKS, 10 * 60 * 60); /* the user thinks for 10 minutes */
+    front_i = a;
+    uint32_t t0 = ticks;
+    run(helper("Shut Down Helper"));
+    CHECK(answers == 1 && ans_errn == 0 && !proc[a].alive && ticks - t0 >= 10 * 60 * 60);
 }
 
 static void test_tick_count_wraps(void)
@@ -1098,12 +1221,14 @@ int main(void)
     test_decide_second_document();
     test_decide_reply_with_dialog();
     test_decide_as_before();
+    test_slow_and_asking();
     test_cancel();
     test_save_and_dont_save();
     test_two_documents();
     test_reply_with_dialog();
     test_user_leaves_the_question();
     test_nothing_open();
+    test_theme_needs_the_finder();
     test_other_name();
     test_skips_and_order();
     test_finder_in_front();

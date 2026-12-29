@@ -11,11 +11,14 @@
 
 #ifdef _WIN32
 #include <direct.h>
-#include <io.h> /* _findfirst: ch_list_dir */
+#include <fcntl.h>
+#include <io.h> /* _findfirst: ch_list_dir; _sopen_s: ch_create_new */
+#include <share.h>
 #define getcwd _getcwd
 #define mkdir_one(p) _mkdir(p)
 #else
 #include <dirent.h>
+#include <fcntl.h>
 #include <unistd.h>
 #define mkdir_one(p) mkdir((p), 0777)
 #endif
@@ -172,6 +175,30 @@ int ch_write_file(const char *path, const void *data, size_t n)
     if (fclose(f) != 0)
         bad = 1;
     return bad ? -1 : 0;
+}
+
+FILE *ch_create_new(const char *path)
+{
+    FILE *f;
+    int fd = -1;
+#ifdef _WIN32
+    int err = _sopen_s(&fd, path, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _SH_DENYRW, _S_IREAD | _S_IWRITE);
+    if (err != 0) {
+        errno = err;
+        return NULL;
+    }
+    f = _fdopen(fd, "wb");
+    if (!f)
+        _close(fd);
+#else
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0)
+        return NULL;
+    f = fdopen(fd, "wb");
+    if (!f)
+        close(fd);
+#endif
+    return f;
 }
 
 static int is_sep(char c)
