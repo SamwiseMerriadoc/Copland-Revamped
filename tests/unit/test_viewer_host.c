@@ -794,10 +794,10 @@ static void fuzz(long rounds)
         (void)vw_pict_check(d, n, &start, frame);
         (void)vw_jpeg_check(d, n, &w, &h, &c);
         {
-            vw_wave w = {0, 0, 0, 0, 0, 0};
-            if (vw_wave_parse(mem_read, &m, (uint32_t)n, &w) == kVwOk)
-                CHECK(w.frames > 0 && w.data_off <= n && w.data_len <= n - w.data_off &&
-                      w.data_len == w.frames * w.channels * w.bits / 8);
+            vw_wave wave = {0, 0, 0, 0, 0, 0};
+            if (vw_wave_parse(mem_read, &m, (uint32_t)n, &wave) == kVwOk)
+                CHECK(wave.frames > 0 && wave.data_off <= n && wave.data_len <= n - wave.data_off &&
+                      wave.data_len == wave.frames * wave.channels * wave.bits / 8);
         }
         (void)vw_aiff_check(mem_read, &m, (uint32_t)n);
         (void)vw_movie_check(mem_read, &m, (uint32_t)n, 0);
