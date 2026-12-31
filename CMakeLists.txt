@@ -102,6 +102,19 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_b2s_drivers_host PRIVATE copland_b2s_drivers)
     add_test(NAME unit_b2s_drivers_host COMMAND test_b2s_drivers_host)
 
+    # PageAllocator (D11E4 reconstruction) compiled as is on the host with its kernel imports stubbed.
+    # Linux only: it uses mmap(MAP_32BIT), and the Windows MSVC CI build must not compile the allocator.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(test_page_allocator_host
+            tests/unit/test_page_allocator_host.c
+            source/copland/kernel/page_allocator.c
+        )
+        target_include_directories(test_page_allocator_host PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include/copland
+        )
+        add_test(NAME unit_page_allocator_host COMMAND test_page_allocator_host)
+    endif()
+
     add_executable(test_usb_storage_os_integration
         tests/unit/test_usb_storage_os_integration.c
     )

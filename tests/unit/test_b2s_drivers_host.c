@@ -1,6 +1,9 @@
 #include "b2s_drivers.h"
 #include <stdio.h>
 #include <string.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #define CHECK(cond)                                                          \
     do {                                                                     \
@@ -103,6 +106,26 @@ int main(void) {
     CHECK(B2S_EthernetMACE_GetStats(&mstats) == kB2SNoErr);
     CHECK(mstats.tx_packets == 2u && mstats.rx_packets == 1u && mstats.rx_dropped == 1u);
 
+    /* Finding 4 (A1-07): outside loopback there is no transmit path, so Tx must not claim success or count. */
+    CHECK(B2S_EthernetMACE_SetMode(0u) == kB2SNoErr);
+    CHECK(B2S_EthernetMACE_TxPacket(tx_frame, sizeof(tx_frame)) == kB2SNotReadyErr);
+    CHECK(B2S_EthernetMACE_GetStats(&mstats) == kB2SNoErr);
+    CHECK(mstats.tx_packets == 2u && mstats.tx_bytes == 2u * sizeof(tx_frame));
+    CHECK(B2S_EthernetMACE_SetMode(kB2SMaceLoopback) == kB2SNoErr);
+    /* Finding 7 (S8): odd length and unaligned frame buffers take the byte fallback and still round-trip. */
+    {
+        uint8_t odd_src[kB2SMaceMinFrameLen + 8u];
+        uint8_t odd_dst[kB2SMaceMinFrameLen + 8u];
+        uint16_t odd_len = 0u;
+        for (uint32_t i = 0u; i < sizeof(odd_src); ++i) {
+            odd_src[i] = (uint8_t)(0x40u + i);
+        }
+        odd_src[1] = 0x01u;                          /* multicast bit: accepted in loopback */
+        CHECK(B2S_EthernetMACE_TxPacket(odd_src + 1, 61u) == kB2SNoErr);
+        CHECK(B2S_EthernetMACE_RxPoll(odd_dst + 3, 61u, &odd_len) == kB2SNoErr);
+        CHECK(odd_len == 61u && memcmp(odd_dst + 3, odd_src + 1, 61u) == 0);
+    }
+
     /* 2. USB 1.0–3.1 Host Controller Bridge (xHCI 0x0C0330) */
     CHECK(B2S_USB_InitHost(kB2SUsbClassxHCI, 0x80800000u, 4u) == kB2SNoErr);
     CHECK(B2S_USB_AttachDevice(1u, 0x0310u) == kB2SNoErr);
@@ -143,6 +166,35 @@ int main(void) {
     CHECK(B2S_FlashBlock_MarkBadBlock(1u) == kB2SNoErr);
     CHECK(B2S_FlashBlock_ReadSectors(8u, 1u, sec_rd) == kB2SIOErr);
 
+    /* Finding 7 (S8): word-loop fast path, byte fallback, and the 0xFF fill. A fresh Init fills the whole
+     * backing store with 0xFF; an unaligned buffer (offset 1) must round-trip byte for byte. */
+    CHECK(B2S_FlashBlock_Init(kB2SFlashMediaSmartMedia, 512u) == kB2SNoErr);
+    {
+        static uint32_t wbuf[kB2SFlashSectorSize / 4u + 2u];
+        static uint32_t rbuf[kB2SFlashSectorSize / 4u + 2u];
+        uint8_t *wp = (uint8_t *)wbuf + 1;
+        uint8_t *rp = (uint8_t *)rbuf + 1;
+        for (uint32_t i = 0u; i < kB2SFlashSectorSize; ++i) {
+            wp[i] = (uint8_t)(i * 7u + 1u);
+        }
+        CHECK(B2S_FlashBlock_ReadSectors(0u, 1u, rp) == kB2SNoErr);
+        for (uint32_t i = 0u; i < kB2SFlashSectorSize; ++i) {
+            CHECK(rp[i] == 0xFFu);
+        }
+        CHECK(B2S_FlashBlock_WriteSectors(5u, 1u, wp) == kB2SNoErr);           /* unaligned source */
+        CHECK(B2S_FlashBlock_ReadSectors(5u, 1u, rp) == kB2SNoErr);            /* unaligned destination */
+        CHECK(memcmp(wp, rp, kB2SFlashSectorSize) == 0);
+        CHECK(B2S_FlashBlock_WriteSectors(6u, 1u, (uint8_t *)wbuf) == kB2SNoErr);  /* aligned source */
+        CHECK(B2S_FlashBlock_ReadSectors(6u, 1u, (uint8_t *)rbuf) == kB2SNoErr);   /* aligned destination */
+        CHECK(memcmp(wbuf, rbuf, kB2SFlashSectorSize) == 0);
+        CHECK(B2S_FlashBlock_EraseBlock(0u) == kB2SNoErr);
+        CHECK(B2S_FlashBlock_ReadSectors(5u, 1u, rp) == kB2SNoErr);
+        for (uint32_t i = 0u; i < kB2SFlashSectorSize; ++i) {
+            CHECK(rp[i] == 0xFFu);
+        }
+    }
+    CHECK(B2S_FlashBlock_Init(kB2SFlashMediaSmartMedia, 512u) == kB2SNoErr);  /* leave state as before */
+
     /* 4. Live OHCI BAR0 MMIO Hardware Binding (DingusPPC OhciUsb 0x81800000) */
     memset(gFakeDisk, 0, sizeof(gFakeDisk));
     memcpy(gFakeDisk[0], "ER\x02\x00", 4u);
@@ -168,6 +220,26 @@ int main(void) {
     CHECK(memcmp(gFakeDisk[3], "COPLAND-MMIO-WRITE!", 19u) == 0);
 
     CHECK(B2S_USB_BindMmioOps(NULL) == kB2SNoErr);
+
+#if defined(__linux__) && defined(MAP_32BIT)
+    /* Finding 8 (S8): the default (unbound) little-endian MMIO path on a host page below 4 GB. The portable
+     * byte swap runs here; PowerPC builds use lwbrx/stwbrx instead, which this host test cannot execute.
+     * Host default read32_le = swap of a native load, so a word stored natively as 0x10000000 reads 0x10. */
+    {
+        volatile uint32_t *page = (volatile uint32_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                                                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+        if (page != (volatile uint32_t *)MAP_FAILED) {
+            page[B2S_OHCI_REG_REVISION / 4u] = 0x10000000u;
+            page[B2S_OHCI_REG_RH_DESC_A / 4u] = 0x02000000u;
+            page[B2S_OHCI_MSC_REG_SECTORS / 4u] = 0x08000000u;
+            page[B2S_OHCI_MSC_REG_STATUS / 4u] = 0x01000000u;
+            uint32_t rev2 = 0u, ports2 = 0u, secs2 = 0u;
+            CHECK(B2S_USB_ProbeOhciHardware((uint32_t)(uintptr_t)page, &rev2, &ports2, &secs2) == kB2SNoErr);
+            CHECK(rev2 == 0x10u && ports2 == 2u && secs2 == 8u);
+            munmap((void *)page, 4096);
+        }
+    }
+#endif
 
     printf("[HOST UNIT TEST PASS] B2S_Drivers (incl. OHCI BAR0 MMIO): caps=0x%x rev=0x%x sectors=%u\n",
            B2S_GetDriverCapsMask(), rev, msc_secs);

@@ -26,6 +26,7 @@ static const char kExit[] = "exit";
  * at 24..55 that the callee may home r3..r10 into (MrC varargs callees do), LR at 56; r2 (our TOC) is
  * saved at the CFM TOC slot 20(r1) and restored after the call. */
 OSStatus PA_CallTVector(CFMTransitionVector tv, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+#if defined(__powerpc__) || defined(__PPC__)   /* the host unit test supplies its own PA_CallTVector */
 __asm__(
     "    .text\n"
     "    .align 2\n"
@@ -50,6 +51,7 @@ __asm__(
     "    mtlr  0\n"
     "    blr\n"
     "    .size PA_CallTVector,.-PA_CallTVector\n");
+#endif
 
 /* Page in [start, start+length) of the calling address space: through the kernel-level routine when the
  * allocator was created with kPageAttr_KernelPaging, otherwise ControlPagingForRange (operation 3). */
@@ -102,6 +104,7 @@ OSStatus PageAllocator_Create(MemAllocatorRef parent, OptionBits attributes, Ker
     AreaID area = 0;
     PageAllocatorHeader *hdr = 0;
     PageAllocatorRef *ref = 0;
+    uint32_t areaStart = 0;
 
     PA_ASSERT((inMinimumSize & kPageMask) == 0, "(inMinimumSize & ((1 << (12)) - 1)) == 0", 0, 313);
     PA_ASSERT((inMaximumSize & kPageMask) == 0, "(inMaximumSize & ((1 << (12)) - 1)) == 0", 0, 314);
@@ -116,6 +119,7 @@ OSStatus PageAllocator_Create(MemAllocatorRef parent, OptionBits attributes, Ker
                 return err;
             }
             base = (uint32_t)(uintptr_t)areaBase;
+            areaStart = base;
         }
     } else {
         PA_ASSERT(args->staticStorage != 0, "args->staticStorage != 0", 0, 323);
@@ -136,12 +140,22 @@ OSStatus PageAllocator_Create(MemAllocatorRef parent, OptionBits attributes, Ker
         err = MemNewFixed(parent, sizeof(PageAllocatorHeader), &p);
         if (err != noErr) {
             PA_ASSERT(false, "err == noErr", kExit, 330);
+            if (area != 0) {
+                (void)DeleteArea(area);     /* DEVIATION: see the leak note below at line 333 */
+            }
             return err;
         }
         hdr = (PageAllocatorHeader *)p;
         err = MemNewFixed(parent, sizeof(PageAllocatorRef), &p);
         if (err != noErr) {
             PA_ASSERT(false, "err == noErr", kExit, 333);
+            /* DEVIATION: D11E4 returns here with the header (and any area made above) still allocated;
+             * we give them back so a failed Create leaks nothing (review A1-08, finding 2). */
+            LogicalAddress hdrPtr = hdr;
+            (void)MemDisposeFixed(parent, sizeof(PageAllocatorHeader), &hdrPtr);
+            if (area != 0) {
+                (void)DeleteArea(area);
+            }
             return err;
         }
         ref = (PageAllocatorRef *)p;
@@ -176,7 +190,12 @@ OSStatus PageAllocator_Create(MemAllocatorRef parent, OptionBits attributes, Ker
         hdr->flags |= kFlag_SparseAreaAttached;
         hdr->sparseBase = pageAlignedStart;
         hdr->sparseArea = area;
-        hdr->sparseSize = inMaximumSize;
+        /* DEVIATION: the area spans [areaStart, areaStart + inMaximumSize), but the records at its front
+         * (parent == 0) and page alignment move the first page up. Counting the full inMaximumSize from
+         * sparseBase let Grow page in addresses past the end of the area; bound it to what is left. */
+        ByteCount frontBytes = (ByteCount)(pageAlignedStart - areaStart);
+        hdr->sparseSize = (inMaximumSize > frontBytes + pageAlignedSize) ? (inMaximumSize - frontBytes)
+                                                                         : pageAlignedSize;
         hdr->sparseUsed = pageAlignedSize;
     }
     hdr->freeCount = 0;

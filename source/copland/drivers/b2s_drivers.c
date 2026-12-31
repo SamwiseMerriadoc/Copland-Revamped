@@ -9,27 +9,66 @@
 #include "b2s_drivers.h"
 #include <stddef.h>
 
-static void b2s_memzero(void *dst, size_t len) {
+/*
+ * Bulk helpers (code review S8, 2026-12-15): the PowerPC 601 moves a word per instruction, so aligned
+ * buffers go through 32-bit loops and everything else (unaligned or odd lengths) falls back to bytes.
+ * may_alias keeps the word accesses legal for the uint8_t sector buffers they touch. No libc imports.
+ */
+#if defined(__GNUC__)
+typedef uint32_t __attribute__((may_alias)) b2s_word_t;
+#else
+typedef uint32_t b2s_word_t;
+#endif
+
+static void b2s_memfill(void *dst, uint8_t value, size_t len) {
     uint8_t *p = (uint8_t *)dst;
-    for (size_t i = 0; i < len; ++i) {
-        p[i] = 0u;
+    if (len >= 4u && (((uintptr_t)p) & 3u) == 0u) {
+        uint32_t pattern = (uint32_t)value * 0x01010101u;
+        b2s_word_t *w = (b2s_word_t *)p;
+        size_t words = len >> 2;
+        for (size_t i = 0; i < words; ++i) {
+            w[i] = pattern;
+        }
+        p += words << 2;
+        len &= 3u;
     }
+    for (size_t i = 0; i < len; ++i) {
+        p[i] = value;
+    }
+}
+
+static void b2s_memzero(void *dst, size_t len) {
+    b2s_memfill(dst, 0u, len);
 }
 
 static void b2s_memcpy(void *dst, const void *src, size_t len) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
+    if (len >= 4u && ((((uintptr_t)d) | ((uintptr_t)s)) & 3u) == 0u) {
+        b2s_word_t *dw = (b2s_word_t *)d;
+        const b2s_word_t *sw = (const b2s_word_t *)s;
+        size_t words = len >> 2;
+        for (size_t i = 0; i < words; ++i) {
+            dw[i] = sw[i];
+        }
+        d += words << 2;
+        s += words << 2;
+        len &= 3u;
+    }
     for (size_t i = 0; i < len; ++i) {
         d[i] = s[i];
     }
 }
 
+#if !(defined(__powerpc__) || defined(__PPC__))
+/* Portable byte swap for the host build; PowerPC uses lwbrx/stwbrx in the MMIO accessors below. */
 static uint32_t b2s_bswap32(uint32_t v) {
     return ((v & 0x000000FFu) << 24) |
            ((v & 0x0000FF00u) << 8)  |
            ((v & 0x00FF0000u) >> 8)  |
            ((v & 0xFF000000u) >> 24);
 }
+#endif
 
 static inline void b2s_io_barrier(void) {
 #if defined(__powerpc__) || defined(__PPC__)
@@ -50,6 +89,22 @@ static void b2s_default_write32_be(uint32_t base, uint32_t offset, uint32_t valu
     b2s_io_barrier();
 }
 
+#if defined(__powerpc__) || defined(__PPC__)
+/* Little-endian registers on the big-endian bus: one byte-reversed load/store (S8, no software swap). */
+static uint32_t b2s_default_read32_le(uint32_t base, uint32_t offset) {
+    volatile uint32_t *reg = (volatile uint32_t *)(uintptr_t)(base + offset);
+    uint32_t v;
+    __asm__ volatile ("lwbrx %0,0,%1" : "=r" (v) : "r" (reg), "m" (*reg));
+    b2s_io_barrier();
+    return v;
+}
+
+static void b2s_default_write32_le(uint32_t base, uint32_t offset, uint32_t value) {
+    volatile uint32_t *reg = (volatile uint32_t *)(uintptr_t)(base + offset);
+    __asm__ volatile ("stwbrx %1,0,%2" : "=m" (*reg) : "r" (value), "r" (reg));
+    b2s_io_barrier();
+}
+#else
 static uint32_t b2s_default_read32_le(uint32_t base, uint32_t offset) {
     return b2s_bswap32(b2s_default_read32_be(base, offset));
 }
@@ -57,6 +112,7 @@ static uint32_t b2s_default_read32_le(uint32_t base, uint32_t offset) {
 static void b2s_default_write32_le(uint32_t base, uint32_t offset, uint32_t value) {
     b2s_default_write32_be(base, offset, b2s_bswap32(value));
 }
+#endif
 
 static B2SMmioOps gMmioOps;
 static uint8_t    gMmioCustomBound = 0u;
@@ -161,6 +217,13 @@ OSStatus B2S_EthernetMACE_TxPacket(const uint8_t *frame, uint16_t length) {
     }
     if (frame == NULL || length < kB2SMaceMinFrameLen || length > kB2SMaceMaxFrameLen) {
         return kB2SParamErr;
+    }
+
+    if ((gMace.link_flags & kB2SMaceLoopback) == 0u) {
+        /* DEVIATION: no MACE transmit path exists yet (no FIFO/DMA programming). The earlier stub counted
+         * the frame and returned success without sending anything; report it as not ready instead
+         * (review A1-07, finding 4). Loopback below is the only mode that really moves a frame. */
+        return kB2SNotReadyErr;
     }
 
     gMace.tx_packets++;
@@ -519,11 +582,7 @@ OSStatus B2S_FlashBlock_Init(uint32_t media_kind, uint32_t total_sectors) {
     gFlash.media_kind = media_kind;
     gFlash.sector_size = kB2SFlashSectorSize;
     gFlash.total_sectors = total_sectors;
-    for (uint32_t s = 0u; s < kB2SFlashBackingSectors; ++s) {
-        for (uint32_t b = 0u; b < kB2SFlashSectorSize; ++b) {
-            gFlash.backing[s][b] = 0xFFu;
-        }
-    }
+    b2s_memfill(gFlash.backing, 0xFFu, sizeof(gFlash.backing));
     return kB2SNoErr;
 }
 
@@ -552,9 +611,7 @@ OSStatus B2S_FlashBlock_EraseBlock(uint32_t block_index) {
     for (uint32_t i = 0u; i < kB2SFlashSectorsPerBlock; ++i) {
         uint32_t lba = start_lba + i;
         if (lba < kB2SFlashBackingSectors) {
-            for (uint32_t b = 0u; b < kB2SFlashSectorSize; ++b) {
-                gFlash.backing[lba][b] = 0xFFu;
-            }
+            b2s_memfill(gFlash.backing[lba], 0xFFu, kB2SFlashSectorSize);
         }
     }
     gFlash.block_dirty[block_index] = 0u;
@@ -586,9 +643,7 @@ OSStatus B2S_FlashBlock_ReadSectors(uint32_t lba, uint32_t count, uint8_t *out_b
         } else if (cur_lba < kB2SFlashBackingSectors) {
             b2s_memcpy(dst, gFlash.backing[cur_lba], kB2SFlashSectorSize);
         } else {
-            for (uint32_t b = 0u; b < kB2SFlashSectorSize; ++b) {
-                dst[b] = 0xFFu;
-            }
+            b2s_memfill(dst, 0xFFu, kB2SFlashSectorSize);
         }
     }
     gFlash.read_sectors += count;
@@ -720,6 +775,9 @@ extern OSStatus RegistryPropertyCreate(const B2SRegEntryID *entryID,
                                        const char *propertyName,
                                        const void *propertyValue,
                                        uint32_t propertySize);
+/* Exported by D11E4's NameRegistryLib (STRONGLY SUPPORTED: the name is in the library's export-name table,
+ * NameRegistry.h signature; not called live yet). Used to take back a half-built MSC node. */
+extern OSStatus RegistryEntryDelete(const B2SRegEntryID *entryID);
 /* DeviceNotify.h: DevNNotifyEvents(whatHappened, whichDevice, adminMessageObj, notRef, parm). */
 extern uint32_t DevNNotifyEvents(uint32_t whatHappened, B2SRegEntryID *whichDevice,
                                  uint32_t adminMessageObj, uint32_t *notRef, void *parm);
@@ -782,14 +840,16 @@ static uint32_t      gB2SAaplAddress;
 #define kB2SDevNAdded   0u
 #define kB2SNrPropertyAlreadyExists (-2553)
 
-static void b2s_publish_msc_node(uint32_t base, uint32_t sectors) {
+static OSStatus b2s_publish_msc_node(uint32_t base, uint32_t sectors) {
     B2SRegEntryID node;
     uint32_t ref = 0u;
+    uint32_t entryCreated = 0u;
     OSStatus err;
 
     (void)RegistryEntryIDInit(&node);
     err = RegistryCStrEntryCreate(&gB2SDeviceEntry, kB2SMscNodeName, &node);
     if (err == 0) {
+        entryCreated = 1u;
         /* Entry creation already sets "name" to the entry's name (live, 2026-12-08: creating it again returned
          * nrPropertyAlreadyExists, -2553); an older NameRegistry without it gets the property here. */
         err = RegistryPropertyCreate(&node, "name", kB2SMscNodeName, sizeof(kB2SMscNodeName));
@@ -805,11 +865,22 @@ static void b2s_publish_msc_node(uint32_t base, uint32_t sectors) {
     }
     if (err != 0) {
         b2s_ndrv_log_hex("B2S_Drivers USB-MSC node err=", (uint32_t)err);
-        return;
+        /* DEVIATION: D11E4's SCSIServer has no such path to copy. A node whose properties are incomplete
+         * would be matched by Block Storage later, so delete the entry (and with it any property made
+         * so far) instead of leaving it behind (review A1-07, finding 5). If the entry itself could not
+         * be created there is nothing to delete. */
+        if (entryCreated != 0) {
+            OSStatus derr = RegistryEntryDelete(&node);
+            if (derr != 0) {
+                b2s_ndrv_log_hex("B2S_Drivers USB-MSC node rollback err=", (uint32_t)derr);
+            }
+        }
+        return err;
     }
     b2s_ndrv_log_hex("B2S_Drivers USB-MSC node published ", 0u);
     uint32_t resp = DevNNotifyEvents(kB2SDevNAdded, &node, 0u, &ref, NULL);
     b2s_ndrv_log_hex("B2S_Drivers USB-MSC DevN resp=", resp);
+    return 0;
 }
 
 static OSStatus b2s_ndrv_bind(const uint8_t *initInfo) {
@@ -823,7 +894,7 @@ static OSStatus b2s_ndrv_bind(const uint8_t *initInfo) {
     }
     gB2SRefNum = (int16_t)(((uint32_t)initInfo[0] << 8) | (uint32_t)initInfo[1]);
     b2s_memcpy(&gB2SDeviceEntry, initInfo + kB2SDriverInitInfoEntryOffset, sizeof(gB2SDeviceEntry));
-    gB2SBound = 1u;
+    gB2SBound = 0u;     /* set only once the probe below has finished (review A1-07, finding 6) */
     b2s_ndrv_log_hex("B2S_Drivers init refNum=", (uint32_t)(uint16_t)gB2SRefNum);
 
     err = RegistryPropertyGet(&gB2SDeviceEntry, "AAPL,address", aapl_addrs, &prop_sz);
@@ -840,8 +911,9 @@ static OSStatus b2s_ndrv_bind(const uint8_t *initInfo) {
                 b2s_ndrv_log_hex("B2S_Drivers OHCI ports=", ndp);
                 b2s_ndrv_log_hex("B2S_Drivers USB-MSC sectors=", sectors);
                 if (sectors != 0u) {
-                    b2s_publish_msc_node(aapl_addrs[0], sectors);
+                    (void)b2s_publish_msc_node(aapl_addrs[0], sectors);
                 }
+                gB2SBound = 1u;
             } else {
                 b2s_ndrv_log_hex("B2S_Drivers OHCI probe err=", (uint32_t)perr);
             }
