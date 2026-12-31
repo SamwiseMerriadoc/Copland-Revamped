@@ -4,8 +4,9 @@
  * cursor that sits (15, 23) away from the host pointer, as a guest's does. A button release with the
  * cursor on OK takes the alert away and writes "dismissed" to the file named as second argument.
  * With a third argument "arrow" the cursor has the classic arrow's shape (cmprun finds it by that too);
- * with "nocursor" none is drawn.
- * usage: fake_screen <reference directory> <result file> [arrow|nocursor]
+ * with "nocursor" none is drawn. With "miss" the first click on OK is lost, as on a busy host; with "far" the
+ * cursor sits (60, 150) away, outside the box that is searched first.
+ * usage: fake_screen <reference directory> <result file> [arrow|nocursor|miss|far]
  */
 #include <coplandhost/image.h>
 
@@ -94,10 +95,13 @@ int main(int argc, char **argv)
     Window win;
     XImage *img;
     GC gc;
-    int scr, alert = 1, cx = 300, cy = 300, arrow = argc != 4 ? 0 : strcmp(argv[3], "arrow") == 0 ? 1 : -1;
+    const char *mode = argc == 4 ? argv[3] : "";
+    int scr, alert = 1, cx = 300, cy = 300, miss = strcmp(mode, "miss") == 0;
+    int arrow = strcmp(mode, "arrow") == 0 ? 1 : strcmp(mode, "nocursor") == 0 ? -1 : 0;
+    int off_x = strcmp(mode, "far") == 0 ? 60 : OFF_X, off_y = strcmp(mode, "far") == 0 ? 150 : OFF_Y;
     if (argc < 3 || !d)
         return 2;
-    alarm(60); /* never outlive a broken test */
+    alarm(150); /* never outlive a broken test */
     scr = DefaultScreen(d);
     win = XCreateSimpleWindow(d, RootWindow(d, scr), 0, 0, W, H, 0, 0, 0);
     XStoreName(d, win, "DingusPPC");
@@ -112,13 +116,18 @@ int main(int argc, char **argv)
         XEvent e;
         XNextEvent(d, &e);
         if (e.type == MotionNotify) {
-            cx = e.xmotion.x + OFF_X;
-            cy = e.xmotion.y + OFF_Y;
+            cx = e.xmotion.x + off_x;
+            cy = e.xmotion.y + off_y;
             cx = cx > W - 1 ? W - 1 : cx;
             cy = cy > H - 1 ? H - 1 : cy;
         } else if (e.type == ButtonRelease && alert && abs(cx - (ICON_X + 311)) <= 25 &&
                    abs(cy - (ICON_Y + 69)) <= 9) {
-            FILE *f = fopen(argv[2], "w");
+            FILE *f;
+            if (miss) {
+                miss = 0;
+                continue;
+            }
+            f = fopen(argv[2], "w");
             alert = 0;
             if (f) {
                 fprintf(f, "dismissed %d %d\n", cx, cy);

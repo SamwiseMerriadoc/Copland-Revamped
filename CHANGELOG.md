@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-31** — **`cstd` and `cmprun` recover a lost pointer** (host only): a cursor that is not found near the host pointer is searched on the whole screen after a wait and walked in again, and the CST-15 alert's OK is clicked up to three times (`dismiss_tries`) · `tests/unit/test_cstd.sh`
 - **2026-12-31** — **`cmprun` follows the Python harness of batches 16 to 21** (host only): the mouse button may stay held over several recipe steps, targets off the screen are refused, Apple's Monitors panel is no longer a fallback, punctuation is typed correctly, Xvfb does not blank
 - **2026-12-31** — The About This Macintosh window no longer has a credits line (contributor's wish); host-tested, and seen on the emulated `pm7500` and Beige G3 (on no published disk yet) · [development log](documentation/history/development-log/2026-12.md)
 - **2026-12-29** — **B4 batch 21 promoted** (`pm7500` `12c26ea5…`, Gossamer `3576298b…`, `pm7100` `20b608bc…`; previous goldens kept as `*.pre_b4b21.img`): F-82, F-83, read-only PC disks and CDs, "Numbers" with euro, "Viewer", Theming Studio TM-2 & "Revamped Copper", 13 panel icons by a contributor, updated "About This Macintosh" window; 448/448 gate jobs accounted for (emulator only, `D-91` 0/15 repeats; [development log](documentation/history/development-log/2026-12.md#2026-12-29--b4-batch-21-promoted)).

@@ -1768,7 +1768,8 @@ if(COPLAND_BUILD_TESTS)
         if(NOT COPLAND_HFORMAT)
             message(STATUS "Tests that will report Skipped (hformat of hfsutils is missing): cstd_*, cmprun_*")
         endif()
-        foreach(cstd_case pass fail cst15 pdm retrans decline gossamer runner hang die noprompt signal usage alert capture
+        foreach(cstd_case pass fail cst15 pdm retrans decline gossamer runner hang die noprompt signal usage alert alert_miss alert_far
+                          capture
                           damage olddamage assertctx
                           wrongonly)
             add_test(NAME cstd_${cstd_case}

@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define ALERT_TRIES 6
+#define ALERT_DISMISS_TRIES 3
 /* the centre of the alert's OK button, from the top left of the stop icon */
 #define OK_DX 311
 #define OK_DY 69
@@ -60,7 +61,7 @@ int screen_check_alert(ch_screenio *s, ch_buf *record)
     ch_image refs[2], frame;
     place at[2];
     char last[64] = "", after[64] = "", t0[40], t1[40];
-    int i, k, shown = 0, dismissed = 0, rc = 0;
+    int i, k, shown = 0, dismissed = 0, tries = 0, rc = 0;
     ch_jsonw w;
 
     memset(at, 0, sizeof at);
@@ -90,15 +91,21 @@ int screen_check_alert(ch_screenio *s, ch_buf *record)
         s->wait(s->user, 2.0 * s->pace);
     }
     if (rc == 0 && at[0].found) {
-        const ch_shot *shot;
-        ch_scr_click(s, at[0].x + OK_DX, at[0].y + OK_DY, 2.0);
-        if (!(shot = ch_scr_snapshot(s, "cst15_alert_dismissed", 0)) || load(shot->path, &frame) != 0) {
-            rc = -1;
-        } else {
-            int x, y;
-            dismissed = !ch_screen_find(&frame, &refs[0], &x, &y);
-            ch_image_free(&frame);
-            snprintf(after, sizeof after, "cst15_alert_dismissed.png");
+        while (rc == 0 && !dismissed && tries < ALERT_DISMISS_TRIES) { /* a busy host can make one click miss */
+            const ch_shot *shot;
+            char name[40] = "cst15_alert_dismissed";
+            tries++;
+            if (tries > 1)
+                snprintf(name, sizeof name, "cst15_alert_dismissed_%d", tries);
+            ch_scr_click(s, at[0].x + OK_DX, at[0].y + OK_DY, 2.0);
+            if (!(shot = ch_scr_snapshot(s, name, 0)) || load(shot->path, &frame) != 0) {
+                rc = -1;
+            } else {
+                int x, y;
+                dismissed = !ch_screen_find(&frame, &refs[0], &x, &y);
+                ch_image_free(&frame);
+                snprintf(after, sizeof after, "%s.png", name);
+            }
         }
     }
     for (k = 0; k < 2; k++)
@@ -128,6 +135,8 @@ int screen_check_alert(ch_screenio *s, ch_buf *record)
     ch_jw_bool(&w, shown);
     ch_jw_key(&w, "dismissed");
     ch_jw_bool(&w, dismissed);
+    ch_jw_key(&w, "dismiss_tries");
+    ch_jw_int(&w, tries);
     if (after[0]) {
         ch_jw_key(&w, "snapshot_after");
         ch_jw_str(&w, after);
@@ -137,8 +146,8 @@ int screen_check_alert(ch_screenio *s, ch_buf *record)
     ch_jw_end_obj(&w);
     place_text(t0, sizeof t0, &at[0]);
     place_text(t1, sizeof t1, &at[1]);
-    s->say("CST-15 alert check: shown=%s {'stop_icon': %s, 'type1_line': %s} dismissed=%s -> %s",
-           shown ? "True" : "False", t0, t1, dismissed ? "True" : "False",
+    s->say("CST-15 alert check: shown=%s {'stop_icon': %s, 'type1_line': %s} dismissed=%s tries=%d -> %s",
+           shown ? "True" : "False", t0, t1, dismissed ? "True" : "False", tries,
            shown && dismissed ? "PASS" : "FAIL");
     return 0;
 }

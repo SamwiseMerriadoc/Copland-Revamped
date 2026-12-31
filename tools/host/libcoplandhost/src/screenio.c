@@ -18,6 +18,8 @@
 #define SCREEN_H 480
 #define BMP_MIN 921600 /* a whole 640x480 frame */
 #define TOOL_LIMIT 30.0
+#define NEAR 100 /* how far from the host pointer the guest cursor is looked for first */
+#define LOST_ROUNDS 1 /* re-homes of one seek for a cursor that is nowhere on the screen */
 
 /* ------------------------------------------------------------- the external programs */
 
@@ -168,9 +170,9 @@ int ch_scr_grab(ch_screenio *s, ch_image *img)
 }
 
 /* the guest cursor from three frames around a sideways nudge */
-static int locate_cursor(ch_screenio *s, int *x, int *y)
+static int locate_cursor(ch_screenio *s, int radius, int *x, int *y)
 {
-    const int nudge = 6, radius = 100;
+    const int nudge = 6;
     int x0 = s->cur_x - radius, y0 = s->cur_y - radius, x1 = s->cur_x + radius, y1 = s->cur_y + radius;
     ch_image a, b, c;
     int rc, found = 0;
@@ -200,14 +202,23 @@ static int locate_cursor(ch_screenio *s, int *x, int *y)
 int ch_scr_seek(ch_screenio *s, int tx, int ty)
 {
     const int tol = 2;
-    int i;
+    int i, lost = 0;
     if (!s->wid[0])
         return 0;
     ch_scr_move_to(s, tx, ty, 4);
     for (i = 0; i < 6; i++) {
         int px, py, ex, ey, hx, hy;
-        if (!locate_cursor(s, &px, &py))
-            return 0;
+        if (!locate_cursor(s, NEAR, &px, &py)) {
+            /* a busy host: the guest may lag far behind; wait, then search the whole screen */
+            s->wait(s->user, 1.5 * s->pace);
+            if (!locate_cursor(s, SCREEN_W, &px, &py)) {
+                if (++lost > LOST_ROUNDS)
+                    return 0;
+                ch_scr_home(s);
+                ch_scr_move_to(s, tx, ty, 4);
+                continue;
+            }
+        }
         ex = tx - px;
         ey = ty - py;
         if (abs(ex) <= tol && abs(ey) <= tol)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # test_cstd.sh — CTest: whole runs of cstd against fake_dingus, in a small made-up repository.
 # usage: test_cstd.sh CASE CSTD FAKE_DINGUS SOURCE_DIR WORK_DIR [FAKE_SCREEN]
-# No emulator and no project image; needs hfsutils (exit 77 without it). Only the "alert" case uses an X
+# No emulator and no project image; needs hfsutils (exit 77 without it). Only the "alert" cases use an X
 # server: its own Xvfb on :97, with fake_screen's window in the emulator's place.
 set -eu
 case=$1 cstd=$2 fake=$3 src=$4 work=$5/$1
@@ -21,6 +21,7 @@ lacks() { ! grep -q -- "$2" "$1" || fail "'$2' is in $(basename "$1")"; }
 
 # pm7500 and pmg3dt type the firmware stage and the boot words (~13 s); the cases that are about the
 # telemetry use pm7100, which boots the disk by itself.
+screen_mode='' tries=1
 mode=pass machine=pm7500 only=3,4,5,6,7,8,9,10,11,12,13,14 timeout=20 want=0 extra=''
 case $case in
     pass) ;;
@@ -35,6 +36,8 @@ case $case in
     noprompt) mode=noprompt want=1 ;;
     signal) mode=hang machine=pm7100 timeout=40 want=1 ;;
     alert) mode=alert machine=pm7100 only='' ;;
+    alert_miss) mode=alert machine=pm7100 only='' screen_mode=miss tries=2 ;;
+    alert_far) mode=alert machine=pm7100 only='' screen_mode=far ;;
     capture) mode=capture machine=pm7100 extra='--capture-halts-after capture.now --capture-reads 900:4,a0000:8' ;;
     runner) machine=pm7100 ;;
     assertctx) mode=assert machine=pm7100 extra='--capture-assert-context Triage[.]c' ;;
@@ -47,7 +50,7 @@ esac
 
 COPLAND_REPO_ROOT=$repo CSTD_NO_XVFB=1 CSTD_DESKTOP_WAIT=1 CSTD_PACE=0.1 FAKE_DINGUS_MODE=$mode
 export COPLAND_REPO_ROOT CSTD_NO_XVFB CSTD_DESKTOP_WAIT CSTD_PACE FAKE_DINGUS_MODE
-if [ "$case" = alert ]; then
+if [ "$mode" = alert ]; then
     screen=${6:-}
     [ -n "$screen" ] && have Xvfb xdotool import || exit 77
     [ ! -e /tmp/.X97-lock ] && [ ! -e /tmp/.X11-unix/X97 ] || exit 77 # someone else's display
@@ -62,7 +65,7 @@ if [ "$case" = alert ]; then
         [ $i -lt 50 ] || exit 77
         sleep 0.1
     done
-    "$screen" "$src/tests/b3_stress_suite/reference" "$work/screen.txt" &
+    "$screen" "$src/tests/b3_stress_suite/reference" "$work/screen.txt" $screen_mode &
     spid=$!
     i=0
     until xdotool search --name DingusPPC >/dev/null 2>&1; do
@@ -249,12 +252,13 @@ case $case in
         has "$report" '"suite_end_seen": false'
         lacks "$report" '"host_error"'
         ;;
-    alert)
+    alert*)
         has "$work/screen.txt" '^dismissed '
         has "$report" '"alert_shown": true'
         has "$report" '"dismissed": true'
-        has "$report" '"snapshot_after": "cst15_alert_dismissed.png"'
-        has "$work/out" "found\|shown=True {'stop_icon': (154, 102), 'type1_line': (209, 118)} dismissed=True -> PASS"
+        has "$report" "\"dismiss_tries\": $tries"
+        has "$report" '"snapshot_after": "cst15_alert_dismissed'
+        has "$work/out" "shown=True {'stop_icon': (154, 102), 'type1_line': (209, 118)} dismissed=True tries=$tries -> PASS"
         ;;
     capture)
         has "$result" '"halt_context": {'
