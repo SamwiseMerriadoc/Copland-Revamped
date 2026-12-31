@@ -101,6 +101,14 @@ boot s
   click 220 220 double
   click 230 230 home
   shot end
+scenario X-HELD
+boot s
+  click 100 100 down
+  click 110 150 down
+  click 120 160 up
+  click 200 200 down
+  drag 1 40 2 40
+  click 210 210 up
 END
 
 mode=compare machine=pm7100 scenario=A-01 want=0 extra='' cursor=''
@@ -127,6 +135,7 @@ case $case in
     screen_bep) scenario=A-05 ;;
     screen_arrow) scenario=X-ARROW cursor=arrow ;;
     screen_drag) scenario=X-DRAG want=1 ;;
+    screen_held) scenario=X-HELD want=2 ;;
     *) fail "unknown case" ;;
 esac
 FAKE_DINGUS_MODE=$mode
@@ -346,5 +355,10 @@ case $case in
     screen_drag)
         lacks "$work/out" 'seek to'
         has "$result" '"completed": true'
+        ;;
+    screen_held)
+        # the held moves and the release work; a drag while the button is down is refused
+        lacks "$work/out" 'seek to'
+        has "$work/out" 'still held from click.200, 200, down.: a drag is not possible'
         ;;
 esac

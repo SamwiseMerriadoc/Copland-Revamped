@@ -1780,7 +1780,7 @@ if(COPLAND_BUILD_TESTS)
         endforeach()
         # whole runs of cmprun (the comparison harness) against the same fake emulator and window
         foreach(cmp_case usage pass keepall keepnone of105 halts noalert noprompt signal screen screen_bep screen_arrow
-                         screen_drag screen_noseek damage olddamage noarchive thousands nopanel signal_late signal_last
+                         screen_drag screen_held screen_noseek damage olddamage noarchive thousands nopanel signal_late signal_last
                          baddisk gone)
             add_test(NAME cmprun_${cmp_case}
                      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_cmprun.sh ${cmp_case}
