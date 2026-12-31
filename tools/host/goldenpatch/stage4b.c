@@ -6936,6 +6936,91 @@ static void apply_kernelcore_msg_timer_cancel(ch_buf *work, ch_hfs *v, const ch_
     ch_buf_free(&old);
 }
 
+/* op kernelcore_stack_pop_atomic: the C routine that takes a stack off the kernel's free lists
+ * (GetStackFromFreeList, code+0x16560, 120 bytes) read the head and then the head's own link word with
+ * interrupts on. When the reclamation daemon ran between the two reads it could take that stack and give its
+ * pages back; the second read then hit an unmapped page in the kernel: a fatal system error. (A stack taken,
+ * used and put back between the read and the swap would have left a stale head.) The routine is replaced in
+ * its own 120 bytes by our own: interrupts off (MSR EE, as the kernel's other takers of these lists run), take
+ * the head and count it down with lwarx/stwcx., give the caller's MSR back. The link word is in a page that
+ * stays resident while the stack is on the list, so the read cannot need paging with interrupts off. Same
+ * registers in and out (r3 = list, result in r3, 0 = empty; r4-r8 used), no stack frame, no call.
+ * Runs after kernelcore_msg_timer_cancel. Same size, no catalog edit. DEVIATION from D11E4. */
+#define KC_POP_SITE 0x16560u
+#define KC_POP_WORDS 30u
+#define KC_POP_OUT_SHA256 "a597275110473d69d19367dfba51a746d9864824ae31cc0215a9fdd9b864c20d" /* the exact result */
+
+static const uint32_t kc_pop_new[KC_POP_WORDS] = {
+    0x7CA000A6u, /*    mfmsr  r5                              */
+    0x54A6045Eu, /*    rlwinm r6,r5,0,17,15     EE off        */
+    0x7CC00124u, /*    mtmsr  r6                              */
+    0x4C00012Cu, /*    isync                                  */
+    0x7C801828u, /* 1: lwarx  r4,0,r3           the head      */
+    0x28040000u, /*    cmplwi r4,0                            */
+    0x41820024u, /*    beq    3f                empty         */
+    0x80E40000u, /*    lwz    r7,0(r4)          its link      */
+    0x7CE0192Du, /*    stwcx. r7,0,r3                         */
+    0x4082FFECu, /*    bne    1b                              */
+    0x39030004u, /*    addi   r8,r3,4                         */
+    0x7CC04028u, /* 2: lwarx  r6,0,r8           the count     */
+    0x38C6FFFFu, /*    addi   r6,r6,-1                        */
+    0x7CC0412Du, /*    stwcx. r6,0,r8                         */
+    0x4082FFF4u, /*    bne    2b                              */
+    0x7CA00124u, /* 3: mtmsr  r5                the caller's  */
+    0x7C832378u, /*    mr     r3,r4                           */
+    0x4E800020u, /*    blr                                    */
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, /* not reached */
+    0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u, 0x60000000u
+};
+
+/* The old routine is known by the hash of the whole fork; its first and last word are checked as well. */
+static void kernelcore_pop_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    static const uint8_t first_old[4] = { 0x7C, 0x08, 0x02, 0xA6 }, first_new[4] = { 0x7C, 0xA0, 0x00, 0xA6 };
+    static const uint8_t last_old[4] = { 0x4E, 0x80, 0x00, 0x20 }, last_new[4] = { 0x60, 0x00, 0x00, 0x00 };
+    static const ch_site_patch ps[2] = {
+        { KC_POP_SITE, first_old, first_new, 4 },
+        { KC_POP_SITE + 4u * (KC_POP_WORDS - 1u), last_old, last_new, 4 }
+    };
+    static const char *const sha_msg =
+        "KernelCore is not D11E4 + kernelcore_msg_timer_cancel; refusing the stack list patch";
+    char sha[65];
+    size_t at, k;
+
+    if (fork->len < 64)
+        ch_die("%s", sha_msg);
+    patch_sites_in_fork(fork, sha_in, sha_msg, "unexpected KernelCore bytes at code+0x%x", ps, 2);
+    at = ch_rd32(fork->p + 40 + 20) + KC_POP_SITE;
+    for (k = 0; k < KC_POP_WORDS; k++)
+        ch_wr32(fork->p + at + 4u * k, kc_pop_new[k]);
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the KernelCore stack list result is not the expected bytes");
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_kcore_pop(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    kernelcore_pop_fork(fork, sha_in_override ? sha_in_override : KC_TIMER_OUT_SHA256,
+                        sha_out_override ? sha_out_override : KC_POP_OUT_SHA256);
+}
+#endif
+
+static void apply_kernelcore_stack_pop_atomic(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, ":System Libraries:KernelCore");
+    ch_buf old;
+
+    (void)in;
+    (void)ct; /* same size: no catalog edit */
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &old);
+    kernelcore_pop_fork(&old, KC_TIMER_OUT_SHA256, KC_POP_OUT_SHA256);
+    pad_to_physical(&old, ent->d_py_len, ":System Libraries:KernelCore");
+    ch_hfs_write_fork(v, work, ent->d_exts, old.p, old.len);
+    ch_buf_free(&old);
+}
+
 /* ------------------------------------------------------------------ early_pool_for_ceiling
  * (F-28, owner Option 1 + per-machine sizing, 2026-12-07; frozen install_early_pool_for_ceiling /
  * set_early_pool_layout / early_pool_layout / _mag_exports). The kernel-resident early pool's
@@ -21978,6 +22063,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
      * between coremenu_nilport_wmgr and kernelcore_evnt_max. */
     { "kernelcore_evnt_max", 0, apply_kernelcore_evnt_max },
     { "kernelcore_msg_timer_cancel", 0, apply_kernelcore_msg_timer_cancel },
+    { "kernelcore_stack_pop_atomic", 0, apply_kernelcore_stack_pop_atomic },
     { "early_pool_for_ceiling", 0, apply_early_pool_for_ceiling },
     { "gestalt_hardware_hook", 0, apply_gestalt_hardware_hook },
     { "block_storage_server", 0, apply_block_storage_server },

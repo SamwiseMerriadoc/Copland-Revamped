@@ -2813,6 +2813,318 @@ static void kt_real(int runs)
 static void case_kct_real_ok(void) { kt_real(1); }
 static void case_kct_real_twice(void) { kt_real(2); }
 
+/* ------------------------------------------------------------------ kernelcore_stack_pop_atomic
+ * The same synthetic fork (it only needs the first and last word of the routine). The 30 patched words are run
+ * by the small interpreter below on a made-up stack list. Before every instruction at which the machine would
+ * take an interrupt (MSR EE set) one of three things another task can do happens once: the stack at the head is
+ * taken and its page given back (what the reclamation daemon does), two stacks are taken and the first is put
+ * back (the head looks unchanged but its link is stale), or one more stack is put on the list. */
+#define KP_SITE 0x16560u
+#define KP_WORDS 30u
+#define KP_LIST 0x1000u     /* +0 head, +4 count */
+#define KP_NODE(i) (0x2000u + 0x1000u * (uint32_t)(i))
+#define KP_NODES 5u
+#define KP_EE 0x8000u
+
+typedef struct {
+    uint32_t r[32], msr, lr, head, count, link[KP_NODES], reserved;
+    int mapped[KP_NODES], eq, unmapped_read, lost;
+} kp_cpu;
+
+static uint32_t *kp_word(kp_cpu *c, uint32_t a)
+{
+    uint32_t i;
+    if (a == KP_LIST)
+        return &c->head;
+    if (a == KP_LIST + 4u)
+        return &c->count;
+    for (i = 0; i < KP_NODES; i++)
+        if (a == KP_NODE(i) && c->mapped[i])
+            return &c->link[i];
+    c->unmapped_read = 1;
+    return NULL;
+}
+
+static uint32_t kp_take(kp_cpu *c) /* another task's whole, correct take */
+{
+    const uint32_t h = c->head;
+    if (h) {
+        c->head = c->link[(h - KP_NODE(0)) / 0x1000u];
+        c->count--;
+        c->link[(h - KP_NODE(0)) / 0x1000u] = 0xDEADBEE0u; /* in use: the stack's own data */
+    }
+    return h;
+}
+
+static void kp_put(kp_cpu *c, uint32_t n)
+{
+    c->link[(n - KP_NODE(0)) / 0x1000u] = c->head;
+    c->head = n;
+    c->count++;
+}
+
+static void kp_interrupt(kp_cpu *c, int what)
+{
+    uint32_t h;
+    if (what == 1) {
+        h = kp_take(c);
+        if (h)
+            c->mapped[(h - KP_NODE(0)) / 0x1000u] = 0;
+    } else if (what == 2) {
+        h = kp_take(c);
+        (void)kp_take(c);
+        if (h)
+            kp_put(c, h);
+    } else {
+        kp_put(c, KP_NODE(KP_NODES - 1u));
+    }
+    c->reserved = 0; /* leaving an interrupt clears the reservation */
+}
+
+/* Runs words w[0..29]; `what` happens before instruction number `when` if interrupts are on there. Returns the
+ * number of instructions run, 0 on an instruction the interpreter does not know or an endless loop. */
+static unsigned kp_run(kp_cpu *c, const uint32_t *w, unsigned when, int what)
+{
+    unsigned n = 0, pc = 0;
+    uint32_t *m;
+
+    while (pc < KP_WORDS && ++n < 1000u) {
+        const uint32_t i = w[pc];
+        const unsigned d = (i >> 21) & 31u, a = (i >> 16) & 31u, b = (i >> 11) & 31u;
+        const uint32_t simm = ((i & 0xFFFFu) ^ 0x8000u) - 0x8000u;
+
+        if (n == when && what && (c->msr & KP_EE))
+            kp_interrupt(c, what);
+        pc++;
+        if (i == 0x4E800020u)
+            return n;                                                   /* blr */
+        if (i == 0x4C00012Cu || i == 0x60000000u)
+            continue;                                                   /* isync, nop */
+        if ((i >> 26) == 14u) {
+            c->r[d] = c->r[a] + simm;                                   /* addi */
+        } else if ((i >> 26) == 10u) {
+            c->eq = c->r[a] == (i & 0xFFFFu);                           /* cmplwi */
+        } else if ((i >> 26) == 32u) {                                  /* lwz */
+            m = kp_word(c, c->r[a] + simm);
+            if (!m)
+                return n;
+            c->r[d] = *m;
+        } else if ((i >> 26) == 21u) {                                  /* rlwinm, no shift, wrapped mask */
+            c->r[a] = c->r[d] & ((0xFFFFFFFFu >> ((i >> 6) & 31u)) | (0xFFFFFFFFu << (31u - ((i >> 1) & 31u))));
+            if (b != 0)
+                return 0;
+        } else if ((i >> 26) == 16u) {                                  /* beq, bne */
+            if (((i >> 16) & 0x3FFu) != 0x182u && ((i >> 16) & 0x3FFu) != 0x082u)
+                return 0;
+            if (c->eq == (((i >> 16) & 0x3FFu) == 0x182u))
+                pc = pc - 1u + (((i & 0xFFFCu) ^ 0x8000u) - 0x8000u) / 4u;
+            pc &= 0x3FFFFFFFu;
+        } else if ((i >> 26) == 31u && (i & 0x7FFu) == 166u) {
+            c->r[d] = c->msr;                                           /* mfmsr */
+        } else if ((i >> 26) == 31u && (i & 0x7FFu) == 292u) {
+            c->msr = c->r[d];                                           /* mtmsr */
+        } else if ((i >> 26) == 31u && (i & 0x7FFu) == 888u && b == d) {
+            c->r[a] = c->r[d];                                          /* mr */
+        } else if ((i >> 26) == 31u && (i & 0x7FFu) == 40u) {           /* lwarx */
+            m = kp_word(c, (a ? c->r[a] : 0u) + c->r[b]);
+            if (!m)
+                return n;
+            c->r[d] = *m;
+            c->reserved = 1;
+        } else if ((i >> 26) == 31u && (i & 0x7FFu) == 301u) {          /* stwcx. */
+            m = kp_word(c, (a ? c->r[a] : 0u) + c->r[b]);
+            c->eq = c->reserved && !c->lost;
+            if (c->lost)
+                c->lost--;
+            if (c->eq && m)
+                *m = c->r[d];
+            c->reserved = 0;
+        } else {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static void kp_reset(kp_cpu *c, unsigned nodes, uint32_t msr)
+{
+    unsigned i;
+    memset(c, 0, sizeof *c);
+    for (i = 0; i < 32; i++)
+        c->r[i] = 0xA0000000u + i;
+    for (i = 0; i < KP_NODES; i++)
+        c->mapped[i] = 1;
+    for (i = nodes; i-- > 0;)
+        kp_put(c, KP_NODE(i));
+    c->r[3] = KP_LIST;
+    c->msr = msr;
+}
+
+/* after a take: the result is not on the list, the list is as long as its count, every member is mapped */
+static int kp_sound(const kp_cpu *c)
+{
+    uint32_t h = c->head, n = 0, i;
+    while (h) {
+        i = (h - KP_NODE(0)) / 0x1000u;
+        if (i >= KP_NODES || h != KP_NODE(i) || !c->mapped[i] || h == c->r[3] || ++n > KP_NODES)
+            return 0;
+        h = c->link[i];
+    }
+    return n == c->count;
+}
+
+static void kp_fork(ch_buf *b, int corrupt)
+{
+    kt_fork(b, 0);
+    put32(b->p + KT_CODE_OFF + KP_SITE, corrupt == 1 ? 0x7C0802A7u : 0x7C0802A6u);
+    put32(b->p + KT_CODE_OFF + KP_SITE + 4u * (KP_WORDS - 1u), corrupt == 2 ? 0x4E800021u : 0x4E800020u);
+}
+
+/* the patched routine: words from the fork the operation made; the result hash comes from the file it must be:
+ * the synthetic fork with these 30 words, written here apart from stage4b.c */
+static const uint32_t kp_want[18] = { 0x7CA000A6u, 0x54A6045Eu, 0x7CC00124u, 0x4C00012Cu, 0x7C801828u, 0x28040000u,
+                                      0x41820024u, 0x80E40000u, 0x7CE0192Du, 0x4082FFECu, 0x39030004u, 0x7CC04028u,
+                                      0x38C6FFFFu, 0x7CC0412Du, 0x4082FFF4u, 0x7CA00124u, 0x7C832378u, 0x4E800020u };
+
+static int kp_patched(ch_buf *b, uint32_t w[KP_WORDS])
+{
+    ch_buf e;
+    char sha_in[65], sha_out[65];
+    unsigned i;
+
+    kp_fork(b, 0);
+    kp_fork(&e, 0);
+    for (i = 0; i < KP_WORDS; i++)
+        put32(e.p + KT_CODE_OFF + KP_SITE + 4u * i, i < 18u ? kp_want[i] : 0x60000000u);
+    ch_sha256_hex(b->p, b->len, sha_in);
+    ch_sha256_hex(e.p, e.len, sha_out);
+    ch_stage4b_test_kcore_pop(b, sha_in, sha_out);
+    for (i = 0; i < KP_WORDS; i++)
+        w[i] = get32(b->p + KT_CODE_OFF + KP_SITE + 4u * i);
+    return b->len == e.len && memcmp(b->p, e.p, e.len) == 0;
+}
+
+static void case_kcp_patch_ok(void)
+{
+    ch_buf b;
+    uint32_t w[KP_WORDS];
+    if (!kp_patched(&b, w)) {
+        fprintf(stderr, "kcp_patch_ok: the result is not the expected fork\n");
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+/* every list length, interrupts on or off at entry, a lost reservation, every interrupt at every instruction */
+static void case_kcp_behaviour(void)
+{
+    ch_buf b;
+    uint32_t w[KP_WORDS];
+    unsigned nodes, when, k, i;
+    int what, lost;
+
+    if (!kp_patched(&b, w))
+        return;
+    for (nodes = 0; nodes < KP_NODES; nodes++)
+        for (k = 0; k < 2; k++)
+            for (lost = 0; lost < 3; lost++)
+                for (what = 0; what < 4; what++)
+                    for (when = 1; when < 40; when++) {
+                        const uint32_t msr = k ? 0xB030u : 0x3030u;
+                        kp_cpu c;
+                        kp_reset(&c, nodes, msr);
+                        c.lost = lost;
+                        if (!kp_run(&c, w, when, what) || c.unmapped_read || !kp_sound(&c) || c.msr != msr ||
+                            (what == 0 && (c.r[3] != (nodes ? KP_NODE(0) : 0u) || c.count != (nodes ? nodes - 1u : 0u)))) {
+                            fprintf(stderr, "kcp_behaviour: %u stacks, msr %04x, lost %d, event %d at %u: result %08x, "
+                                            "count %u, unmapped %d\n", nodes, (unsigned)msr, lost, what, when,
+                                    (unsigned)c.r[3], (unsigned)c.count, c.unmapped_read);
+                            return;
+                        }
+                        for (i = 0; i < 32; i++)
+                            if ((i < 3 || i > 8) && c.r[i] != 0xA0000000u + i) {
+                                fprintf(stderr, "kcp_behaviour: r%u changed\n", i);
+                                return;
+                            }
+                    }
+    g_hook_returned = 1;
+}
+
+/* the check can fail: the same words without the "interrupts off" read the page the daemon gave back */
+static void case_kcp_detects(void)
+{
+    ch_buf b;
+    uint32_t w[KP_WORDS];
+    unsigned when, hits = 0;
+
+    if (!kp_patched(&b, w))
+        return;
+    w[2] = 0x60000000u;
+    for (when = 1; when < 40; when++) {
+        kp_cpu c;
+        kp_reset(&c, 3, 0xB030u);
+        (void)kp_run(&c, w, when, 1);
+        hits += c.unmapped_read ? 1u : 0u;
+    }
+    if (hits != 3) { /* before cmplwi, beq and lwz */
+        fprintf(stderr, "kcp_detects: %u of 39 points read an unmapped page, expected 3\n", hits);
+        return;
+    }
+    g_hook_returned = 1;
+}
+
+static void kp_refusal(int corrupt, int real_in, int real_out)
+{
+    static ch_buf b;
+    char sha[65];
+    kp_fork(&b, corrupt);
+    ch_sha256_hex(b.p, b.len, sha);
+    ch_buf_init(&g_kt_orig);
+    ch_buf_put(&g_kt_orig, b.p, b.len);
+    g_kt_live = real_out ? NULL : &b;
+    atexit(kt_untouched_atexit);
+    ch_stage4b_test_kcore_pop(&b, real_in ? NULL : sha, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_kcp_wrong_hash(void) { kp_refusal(0, 1, 0); }
+static void case_kcp_wrong_first(void) { kp_refusal(1, 0, 0); }
+static void case_kcp_wrong_last(void) { kp_refusal(2, 0, 0); }
+static void case_kcp_wrong_result(void) { kp_refusal(0, 0, 1); }
+
+/* the real file (COPLAND_TEST_KERNELCORE_EVNT, as above): both KernelCore operations, the pinned result, and
+ * only the routine's 120 bytes changed by the second */
+static void case_kcp_real_ok(void)
+{
+    const char *path = getenv("COPLAND_TEST_KERNELCORE_EVNT");
+    uint8_t tmp[4096];
+    ch_buf d, o;
+    size_t n, i, at;
+    FILE *f = path ? fopen(path, "rb") : NULL;
+
+    if (!f) {
+        printf("SKIP kernelcore stack list real: COPLAND_TEST_KERNELCORE_EVNT not set or file missing\n");
+        g_skipped = 1;
+        g_hook_returned = 1;
+        return;
+    }
+    ch_buf_init(&d);
+    while ((n = fread(tmp, 1, sizeof tmp, f)) > 0)
+        ch_buf_put(&d, tmp, n);
+    fclose(f);
+    ch_stage4b_test_kcore_timer(&d, NULL, NULL);
+    ch_buf_init(&o);
+    ch_buf_put(&o, d.p, d.len);
+    ch_stage4b_test_kcore_pop(&d, NULL, NULL); /* dies on another result hash */
+    at = get32(o.p + 60) + KP_SITE;
+    for (i = 0; i < d.len; i++)
+        if (d.p[i] != o.p[i] && (i < at || i >= at + 4u * KP_WORDS)) {
+            fprintf(stderr, "kcp_real_ok: byte 0x%lx outside the routine changed\n", (unsigned long)i);
+            return;
+        }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ memory_purge_debugger_and_memazerr
  * (FBB-19 fix C + memAZErr). A synthetic Memory data fork: section 0 (code) at container offset 0x80, 0x10000 B
  * long, a word pattern that differs everywhere, with the five anchor words (code+0xFAA8, the first and last
@@ -21540,6 +21852,14 @@ static const tc_case g_cases[] = {
     { "kct_branch_words", 0, NULL, case_kct_branch_words },
     { "kct_real_ok", 0, NULL, case_kct_real_ok },
     { "kct_real_twice", 1, "refusing the message timer patch", case_kct_real_twice },
+    { "kcp_wrong_hash", 1, "refusing the stack list patch", case_kcp_wrong_hash },
+    { "kcp_wrong_first", 1, "unexpected KernelCore bytes at code+0x16560", case_kcp_wrong_first },
+    { "kcp_wrong_last", 1, "unexpected KernelCore bytes at code+0x165d4", case_kcp_wrong_last },
+    { "kcp_wrong_result", 1, "stack list result is not the expected bytes", case_kcp_wrong_result },
+    { "kcp_patch_ok", 0, NULL, case_kcp_patch_ok },
+    { "kcp_behaviour", 0, NULL, case_kcp_behaviour },
+    { "kcp_detects", 0, NULL, case_kcp_detects },
+    { "kcp_real_ok", 0, NULL, case_kcp_real_ok },
     { "menusshow_wrong_hash", 1, "refusing the FBB-17 ShowMenu patch", case_menusshow_wrong_hash },
     { "menusshow_wrong_bytes", 1, "unexpected Menus bytes at code+0xe7d4", case_menusshow_wrong_bytes },
     { "menusshow_wrong_last", 1, "unexpected Menus bytes at code+0xe800", case_menusshow_wrong_last },

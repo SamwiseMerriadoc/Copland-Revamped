@@ -766,7 +766,7 @@ static void print_coverage_note(void)
     printf("    navigation_putname_select, fscommon_trash_closed_buffers, fontobjects_keep_family_set,\n");
     printf("    interrupt_wrappers_full_context, inputdevices_name_from_record, devices_refnum0_badunit,\n");
     printf("    sound_family_output_info, sound_component_volume,\n");
-    printf("    kernelcore_evnt_max, kernelcore_msg_timer_cancel, early_pool_for_ceiling, gestalt_hardware_hook, block_storage_server,\n");
+    printf("    kernelcore_evnt_max, kernelcore_msg_timer_cancel, kernelcore_stack_pop_atomic, early_pool_for_ceiling, gestalt_hardware_hook, block_storage_server,\n");
     printf("    add_vectors_file, add_gestalt_library, add_keepsake (the files they add are compared\n");
     printf("    by logical fork content: their siblings are relocated and their blocks land elsewhere)\n");
     printf("    (plus gossamer_identity, gossamer only)\n");

@@ -1286,6 +1286,7 @@ if(COPLAND_BUILD_TESTS)
         sbinput_wrong_hash
         kct_wrong_hash kct_wrong_recv kct_wrong_send kct_wrong_stub_last kct_wrong_stub_first
         kct_wrong_result kct_twice
+        kcp_wrong_hash kcp_wrong_first kcp_wrong_last kcp_wrong_result
         palunlock_wrong_hash palunlock_wrong_word palunlock_wrong_result palunlock_twice
         stclose_wrong_hash stclose_wrong_context stclose_wrong_store stclose_wrong_result
         otname_wrong_size otname_wrong_hash otname_wrong_name otname_wrong_result otname_no_library
@@ -1488,9 +1489,15 @@ if(COPLAND_BUILD_TESTS)
     endif()
     add_test(NAME unit_goldenpatch_rsrc_kct_patch_ok COMMAND test_goldenpatch_rsrc_guard --child kct_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_kct_branch_words COMMAND test_goldenpatch_rsrc_guard --child kct_branch_words)
+    foreach(gp_ok kcp_patch_ok kcp_behaviour kcp_detects)
+        add_test(NAME unit_goldenpatch_rsrc_${gp_ok} COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
+    endforeach()
+    add_test(NAME unit_goldenpatch_rsrc_kcp_real_ok COMMAND test_goldenpatch_rsrc_guard --child kcp_real_ok)
     add_test(NAME unit_goldenpatch_rsrc_kct_real_ok COMMAND test_goldenpatch_rsrc_guard --child kct_real_ok)
     if(COPLAND_TEST_KERNELCORE_EVNT AND EXISTS "${COPLAND_TEST_KERNELCORE_EVNT}")
         set_tests_properties(unit_goldenpatch_rsrc_kct_real_ok PROPERTIES
+                             ENVIRONMENT "COPLAND_TEST_KERNELCORE_EVNT=${COPLAND_TEST_KERNELCORE_EVNT}")
+        set_tests_properties(unit_goldenpatch_rsrc_kcp_real_ok PROPERTIES
                              ENVIRONMENT "COPLAND_TEST_KERNELCORE_EVNT=${COPLAND_TEST_KERNELCORE_EVNT}")
         add_test(NAME unit_goldenpatch_rsrc_kct_real_twice COMMAND test_goldenpatch_rsrc_guard --child kct_real_twice)
         set_tests_properties(unit_goldenpatch_rsrc_kct_real_twice PROPERTIES WILL_FAIL TRUE

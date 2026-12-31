@@ -394,6 +394,9 @@ void ch_stage4b_test_one_finder_patch(const ch_buf *fork, const char *sha_in_ove
  * nothing is written unless every site matches. */
 void ch_stage4b_test_kcore_timer(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 
+/* kernelcore_stack_pop_atomic: the 120-byte routine of KernelCore on such a fork; overrides and refusals as above. */
+void ch_stage4b_test_kcore_pop(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
 /* palettes_unlock_ctable (F-74): the one-word Palettes patch; NULL overrides = the real input
  * and output SHA-256. ch_die (exit 1) on a wrong hash, wrong bytes at the site, or a result with another hash. */
 void ch_stage4b_test_palettes_unlock(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
