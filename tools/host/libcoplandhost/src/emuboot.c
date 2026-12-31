@@ -128,7 +128,7 @@ static int ensure_xvfb(const char *display, pid_t *started, char *err, size_t er
             (void)parent;
             (void)die_with_parent;
 #endif
-            execlp("Xvfb", "Xvfb", display, "-screen", "0", "1024x768x24", (char *)NULL);
+            execlp("Xvfb", "Xvfb", display, "-screen", "0", "1024x768x24", "-s", "0", (char *)NULL);
             e = errno; /* the report pipe is descriptor 3 now; a successful exec closes it unwritten */
             if (write(3, &e, sizeof e) < 0)
                 _exit(127);

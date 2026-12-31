@@ -20,6 +20,7 @@
 #include <coplandhost/screenio.h>
 #include <coplandhost/tllnub.h>
 
+#include <ctype.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -51,6 +52,7 @@ typedef struct copland {
     ch_tllnub_parser parser;
     ch_tllnub_responder resp;
     ch_cst_log log;
+    int held, held_x, held_y; /* the button is down since click(.., "down"), last moved here */
     size_t seen;
     char msg[304];
     double boot_t0;
@@ -178,6 +180,15 @@ static void xdo2(const char *a, const char *b)
     ch_scr_xdo(NULL, a, b, NULL, NULL, NULL, NULL);
 }
 
+static unsigned code_point(const unsigned char *s, size_t n)
+{
+    unsigned c = n == 1 ? s[0] : s[0] & (0x7Fu >> n);
+    size_t i;
+    for (i = 1; i < n; i++)
+        c = c << 6 | (s[i] & 0x3Fu);
+    return c;
+}
+
 /* one xdotool key per character (UTF-8), space by its name */
 static void press_keys(copland *m, const char *text)
 {
@@ -188,7 +199,13 @@ static void press_keys(copland *m, const char *text)
             n++;
         memcpy(ch, text, n);
         ch[n] = 0;
-        xdo2("key", strcmp(ch, " ") == 0 ? "space" : ch);
+        /* xdotool takes key names and drops "@", "." and other punctuation given as the character: the
+         * code point form works for any of them */
+        if (strcmp(ch, " ") == 0)
+            snprintf(ch, sizeof ch, "space");
+        else if (n > 1 || !isalnum((unsigned char)ch[0]))
+            snprintf(ch, sizeof ch, "U%04X", code_point((const unsigned char *)text, n));
+        xdo2("key", ch);
         pause_for(m, 0.14);
         text += n;
     }
@@ -457,10 +474,41 @@ static void press(copland *m, double held, double after)
     drain(m, after);
 }
 
+static int refuse_while_held(copland *m, const char *what)
+{
+    char t[200];
+    if (!m->held)
+        return 0;
+    snprintf(t, sizeof t, "the mouse button is still held from click(%d, %d, down): %s is not possible before up",
+             m->held_x, m->held_y, what);
+    return fail(m, "RuntimeError", t);
+}
+
+/* With the button held: move from the last held target to (x,y) in small steps, relative to where the host
+ * pointer is. No search and no re-homing: homing would drag the held button across the menu bar, which closes
+ * the open menu and opens others. */
+static int held_move(copland *m, int x, int y)
+{
+    int hx = m->scr.cur_x + x - m->held_x, hy = m->scr.cur_y + y - m->held_y;
+    if (hx < 0 || hx >= 640 || hy < 0 || hy >= 480) {
+        char t[160];
+        snprintf(t, sizeof t, "held move to (%d,%d) would take the host pointer out of the window, to (%d,%d)", x, y,
+                 hx, hy);
+        return fail(m, "RuntimeError", t);
+    }
+    ch_scr_step_to(&m->scr, hx, hy, 2);
+    m->held_x = x;
+    m->held_y = y;
+    return 0;
+}
+
 static int click(copland *m, int x, int y, const char *how_at)
 {
     char how[16];
     snprintf(how, sizeof how, "%.*s", (int)strcspn(how_at, "@"), how_at); /* "@x,y": the 7.5.5 seek's */
+    /* "down" with the button already held moves it (a menu item), "up" releases it */
+    if (strcmp(how, "down") != 0 && strcmp(how, "up") != 0 && refuse_while_held(m, "another pointer step") != 0)
+        return -1;
     if (strcmp(how, "click") == 0) {
         if (require_seek(m, x, y, "click") != 0)
             return -1;
@@ -495,13 +543,27 @@ static int click(copland *m, int x, int y, const char *how_at)
         ch_scr_xdo(NULL, "click", "--repeat", "2", "--delay", "120", "1");
         drain(m, 1.0);
     } else if (strcmp(how, "down") == 0) {
-        if (require_seek(m, x, y, "button down") != 0)
+        if (!m->held) {
+            if (require_seek(m, x, y, "button down") != 0)
+                return -1;
+            xdo2("mousedown", "1");
+            m->held = 1;
+            m->held_x = x;
+            m->held_y = y;
+        } else if (held_move(m, x, y) != 0) {
             return -1;
-        xdo2("mousedown", "1");
+        }
         drain(m, 0.5);
     } else if (strcmp(how, "up") == 0) {
-        ch_scr_seek(&m->scr, x, y);
+        if (!m->held) {
+            ch_scr_seek(&m->scr, x, y);
+        } else if (x != m->held_x || y != m->held_y) {
+            if (held_move(m, x, y) != 0)
+                return -1;
+            drain(m, 0.5);
+        }
         xdo2("mouseup", "1");
+        m->held = 0;
         drain(m, 0.5);
     } else {
         ch_scr_seek(&m->scr, x, y);
@@ -511,6 +573,8 @@ static int click(copland *m, int x, int y, const char *how_at)
 
 static int drag(copland *m, const int *n)
 {
+    if (refuse_while_held(m, "a drag") != 0)
+        return -1;
     if (require_seek(m, n[0], n[1], "drag") != 0)
         return -1;
     xdo2("mousedown", "1");
@@ -819,14 +883,13 @@ static int start(copland *m, const char *src, const char *image_sha)
  * 256 is its row 3; on the others it is row 1. The picture decides whether that was right.
  */
 #define PANEL_PATH ":Mac OS Folder:Control Panels:Sounds & Monitors"
-#define OLD_PANEL_PATH ":Mac OS 8 Applications:MonitorsCP.ppc"
 enum { PANEL_LEFT = 104, PANEL_TOP = 60, DEPTH_TOP = 85, DEPTH_ROW = 12, DEPTH_X = 140 };
 enum { STRIP_LEFT = 38, STRIP_TOP = 162, STRIP_WIDTH = 140, STRIP_BAND = 5 }; /* kStrip, inside its frame */
 
 /* The disk's files at the two paths (below the volume's name). Only the leaf nodes the catalog still chains
  * together count: ch_hfs_catalog reads every node marked as a leaf, and a node that was freed keeps the
  * records of files deleted since. */
-static void find_panels(const char *image, int *panel, int *old_panel)
+static void find_panel(const char *image, int *panel)
 {
     ch_hfs v;
     ch_hfs_file *files = NULL;
@@ -834,7 +897,7 @@ static void find_panels(const char *image, int *panel, int *old_panel)
     uint8_t *used;
     size_t n = 0, i, nodes;
     uint32_t node;
-    *panel = *old_panel = 0;
+    *panel = 0;
     ch_hfs_open(image, &v);
     ch_hfs_read_fork(&v, v.ct_exts, v.ct_fl_sz, &ct);
     nodes = ct.len / 512;
@@ -853,8 +916,6 @@ static void find_panels(const char *image, int *panel, int *old_panel)
         const char *below = strchr(files[i].path, ':');
         if (below && strcmp(below, PANEL_PATH) == 0)
             *panel = 1;
-        else if (below && strcmp(below, OLD_PANEL_PATH) == 0)
-            *old_panel = 1;
     }
     ch_hfs_free_catalog(files, n);
     free(used);
@@ -906,24 +967,10 @@ static void close_windows(copland *m)
     }
 }
 
-static int set_256_colors(copland *m, int panel)
+static int set_256_colors(copland *m)
 {
     char path[CMP_PATH + 64], text[256];
     int row = m->m->family == CH_EMU_PDM ? 3 : 1, levels[3] = { 0, 0, 0 }, red = 0;
-    if (!panel) {
-        cmp_say("no \"Sounds & Monitors\" on this disk: using Apple's Monitors panel (for old disks only)");
-        if (m->m->family == CH_EMU_PDM)
-            cmp_say("WARNING: on a Power Mac 7100 that panel's click gives Black & White, not 256 colours");
-        open_by_name(m, "copland", 4.0);
-        open_by_name(m, "mac os 8", 4.0);
-        open_by_name(m, "mon", 10.0);
-        ch_scr_click(&m->scr, 116, 145, 3.0);
-        ch_scr_click(&m->scr, 190, 127, 3.0);
-        if (shot(m, "00_monitors_256") != 0)
-            return -1;
-        close_windows(m);
-        return 0;
-    }
     open_by_name(m, "copland", 4.0);
     open_by_name(m, "mac os f", 4.0);
     open_by_name(m, "control p", 4.0);
@@ -970,12 +1017,12 @@ static void note_close(ch_jsonw *w, ch_buf *b, cmp_list *l)
     cmp_list_add(l, b);
 }
 
-/* find_panels() and ch_emu_native_g3_root() (in start()) read the disk with readers that end the process
+/* find_panel() and ch_emu_native_g3_root() (in start()) read the disk with readers that end the process
  * (ch_die) on a disk they cannot take. A child reads it first, so that such a disk fails this program only, as
  * the exception does in Python. 1 = readable; 0 with the reader's message in why. */
 static int disk_readable(copland *m, const char *image, char *why, size_t cap)
 {
-    int fd[2], st = 0, panel, old_panel;
+    int fd[2], st = 0, panel;
     size_t n = 0;
     ssize_t got;
     pid_t pid;
@@ -987,7 +1034,7 @@ static int disk_readable(copland *m, const char *image, char *why, size_t cap)
         close(fd[0]);
         if (dup2(fd[1], 2) != 2)
             _exit(1);
-        find_panels(image, &panel, &old_panel);
+        find_panel(image, &panel);
         if (m->m->family == CH_EMU_GOSSAMER)
             ch_emu_native_g3_root(&m->emu, image, CH_EMU_G3_NAME_LEN);
         _exit(0);
@@ -1014,7 +1061,7 @@ static int cmp_boot(copland *m, const cmp_install *in, size_t nin, cmp_list *ste
     cmp_list notes = { NULL, 0 };
     ch_buf b;
     ch_jsonw w;
-    int booted, panel = 0, old_panel = 0, rc = -1;
+    int booted, panel = 0, rc = -1;
     size_t i;
 
     m->error[0] = 0;
@@ -1040,6 +1087,7 @@ static int cmp_boot(copland *m, const cmp_install *in, size_t nin, cmp_list *ste
     memset(&m->prov, 0, sizeof m->prov);
     ch_tllnub_parser_init(&m->parser);
     m->seen = 0;
+    m->held = 0; /* a new emulator: no button is down */
     m->boot_t0 = 0;
     m->native_g3 = 0;
     ch_emu_session_init(&m->emu, &cmp_stop, on_llnub, m);
@@ -1124,10 +1172,9 @@ static int cmp_boot(copland *m, const cmp_install *in, size_t nin, cmp_list *ste
                 goto done;
             }
         }
-        find_panels(m->scratch, &panel, &old_panel);
-        if (!panel && !old_panel) {
-            fail(m, "RuntimeError", "the disk has neither \"Sounds & Monitors\" nor Apple's Monitors panel: "
-                                    "cannot set 256 colours");
+        find_panel(m->scratch, &panel);
+        if (!panel) {
+            fail(m, "RuntimeError", "the disk has no \"Sounds & Monitors\": cannot set 256 colours");
             goto done;
         }
         booted = start(m, path, m->sha[0]);
@@ -1151,11 +1198,11 @@ static int cmp_boot(copland *m, const cmp_install *in, size_t nin, cmp_list *ste
     ch_jw_key(&w, "provenance");
     ch_cst_write_provenance(&w, &m->prov);
     note_close(&w, &b, &notes);
-    if (set_256_colors(m, panel) != 0)
+    if (set_256_colors(m) != 0)
         goto done;
     note_open(&w, &b, "set_256_colors");
     ch_jw_key(&w, "panel");
-    ch_jw_str(&w, panel ? "Sounds & Monitors" : "Monitors");
+    ch_jw_str(&w, "Sounds & Monitors");
     note_close(&w, &b, &notes);
     if (cmp_stop) {
         fail(m, "KeyboardInterrupt", "interrupted by a signal");

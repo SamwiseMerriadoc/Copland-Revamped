@@ -50,6 +50,13 @@ static int numbers(char **arg, int *n, int max)
     return got;
 }
 
+/* a pointer target off the guest's 640x480 screen is a mistake in the recipe: the window would clamp it
+ * silently and the click would land somewhere else */
+static int on_screen(const int *xy)
+{
+    return xy[0] >= 0 && xy[0] < 640 && xy[1] >= 0 && xy[1] < 480;
+}
+
 static int step_line(ch_cmp_step *st, char *word, char *arg)
 {
     size_t len = strlen(arg);
@@ -76,7 +83,7 @@ static int step_line(ch_cmp_step *st, char *word, char *arg)
         st->nparts = 1;
         return *arg ? 0 : -1;
     case CH_CMP_CLICK:
-        if (numbers(&arg, st->n, 2) != 2)
+        if (numbers(&arg, st->n, 2) != 2 || !on_screen(st->n))
             return -1;
         if (*arg) {
             st->part[0] = arg;
@@ -86,6 +93,8 @@ static int step_line(ch_cmp_step *st, char *word, char *arg)
     default:
         got = numbers(&arg, st->n, 4);
         if (*arg)
+            return -1;
+        if (op == CH_CMP_DRAG && got == 4 && (!on_screen(st->n) || !on_screen(st->n + 2)))
             return -1;
         return got == (op == CH_CMP_DRAG ? 4 : op == CH_CMP_SETTLE ? 2 : op == CH_CMP_WAIT ? 1 : 0) ? 0 : -1;
     }

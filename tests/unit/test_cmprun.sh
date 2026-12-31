@@ -115,7 +115,6 @@ case $case in
     olddamage) extra='--programs two' ;;
     noalert) scenario=A-05 want=1 ;;
     thousands) extra='--programs two' want=2 ;;
-    oldpanel) extra='--programs two' ;;
     nopanel) extra='--programs two' want=2 ;;
     noprompt) mode=noprompt machine=pm7500 extra='--programs two' want=2 ;;
     screen_noseek) scenario=X-CLICK cursor=nocursor want=2 ;;
@@ -135,10 +134,9 @@ export FAKE_DINGUS_MODE
 case $case in
     damage) FAKE_DINGUS_DAMAGE=1 && export FAKE_DINGUS_DAMAGE ;;
     thousands) FAKE_DINGUS_LEVELS=32 && export FAKE_DINGUS_LEVELS ;;
-    oldpanel | nopanel) # a disk from before "Sounds & Monitors", and one with neither panel
+    nopanel) # a disk from before "Sounds & Monitors"
         hmount "$image" >/dev/null
         hdel ":Mac OS Folder:Control Panels:Sounds & Monitors"
-        [ "$case" = oldpanel ] || hdel ":Mac OS 8 Applications:MonitorsCP.ppc"
         humount >/dev/null
         before=$(cksum <"$image")
         ;;
@@ -315,14 +313,8 @@ case $case in
     thousands)
         has "$work/out" 'two: INVALID did not complete: .*the screen is not at 256 colours: .* 32/32/32 levels'
         ;;
-    oldpanel)
-        has "$work/out" 'two: PASS $'
-        has "$work/out" 'using Apple.s Monitors panel'
-        has "$work/out" 'WARNING: on a Power Mac 7100'
-        has "$result" '"panel": "Monitors"'
-        ;;
     nopanel)
-        has "$work/out" 'neither "Sounds & Monitors" nor'
+        has "$work/out" 'the disk has no "Sounds & Monitors"'
         [ ! -e "$repo"/build/b2s_stress_env/runs/*/fake_pid.txt ] || fail "the emulator was started"
         ;;
     noprompt)

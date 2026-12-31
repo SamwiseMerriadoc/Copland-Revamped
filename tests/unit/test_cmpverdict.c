@@ -98,6 +98,7 @@ static void test_scenarios(void)
     static const char *const bad[] = {
         "scenario A\nboot b\n  clik 1 2\n", "scenario A\nboot b\n  click 1\n", "boot b\n",
         "scenario A\nboot b\n  use NONE\n", "program p T\nfirst\n  wait 1\n", "  wait 1\n",
+        "scenario A\nboot b\n  click 640 2\n", "scenario A\nboot b\n  click 1 -1\n", "scenario A\nboot b\n  drag 1 2 3 480\n",
     };
     ch_cmp_scen s;
     size_t i;
