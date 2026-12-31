@@ -54,7 +54,7 @@
  * Then hfsfs_gone_disk_unmount (plug and play, B4 2.10), 2026-12-23: a volume whose disk is gone can be put away.
  * Then inputdevices_removed_ends_plugin (B4 2.10), 2026-12-23: a removed input device's plug-in is ended and unloaded.
  * Then old_monitors_panel_remove, 2026-12-24: Apple's retired Monitors panel leaves the disk.
- * Then usb_family_install, 2026-12-24: the project's USB family, six new files.
+ * Then usb_family_install, 2026-12-24: the project's USB family, seven new files (USBPrinterLib since 2026-12-31).
  * Then palettes_unlock_ctable (F-74), 2026-12-24: one branch word in Palettes.
  * Then start_library_install, shutdown_warning_install and navigation_documents_folder (B4 batch 19 settings).
  * Then startup_disk_panel_install: the "Startup Disk" placeholder becomes the working panel.
@@ -18326,14 +18326,14 @@ static void apply_old_monitors_panel_remove(ch_buf *work, ch_hfs *v, const ch_st
 }
 
 /* ------------------------------------------------------------------ usb_family_install
- * The project's USB family (source/copland/drivers/usb), added as six new files; nothing of D11E4 changes.
+ * The project's USB family (source/copland/drivers/usb), added as seven new files; nothing of D11E4 changes.
  * Types and folders are the ones D11E4 gives its own: a family (USBServer) is 'expt' and a plug-in 'ndrv' in
  * "Hardware Support", a library 'maxb' in "System Libraries", creator 'maxx'. Each gets the 'cfrg' of a shared
  * library. A Mac without a card pays the reading of these files' descriptions and nothing else: the family's
  * load option (2) leaves it out of DriverFamilyMatching's automatic start, and no node has a plug-in's names, so
  * neither the server nor a class driver is loaded. The same holds on the Power Mac 7100 (no PCI), whose image is
- * made from the pm7500 one: the files stay there and are never used. The test program USBTest is not installed,
- * and neither is anything of the older B2S_Drivers. */
+ * made from the pm7500 one: the files stay there and are never used. The test programs USBTest and
+ * USBPrinterTest are not installed, and neither is anything of the older B2S_Drivers. */
 typedef struct {
     const char *folder;  /* in "Mac OS Folder" */
     const char *name;
@@ -18342,7 +18342,7 @@ typedef struct {
     const char *pef_sha;
 } ch_usb_file;
 
-#define USB_FILES 6
+#define USB_FILES 7
 static const ch_usb_file usb_files[USB_FILES] = {
     { "Hardware Support", "USBOHCIPlugIn", "ndrv", "USBOHCIPlugIn.pef",
       "e421affa5278ad37878e826d2706242e84ba327789a5d648a8097c13892e89af" },
@@ -18356,6 +18356,8 @@ static const ch_usb_file usb_files[USB_FILES] = {
       "d2f55246b69ee1fc059499f51d1a4969eb16702924f06cde1f37d375b442d854" },
     { "System Libraries", "USBLib", "maxb", "USBLib.pef",
       "8c9a53c1921a1599c4be4d5db3cbdd246ef6da408d57985ccb7e1846d795ff02" },
+    { "System Libraries", "USBPrinterLib", "maxb", "USBPrinterLib.pef",
+      "ccf3f16d480254673623e485c9e9ff05a252d57b28daf56d92fcd5143f4d56d6" },
 };
 
 static void apply_usb_family_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
@@ -22374,6 +22376,7 @@ const char *const ch_stage4b_test_added_files[] = {
     ":Mac OS Folder:Hardware Support:USBKeyboard",
     ":Mac OS Folder:Hardware Support:USBMouse",
     ":Mac OS Folder:System Libraries:USBLib",
+    ":Mac OS Folder:System Libraries:USBPrinterLib",
     /* input_family_install, test disks (the panel is listed above) */
     ":Mac OS Folder:Preferences:Keyboard Preferences",
     /* b20_library_panels_install (its three panels take the placeholders' names, listed above) */

@@ -235,7 +235,8 @@
  * eight more ops) and kernelcore_stack_pop_atomic (one more op), 194 OP lines: the value below, the FINAL hash of a run of
  * this test on the merged tree; not promoted.
  * Then page_allocator_rebuild and the Date & Time panel with its time zone (one more op, 195 OP lines);
- * then the Map panel and PageAllocator review fixes. */
+ * then the Map panel and PageAllocator review fixes.
+ * usb_family_install also installs USBPrinterLib (no more ops). */
 #define PM7500_GOLDEN_SHA256 "f90657ac0a86f9876ec4afbab82728d5533d077882abd48765d7352d13f8c9a6"
 #define PM7500_OPS 195
 

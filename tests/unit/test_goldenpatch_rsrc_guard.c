@@ -14034,17 +14034,18 @@ static void case_shutinst_wrong_pef(void)
 static void case_shutfnd_no_helper(void) { install_run("finder_shutdown_asks", OWN_DIR, 1); }
 
 /* ------------------------------------------------------------------ usb_family_install. After one run each of the
- * six files is in its folder with the canonical file's bytes as data fork and a resource fork; a second run and a
+ * seven files is in its folder with the canonical file's bytes as data fork and a resource fork; a second run and a
  * wrong last file are refused. */
 static void case_usbinst_ok(void)
 {
-    static const char *const want[6][2] = {
+    static const char *const want[7][2] = {
         { ":Mac OS Folder:Hardware Support:USBOHCIPlugIn", "USBOHCIPlugIn.pef" },
         { ":Mac OS Folder:Hardware Support:USBServer", "USBServer.pef" },
         { ":Mac OS Folder:Hardware Support:USBStorage", "USBStorage.pef" },
         { ":Mac OS Folder:Hardware Support:USBKeyboard", "USBKeyboard.pef" },
         { ":Mac OS Folder:Hardware Support:USBMouse", "USBMouse.pef" },
         { ":Mac OS Folder:System Libraries:USBLib", "USBLib.pef" },
+        { ":Mac OS Folder:System Libraries:USBPrinterLib", "USBPrinterLib.pef" },
     };
     static ch_buf img;
     static ch_hfs v;
@@ -14064,7 +14065,7 @@ static void case_usbinst_ok(void)
     ch_buf_init(&ct);
     ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
     n = ch_hfs_parse_catalog(ct.p, ct.len, &files);
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < 7; i++) {
         const ch_hfs_file *f = ch_hfs_find(files, n, want[i][0]);
 
         snprintf(path, sizeof path, "%s/%s", OWN_DIR, want[i][1]);
