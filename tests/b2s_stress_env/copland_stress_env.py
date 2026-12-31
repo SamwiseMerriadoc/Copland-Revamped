@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -112,7 +113,7 @@ def known_benign_id(msg: str | None) -> str | None:
 
 
 def llnub_frame(seq: int, ptype: int, body: bytes = b"") -> bytes:
-    payload = struct.pack(">HH", seq, ptype) + body
+    payload = struct.pack(">HH", seq & 0xFFFF, ptype) + body  # 16 bits: the nub wraps after 65535 frames
     dck = _llnub_cksum(payload)
     hck = (dck + len(payload)) & 0xFFFF
     inner = struct.pack(">HHH", hck, dck, len(payload)) + payload
@@ -176,6 +177,16 @@ def decode_044d_exception(pay: bytes) -> dict[str, Any]:
         words_p2.append({"off": f"+0x{off:02x}", "val": f"0x{w:08x}"})
     info["words_off6"] = words_p2
     return info
+
+
+# Memory bound for the event list (2026-12-31). A decoded 0x044d is about 19 KB of Python objects, and one
+# isolation run causes about 112,500 recovered faults: with full detail for each the harness passed its 3 GB cap
+# and died before it wrote the report. A 0x044d that was passed to the task's own handler keeps the decoded
+# form only for the first EVENT_044D_DETAIL; later ones are stored compactly, with the whole frame in raw_hex,
+# so decode_044d_exception can rebuild them. No event is dropped or moved.
+EVENT_044D_DETAIL = 500
+EVENT_044D_CONTEXT = 16      # compact events decoded again when the guest reports an unhandled exception
+EVENT_044D_CONTEXT_MAX = 2000   # most events decoded again in one session (about 40 MB)
 
 
 def default_display() -> str:
@@ -1020,6 +1031,9 @@ class CoplandStressSession:
         self._halt_captures = 0
         self._last_llnub_type: int | None = None
         self.events: list[dict[str, Any]] = []
+        self._detailed_044d = 0
+        self._recent_compact: deque[dict[str, Any]] = deque(maxlen=EVENT_044D_CONTEXT)
+        self._redecoded_044d = 0
         self.finder_menu_ref: Path | None = None
         self._finder_checks = 0
         self.snapshots: list[dict[str, Any]] = []
@@ -1370,6 +1384,94 @@ class CoplandStressSession:
             h = nxt
         return out
 
+    def _add_044d_detail(self, ev: dict[str, Any], pay: bytes) -> None:
+        """Decode a 0x044d into its event, or store it compactly (see EVENT_044D_DETAIL). Full detail is kept
+        for every fault that is not passed to the task's own handler and for every captured halt."""
+        capture = self._halt_capture_armed and self._halt_captures < self.cfg.capture_halts_max
+        if (not self.cfg.decline_task_exceptions or capture or self._detailed_044d < EVENT_044D_DETAIL
+                or len(pay) < 14):
+            self._detailed_044d += 1
+            ev["decoded_044d"] = decode_044d_exception(pay)
+            return
+        ev["compact"] = True
+        ev["exc_vector"] = f"0x{struct.unpack('>H', pay[8:10])[0]:04x}"
+        ev["sub_code"] = f"0x{struct.unpack('>I', pay[10:14])[0]:08x}"
+        ev["raw_hex"] = pay.hex()
+        self._recent_compact.append(ev)
+
+    def _redecode_recent_044d(self) -> None:
+        """An unhandled exception is reported after its 0x044d: give the latest compact ones full detail."""
+        while self._recent_compact and self._redecoded_044d < EVENT_044D_CONTEXT_MAX:
+            ev = self._recent_compact.pop()
+            ev["decoded_044d"] = decode_044d_exception(bytes.fromhex(ev.pop("raw_hex")))
+            del ev["compact"], ev["exc_vector"], ev["sub_code"]
+            self._redecoded_044d += 1
+
+    def _handle_llnub_frame(self, dlen: int, pay: bytes) -> None:
+        """Record one nub notification and answer it."""
+        seq, ptype = struct.unpack(">HH", pay[:4])
+        t_rel = round(time.time() - self.boot_t0, 2)
+        ev: dict[str, Any] = {
+            "t": t_rel,
+            "seq": seq,
+            "type_hex": f"0x{ptype:04x}",
+            "len": dlen,
+        }
+        if ptype == 0x0451:
+            ev["msg"] = decode_0451_message(pay)
+            kb = known_benign_id(ev["msg"])
+            if kb:
+                ev["known_benign"] = kb
+        elif ptype == 0x044d:
+            self._add_044d_detail(ev, pay)
+        # TNubPacket::DoNubTransaction (KernelCore code+0x4a680, D11E4) retransmits a
+        # notification whose ACK has not arrived yet, ignores even-seq (host command)
+        # packets while waiting, and FAILS with -27130 on a type-2 reply whose odd seq
+        # differs from the request's. ACKing each retransmitted copy therefore leaves a
+        # stale ACK queued that poisons the next transaction (its LLDebugStr then surfaces
+        # as "Unhandled task exception ... kTrapException"). ACK and Continue each guest
+        # sequence number exactly once. Verified 2026-11-30 (CST bring-up, pm7500).
+        duplicate = seq == self._last_llnub_seq and ptype == self._last_llnub_type
+        self._last_llnub_seq, self._last_llnub_type = seq, ptype
+        if duplicate:
+            ev["duplicate"] = True
+        self.events.append(ev)
+        if ptype == 0x0451 and not duplicate and re.search("Unhandled|PANIC", ev["msg"] or ""):
+            self._redecode_recent_044d()
+        if duplicate:
+            return
+        if (ptype == 0x0451 and self.cfg.capture_halts_after
+                and re.search(self.cfg.capture_halts_after, ev.get("msg") or "")):
+            self._halt_capture_armed = True
+        if (ptype == 0x044d and self._halt_capture_armed
+                and self._halt_captures < self.cfg.capture_halts_max):
+            self._halt_captures += 1
+            self.send_bytes(llnub_frame(seq, 0x0002))   # ACK first: the nub serves requests after it
+            ev["halt_context"] = self._capture_assert_context(pay)
+            if self.cfg.decline_task_exceptions:
+                ev["declined_to_task_handler"] = True
+                ev["task_exception_reply"] = "propagate"
+                self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_PROPAGATE))
+            return
+        if ptype == 0x044d and self.cfg.decline_task_exceptions:
+            ev["declined_to_task_handler"] = True
+            ev["task_exception_reply"] = self.cfg.task_exception_reply
+            if self.cfg.task_exception_reply == "decline":
+                self.send_bytes(llnub_frame(seq, LLNUB_REPLY_DECLINE))
+            else:
+                self.send_bytes(llnub_frame(seq, 0x0002))
+                self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_PROPAGATE))
+            return
+        self.send_bytes(llnub_frame(seq, 0x0002))  # paced: unpaced nub replies are dropped
+        if (ptype == 0x0451 and self.cfg.auto_continue_llnub and self.cfg.capture_assert_context
+                and self._assert_captures < self.cfg.capture_assert_max
+                and re.search(self.cfg.capture_assert_context, ev.get("msg") or "")):
+            self._assert_captures += 1
+            ev["assert_context"] = self._capture_assert_context(pay)
+        if ptype == 0x0451 and (self.cfg.auto_continue_llnub or (
+                ev.get("known_benign") and not self.cfg.count_known_benign_asserts)):
+            self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_RUN))
+
     def drain(self, sec: float = 0.5, stop_pat: bytes | None = None, handle_llnub: bool = True) -> bytes:
         assert self.sock is not None
         buf = bytearray()
@@ -1387,66 +1489,7 @@ class CoplandStressSession:
                 if handle_llnub:
                     self.llnub_buf.extend(c)
                     for _hck, _dck, dlen, pay in parse_llnub_frames(self.llnub_buf):
-                        seq, ptype = struct.unpack(">HH", pay[:4])
-                        t_rel = round(time.time() - self.boot_t0, 2)
-                        ev: dict[str, Any] = {
-                            "t": t_rel,
-                            "seq": seq,
-                            "type_hex": f"0x{ptype:04x}",
-                            "len": dlen,
-                        }
-                        if ptype == 0x0451:
-                            ev["msg"] = decode_0451_message(pay)
-                            kb = known_benign_id(ev["msg"])
-                            if kb:
-                                ev["known_benign"] = kb
-                        elif ptype == 0x044d:
-                            ev["decoded_044d"] = decode_044d_exception(pay)
-                        # TNubPacket::DoNubTransaction (KernelCore code+0x4a680, D11E4) retransmits a
-                        # notification whose ACK has not arrived yet, ignores even-seq (host command)
-                        # packets while waiting, and FAILS with -27130 on a type-2 reply whose odd seq
-                        # differs from the request's. ACKing each retransmitted copy therefore leaves a
-                        # stale ACK queued that poisons the next transaction (its LLDebugStr then surfaces
-                        # as "Unhandled task exception ... kTrapException"). ACK and Continue each guest
-                        # sequence number exactly once. Verified 2026-11-30 (CST bring-up, pm7500).
-                        duplicate = seq == self._last_llnub_seq and ptype == self._last_llnub_type
-                        self._last_llnub_seq, self._last_llnub_type = seq, ptype
-                        if duplicate:
-                            ev["duplicate"] = True
-                        self.events.append(ev)
-                        if duplicate:
-                            continue
-                        if (ptype == 0x0451 and self.cfg.capture_halts_after
-                                and re.search(self.cfg.capture_halts_after, ev.get("msg") or "")):
-                            self._halt_capture_armed = True
-                        if (ptype == 0x044d and self._halt_capture_armed
-                                and self._halt_captures < self.cfg.capture_halts_max):
-                            self._halt_captures += 1
-                            self.send_bytes(llnub_frame(seq, 0x0002))   # ACK first: the nub serves requests after it
-                            ev["halt_context"] = self._capture_assert_context(pay)
-                            if self.cfg.decline_task_exceptions:
-                                ev["declined_to_task_handler"] = True
-                                ev["task_exception_reply"] = "propagate"
-                                self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_PROPAGATE))
-                            continue
-                        if ptype == 0x044d and self.cfg.decline_task_exceptions:
-                            ev["declined_to_task_handler"] = True
-                            ev["task_exception_reply"] = self.cfg.task_exception_reply
-                            if self.cfg.task_exception_reply == "decline":
-                                self.send_bytes(llnub_frame(seq, LLNUB_REPLY_DECLINE))
-                            else:
-                                self.send_bytes(llnub_frame(seq, 0x0002))
-                                self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_PROPAGATE))
-                            continue
-                        self.send_bytes(llnub_frame(seq, 0x0002))  # paced: unpaced nub replies are dropped
-                        if (ptype == 0x0451 and self.cfg.auto_continue_llnub and self.cfg.capture_assert_context
-                                and self._assert_captures < self.cfg.capture_assert_max
-                                and re.search(self.cfg.capture_assert_context, ev.get("msg") or "")):
-                            self._assert_captures += 1
-                            ev["assert_context"] = self._capture_assert_context(pay)
-                        if ptype == 0x0451 and (self.cfg.auto_continue_llnub or (
-                                ev.get("known_benign") and not self.cfg.count_known_benign_asserts)):
-                            self.send_bytes(llnub_frame(seq + 1, 105, LLNUB_CONTINUE_RUN))
+                        self._handle_llnub_frame(dlen, pay)
                 if stop_pat and stop_pat in buf:
                     break
         return bytes(buf)
@@ -1738,13 +1781,16 @@ class CoplandStressSession:
             "fault_count": len(faults),
             "faults": faults,
             "events": self.events,
+            # events with "compact": true have no decoded_044d; their raw_hex holds the whole frame
+            "events_stored_compactly": sum(1 for e in self.events if e.get("compact")),
             "snapshots": self.snapshots,
             "fb_faults": self.fb_faults,
         }
         if extra:
             payload.update(extra)
         out = self.run_dir / "result.json"
-        out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        with out.open("w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)   # streamed: the whole text is not built in memory
         return out
 
     def close(self) -> None:

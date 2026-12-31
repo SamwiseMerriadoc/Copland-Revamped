@@ -264,7 +264,8 @@ def reconcile_session_report(run_dir: Path, cst_verdict: str) -> bool:
         data["session_classifier_note"] = SESSION_CLASSIFIER_NOTE
     data["verdict"] = cst_verdict
     data["verdict_source"] = "cst_report.json"
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)   # streamed: a run with many faults makes a large file
     return True
 
 
@@ -428,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     report["firmware_transcript"] = fw.transcript
     cls = classify(s.events)
     report.update(cls)
+    report["events_stored_compactly"] = sum(1 for e in s.events if e.get("compact"))   # see result.json
     results = {}
     for line in fw.lines + cls["telemetry"]:
         m = RESULT_RE.match(line)

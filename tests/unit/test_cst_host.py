@@ -390,6 +390,119 @@ class FollowSuiteTests(unittest.TestCase):
         self.assertEqual(logged, [f"OS  {e['msg']}" for e in s.events])
 
 
+class EventMemoryTests(unittest.TestCase):
+    """copland_stress_env (2026-12-31): the event list stays small under a flood of recovered faults (0x044d),
+    with nothing dropped, and an unexpected fault keeps its full detail."""
+
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+        import copland_stress_env as E
+        self.E = E
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        override = mock.patch.dict(E.RUNTIME_OVERRIDES, {}, clear=True)
+        override.start()
+        self.addCleanup(override.stop)
+
+    def session(self, decline=True):
+        cfg = self.E.StressEnvConfig(run_name="mem", env_root=self.root, decline_task_exceptions=decline,
+                                     auto_continue_llnub=True)
+        s = self.E.CoplandStressSession(cfg)
+        s.replies = 0
+
+        def send(data, delay=0.003):
+            s.replies += 1
+
+        s.send_bytes = send
+        return s
+
+    @staticmethod
+    def frame(seq, ptype, body=b""):
+        import struct
+        return struct.pack(">HH", seq & 0xFFFF, ptype) + body
+
+    def fault(self, i):
+        import struct
+        return self.frame((2 * i + 1) & 0xFFFF, 0x044D, struct.pack(">IHI", 0x00070000, 3, i) + bytes(172))   # 186 bytes
+
+    def message(self, seq, text):
+        return self.frame(seq, 0x0451, bytes(20) + text.encode() + b"\0")
+
+    def feed(self, s, pay):
+        s._handle_llnub_frame(len(pay), pay)
+
+    def test_many_recovered_faults_stay_bounded_and_keep_order(self):
+        import json
+        import tracemalloc
+        n = 120000
+        s = self.session()
+        tracemalloc.start()
+        try:
+            for i in range(n):
+                self.feed(s, self.fault(i))
+            used, _ = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(used, 250 * 1024 * 1024)
+        self.assertEqual(len(s.events), n)
+        limit = self.E.EVENT_044D_DETAIL
+        self.assertIn("decoded_044d", s.events[limit - 1])
+        last = s.events[-1]
+        self.assertTrue(last["compact"])
+        self.assertEqual(self.E.decode_044d_exception(bytes.fromhex(last["raw_hex"])),
+                         self.E.decode_044d_exception(self.fault(n - 1)))
+        self.assertEqual((last["exc_vector"], last["sub_code"], last["len"]), ("0x0003", f"0x{n - 1:08x}", 186))
+        self.assertEqual(s.replies, 2 * n)
+        c = run_cst.classify(s.events)
+        self.assertEqual((c["task_halts_reported"], c["task_halts_declined"], c["unexpected"]), (n, n, []))
+        report = json.loads(s.save_report().read_text(encoding="utf-8"))
+        self.assertEqual(report["events_stored_compactly"], n - limit)
+        self.assertEqual((len(report["events"]), report["fault_count"]), (n, n))
+        self.assertEqual(report["verdict"], "FATAL_EXCEPTION")
+
+    def test_unexpected_fault_after_the_limit_has_full_detail(self):
+        s = self.session()
+        limit, context = self.E.EVENT_044D_DETAIL, self.E.EVENT_044D_CONTEXT
+        for i in range(limit + 100):
+            self.feed(s, self.fault(i))
+        self.feed(s, self.message(9001, "Unhandled task exception at 0x2, task 'CSTs', type kAccessException"))
+        halt = s.events[-2]
+        self.assertEqual(halt["decoded_044d"], self.E.decode_044d_exception(self.fault(limit + 99)))
+        self.assertNotIn("compact", halt)
+        self.assertEqual(sum(1 for e in s.events if e.get("compact")), 100 - context)
+        self.assertEqual(len(run_cst.classify(s.events)["unexpected"]), 1)
+
+    def test_faults_not_passed_to_the_task_keep_full_detail(self):
+        s = self.session(decline=False)
+        for i in range(self.E.EVENT_044D_DETAIL + 50):
+            self.feed(s, self.fault(i))
+        self.assertTrue(all("decoded_044d" in e for e in s.events))
+
+    def test_classification_is_the_same_with_and_without_compaction(self):
+        from unittest import mock
+        frames = [self.message(2, "[CST] CST-10 BEGIN x"), self.fault(1), self.fault(1), self.fault(2),
+                  self.message(8, "[CST] EXPECT unhandled-task-exception task='CSTs' (stack overflow)"),
+                  self.fault(5), self.message(12, "Unhandled task exception at 0x1, task 'CSTs', type k"),
+                  self.message(14, "[CST] EXPECT-END"), self.fault(8),
+                  self.message(18, "Unhandled task exception at 0x2, task 'CSTs', type kAccessException"),
+                  self.message(20, "some other nub text")]
+        results = []
+        for limit in (0, 1000):
+            with mock.patch.object(self.E, "EVENT_044D_DETAIL", limit):
+                s = self.session()
+                for pay in frames:
+                    self.feed(s, pay)
+            cls = run_cst.classify(s.events)
+            verdict, faults = s.verdict()
+            results.append((cls, verdict, [(f["type_hex"], f.get("seq")) for f in faults], s.replies,
+                            [bool(e.get("duplicate")) for e in s.events]))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0][0]["task_halts_reported"], 4)
+
+
 class AlertDismissTests(unittest.TestCase):
     """check_cst15_alert (2026-12-31): up to three clicks on OK; PASS only if the alert was shown and is gone."""
 

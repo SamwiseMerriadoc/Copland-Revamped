@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-31** — CST host harness: memory stays bounded when a run has very many recovered faults (the isolation tests were stopped at the 3 GB cap before the report was written); later faults are stored compactly with their whole frame, none is dropped, and the report states how many (`events_stored_compactly`); host-tested only · [development log](documentation/history/development-log/2026-12.md)
 - **2026-12-31** — **Up to eight emulators at once** (was six): `emu_slot.sh` hands out eight slots (`:51` to `:58`) with a memory cap of 2048 MB each; AGENTS.md rule 10. A trial of CST and WS-R on all current builds gave the same results with six and, twice, with eight · [development log](documentation/history/development-log/2026-12.md)
 - **2026-12-31** — CST host harness: events that arrive during the CST-15 alert check are no longer skipped (a run could wait 1200 s for a SUITE END it already had); a pointer seek that loses the cursor waits, searches the whole screen and re-homes instead of clicking in the wrong place; the alert's OK is clicked up to three times (`dismiss_tries`) · `tests/unit/test_cst_host.py`
 - **2026-12-31** — The About This Macintosh window no longer has a credits line (contributor's wish); host-tested, and seen on the emulated `pm7500` and Beige G3 (on no published disk yet) · [development log](documentation/history/development-log/2026-12.md)
