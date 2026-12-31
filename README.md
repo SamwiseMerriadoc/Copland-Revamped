@@ -1,6 +1,8 @@
-# Copland OS — Reverse Engineering, Emulation & Restoration
+<h1 align="center">Copland OS — Reverse Engineering, Emulation &amp; Restoration</h1>
 
-<img src="documentation/images/smooth-modern-mac.png" alt="The project's icon: a Macintosh drawn in a few colored lines, with an apple and a mouse" width="180">
+<p align="center">
+  <img src="documentation/images/smooth-modern-mac.png" alt="The project's icon: a Macintosh drawn in a few colored lines, with an apple and a mouse" width="180">
+</p>
 
 Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and reproducible DingusPPC emulation for **Apple Mac OS Copland (D11E4, June 1996)**.
 
