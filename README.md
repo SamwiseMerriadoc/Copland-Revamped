@@ -6,7 +6,10 @@
 </h1>
 
 <p align="center">
-  <img src="documentation/images/smooth-modern-mac.png" alt="The project's icon: a Macintosh drawn in a few colored lines, with an apple and a mouse" width="180">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="documentation/images/smooth-modern-mac-dark.png">
+    <img src="documentation/images/smooth-modern-mac.png" alt="The project's icon: a Macintosh drawn in a few colored lines, with an apple and a mouse" width="180">
+  </picture>
 </p>
 
 Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and reproducible DingusPPC emulation for **Apple Mac OS Copland (D11E4, June 1996)**.
