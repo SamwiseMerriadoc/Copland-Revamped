@@ -1,0 +1,24 @@
+# SCRIPT    tcp_close_passive
+# PURPOSE   Close started by the peer: data sent together with the FIN is delivered first, the FIN is
+#           ACKed at once (ack = FIN seq + 1 + data), the application sees end-of-stream, tcp_close()
+#           then sends our FIN, and after the peer's final ACK the connection is gone: a stray segment
+#           gets a RST.
+# RFC       793 3.5 (CLOSE-WAIT, LAST-ACK), 793 3.4 (reset generation: segment to a non-existent connection)
+# MILESTONE M3
+# NEEDS     tcp_listen, tcp_recv, tcp_close
+require ops=tcp_listen,tcp_recv,tcp_close,poll_event
+arp_auto on
+start
+set lport=8080 pcport=40000 pisn=5000 pwin=8192 pmss=1460
+include lib/tcp_passive_est.nci
+send tcp sport=$pcport dport=$lport seq=$rcv ack=$snd flags=FA win=8192 data="bye"
+expect tcp flags=A seq=$snd ack=$rcv+4 len=0 within=100
+app tcp_recv name=S data="bye"
+app expect_event type=closed name=S within=100
+flush
+app tcp_close name=S
+expect tcp flags=FA seq=$snd ack=$rcv+4 within=100
+send tcp sport=$pcport dport=$lport seq=$rcv+4 ack=$snd+1 flags=A win=8192
+expect_none tcp for=200
+send tcp sport=$pcport dport=$lport seq=$rcv+4 ack=$snd+1 flags=A win=8192 data="late"
+expect tcp flags=R sport=$lport dport=$pcport seq=$snd+1 within=100

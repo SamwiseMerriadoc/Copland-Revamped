@@ -1,0 +1,30 @@
+# SCRIPT    bad_tcp_flag_combos
+# PURPOSE   Impossible or probe-style flag combinations sent to a LISTENING port - SYN+RST, all flags (FIN|SYN|RST|PSH|ACK|URG),
+#           no flags (NULL), FIN only, FIN+PSH+URG (XMAS) - never create a connection: no SYN-ACK, no 'accept' event; the listener
+#           still accepts a normal SYN afterwards.
+#           SYN+FIN and SYN+FIN+PSH+URG are NOT checked here any more (design decision, see tests/netconf/README.md Script rules): they are the INFO script
+#           bad_tcp_synfin, because the RFCs leave the handling of SYN+FIN open.
+# RFC       793 3.9 / 9293 3.10.7.2 (LISTEN): a segment with RST is ignored; a segment with ACK gets a reset; only a segment with SYN
+#           (and no RST, no ACK) starts a connection; a segment with none of RST/ACK/SYN is discarded.  The remaining combinations
+#           here contain RST or ACK, or no SYN at all, so no connection may result.
+# MILESTONE M4
+# POLICY    STRICT/SAFE: ignoring bare FIN/NULL/XMAS segments on a listener is our choice (RFC 793 discards them), as is staying silent
+#           for SYN+RST (RFC: RST is ignored in LISTEN).
+# NEEDS     tcp_listen, poll_event
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+require ops=tcp_listen,poll_event
+start
+app tcp_listen name=L port=8080
+send tcp sport=6001 dport=8080 seq=1 flags=SR mss=1460
+send tcp sport=6003 dport=8080 seq=1 flags=FSRPAU
+send tcp sport=6004 dport=8080 seq=1
+send tcp sport=6005 dport=8080 seq=1 flags=F
+send tcp sport=6006 dport=8080 seq=1 flags=FPU
+expect_none tcp flags=+S for=300
+app expect_no_event type=accept for=100
+send tcp sport=6010 dport=8080 seq=50 flags=S mss=1460
+expect tcp flags=SA sport=8080 dport=6010 ack=51 within=100

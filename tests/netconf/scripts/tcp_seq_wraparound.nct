@@ -1,0 +1,19 @@
+# SCRIPT    tcp_seq_wraparound
+# PURPOSE   Sequence-number arithmetic modulo 2^32: the peer's ISN is 0xFFFFFFF0, so data crosses the
+#           wrap point; the stack acknowledges with the wrapped value and delivers the bytes in order,
+#           and an out-of-order segment beyond the wrap point still draws a duplicate ACK for the gap.
+# RFC       793 3.3 (sequence space), 1122 4.2.2.12
+# MILESTONE M3
+# UNVERIFIED Wrap of OUR send sequence cannot be provoked (we do not control our ISN).
+# NEEDS     tcp_connect, tcp_recv
+require ops=tcp_connect,tcp_recv,poll_event
+arp_auto on
+start
+set pport=80 pisn=0xFFFFFFF0 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=PA win=8192 data="0123456789abcdef0123456789abcdef"
+expect tcp flags=A seq=$snd ack=$rcv+32 within=600
+app tcp_recv name=C data="0123456789abcdef0123456789abcdef"
+send tcp sport=$pport dport=$cport seq=$rcv+36 ack=$snd flags=A win=8192 data="zzzz"
+expect tcp flags=A seq=$snd ack=$rcv+32 within=100
+app tcp_recv name=C none=1

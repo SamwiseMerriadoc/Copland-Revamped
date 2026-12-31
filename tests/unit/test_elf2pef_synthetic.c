@@ -63,6 +63,9 @@ typedef struct {
     size_t len;
 } syn_sec;
 
+/* Section the data relocations (drel) apply to: ".data" (default) or ".rodata" (one of the extra sections). */
+static const char *g_rela_target = ".data";
+
 static void put_aligned(ch_buf *body, const void *blob, size_t n, uint32_t *off, uint32_t *size)
 {
     ch_buf_align(body, 4);
@@ -115,7 +118,11 @@ static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms,
     for (size_t i = 0; i < nextra; i++)
         names[nn++] = extra[i].name;
     if (ndrel)
-        names[nn++] = ".rela.data";
+        {
+        static char rname[32];
+        snprintf(rname, sizeof rname, ".rela%s", g_rela_target);
+        names[nn++] = rname;
+    }
     uint32_t name_off[16];
     ch_buf_init(&shstr);
     ch_buf_u8(&shstr, 0);
@@ -152,8 +159,8 @@ static void build_elf(const uint32_t *words, size_t nwords, const syn_sym *syms,
     SH(4, 3u, 0u, 0u, 0u, 0u);
     uint32_t data_idx = 0;
     for (size_t i = 0; i < nextra; i++) {
-        int is_data = strcmp(extra[i].name, ".data") == 0;
-        if (is_data && !data_idx)
+        int is_rel = strcmp(extra[i].name, g_rela_target) == 0, is_data = strcmp(extra[i].name, ".data") == 0;
+        if (is_rel && !data_idx)
             data_idx = (uint32_t)(6 + i);
         SH(5 + i, 1u, is_data ? 0x3u : 0x2u, 0u, 0u, 0u);
     }
@@ -762,7 +769,7 @@ static int apply_relocs(const ch_pef *p, uint8_t *data, size_t len)
 /* One expected .data pointer: at .data+off, to the function at .text+target (is_func) or to .data+target. */
 typedef struct {
     uint32_t off, target;
-    int is_func;
+    int is_func; /* 1: TVect of the function at .text+target; 0: .data+target; 2: plain code address .text+target (code_pointers) */
 } want_ptr;
 
 /* Is the loaded TVect at data address v [entry thunk of .text+func, TOC]? Marks its two words expected. */
@@ -807,8 +814,11 @@ static void check_loaded_data(const run_result *r, const uint8_t *in, size_t in_
     uint32_t toc = (uint32_t)((in_len + 15) & ~(size_t)15);
     for (size_t i = 0; i < nptr; i++) {
         uint32_t v = ch_rd32(img + ptr[i].off);
-        ch_wr32(want + ptr[i].off, ch_rd32(raw + ptr[i].off) + LOAD_DATA);
-        if (ptr[i].is_func)
+        ch_wr32(want + ptr[i].off, ch_rd32(raw + ptr[i].off) + (ptr[i].is_func == 2 ? LOAD_CODE : LOAD_DATA));
+        if (ptr[i].is_func == 2) {
+            CHECK(ch_rd32(raw + ptr[i].off) == ptr[i].target);   /* unrelocated word = code offset */
+            CHECK(v == LOAD_CODE + ptr[i].target);
+        } else if (ptr[i].is_func)
             expect_tvect(r, raw, img, want, len, v, ptr[i].target, toc);
         else
             CHECK(v == LOAD_DATA + ptr[i].target);
@@ -967,6 +977,405 @@ static void test_code_addresses(void)
     ch_buf_free(&r.pef);
 }
 
+
+/* ------------------------------------------------------------------ "code_pointers" mode (2026-12-24)
+ * Default: a function pointer in data is a transition vector (RelocBySectD TVect), the address of a
+ * function in code is refused. "code_pointers": true: the pointer in data is the plain code address
+ * (RelocBySectC word), the address in code (lis/addi) becomes addis/lwz of a one-word RelocBySectC
+ * slot; "tvect_pointers" names the functions that keep TVects. */
+#define CP_MAXF 8300
+static char cp_names[CP_MAXF][12];
+
+/* nf leaf functions "F0".."F<nf-1>" of 8 bytes (li r3,i ; blr), symbol index i+1 */
+static void cp_functions(unsigned nf, uint32_t *words, syn_sym *syms)
+{
+    for (unsigned i = 0; i < nf; i++) {
+        words[2 * i] = 0x38600000u | (i & 0x7FFFu);
+        words[2 * i + 1] = 0x4E800020u;
+        snprintf(cp_names[i], sizeof cp_names[i], "F%u", i);
+        syms[i].name = cp_names[i];
+        syms[i].value = 8 * i;
+        syms[i].size = 8;
+        syms[i].shndx = 1;
+        syms[i].type = -1;
+    }
+}
+
+/* How many words the loader relocates by code (0x4000) and by data (0x4200) section base. */
+static void count_relocated(const run_result *r, unsigned long *by_code, unsigned long *by_data)
+{
+    ch_pef p;
+    ch_pef_open(r->pef.p, r->pef.len, 0, &p);
+    *by_code = *by_data = 0;
+    uint32_t n_sec = ch_pef_u32(&p, p.lo + 32), instr = ch_pef_u32(&p, p.lo + 36);
+    size_t hdr = p.lo + CH_PEF_LOADER_HEADER_SIZE + 24 * (size_t)p.n_libs + 4 * (size_t)p.n_imps;
+    for (uint32_t h = 0; h < n_sec; h++) {
+        uint32_t count = ch_pef_u32(&p, hdr + 12 * (size_t)h + 4), first = ch_pef_u32(&p, hdr + 12 * (size_t)h + 8);
+        const uint8_t *w = p.data + p.lo + instr + first;
+        for (uint32_t i = 0; i < count; i++) {
+            uint16_t op = ch_rd16(w + 2 * (size_t)i);
+            if ((op & 0xFC00u) == 0xA000u) {
+                i++;
+                continue;
+            }
+            if ((op & 0xFE00u) == 0x4000u)
+                *by_code += (op & 0x1FFu) + 1u;
+            else if ((op & 0xFE00u) == 0x4200u)
+                *by_data += (op & 0x1FFu) + 1u;
+        }
+    }
+    ch_pef_close(&p);
+}
+
+/* nptr pointers in <target> (".data" or ".rodata") to F(i % nf) (symbol index 1 + i % nf), or to the
+ * .text section symbol with the function offset as addend when via_section. F0 is exported. Returns
+ * the run result; ptr[] gets the expectation (plain_mask: pointers to functions other than F0 are
+ * plain code addresses unless listed in tv_list). */
+typedef struct {
+    unsigned nptr, nf;
+    const char *target;    /* where the pointers are */
+    int via_section;       /* relocation against the .text section symbol + addend */
+    int code_mode;         /* "code_pointers": true */
+    const char *tv_json;   /* "tvect_pointers" value or NULL */
+    unsigned tv_mask;      /* bit i: function Fi is in tvect_pointers */
+} cp_case;
+
+static void cp_run(const cp_case *c)
+{
+    enum { PLAIN_WORDS = 2 };
+    uint32_t *words = (uint32_t *)ch_xmalloc(8 * c->nf);
+    syn_sym *syms = (syn_sym *)ch_xmalloc(sizeof(syn_sym) * (c->nf + 1));
+    cp_functions(c->nf, words, syms);
+    syms[c->nf] = (syn_sym){"", 0, 0, 1, 3}; /* .text section symbol */
+    size_t dlen = 4 * (c->nptr + PLAIN_WORDS);
+    uint8_t *data = (uint8_t *)ch_xmalloc(dlen);
+    syn_rel *drel = (syn_rel *)ch_xmalloc(sizeof(syn_rel) * (c->nptr + 1));
+    want_ptr *ptr = (want_ptr *)ch_xmalloc(sizeof(want_ptr) * (c->nptr + 1));
+    ch_wr32(data, 0xCAFE0000u);
+    ch_wr32(data + 4, 0xCAFE0001u);
+    unsigned nplain = 0, ntv_ptr = 0;
+    for (unsigned i = 0; i < c->nptr; i++) {
+        unsigned f = i % c->nf;
+        uint32_t off = 4 * (i + PLAIN_WORDS);
+        ch_wr32(data + off, 0);
+        drel[i].off = off;
+        drel[i].sym = c->via_section ? c->nf + 1 : 1 + f;
+        drel[i].type = R_PPC_ADDR32;
+        drel[i].addend = c->via_section ? (int32_t)(8 * f) : 0;
+        int plain = c->code_mode && f != 0 && !(c->tv_mask >> f & 1u);
+        ptr[i].off = off;
+        ptr[i].target = 8 * f;
+        ptr[i].is_func = plain ? 2 : 1;
+        nplain += plain;
+        ntv_ptr += !plain;
+    }
+    /* the section the relocations apply to: the other one is plain data in front of or behind it */
+    static const uint8_t other[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    int rodata = strcmp(c->target, ".rodata") == 0;
+    syn_sec extra[2] = {{c->target, data, dlen}, {rodata ? ".data" : ".rodata", other, sizeof other}};
+    g_rela_target = c->target;
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 2 * c->nf, syms, c->nf + 1, NULL, 0, extra, rodata ? 2 : 1, drel, c->nptr, &elf);
+    g_rela_target = ".data";
+    char json[512] = "";
+    if (c->code_mode)
+        strcpy(json, "\"code_pointers\": true");
+    if (c->tv_json)
+        snprintf(json + strlen(json), sizeof json - strlen(json), "%s\"tvect_pointers\": %s", json[0] ? ", " : "", c->tv_json);
+    run_elf2pef(&elf, "{}", "[\"F0\"]", json[0] ? json : NULL, &r);
+    CHECK(r.ok);
+    if (r.ok) {
+        unsigned long by_code, by_data;
+        count_relocated(&r, &by_code, &by_data);
+        /* distinct functions with a TVect: F0 (exported) and every pointed-to non-plain function */
+        unsigned long ntv = 0;
+        for (unsigned f = 0; f < c->nf && f < c->nptr; f++)
+            ntv += !(c->code_mode && f != 0 && !(c->tv_mask >> f & 1u)) ;
+        CHECK(by_code == nplain + ntv);
+        CHECK(by_data == ntv_ptr + ntv);
+        if (!rodata) {
+            static const char *const exports[1] = {"F0"};
+            static const uint32_t export_func[1] = {0};
+            /* check_loaded_data expects the pointers where .data starts at offset 0: here .data is first */
+            check_loaded_data(&r, data, dlen, ptr, c->nptr, exports, export_func, 1);
+        } else {
+            /* .rodata first, then the 8 bytes of .data: every pointer word of .rodata, nothing else */
+            ch_pef p;
+            ch_pef_open(r.pef.p, r.pef.len, 0, &p);
+            size_t len = p.sec[1].total_len;
+            uint8_t *img = (uint8_t *)ch_xmalloc(len);
+            memcpy(img, r.pef.p + p.sec[1].container_off, len);
+            CHECK(apply_relocs(&p, img, len) == 0);
+            CHECK(memcmp(img + dlen, other, sizeof other) == 0);   /* .data behind .rodata: untouched */
+            for (unsigned i = 0; i < c->nptr; i++) {
+                uint32_t v = ch_rd32(img + ptr[i].off);
+                if (ptr[i].is_func == 2)
+                    CHECK(v == LOAD_CODE + ptr[i].target);
+                else
+                    CHECK(v >= LOAD_DATA && v < LOAD_DATA + len);
+            }
+            free(img);
+            ch_pef_close(&p);
+        }
+    } else
+        fprintf(stderr, "%s", r.err);
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+    free(words), free(syms), free(data), free(drel), free(ptr);
+}
+
+static void test_codeptr_default_gives_tvects(void)
+{
+    g_case = "codeptr_default_gives_tvects";
+    cp_case c = {5, 4, ".data", 0, 0, NULL, 0};
+    cp_run(&c);
+    c.via_section = 1;
+    cp_run(&c);
+}
+
+static void test_codeptr_data_pointers_plain(void)
+{
+    static const unsigned counts[] = {1, 2, 3, 127, 128, 129, 256, 4096};
+    static char names[8][40];
+    for (size_t k = 0; k < sizeof counts / sizeof counts[0]; k++) {
+        snprintf(names[k], sizeof names[k], "codeptr_data_pointers_plain_%u", counts[k]);
+        g_case = names[k];
+        cp_case c = {counts[k], 5, ".data", 0, 1, NULL, 0};
+        cp_run(&c);
+        g_case = names[k];
+        c.via_section = 1;                  /* section symbol + addend reaches the same functions */
+        c.nf = 3;
+        cp_run(&c);
+    }
+}
+
+static void test_codeptr_tvect_pointers_keep_tvects(void)
+{
+    g_case = "codeptr_tvect_pointers_keep_tvects";
+    cp_case c = {9, 5, ".data", 0, 1, "[\"F1\", \"F3\"]", (1u << 1) | (1u << 3)};
+    cp_run(&c);
+    g_case = "codeptr_tvect_pointers_empty_list";
+    cp_case e = {9, 5, ".data", 0, 1, "[]", 0};
+    cp_run(&e);
+    g_case = "codeptr_tvect_pointers_all_listed";
+    cp_case a = {9, 5, ".data", 0, 1, "[\"F1\", \"F2\", \"F3\", \"F4\"]", 0x1Eu};
+    cp_run(&a);
+    g_case = "codeptr_tvect_pointers_exported_name_listed";   /* F0 is exported: always a TVect, listing it is harmless */
+    cp_case x = {9, 5, ".data", 0, 1, "[\"F0\"]", 1u};
+    cp_run(&x);
+}
+
+static void test_codeptr_rodata_and_data(void)
+{
+    g_case = "codeptr_rodata_pointers";
+    cp_case c = {70, 4, ".rodata", 0, 1, NULL, 0};
+    cp_run(&c);
+    g_case = "codeptr_rodata_pointers_default";
+    c.code_mode = 0;
+    cp_run(&c);
+    g_case = "codeptr_rodata_pointers_tvect_listed";
+    cp_case t = {70, 4, ".rodata", 1, 1, "[\"F2\"]", 1u << 2};
+    cp_run(&t);
+}
+
+/* Errors and the refused inputs */
+static void test_codeptr_errors(void)
+{
+    uint32_t words[12];
+    syn_sym syms[3];
+    cp_functions(3, words, syms);
+    static const uint8_t data[8] = {0};
+    syn_sec extra = {".data", data, sizeof data};
+    ch_buf elf;
+    run_result r;
+    /* a pointer to the middle of a function */
+    g_case = "codeptr_pointer_into_function_rejected";
+    static const syn_rel mid[1] = {{0, 2, R_PPC_ADDR32, 4}};
+    build_elf(words, 6, syms, 3, NULL, 0, &extra, 1, mid, 1, &elf);
+    run_elf2pef(&elf, "{}", "[\"F0\"]", "\"code_pointers\": true", &r);
+    CHECK(!r.ok && strstr(r.err, "not the start of a function"));
+    ch_buf_free(&elf), ch_buf_free(&r.pef);
+    /* the same input in the default mode: the same refusal as before the mode existed */
+    g_case = "codeptr_pointer_into_function_default_rejected";
+    build_elf(words, 6, syms, 3, NULL, 0, &extra, 1, mid, 1, &elf);
+    run_elf2pef(&elf, "{}", "[\"F0\"]", NULL, &r);
+    CHECK(!r.ok && strstr(r.err, "not the start of a function"));
+    ch_buf_free(&elf), ch_buf_free(&r.pef);
+    /* a function address in code: refused without the key (old message), also with "code_pointers": false */
+    static const uint32_t cw[4] = {0x3C600000u, 0x38630000u, 0x4E800020u, 0x60000000u};
+    static const syn_sym csyms[2] = {{"Fn", 0, 16, 1, -1}, {"Tgt", 16, 0, 1, -1}};
+    static const syn_rel crel[2] = {{2, 1, R_PPC_ADDR16_HA, 0}, {6, 1, R_PPC_ADDR16_LO, 0}};
+    for (int v = 0; v < 2; v++) {
+        g_case = v ? "codeptr_false_keeps_old_error" : "codeptr_absent_keeps_old_error";
+        build_elf(cw, 4, csyms, 1, crel, 2, NULL, 0, NULL, 0, &elf);
+        run_elf2pef(&elf, "{}", "[\"Fn\"]", v ? "\"code_pointers\": false" : NULL, &r);
+        CHECK(!r.ok && strstr(r.err, "Unsupported .text relocation type 6 against Fn"));
+        ch_buf_free(&elf), ch_buf_free(&r.pef);
+    }
+    /* "code_pointers": the low half is not an addi */
+    g_case = "codeptr_low_half_not_addi_rejected";
+    static const uint32_t lw[4] = {0x3C600000u, 0x80630000u, 0x4E800020u, 0x60000000u};
+    build_elf(lw, 4, csyms, 1, crel, 2, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", "\"code_pointers\": true", &r);
+    CHECK(!r.ok && strstr(r.err, "only lis/addi pairs"));
+    ch_buf_free(&elf), ch_buf_free(&r.pef);
+    /* the high half is not a lis */
+    g_case = "codeptr_high_half_not_lis_rejected";
+    static const uint32_t hw[4] = {0x3C640000u, 0x38630000u, 0x4E800020u, 0x60000000u};
+    build_elf(hw, 4, csyms, 1, crel, 2, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", "\"code_pointers\": true", &r);
+    CHECK(!r.ok && strstr(r.err, "is not 'lis'"));
+    ch_buf_free(&elf), ch_buf_free(&r.pef);
+    /* the address is not that of a function (offset 8 of Fn, no symbol there) */
+    g_case = "codeptr_code_address_not_function_rejected";
+    static const syn_rel badrel[2] = {{2, 1, R_PPC_ADDR16_HA, 8}, {6, 1, R_PPC_ADDR16_LO, 8}};
+    build_elf(cw, 4, csyms, 1, badrel, 2, NULL, 0, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"Fn\"]", "\"code_pointers\": true", &r);
+    CHECK(!r.ok && strstr(r.err, "is not the start of a function"));
+    ch_buf_free(&elf), ch_buf_free(&r.pef);
+}
+
+static void test_codeptr_bad_keys(void)
+{
+    uint32_t words[6];
+    syn_sym syms[3];
+    cp_functions(3, words, syms);
+    static const uint8_t data[8] = {0};
+    syn_sec extra = {".data", data, sizeof data};
+    static const syn_rel drel[1] = {{0, 2, R_PPC_ADDR32, 0}};
+    static const struct { const char *name, *json; const char *err; } bad[] = {
+        {"codeptr_key_not_bool", "\"code_pointers\": \"yes\"", "must be true or false"},
+        {"codeptr_key_number", "\"code_pointers\": 1", "must be true or false"},
+        {"codeptr_tvect_not_list", "\"code_pointers\": true, \"tvect_pointers\": \"F1\"", "must be a list"},
+        {"codeptr_tvect_item_not_string", "\"code_pointers\": true, \"tvect_pointers\": [\"F1\", 7]", "must be a list"},
+        {"codeptr_tvect_without_mode", "\"tvect_pointers\": [\"F1\"]", "has no effect without"},
+        {"codeptr_tvect_without_mode_false", "\"code_pointers\": false, \"tvect_pointers\": [\"F1\"]", "has no effect without"},
+        {"codeptr_tvect_unknown_name", "\"code_pointers\": true, \"tvect_pointers\": [\"F1\", \"Nope\"]",
+         "'Nope' is not a function defined"},
+        {"codeptr_tvect_data_symbol_name", "\"code_pointers\": true, \"tvect_pointers\": [\"\"]", "'' is not a function defined"}};
+    for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+        g_case = bad[k].name;
+        ch_buf elf;
+        run_result r;
+        build_elf(words, 6, syms, 3, NULL, 0, &extra, 1, drel, 1, &elf);
+        run_elf2pef(&elf, "{}", "[\"F0\"]", bad[k].json, &r);
+        CHECK(!r.ok && strstr(r.err, bad[k].err));
+        ch_buf_free(&elf), ch_buf_free(&r.pef);
+    }
+    /* harmless spellings: false, an empty list without the mode, an empty list with it */
+    static const char *const good[] = {"\"code_pointers\": false", "\"tvect_pointers\": []",
+                                       "\"code_pointers\": true, \"tvect_pointers\": []", "\"code_pointers\": false, \"tvect_pointers\": []"};
+    for (size_t k = 0; k < sizeof good / sizeof good[0]; k++) {
+        g_case = "codeptr_harmless_keys";
+        ch_buf elf;
+        run_result r;
+        build_elf(words, 6, syms, 3, NULL, 0, &extra, 1, drel, 1, &elf);
+        run_elf2pef(&elf, "{}", "[\"F0\"]", good[k], &r);
+        CHECK(r.ok);
+        if (!r.ok)
+            fprintf(stderr, "%s", r.err);
+        ch_buf_free(&elf), ch_buf_free(&r.pef);
+    }
+}
+
+/* Addresses taken in code: function Fi loads the address of F(i+1 mod nf) (lis/addi against symbol
+ * F(i+1), 4 words per function). Decodes every rewritten pair, finds the slot it loads from, and
+ * checks the slot word loads as the plain code address. nf = 8300 pushes the slots beyond 32 KiB from
+ * the TOC base, so both the ori (high half 0) and the addis form occur. */
+static void cp_in_code(unsigned nf, int shared_target)
+{
+    uint32_t *words = (uint32_t *)ch_xmalloc(16 * (size_t)nf);
+    syn_sym *syms = (syn_sym *)ch_xmalloc(sizeof(syn_sym) * nf);
+    syn_rel *rel = (syn_rel *)ch_xmalloc(sizeof(syn_rel) * 2 * nf);
+    for (unsigned i = 0; i < nf; i++) {
+        snprintf(cp_names[i], sizeof cp_names[i], "F%u", i);
+        syms[i] = (syn_sym){cp_names[i], 16 * i, 16, 1, -1};
+        unsigned t = shared_target ? 0 : (i + 1) % nf;       /* shared: everybody takes F0's address */
+        uint32_t rd = 3 + (i % 5);                            /* destination register varies */
+        words[4 * i] = (15u << 26) | (rd << 21);                         /* lis rd,0 */
+        words[4 * i + 1] = (14u << 26) | (rd << 21) | (rd << 16);        /* addi rd,rd,0 */
+        words[4 * i + 2] = 0x4E800020u;
+        words[4 * i + 3] = 0x60000000u;
+        rel[2 * i] = (syn_rel){16 * i + 2, t + 1, R_PPC_ADDR16_HA, 0};
+        rel[2 * i + 1] = (syn_rel){16 * i + 6, t + 1, R_PPC_ADDR16_LO, 0};
+    }
+    uint8_t data[16];
+    memset(data, 0x5A, sizeof data);
+    syn_sec extra = {".data", data, sizeof data};
+    ch_buf elf;
+    run_result r;
+    build_elf(words, 4 * nf, syms, nf, rel, 2 * nf, &extra, 1, NULL, 0, &elf);
+    run_elf2pef(&elf, "{}", "[\"F0\"]", "\"code_pointers\": true", &r);
+    CHECK(r.ok);
+    if (!r.ok) {
+        fprintf(stderr, "%s", r.err);
+    } else {
+        ch_pef p;
+        ch_pef_open(r.pef.p, r.pef.len, 0, &p);
+        size_t len = p.sec[1].total_len;
+        ch_pef_close(&p);
+        uint32_t toc = (uint32_t)((sizeof data + 15) & ~(size_t)15);
+        want_ptr *ptr = (want_ptr *)ch_xmalloc(sizeof(want_ptr) * nf);
+        size_t nslot = 0, nhi = 0, nori = 0;
+        for (unsigned i = 0; i < nf; i++) {
+            uint32_t hi = code_word(&r.pef, 4 * (size_t)i), lo = code_word(&r.pef, 4 * (size_t)i + 1);
+            uint32_t rd = 3 + (i % 5), t = shared_target ? 0 : (i + 1) % nf;
+            CHECK((lo >> 26) == 32 && ((lo >> 21) & 31u) == rd && ((lo >> 16) & 31u) == rd);   /* lwz rd,lo(rd) */
+            int32_t lo16 = (int16_t)(lo & 0xFFFFu), hi16;
+            if ((hi >> 26) == 15) {                                    /* addis rd,r2,ha */
+                CHECK(((hi >> 21) & 31u) == rd && ((hi >> 16) & 31u) == 2u);
+                hi16 = (int16_t)(hi & 0xFFFFu);
+                CHECK(hi16 != 0);
+                nhi++;
+            } else {                                                   /* ori rd,r2,0 : high half 0 */
+                CHECK(hi == (0x60400000u | (rd << 16)));
+                hi16 = 0;
+                nori++;
+            }
+            int64_t slot = (int64_t)toc + ((int64_t)hi16 * 65536 + lo16);
+            CHECK(slot >= 0 && (size_t)slot + 4 <= len && slot % 4 == 0);   /* inside the data section, word aligned */
+            if (slot < 0 || (size_t)slot + 4 > len)
+                continue;
+            ptr[nslot].off = (uint32_t)slot;
+            ptr[nslot].target = 16 * t;
+            ptr[nslot].is_func = 2;
+            /* functions that take the same address share one slot */
+            int dup = 0;
+            for (size_t k = 0; k < nslot && !dup; k++)
+                dup = ptr[k].off == (uint32_t)slot;
+            if (dup)
+                CHECK(ptr[nslot].target == 16 * t);
+            else
+                nslot++;
+        }
+        CHECK(nslot == (shared_target ? 1u : nf));
+        if (!shared_target && nf > 8192)
+            CHECK(nhi > 0 && nori > 0);
+        static const char *const exports[1] = {"F0"};
+        static const uint32_t export_func[1] = {0};
+        check_loaded_data(&r, data, sizeof data, ptr, nslot, exports, export_func, 1);
+        unsigned long by_code, by_data;
+        count_relocated(&r, &by_code, &by_data);
+        CHECK(by_code == nslot + 1 && by_data == 1);               /* the slots + F0's TVect: code word and TOC word */
+        free(ptr);
+    }
+    ch_buf_free(&elf);
+    ch_buf_free(&r.pef);
+    free(words), free(syms), free(rel);
+}
+
+static void test_codeptr_address_in_code(void)
+{
+    g_case = "codeptr_address_in_code_few";
+    cp_in_code(6, 0);
+    g_case = "codeptr_address_in_code_shared_slot";
+    cp_in_code(6, 1);
+    g_case = "codeptr_address_in_code_beyond_32k";
+    cp_in_code(8300, 0);
+}
+
+
 int main(int argc, char **argv)
 {
     ch_set_progname("test_elf2pef_synthetic");
@@ -989,7 +1398,11 @@ int main(int argc, char **argv)
         test_internal_tvects_apart_from_exported,  test_same_named_static_functions_rejected,
         test_relocation_of_dropped_section_rejected, test_import_names,
         test_import_names_unknown_symbol_rejected,
-        test_code_addresses};
+        test_code_addresses,
+        test_codeptr_default_gives_tvects,         test_codeptr_data_pointers_plain,
+        test_codeptr_tvect_pointers_keep_tvects,   test_codeptr_rodata_and_data,
+        test_codeptr_errors,                       test_codeptr_bad_keys,
+        test_codeptr_address_in_code};
     size_t n = sizeof cases / sizeof cases[0];
     for (size_t i = 0; i < n; i++)
         cases[i]();

@@ -1,0 +1,35 @@
+# SCRIPT    bad_ip_header_fields
+# PURPOSE   IPv4 header field abuse: every version except 4 (0-3, 5-15), IHL 0-4 (below the minimum),
+#           IHL 6..15 on a header that really is 20 bytes, IHL pointing beyond the frame.  All dropped
+#           silently; stack alive afterwards, no memory growth.
+# RFC       791 3.1 (version, IHL >= 5), 1122 3.2.1.1-3.2.1.2 (silently discard)
+# MILESTONE M4
+# MEMORY    growth bound 2048 bytes
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+start
+app mem_baseline
+repeat n=4 var=i
+  send icmp type=echo ver=$i
+  send udp dport=7 data="x" ver=$i
+endrepeat
+repeat n=11 var=i
+  send icmp type=echo ver=$i+5
+  send udp dport=7 data="x" ver=$i+5
+endrepeat
+repeat n=5 var=i
+  send icmp type=echo ihl=$i
+  send tcp sport=1 dport=2 flags=S ihl=$i
+  send udp dport=7 data="x" ihl=$i
+endrepeat
+repeat n=10 var=i
+  send icmp type=echo ihl=$i+6
+  send tcp sport=1 dport=2 flags=S ihl=$i+6
+  send udp dport=7 data="x" ihl=$i+6
+endrepeat
+expect_none eth for=200
+app mem_check max_growth=2048
+include lib/alive.nci

@@ -1,0 +1,26 @@
+# SCRIPT    icmp_echo_reply
+# PURPOSE   An ICMP echo request to our address is answered with an echo reply that
+#           copies identifier, sequence number and payload byte for byte, swaps the
+#           IP addresses, goes to the requester's MAC, carries a valid checksum and a
+#           non-zero TTL.  Payload sizes 0, 1 (odd), 56 and 1400 (near the MTU) are tried.
+# RFC       792 (Echo or Echo Reply Message), 1122 3.2.2.6
+# MILESTONE M1
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 1122 3.2.2.6: every host MUST implement an ICMP Echo server that answers each Echo Request with an Echo
+#            Reply; RFC 792 (Echo or Echo Reply Message): the data received is returned unchanged, identifier and
+#            sequence number are copied, the addresses are reversed.
+start
+send icmp type=echo id=0x1234 seq=7 data="abcdefgh"
+expect icmp type=echoreply code=0 id=0x1234 seq=7 data="abcdefgh" src=192.168.1.10 dst=192.168.1.2 eth_dst=02:00:00:00:00:02 ttl=1..255 within=20
+send icmp type=echo id=1 seq=1
+expect icmp type=echoreply id=1 seq=1 len=0 within=20
+send icmp type=echo id=2 seq=2 data="Z"
+expect icmp type=echoreply id=2 seq=2 data="Z" within=20
+send icmp type=echo id=3 seq=3 fill=q n=56
+expect icmp type=echoreply id=3 seq=3 len=56 within=20
+send icmp type=echo id=0xFFFF seq=0xFFFF fill=r n=1400
+expect icmp type=echoreply id=0xFFFF seq=0xFFFF len=1400 data=* within=20
+expect_none eth for=100

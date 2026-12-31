@@ -1,0 +1,43 @@
+# SCRIPT    tcp_retransmit_warm
+# PURPOSE   Same question as tcp_retransmit_backoff, but for a WARM connection: one that has already carried 30 small
+#           exchanges acknowledged within milliseconds (a LAN round-trip time well below one timer tick).  A stack that
+#           derives its RTO from measured round-trip times has a SHORT base RTO now (lwIP: 1.5 s instead of 3 s), and
+#           that is the case in which R2 >= 100 s is easiest to miss.  Unacknowledged data is retransmitted with the same
+#           sequence number, every interval longer than the one before, and the connection is not given up before 100 s
+#           have passed since the first transmission.  NO upper limit: the real give-up time is reported (INFO line).
+# RFC       1122 4.2.3.5: R2 "MUST be at least 100 seconds" (lower limit only); 6298 5.5: back off the RTO on every
+#           expiry (each interval longer than the previous one); 6298 2.4 (RTO >= 1 s is a SHOULD): the suite only requires
+#           150 ms .. 4 s for the first interval.
+# MILESTONE M3
+# POLICY    Lower RTO bound 150 ms (RFC 6298 says 1 s).  R2 lower bound is the RFC's 100 s.  The peer acknowledges 20 ms after
+#           each of the 30 warm-up segments (round trip about 20 ms, one lwIP slow-timer tick is 500 ms).
+# NEEDS     tcp_connect, tcp_send, poll_event
+require ops=tcp_connect,tcp_send,poll_event
+clock step=10
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+# warm-up: 30 one-byte segments, each acknowledged 20 ms later (RTT samples)
+repeat n=30 var=i
+app tcp_send name=C data="w"
+expect tcp seq=$snd len=1 data="w" within=100
+advance 20ms
+set snd=$snd+1
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=$pwin
+advance 480ms
+endrepeat
+set tsend=$now
+app tcp_send name=C data="data!"
+expect tcp seq=$snd len=5 data="data!" within=100
+expect tcp seq=$snd len=5 data="data!" delta=150..4000
+expect tcp seq=$snd len=5 data="data!" delta=>prev
+expect tcp seq=$snd len=5 data="data!" delta=>prev
+expect tcp seq=$snd len=5 data="data!" delta=>prev
+# RFC 1122 4.2.3.5: no give-up before 100 s after the first transmission (time left = tsend + 100 s - now)
+clock step=50
+app expect_no_event type=error|reset|closed for=$tsend+100000-$now
+app wait_event type=error|closed within=24h var=giveup
+set total=$now-$tsend
+info text="give-up (warm connection): the stack reported the connection failed after (counted from the first transmission)" ms=$total when=$giveup
+info text="give-up (warm connection): NO failure reported within 24 h of virtual time after the 100 s window; ran for" ms=$total whenzero=$giveup

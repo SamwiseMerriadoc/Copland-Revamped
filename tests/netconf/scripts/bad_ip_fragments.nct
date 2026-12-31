@@ -1,0 +1,33 @@
+# SCRIPT    bad_ip_fragments
+# PURPOSE   Hostile fragments with reassembly off (policy_reassemble=0): overlapping offsets, 8-byte
+#           "tiny" fragments, a fragment whose offset+length passes 65535 (ping-of-death shape), the same
+#           id repeated 5000 times, fragments with DF set, a first fragment that is too short to hold
+#           the L4 header.  Nothing may be answered, memory must not grow, the stack stays alive.
+# RFC       791 3.2, 1122 3.3.2, 1858 (tiny/overlapping fragments), 4963
+# MILESTONE M4
+# POLICY    STRICT/SAFE: fragments are dropped (config reassemble=0), not reassembled.
+# MEMORY    growth bound 4096 bytes
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+config reassemble=0
+start
+app mem_baseline
+send ip proto=17 ipid=1 mf=1 frag=0 hex=0007000700100000
+send ip proto=17 ipid=1 mf=1 frag=1 hex=0102030405060708
+send ip proto=17 ipid=1 mf=1 frag=0 hex=0007000700100000
+send ip proto=1 ipid=2 mf=1 frag=0 hex=0800
+send ip proto=1 ipid=2 mf=0 frag=8190 fill=A n=1400
+send ip proto=1 ipid=3 mf=0 frag=0x1FFF fill=A n=1400
+send ip proto=6 ipid=4 mf=1 frag=0 df=1 hex=0001
+repeat n=5000 var=i
+  send ip proto=17 ipid=5 mf=1 frag=$i fill=B n=8
+endrepeat
+repeat n=2000 var=i
+  send ip proto=1 ipid=$i mf=1 frag=0 fill=C n=16
+endrepeat
+expect_none eth for=200
+app mem_check max_growth=4096
+include lib/alive.nci

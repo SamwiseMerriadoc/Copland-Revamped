@@ -1,0 +1,25 @@
+# SCRIPT    bad_tcp_synfin
+# PURPOSE   INFO only: what does the stack do with a SYN+FIN segment (and SYN+FIN+PSH+URG) sent to a LISTENING port?
+#           The outcome of this script is always INFO, never PASS or FAIL.
+# RFC       793 3.9 / 9293 3.10.7.2 (LISTEN, SYN bit set): the connection is opened, a SYN-ACK is sent, and "any other control or text
+#           should be queued for processing later" -- so answering with a SYN-ACK (and handling the FIN after the handshake) is allowed;
+#           nothing in RFC 793, 1122 or 9293 forbids it, and nothing requires it.  RFC 1122 1.2.2 (robustness principle) would allow
+#           ignoring it, too.  Because the RFCs leave this open, answering and staying silent are both acceptable.
+# MILESTONE M4
+# POLICY    Observation only (design decision, see tests/netconf/README.md Script rules): reported as INFO.  lwIP answers SYN+FIN with a SYN-ACK and its behaviour
+#           stays unchanged.  The other flag combinations remain real checks in bad_tcp_flag_combos.
+# NEEDS     tcp_listen, poll_event
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 793 3.9 LISTEN, SYN processing (see RFC above); policy-free observation.
+require ops=tcp_listen,poll_event
+informational held="no SYN-ACK for SYN+FIN / SYN+FIN+PSH+URG to a listening port" broke="SYN+FIN to a listening port is answered with a SYN-ACK"
+start
+app tcp_listen name=L port=8080
+send tcp sport=6000 dport=8080 seq=1 flags=SF mss=1460
+expect_none tcp flags=+S for=300
+flush
+send tcp sport=6002 dport=8080 seq=1 flags=SFPU mss=1460
+expect_none tcp flags=+S for=300

@@ -1,0 +1,21 @@
+# SCRIPT    dns_cname_chain
+# PURPOSE   A CNAME chain in one answer (www -> alias -> real) ending in an A record yields
+#           that address.  A chain that ends without an address must end in a failure or
+#           a follow-up query for the target - never in a bogus address and never hang.
+# RFC       1034 3.6.2 (aliases and canonical names), 1035 3.3.1
+# MILESTONE M2
+# NEEDS     dns_resolve, poll_event
+require ops=dns_resolve,poll_event
+arp_auto on
+start
+app dns_resolve name=Q1 host=www.example.com
+expect dns qr=0 qname=www.example.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.example.com an=CNAME,@,60,alias.example.net an=CNAME,alias.example.net,60,real.example.org an=A,real.example.org,60,10.1.2.3
+app expect_event type=dns_done name=Q1 addr=10.1.2.3 within=100
+# dangling alias
+app dns_resolve name=Q2 host=dangling.example.com
+expect dns qr=0 qname=dangling.example.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=dangling.example.com an=CNAME,@,60,nowhere.example.org
+advance 5s
+either app expect_event type=dns_fail name=Q2 || expect dns qr=0 qname=nowhere.example.org
+app expect_no_event type=dns_done name=Q2

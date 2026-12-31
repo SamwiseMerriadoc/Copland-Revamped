@@ -1,0 +1,19 @@
+# SCRIPT    ipv4_options_accepted
+# PURPOSE   A datagram with IP options (NOP padding, End-of-Options, an unknown option
+#           with a valid length) is processed: the echo request is answered.  The reply
+#           must be a valid datagram (the runner checks header and ICMP checksums itself).
+# RFC       791 3.1 (options: "must be able to receive"), 1122 3.2.1.8
+# MILESTONE M1
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 1122 3.2.1.8: a host MUST be able to receive datagrams with IP options (unknown options are ignored,
+#            NOP and End-of-Options are processed); RFC 791 3.1 (options).
+start
+send icmp type=echo id=1 seq=1 data="opt" ipopts=01010101
+expect icmp type=echoreply id=1 seq=1 data="opt" within=20
+send icmp type=echo id=1 seq=2 data="opt" ipopts=00000000
+expect icmp type=echoreply id=1 seq=2 within=20
+send icmp type=echo id=1 seq=3 data="opt" ipopts=9e0401020000
+expect icmp type=echoreply id=1 seq=3 within=20

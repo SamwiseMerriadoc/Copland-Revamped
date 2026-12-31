@@ -1,0 +1,11 @@
+atoi
+memcmp
+memcpy
+memmove
+memset
+net_port_assert
+net_port_micros
+net_port_micros64
+net_port_millis
+strlen
+strncmp

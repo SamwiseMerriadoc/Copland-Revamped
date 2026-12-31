@@ -1,0 +1,23 @@
+# SCRIPT    dns_spoof_resistance
+# PURPOSE   Answers that do not match the outstanding query are ignored: wrong transaction id,
+#           wrong question name, wrong source address, wrong destination port, a QUERY
+#           (QR=0) instead of a response.  Only the genuine answer completes the lookup.
+# RFC       1035 7.3 (match answers to queries by id), 5452 9.1-9.2 (hardening: also port,
+#           address and question section)
+# MILESTONE M2
+# POLICY    Source address / port / question matching is RFC 5452 (SHOULD), asserted strictly.
+# NEEDS     dns_resolve, poll_event
+require ops=dns_resolve,poll_event
+arp_auto on
+start
+app dns_resolve name=Q host=www.example.com
+expect dns qr=0 qname=www.example.com id=@qid sport=@qsp within=100
+send dns id=$qid+1 dport=$qsp qname=www.example.com an=A,@,60,6.6.6.1
+send dns id=$qid dport=$qsp qname=other.example.com an=A,@,60,6.6.6.2
+send dns id=$qid dport=$qsp qname=www.example.com an=A,@,60,6.6.6.3 src=192.168.1.99
+send dns id=$qid dport=$qsp+1 qname=www.example.com an=A,@,60,6.6.6.4
+send dns id=$qid dport=$qsp qname=www.example.com qr=0 an=A,@,60,6.6.6.5
+send dns id=$qid dport=$qsp qname=www.example.com sport=5353 an=A,@,60,6.6.6.6
+app expect_no_event for=200
+send dns id=$qid dport=$qsp qname=www.example.com an=A,@,60,10.9.9.9
+app expect_event type=dns_done name=Q addr=10.9.9.9 within=100

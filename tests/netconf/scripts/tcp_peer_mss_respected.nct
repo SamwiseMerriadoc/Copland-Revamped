@@ -1,0 +1,15 @@
+# SCRIPT    tcp_peer_mss_respected
+# PURPOSE   Segments we send never exceed the MSS the peer announced (536 here) and the first ones are
+#           full-sized; the bytes arrive in order with no gaps.
+# RFC       1122 4.2.2.6 (send MSS), 793 3.7
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_send
+require ops=tcp_connect,tcp_send,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=65535 pmss=536
+include lib/tcp_active_est.nci
+app tcp_send name=C fill=Z n=1600
+expect tcp flags=A seq=$snd len=536 within=100
+expect tcp flags=A seq=$snd+536 len=536 within=100
+expect_none tcp len>=537

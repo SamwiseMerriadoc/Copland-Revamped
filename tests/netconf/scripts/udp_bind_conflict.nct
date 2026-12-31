@@ -1,0 +1,23 @@
+# SCRIPT    udp_bind_conflict
+# PURPOSE   Opening a UDP port that is already open fails; ports are independent
+#           (two sockets receive only their own traffic).  This is a rule of OUR plug-in
+#           interface (netstack_ops.h), not of an RFC.
+# RFC       none (interface contract); 768 for port demultiplexing
+# MILESTONE M1
+# NEEDS     udp_open, udp_recv
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  interface rule (a second bind to a port in use fails), not an RFC sentence.
+require ops=udp_open,udp_recv
+start
+app udp_open name=A port=7000
+app udp_open name=B port=7001
+app udp_open name=C port=7000 fails=1
+send udp sport=1 dport=7000 data="to-a"
+send udp sport=1 dport=7001 data="to-b"
+app udp_recv name=A data="to-a"
+app udp_recv name=B data="to-b"
+app udp_recv name=A none=1
+app udp_recv name=B none=1

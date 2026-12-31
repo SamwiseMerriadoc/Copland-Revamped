@@ -1,0 +1,18 @@
+# SCRIPT    tcp_connect_refused
+# PURPOSE   In SYN-SENT a RST|ACK whose ACK does not acknowledge our SYN is ignored (the attempt goes on);
+#           a RST|ACK acknowledging our SYN aborts the attempt with a 'reset' or 'error' event and no
+#           further SYN is sent.
+# RFC       793 3.4 (reset processing in SYN-SENT: RST acceptable only if the ACK is acceptable)
+# MILESTONE M3
+# NEEDS     tcp_connect, poll_event
+require ops=tcp_connect,poll_event
+arp_auto on
+start
+app tcp_connect name=C ip=192.168.1.2 port=80
+expect tcp flags=S dport=80 sport=@cport seq=@iss within=100
+send tcp sport=80 dport=$cport seq=0 ack=$iss+77 flags=RA win=0
+app expect_no_event for=300
+send tcp sport=80 dport=$cport seq=0 ack=$iss+1 flags=RA win=0
+app expect_event type=reset|error name=C within=100
+flush
+expect_none tcp for=10s

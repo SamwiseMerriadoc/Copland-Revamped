@@ -1,0 +1,21 @@
+# SCRIPT    icmp_no_error_about_error
+# PURPOSE   ICMP error messages (destination unreachable, time exceeded) and unknown ICMP
+#           types sent to us never trigger a response; neither does a non-first fragment
+#           or an echo reply we did not ask for.
+# RFC       1122 3.2.2 ("MUST NOT send an ICMP error message in response to an ICMP error message")
+# MILESTONE M1
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 1122 3.2.2: an ICMP error message MUST NOT be sent as the result of receiving an ICMP error message;
+#            an ICMP message of unknown type MUST be silently discarded.
+start
+send icmp type=unreach code=3 data="0123456789012345678901234567"
+send icmp type=timeex code=0 data="0123456789012345678901234567"
+send icmp type=echoreply id=1 seq=1 data="unsolicited"
+send icmp type=42 code=0 data="whatever"
+send icmp type=redirect code=1 data="0123456789012345678901234567"
+expect_none eth for=200
+send icmp type=echo id=2 seq=2
+expect icmp type=echoreply id=2 seq=2 within=20

@@ -105,6 +105,7 @@ PEF_TARGETS  += $(PEF_DIR)/MousePanel.pef $(PEF_DIR)/GeneralControls.pef
 PEF_TARGETS  += $(PEF_DIR)/ShutdownWarning.pef
 PEF_TARGETS  += $(PEF_DIR)/StartupDiskPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/NumbersPanel.pef
+PEF_TARGETS  += $(PEF_DIR)/TCPIPPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/LauncherPanel.pef $(PEF_DIR)/ColorSyncPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/ControlStrip.pef $(PEF_DIR)/ControlStripHelper.pef $(PEF_DIR)/ControlStripPanel.pef
 PEF_TARGETS  += $(PEF_DIR)/ControlStripSound.pef $(PEF_DIR)/ControlStripDisplay.pef
@@ -120,7 +121,7 @@ PEF_TARGETS  += $(PEF_DIR)/ThemingStudio.pef
 PEF_TARGETS  += $(PEF_DIR)/Viewer.pef
 
 .PHONY: help configure build release debug pef clean test test-unit cst-guest \
-        test-integration test-regression format lint check check-min run docs info toolchain-eq pack-runs templates \
+        test-integration test-regression format lint check check-min run docs info toolchain-eq elf2pef-eq pack-runs templates \
         wss-corpus wss-links wss-r m68k-guest-headers check68k m68k-rt
 
 help:
@@ -137,6 +138,7 @@ help:
 	@echo "  make format            Check formatting tool availability (clang-format)"
 	@echo "  make lint              Python syntax check (py_compile); MSVC C4310, C4005, C4389, C4702 in C (check_msvc_casts.sh)"
 	@echo "  make toolchain-eq      ADR-0009 gate: C99 elf2pef/mkcfmapp/pefdump vs the Python, identical"
+	@echo "  make elf2pef-eq        elf2pef old (OLD_REF) vs current: every built PEF byte-identical (needs make pef first)"
 	@echo "  make check             Run configure, build, test-unit, enduser-check, lint, check68k, cst-guest, m68k-rt,"
 	@echo "                         toolchain-eq, sdk-templates, docs"
 	@echo "  make enduser-check     End-user disks by the Power Patcher's own route (loud SKIP without local files)"
@@ -193,6 +195,27 @@ USB_STORAGE_OBJS := $(addprefix $(PEF_DIR)/,usb_msc.ppc.o usb_msc_d11e4.ppc.o)
 USB_OBJS := $(sort $(USB_PLUGIN_OBJS) $(USB_SERVER_OBJS) $(USB_LIB_OBJS) $(USB_STORAGE_OBJS) $(PEF_DIR)/usb_hid.ppc.o $(PEF_DIR)/usb_hid_d11e4.ppc.o)
 PPC_LD ?= $(subst gcc,ld,$(PPC_CC))
 PEF_TARGETS += $(PEF_DIR)/USBOHCIPlugIn.pef $(PEF_DIR)/USBServer.pef $(PEF_DIR)/USBLib.pef $(PEF_DIR)/USBTest.pef $(PEF_DIR)/USBStorage.pef $(PEF_DIR)/USBKeyboard.pef $(PEF_DIR)/USBMouse.pef
+
+# The network files (shipping build): OTNetConfiguratorLib, OTNetStackLib, OTInetClientLib, OTModl_tcp/udp/rawip/dnr and
+# TCPIPHolder, built by source/copland/net/otmod/otmod.mk with DEBUG_LINES=0 (no debugger text; the test build is
+# DEBUG_LINES=1) in $(BUILD_DIR)/net_ship, then copied to $(PEF_DIR). SOURCE_DATE_EPOCH fixes the PEF time stamp, so
+# the same compiler gives the same bytes: the stored copies in config/pef/canonical are these files, and their
+# SHA-256 pins in tools/host/goldenpatch/stage4b.c (network_libraries_install) change with every source change; to
+# refresh them: make net-ship, copy the eight files over config/pef/canonical, take the new hashes from
+# `sha256sum config/pef/canonical/OT*.pef config/pef/canonical/TCPIPHolder.pef`, put them into NET_FILES.
+NET_SHIP_NAMES := OTNetConfiguratorLib OTNetStackLib OTInetClientLib OTModl_tcp OTModl_udp OTModl_rawip OTModl_dnr TCPIPHolder
+NET_SHIP_OUT   := $(BUILD_DIR)/net_ship
+NET_SHIP_EPOCH ?= 1798000000
+NET_PEF_TARGETS := $(addprefix $(PEF_DIR)/,$(addsuffix .pef,$(NET_SHIP_NAMES)))
+PEF_TARGETS    += $(NET_PEF_TARGETS)
+.PHONY: net-ship
+# -MMD leaves a .d file beside every object: tests/net/wire/check_lwip_notice.sh --built reads the lwIP files that really go into the build from them
+net-ship: $(ELF2PEF)
+	SOURCE_DATE_EPOCH=$(NET_SHIP_EPOCH) $(MAKE) -f $(CURDIR)/source/copland/net/otmod/otmod.mk \
+	    OUT_DIR=$(NET_SHIP_OUT) BUILD_DIR=$(BUILD_DIR) BUILD_TYPE=$(BUILD_TYPE) DEBUG_LINES=0 \
+	    PPC_CC=$(PPC_CC) PPC_LD=$(PPC_LD) PPC_ARCH='$(PPC_ARCH) -MMD' ship
+$(NET_PEF_TARGETS): $(PEF_DIR)/%.pef: net-ship | $(PEF_DIR)
+	@cmp -s $(NET_SHIP_OUT)/otmod/$*.pef $@ || cp $(NET_SHIP_OUT)/otmod/$*.pef $@
 
 pef: $(PEF_TARGETS)
 	@echo "All $(words $(PEF_TARGETS)) PowerPC 601 CFM PEF binaries built in $(PEF_DIR)/."
@@ -428,6 +451,12 @@ $(PEF_DIR)/numbers_panel.ppc.o: source/copland/system/numbers_panel.c source/cop
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/NumbersPanel.pef: $(PEF_DIR)/numbers_panel.ppc.o config/pef/numbers_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/numbers_panel.json
+# TCP/IP: the panel of the network (not on the disks until the network ships).
+TCPIP_HEADERS = source/copland/system/tcpip_panel_logic.h source/copland/system/internet_panel_logic.h source/copland/system/record_file.h source/copland/system/tcpip_backend.h source/copland/system/tcpip_holder_logic.h source/copland/system/tcpip_settings.h source/copland/system/settings_files.h source/copland/net/otmod/dnrcalls.h
+$(PEF_DIR)/tcpip_panel.ppc.o: source/copland/system/tcpip_panel.c $(TCPIP_HEADERS) $(SP_HEADERS) | $(PEF_DIR)
+	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -I$(CURDIR)/source/copland/net/otmod -c $(CURDIR)/$< -o $(CURDIR)/$@
+$(PEF_DIR)/TCPIPPanel.pef: $(PEF_DIR)/tcpip_panel.ppc.o config/pef/tcpip_panel.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/tcpip_panel.json
 $(PEF_DIR)/shutdown_warning.ppc.o: source/copland/system/shutdown_warning.c $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/ShutdownWarning.pef: $(PEF_DIR)/shutdown_warning.ppc.o config/pef/shutdown_warning.json $(ELF2PEF)
@@ -444,7 +473,7 @@ $(PEF_DIR)/EasyAccessPanel.pef: $(PEF_DIR)/easy_access_panel.ppc.o config/pef/ea
 	cd $(CURDIR) && $(ELF2PEF) config/pef/easy_access_panel.json
 
 # Control Panels Startup reads both panels' preferences with their own parsers.
-$(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/mouse_panel_logic.h \
+$(PEF_DIR)/control_panels_startup.ppc.o: source/copland/system/tcpip_backend.h source/copland/system/tcpip_holder_logic.h source/copland/system/tcpip_settings.h source/copland/system/mouse_panel_logic.h \
     source/copland/system/input_prefs.h include/copland/input_settings.h \
     source/copland/system/general_controls_logic.h source/copland/system/small_panel_rules.h \
     source/copland/system/small_panel_names.h source/copland/system/appearance_theme.h \
@@ -770,6 +799,11 @@ pack-runs:
 toolchain-eq: build $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
 	cd $(CURDIR) && sh tools/host/check_toolchain_equivalence.sh $(ELF2PEF) $(MKCFMAPP) $(PEFDUMP)
 
+# "Default mode unchanged" gate for elf2pef changes: reference = elf2pef.c at OLD_REF (default: before the
+# code_pointers mode), built here; compares every manifest whose ELF object exists. Not part of `check`.
+elf2pef-eq: $(ELF2PEF)
+	cd $(CURDIR) && sh tools/host/check_elf2pef_old_new.sh $(ELF2PEF) $(BUILD_DIR)/$(BUILD_TYPE)
+
 test: test-unit
 
 # Whole-System Suite corpus (ADR-0012, step 0b): hash both forks of every program in the manifest,
@@ -842,6 +876,18 @@ lint:
 	@echo "Python syntax lint PASS."
 	cd $(CURDIR) && sh tools/scripts/check_msvc_casts.sh --self-test
 	cd $(CURDIR) && sh tools/scripts/check_msvc_casts.sh include source tests/unit tools/host
+	cd $(CURDIR) && sh tests/net/wire/check_source.sh .
+	cd $(CURDIR) && sh tests/net/wire/check_holder_tvect.sh .
+	cd $(CURDIR) && sh tests/net/wire/check_pascal_lengths.sh .
+	cd $(CURDIR) && sh tests/net/wire/check_input_lines.sh .
+	cd $(CURDIR) && sh tests/net/wire/check_path_colon.sh --self-test
+	cd $(CURDIR) && sh tests/net/wire/check_path_colon.sh .
+	cd $(CURDIR) && sh tests/net/wire/check_shipping_pefs.sh --stored . && sh tests/net/wire/check_shipping_pefs.sh --notices .
+	cd $(CURDIR) && sh tests/net/wire/check_shutdown_helper_holder.sh .
+	cd $(CURDIR) && sh tests/net/wire/check_no_nr_report_in_shipping.sh --self-test && sh tests/net/wire/check_no_nr_report_in_shipping.sh .
+	@cd $(CURDIR) && sh tests/net/wire/check_shipping_pefs.sh --built . || [ $$? -eq 77 ] || exit 1
+	cd $(CURDIR) && sh tests/net/wire/check_lwip_notice.sh --stored .
+	@cd $(CURDIR) && sh tests/net/wire/check_lwip_notice.sh --built . || [ $$? -eq 77 ] || exit 1
 
 # B3 CST in-guest runner (C99/PPC -> PEF -> CFM app). Needs a PowerPC cross GCC; skipped otherwise.
 cst-guest:

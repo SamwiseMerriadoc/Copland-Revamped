@@ -1,0 +1,32 @@
+# SCRIPT    bad_arp_fields
+# PURPOSE   ARP packets with impossible fields are ignored: hardware type 6/0/0xFFFF, protocol type IPv6,
+#           hardware length 0/255, protocol length 0/16, opcodes 0/3/0xFFFF, sender hardware address
+#           broadcast or multicast, sender protocol address 0.0.0.0 / 255.255.255.255 / our own address.
+#           None may be answered with a normal reply (a request for our address with a bad shape),
+#           none may crash; a well-formed request afterwards is still answered.
+# RFC       826 (Packet Reception: check hardware type, protocol type), 5227 2.1.1 (probes), 1122 2.3.2
+# MILESTONE M4
+# POLICY    The probe (spa=0) and conflict (spa=our address) cases are not asserted to be silent: answering
+#           a probe is allowed (RFC 5227).  Only malformed shapes must not be answered.
+arp_auto off
+start
+send arp op=request hw=6 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request hw=0 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request hw=0xFFFF spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request pro=0x86DD spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request hlen=0 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request hlen=255 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request plen=0 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request plen=16 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=0 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=3 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=0xFFFF spa=192.168.1.2 tpa=192.168.1.10
+expect_none arp op=reply for=300
+send arp op=request sha=ff:ff:ff:ff:ff:ff spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request sha=01:00:5e:00:00:01 spa=192.168.1.2 tpa=192.168.1.10
+send arp op=request spa=255.255.255.255 tpa=192.168.1.10
+send arp op=request spa=192.168.1.10 tpa=192.168.1.10
+send arp op=request spa=0.0.0.0 tpa=192.168.1.10
+flush
+send arp op=request spa=192.168.1.2 tpa=192.168.1.10
+expect arp op=reply tpa=192.168.1.2 within=100

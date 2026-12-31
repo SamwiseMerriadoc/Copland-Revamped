@@ -1,0 +1,22 @@
+# SCRIPT    tcp_window_scaling_absent
+# PURPOSE   Window scaling is only used when both SYNs carry it.  Passive side: a SYN without the
+#           option gets a SYN-ACK without window scale and without SACK-permitted.  Active side: when the
+#           peer's SYN-ACK has no window scale, its 16-bit window is taken literally: with a 1000-byte
+#           window no more than 1000 unacknowledged bytes are in flight.
+# RFC       7323 2.2 (window scale only if both sides send it), 793 3.7
+# MILESTONE M3
+# NEEDS     tcp_listen, tcp_connect, tcp_send
+require ops=tcp_listen,tcp_connect,tcp_send,poll_event
+arp_auto on
+start
+app tcp_listen name=L port=8080
+send tcp sport=41000 dport=8080 seq=100 flags=S win=8192 mss=1460
+expect tcp flags=SA sport=8080 dport=41000 ack=101 wscale=none sackok=none within=100
+send tcp sport=41000 dport=8080 seq=101 ack=0 flags=R win=0
+flush
+set pport=80 pisn=1000 pwin=1000 pmss=1460
+include lib/tcp_active_est.nci
+app tcp_send name=C fill=W n=3000 sent=1..3000
+advance 300
+expect_none tcp len>=1 seq=$snd+1000..$snd+4000
+expect_count tcp len>=1 n=1..4

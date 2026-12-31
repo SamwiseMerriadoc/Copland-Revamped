@@ -1,0 +1,19 @@
+# SCRIPT    tcp_passive_open
+# PURPOSE   A SYN to a listening port is answered with exactly one SYN-ACK (ack = peer ISN+1, own ISN,
+#           MSS option 1460, window > 0); the final ACK produces an 'accept' event on the listener.
+#           A second client port is accepted independently.
+# RFC       793 3.4, 1122 4.2.2.6
+# MILESTONE M3
+# NEEDS     tcp_listen, tcp_send, poll_event
+require ops=tcp_listen,tcp_send,poll_event
+arp_auto on
+start
+set lport=8080 pcport=40000 pisn=5000 pwin=8192 pmss=1460
+include lib/tcp_passive_est.nci
+expect_none tcp for=200
+send tcp sport=40001 dport=8080 seq=9000 flags=S win=4096 mss=1000
+expect tcp flags=SA sport=8080 dport=40001 seq=@iss2 ack=9001 mss=1460 within=100
+send tcp sport=40001 dport=8080 seq=9001 ack=$iss2+1 flags=A win=4096
+app expect_event type=accept listener=L as=S2 within=100
+app tcp_send name=S2 data="x"
+expect tcp flags=A sport=8080 dport=40001 seq=$iss2+1 ack=9001 len=1 data="x" within=100

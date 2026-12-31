@@ -32,6 +32,23 @@
  * own. A data import renamed this way gets the data symbol class. Skipped by the equivalence gate like
  * "reexports".
  *
+ * C99-only manifest keys (2026-12-24, optional, default off): "code_pointers": true and
+ * "tvect_pointers": ["Fn", ...], for a module that keeps ordinary C function pointers inside the
+ * fragment (lwIP, the Open Transport glue):
+ *   - a function pointer stored in .data/.rodata (R_PPC_ADDR32 against .text) is the plain code address,
+ *     one RelocBySectC word, instead of a transition vector; exported functions and the ones named in
+ *     "tvect_pointers" (callbacks that CFM or the caller invokes through a TVect) still get a TVect;
+ *   - the address of a function taken in code (lis/addi pair, R_PPC_ADDR16_HA/LO against .text) is loaded
+ *     from a one-word RelocBySectC slot appended to the data section (one slot per function, 4-byte
+ *     aligned): the lis becomes addis rD,r2,ha (ori rD,r2,0 when ha is 0), the addi becomes lwz rD,lo(rD).
+ *     Only lis/addi pairs are supported and the target must be the start of a function.
+ *   Every relocated word gets its own RelocSetPosition + RelocBySectC (no run-length merging).
+ *   Errors: "code_pointers" not a boolean; "tvect_pointers" not a list of strings, or non-empty without
+ *   "code_pointers": true, or naming something that is no function defined in the object.
+ *   Without the keys the output is byte-identical to before: tools/host/check_elf2pef_old_new.sh
+ *   (`make elf2pef-eq`) compares every manifest whose ELF is built; the cases are the codeptr_* ones of
+ *   tests/unit/test_elf2pef_synthetic.c. Skipped by the Python equivalence gate like "reexports".
+ *
  * v3.6 (2026-12-22): internal TVects that do not directly follow the exported ones are relocated
  * (through v3.5 the data section's 16-byte padding between them shifted or lost their relocations),
  * and a final self-check stops the build if the emitted relocations do not match the ELF input.
@@ -208,6 +225,13 @@ typedef struct {
     strmap cfm_thunk_off;      /* function -> code offset of its CFM entry thunk */
     strmap exported_tvect;     /* function -> sec 1 TVect offset */
     uint32_t toc_base;
+    /* "code_pointers" mode (modules that keep ordinary C function pointers inside the fragment): a pointer to a function is the plain
+     * code address (RelocBySectC word), not a transition vector; only the functions named in "tvect_pointers" still get TVects.
+     * Code that takes a function's address (lis/addi pair) loads it from a one-word data slot instead: addis rD,r2,ha / lwz rD,lo(rD). */
+    int code_pointers;
+    const cj_value *tvect_pointers;
+    uint32_t *cslot_fofs, *cslot_off, *cptr;   /* slot: code offset of the function and its data offset; cptr: all 'C' words */
+    size_t ncslot, ncptr;
 } build;
 
 static void check_register_only_args(const ch_buf *code, uint32_t fstart, uint32_t fsize, const char *fname)
@@ -517,10 +541,14 @@ static void check_relocations(const build *b, const ch_buf *relocs, const uint32
             uint32_t off = ch_rd32(r), addend = ch_rd32(r + 8);
             const ch_sym *y = &E->sym[ch_rd32(r + 4) >> 8];
             size_t at = (size_t)b->sec1_map[t->idx] + off;
-            if (at + 4 > len || kind[at] != 'D')
+            if (at + 4 > len || (kind[at] != 'D' && !(b->code_pointers && kind[at] == 'C')))
                 EF_DIE("relocation self-check: %s+%#x (%s) is not relocated", t->name, (unsigned)off, y->name);
             uint32_t v = rd32(&b->sec1, at);
-            if (y->shndx == b->text_idx) {
+            if (kind[at] == 'C') {
+                if (y->shndx != b->text_idx || v != y->value + addend)
+                    EF_DIE("relocation self-check: %s+%#x code pointer does not hold .text+%#x", t->name, (unsigned)off,
+                           (unsigned)(y->value + addend));
+            } else if (y->shndx == b->text_idx) {
                 if (v >= len || len - v < 8 || kind[v] != 'C')
                     EF_DIE("relocation self-check: %s+%#x does not point at a transition vector", t->name,
                            (unsigned)off);
@@ -535,6 +563,9 @@ static void check_relocations(const build *b, const ch_buf *relocs, const uint32
             }
         }
     }
+    for (size_t k = 0; k < b->ncslot; k++, want++)
+        if (b->cslot_off[k] + 4 > len || kind[b->cslot_off[k]] != 'C' || rd32(&b->sec1, b->cslot_off[k]) != b->cslot_fofs[k])
+            EF_DIE("relocation self-check: code pointer slot at data+%#x is wrong", (unsigned)b->cslot_off[k]);
     if (done != want)
         EF_DIE("relocation self-check: %lu words relocated, %lu expected", (unsigned long)done, (unsigned long)want);
     trk_release(mark);
@@ -581,8 +612,36 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
     trk_add(&B.cfm_thunk_off.val, TRK_PTRPTR);
     trk_add(&B.exported_tvect.name, TRK_PTRPTR);
     trk_add(&B.exported_tvect.val, TRK_PTRPTR);
+    trk_add(&B.cslot_fofs, TRK_PTRPTR);
+    trk_add(&B.cslot_off, TRK_PTRPTR);
+    trk_add(&B.cptr, TRK_PTRPTR);
+    {
+        const cj_value *cp = cj_get(cfg, "code_pointers");
+        if (cp && cp->type != CJ_TRUE && cp->type != CJ_FALSE)
+            EF_DIE("\"code_pointers\" must be true or false");
+        B.code_pointers = cp && cp->type == CJ_TRUE;
+        B.tvect_pointers = cj_get(cfg, "tvect_pointers");
+        if (B.tvect_pointers) {
+            if (B.tvect_pointers->type != CJ_ARRAY)
+                EF_DIE("\"tvect_pointers\" must be a list of function names");
+            for (size_t k = 0; k < B.tvect_pointers->count; k++)
+                if (B.tvect_pointers->items[k].type != CJ_STRING)
+                    EF_DIE("\"tvect_pointers\" must be a list of function names");
+            if (!B.code_pointers && B.tvect_pointers->count)
+                EF_DIE("\"tvect_pointers\" has no effect without \"code_pointers\": true");
+        }
+    }
     ch_elf_parse(raw.p, raw.len, &B.elf);
     ch_elf *E = &B.elf;
+    if (B.code_pointers && B.tvect_pointers)
+        for (size_t k = 0; k < B.tvect_pointers->count; k++) {
+            const char *nm = B.tvect_pointers->items[k].string;
+            int found = 0;
+            for (size_t i = 0; i < E->nsym && !found; i++)
+                found = E->sym[i].type == CH_STT_FUNC && E->sym[i].shndx != 0 && strcmp(E->sym[i].name, nm) == 0;
+            if (!found)
+                EF_DIE("tvect_pointers: '%s' is not a function defined in the object", nm);
+        }
 
     /* 1. sec 0 (code = .text) and sec 1 (data) */
     const ch_shdr *text = ch_elf_section(E, ".text");
@@ -858,6 +917,41 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
                 wr32(&B.code, pc, (w & 0xFFFF0000u) | ((uint32_t)delta & 0xFFFFu));
                 toc_lo++;
             }
+        } else if (B.code_pointers && (r->type == 4 || r->type == 6) && y->shndx == B.text_idx) {
+            /* the address of a function of this fragment: load the plain code address from a data slot (see build) */
+            uint32_t fofs = y->value + (uint32_t)r->addend, pc = r->offset - 2, w = rd32(&B.code, pc);
+            size_t si2;
+            for (si2 = 0; si2 < B.ncslot && B.cslot_fofs[si2] != fofs; si2++) {
+            }
+            if (si2 == B.ncslot) {
+                int isfn = 0;
+                for (size_t i = 0; i < E->nsym && !isfn; i++)
+                    if (E->sym[i].shndx == B.text_idx && E->sym[i].type == CH_STT_FUNC && E->sym[i].value == fofs)
+                        isfn = 1;
+                if (!isfn)
+                    EF_DIE("code address .text+%#x at .text+%#x is not the start of a function", (unsigned)fofs, (unsigned)pc);
+                ch_buf_align(&B.sec1, 4);
+                B.cslot_fofs = (uint32_t *)ch_xrealloc(B.cslot_fofs, (B.ncslot + 1) * sizeof *B.cslot_fofs);
+                B.cslot_off = (uint32_t *)ch_xrealloc(B.cslot_off, (B.ncslot + 1) * sizeof *B.cslot_off);
+                B.cslot_fofs[B.ncslot] = fofs;
+                B.cslot_off[B.ncslot] = (uint32_t)B.sec1.len;
+                B.ncslot++;
+                ch_buf_u32(&B.sec1, fofs);
+            }
+            int64_t delta = (int64_t)B.cslot_off[si2] - (int64_t)B.toc_base;
+            if (r->type == 6) {
+                if ((w >> 26) != 15 || ((w >> 16) & 0x1Fu) != 0)
+                    EF_DIE("R_PPC_ADDR16_HA at .text+%#x is not 'lis' (%#010x)", (unsigned)pc, (unsigned)w);
+                uint32_t rD = (w >> 21) & 0x1Fu;
+                uint32_t ha = (uint32_t)(floor_shr16(delta + 0x8000) & 0xFFFF);
+                wr32(&B.code, pc, ha == 0 ? (0x60400000u | (rD << 16)) : ((15u << 26) | (rD << 21) | (2u << 16) | ha));
+                toc_ha++;
+            } else {
+                if ((w >> 26) != 14)
+                    EF_DIE("code address low half at .text+%#x is not 'addi' (%#010x): only lis/addi pairs are supported", (unsigned)pc, (unsigned)w);
+                wr32(&B.code, pc, (32u << 26) | (w & 0x03FF0000u) | ((uint32_t)delta & 0xFFFFu));   /* lwz rD,lo(rA) */
+                toc_lo++;
+            }
         } else {
             EF_DIE("Unsupported .text relocation type %u against %s (shndx %u) at .text+%#x", (unsigned)r->type,
                    y->name[0] ? y->name : "<section>", (unsigned)y->shndx, (unsigned)r->offset);
@@ -994,6 +1088,18 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
                     EF_DIE("R_PPC_ADDR32 in %s+%#x targets .text+%#x, which is not the start of a function",
                            SEC1_NAMES[sk], (unsigned)r->offset, (unsigned)fofs);
                 int64_t *ftv = sm_get(&B.exported_tvect, f->name);
+                int want_tv = 0;   /* any name of this address (aliases) listed in tvect_pointers */
+                if (B.code_pointers && !ftv)
+                    for (size_t i = 0; i < E->nsym && !want_tv; i++)
+                        want_tv = E->sym[i].shndx == B.text_idx && E->sym[i].type == CH_STT_FUNC &&
+                                  E->sym[i].value == fofs && E->sym[i].name[0] && list_contains(B.tvect_pointers, E->sym[i].name);
+                if (B.code_pointers && !ftv && !want_tv) {
+                    target = f->value;                                   /* plain code address, RelocBySectC */
+                    wr32(&B.sec1, patch, target);
+                    B.cptr = (uint32_t *)ch_xrealloc(B.cptr, (B.ncptr + 1) * sizeof *B.cptr);
+                    B.cptr[B.ncptr++] = patch;
+                    continue;
+                }
                 if (ftv) {
                     target = (uint32_t)*ftv;
                 } else {
@@ -1056,6 +1162,15 @@ static void build_pef(const char *elf_path, const cj_value *cfg, const char *out
         ch_buf_u16(&relocs, sp[0]);
         ch_buf_u16(&relocs, sp[1]);
         ch_buf_u16(&relocs, 0x4200u);
+    }
+    for (size_t k = 0; k < B.ncptr + B.ncslot; k++) {
+        uint16_t sp[2];
+        uint32_t at = k < B.ncptr ? B.cptr[k] : B.cslot_off[k - B.ncptr];
+        if (ch_pef_enc_set_position(at, sp) != 0)
+            EF_DIE("code pointer at offset %#x is beyond RelocSetPosition's 26 bits", (unsigned)at);
+        ch_buf_u16(&relocs, sp[0]);
+        ch_buf_u16(&relocs, sp[1]);
+        ch_buf_u16(&relocs, 0x4000u);
     }
     if (nimp || ntvects || ncode) {
         uint16_t sp[2];

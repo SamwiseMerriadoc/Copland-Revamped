@@ -1,0 +1,21 @@
+# SCRIPT    udp_broadcast_receive
+# PURPOSE   A datagram sent to the limited or the directed broadcast address is delivered
+#           to a socket bound to the port, and a closed port on a broadcast destination
+#           draws no ICMP error.
+# RFC       1122 3.3.6, 4.1.3.? (broadcast reception), 792 (no errors for broadcasts)
+# MILESTONE M1
+# NEEDS     udp_open, udp_recv
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 1122 3.2.1.3 (a datagram addressed to the host's broadcast address is for this host) and 3.3.6 (broadcasts).
+require ops=udp_open,udp_recv
+start
+app udp_open name=U port=7000
+send udp sport=4321 dport=7000 data="b1" dst=255.255.255.255
+app udp_recv name=U data="b1"
+send udp sport=4321 dport=7000 data="b2" dst=192.168.1.255
+app udp_recv name=U data="b2"
+send udp sport=4321 dport=7001 data="b3" dst=255.255.255.255
+expect_none icmp for=100

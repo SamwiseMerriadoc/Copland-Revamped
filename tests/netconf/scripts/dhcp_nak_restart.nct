@@ -1,0 +1,16 @@
+# SCRIPT    dhcp_nak_restart
+# PURPOSE   A DHCPNAK in answer to our REQUEST sends the client back to INIT: it holds no address
+#           and starts over with a new DISCOVER (within 11 s: the 1-10 s random start delay).
+# RFC       2131 3.1 step 3 / 4.4.4-4.4.5 ("client must restart the configuration process")
+# MILESTONE M2
+# NEEDS     get_ip
+require ops=get_ip
+config dhcp=1
+arp_auto on
+start
+expect dhcp msgtype=DISCOVER xid=@xid within=11s
+send dhcp type=OFFER xid=$xid yiaddr=192.168.1.50 lease=3600 mask=255.255.255.0 router=192.168.1.1
+expect dhcp msgtype=REQUEST xid=$xid reqip=192.168.1.50 within=5s
+send dhcp type=NAK xid=$xid
+app expect_ip none within=1s
+expect dhcp msgtype=DISCOVER within=11s

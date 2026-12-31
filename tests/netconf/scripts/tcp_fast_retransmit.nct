@@ -1,0 +1,22 @@
+# SCRIPT    tcp_fast_retransmit
+# PURPOSE   OPTIONAL: three duplicate ACKs for the same sequence number make the stack retransmit the
+#           missing segment at once (long before any RTO).
+# RFC       5681 3.2 (fast retransmit), 1122 4.2.2.21
+# MILESTONE M3 (optional: a failure is reported as SKIP)
+# NEEDS     tcp_connect, tcp_send
+optional reason="RFC 5681 fast retransmit"
+require ops=tcp_connect,tcp_send,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=65535 pmss=500
+include lib/tcp_active_est.nci
+app tcp_send name=C fill=F n=3000
+expect tcp flags=A seq=$snd len=500 within=100
+expect tcp flags=A seq=$snd+500 len=500 within=100
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+500 flags=A win=65535
+advance 20
+flush
+repeat n=3
+  send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+500 flags=A win=65535
+endrepeat
+expect tcp flags=A seq=$snd+500 len=500 within=100

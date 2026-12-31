@@ -1,0 +1,21 @@
+# SCRIPT    icmp_echo_broadcast_policy
+# PURPOSE   Echo requests sent to the directed broadcast, the limited broadcast or a
+#           multicast address get no reply (policy bcast_echo=0).  This blocks smurf-
+#           style amplification.  A unicast echo afterwards is still answered.
+# RFC       1122 3.2.2.6 (reply to broadcast echo is optional: MAY ... default off)
+# MILESTONE M1
+# POLICY    STRICT: the suite configures policy_bcast_echo=0 and requires silence.
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 1122 3.2.2.6: an ICMP Echo Request to an IP broadcast or multicast address MAY be silently discarded (silence and
+#            an answer are both allowed: POLICY above); a unicast Echo Request MUST be answered.
+config bcast_echo=0
+start
+send icmp type=echo id=9 seq=1 dst=192.168.1.255
+send icmp type=echo id=9 seq=2 dst=255.255.255.255
+send icmp type=echo id=9 seq=3 dst=224.0.0.1 eth_dst=01:00:5e:00:00:01
+expect_none eth for=200
+send icmp type=echo id=9 seq=4
+expect icmp type=echoreply id=9 seq=4 within=20

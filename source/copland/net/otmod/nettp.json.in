@@ -1,0 +1,24 @@
+{
+  "elf": "build/otmod/nettp@N@.ppc.o",
+  "out_pef": "build/otmod/NetPanel@N@.pef",
+  "main": "NetPanelMain",
+  "exports": [],
+  "imports": {
+    "dprintf": "Debugger",
+    "WaitNextEvent": "InterfaceLib",
+    "TickCount": "InterfaceLib",
+    "InitGraf": "InterfaceLib",
+    "InitFonts": "InterfaceLib",
+    "InitWindows": "InterfaceLib",
+    "InitMenus": "InterfaceLib",
+    "TEInit": "InterfaceLib",
+    "InitDialogs": "InterfaceLib",
+    "InitCursor": "InterfaceLib",
+    "FlushEvents": "InterfaceLib",
+    "InitOpenTransport": "OTClientLib",
+    "CNetOpen": "OTInetClientLib",
+    "CNetClose": "OTInetClientLib",
+    "CNetStatus": "OTInetClientLib"
+  },
+  "code_pointers": true
+}

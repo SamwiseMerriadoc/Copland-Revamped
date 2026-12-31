@@ -1,0 +1,20 @@
+# SCRIPT    icmp_ttl_handling
+# PURPOSE   (1) A packet addressed to us with TTL 1 is still delivered and answered (a
+#           host must not discard a datagram only because its TTL is below 2).
+#           (2) Replies never carry TTL 0.  (3) A host does not forward: a packet for
+#           another address with TTL 1 produces no ICMP time exceeded and no forward.
+# RFC       1122 3.2.1.7, 791 3.1 (TTL), 1122 3.3.4 (host is not a router)
+# MILESTONE M1
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 1122 3.2.1.7: a host MUST NOT discard a datagram just because it arrives with a TTL below 2 and MUST NOT send
+#            one with TTL 0; RFC 1122 3.3.4: a host that is not a router does not forward.
+start
+send icmp type=echo id=1 seq=1 ttl=1
+expect icmp type=echoreply id=1 seq=1 ttl=1..255 within=20
+send icmp type=echo id=1 seq=2 dst=192.168.1.99 ttl=1
+send icmp type=echo id=1 seq=3 dst=10.1.2.3 ttl=1 eth_dst=02:aa:bb:cc:dd:01
+send icmp type=echo id=1 seq=4 dst=10.1.2.3 ttl=64 eth_dst=02:aa:bb:cc:dd:01
+expect_none eth for=200

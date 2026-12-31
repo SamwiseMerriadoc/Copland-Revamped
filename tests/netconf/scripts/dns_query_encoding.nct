@@ -1,0 +1,17 @@
+# SCRIPT    dns_query_encoding
+# PURPOSE   Resolving "www.example.com" sends ONE standard query to the configured DNS
+#           server (192.168.1.1) from an unprivileged source port: header flags (QR=0,
+#           OPCODE=0, RD=1, TC=0), exactly one question, no other sections, QTYPE=A,
+#           QCLASS=IN, label-encoded name.  The matching answer completes the lookup, and
+#           no further query is sent afterwards.
+# RFC       1035 4.1.1-4.1.2 (header, question), 3.2.2 (A), 1034 5.3.1
+# MILESTONE M2
+# NEEDS     dns_resolve, poll_event
+require ops=dns_resolve,poll_event
+arp_auto on
+start
+app dns_resolve name=Q host=www.example.com
+expect dns qr=0 opcode=0 tc=0 rd=1 qdcount=1 ancount=0 nscount=0 arcount=0 qname=www.example.com qtype=A qclass=IN id=@qid sport=@qsp sport=1024..65535 dport=53 src=192.168.1.10 dst=192.168.1.1 within=100
+send dns id=$qid dport=$qsp qname=www.example.com an=A,@,300,93.184.216.34
+app expect_event type=dns_done name=Q addr=93.184.216.34 within=100
+expect_none dns for=30s

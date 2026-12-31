@@ -65,6 +65,7 @@ static int failures;
 static int reply_id;        /* the reply in the helper's queue, 0: none */
 static ReplyProc handler;   /* installed for 'aevt' 'ansr' */
 static int handled, pings, replies_taken, ping_return;
+static int holder_alive_at_answer, holder_asked_at_order = -1, holder_quits_seen; /* the network holder 'TCPh' (background only) */
 
 /* Errors: the calls that can fail are numbered; calls fail_from .. fail_from + fail_n - 1 return fail_err. */
 static long call_no, fail_from, fail_n;
@@ -235,6 +236,7 @@ static void reset(void)
     reply_id = handled = pings = replies_taken = 0;
     strcpy_state("running=1\n");
     state_writes = state_written_after_answers = state_flushed = state_open = 0;
+    holder_alive_at_answer = holder_quits_seen = 0; holder_asked_at_order = -1;
     handler = 0;
     memset(theme_alias, 0, sizeof theme_alias);
     theme_alias[3] = 1; /* a start on trial */
@@ -605,7 +607,8 @@ OSErr AESend(const AEDesc *e, AEDesc *reply, int32_t mode, int16_t priority, int
         printf("FAIL: an event is sent without 'inte' = 'alwi'\n"), failures++;
     if (made_id == FOUR('q', 'u', 'i', 't')) {
         Proc *p = &proc[made_to];
-        if (front_i != made_to && made_to != stuck_i && !fail_from)
+        if (p->signature == FOUR('T', 'C', 'P', 'h')) { holder_quits_seen++; if (holder_asked_at_order < 0) holder_asked_at_order = norder; }
+        if (front_i != made_to && made_to != stuck_i && !fail_from && !(p->mode & 0x400))
             printf("FAIL: %s asked while not in front\n", p->name), failures++;
         if (p->does == SEND_FAILS)
             return send_err;
@@ -619,6 +622,7 @@ OSErr AESend(const AEDesc *e, AEDesc *reply, int32_t mode, int16_t priority, int
     } else if (made_id == FOUR('a', 'n', 's', 'r') && made_to == 2) {
         answers++;
         ans_eventid = made_id;
+        for (int i = 0; i < nproc; i++) if (proc[i].alive && proc[i].signature == FOUR('T', 'C', 'P', 'h')) holder_alive_at_answer++;
         if (ans_errn == 0)
             for (int i = 0; i < nproc; i++)
                 if (proc[i].alive && !(proc[i].mode & 0x400) && proc[i].signature != FOUR('M', 'A', 'C', 'S') &&
@@ -1212,8 +1216,136 @@ static void test_every_error(void)
     printf("errors injected in %ld runs\n", tried);
 }
 
+/* F-58 + round 30: the network holder (background only, 'TCPh') is asked to quit after every ordinary program has agreed, so that TCP/IP is switched off cleanly (one DHCPRELEASE, no run marker left). */
+static int holder(uint32_t after, int does) { return add("TCP/IP Holder", "TCPh", 0x1480, does, after); }
+static void test_holder_quits_last(void)
+{
+    uint32_t t0;
+    reset();
+    int a = add("SimpleText", "ttxt", 0x58F0, QUITS, 300);
+    int h = holder(30, QUITS);
+    front_i = a;
+    t0 = ticks;
+    run(helper("Shut Down Helper"));
+    CHECK(!proc[a].alive && !proc[h].alive && answers == 1 && ans_errn == 0);
+    CHECK(holder_quits_seen == 1 && holder_alive_at_answer == 0);
+    CHECK(norder == 2 && order[0] == a && order[1] == h && holder_asked_at_order == 1); /* after the program, not before */
+    CHECK(ticks - t0 < 300 + 200);
+    reset();
+    h = holder(30, QUITS);
+    run(helper("Restart Helper"));
+    CHECK(!proc[h].alive && answers == 1 && ans_rtid == FOUR('r', 'e', 's', 't') && ans_errn == 0 && holder_quits_seen == 1);
+}
+static void test_holder_not_running(void)
+{
+    uint32_t t0;
+    reset();
+    theme_alias[3] = 0; /* no start on trial: the theme's ping (TM-2) has its own timing tests; this one measures the holder alone */
+    add("Print Monitor", "prnt", 0x1400, STAYS, 0); /* another background program: not asked */
+    t0 = ticks;
+    run(helper("Shut Down Helper"));
+    CHECK(answers == 1 && ans_errn == 0 && norder == 0 && holder_quits_seen == 0);
+    CHECK(ticks - t0 < 120); /* no delay at all: the same as without it */
+}
+/* Merge of the network holder (quit_holder) with the theme confirmation (TM-2): both happen, in this order, before the Finder is answered. */
+static void test_holder_and_theme(void)
+{
+    int h;
+    reset(); /* a start on trial */
+    h = holder(30, QUITS);
+    run(helper("Shut Down Helper"));
+    CHECK(!proc[h].alive && holder_quits_seen == 1 && answers == 1 && ans_errn == 0);
+    CHECK(theme_changes == 1 && theme_changed_after_answers == 0 && theme_alias[3] == 0 && theme_open == 0);
+    CHECK(holder_alive_at_answer == 0);
+}
+static void test_holder_silent(void)
+{
+    uint32_t t0;
+    reset();
+    theme_alias[3] = 0; /* no start on trial: this one measures the holder alone */
+    int h = holder(0, STAYS);
+    t0 = ticks;
+    run(helper("Shut Down Helper"));
+    CHECK(proc[h].alive && answers == 1 && ans_errn == 0 && holder_quits_seen == 1); /* shut down all the same */
+    CHECK(ticks - t0 >= 5 * 60 - 10 && ticks - t0 < 5 * 60 + 120); /* about 5 s, not a server wait */
+}
+static void test_holder_cancel(void)
+{
+    reset();
+    int a = add("BBEdit", "R*ch", 0x58F0, ASKS, 600);
+    proc[a].last_answer = CANCEL;
+    int h = holder(30, QUITS);
+    front_i = a;
+    run(helper("Shut Down Helper"));
+    CHECK(proc[a].alive && proc[h].alive && answers == 0 && holder_quits_seen == 0); /* Cancel: TCP/IP stays on */
+    reset();
+    a = add("SimpleText", "ttxt", 0x58F0, USER_SWITCHES, 600);
+    h = holder(30, QUITS);
+    front_i = a;
+    run(helper("Shut Down Helper"));
+    CHECK(proc[h].alive && answers == 0 && holder_quits_seen == 0);
+}
+static void test_holder_send_fails(void)
+{
+    reset();
+    int h = holder(0, SEND_FAILS);
+    uint32_t t0 = ticks;
+    run(helper("Shut Down Helper"));
+    CHECK(proc[h].alive && answers == 1 && ans_errn == 0 && ticks - t0 < 5 * 60 + 120);
+}
+/* Round 54 (holder SIZE flags): the shipping holder carries the SIZE flags 0x14C0 (background only + high-level-event aware, as the Shut Down
+ * Helper), the process mode word the helper reads. kHolderShipping = that; kHolderOrdinary = 0x58E0, the flags the holder had until 2026-12-26. */
+enum { kHolderShipping = 0x14C0, kHolderOrdinary = 0x58E0 };
+/* (a) background-only holder + one ordinary program that agrees: the program is asked first, the holder LAST, then the session end and the answer */
+static void test_holder_14c0_asked_last(void)
+{
+    reset();
+    int a = add("SimpleText", "ttxt", 0x58F0, QUITS, 300);
+    int h = add("TCP/IP Holder", "TCPh", kHolderShipping, QUITS, 30);
+    front_i = a;
+    run(helper("Shut Down Helper"));
+    CHECK(!proc[a].alive && !proc[h].alive && answers == 1 && ans_errn == 0);
+    CHECK(norder == 2 && order[0] == a && order[1] == h && holder_asked_at_order == 1);
+    CHECK(state_writes == 1 && !strcmp(state_text, "running=0\n") && holder_alive_at_answer == 0);
+}
+/* (b) the ordinary program answers Cancel to its "save?" question: the 0x14C0 holder is NOT asked, no session end is written, the Finder is not answered */
+static void test_holder_14c0_cancel_keeps_network(void)
+{
+    reset();
+    int a = add("BBEdit", "R*ch", 0x58F0, ASKS, 600);
+    proc[a].last_answer = CANCEL;
+    int h = add("TCP/IP Holder", "TCPh", kHolderShipping, QUITS, 30);
+    front_i = a;
+    run(helper("Shut Down Helper"));
+    CHECK(proc[a].alive && proc[h].alive && answers == 0 && !finder_fronted);
+    CHECK(holder_quits_seen == 0 && holder_asked_at_order < 0 && norder == 1 && order[0] == a);
+    CHECK(state_writes == 0 && !strcmp(state_text, "running=1\n"));
+}
+/* (c) REGRESSION CASE (documents the behaviour of the holder flagged as an ordinary program, 0x58E0, as every test disk before round 54 had it):
+ * the holder is listed among the programs and asked in the helper's order (the front program, else the first of the list), i.e. BEFORE the user's other program has agreed. The expected
+ * result below is the wrong order; it is what the shipping flags 0x14C0 avoid. */
+static void test_holder_ordinary_flags_regression_asked_first(void)
+{
+    reset();
+    int h = add("TCP/IP Holder", "TCPh", kHolderOrdinary, QUITS, 30); /* started by Control Panels Startup: earlier in the list */
+    int a = add("SimpleText", "ttxt", 0x58F0, QUITS, 300);            /* the user's program, started later; the Finder is in front */
+    run(helper("Shut Down Helper"));
+    printf("note: ordinary-flagged holder: norder=%d first=%s holder_asked_at_order=%d\n", norder,
+           norder ? proc[order[0]].name : "-", holder_asked_at_order);
+    CHECK(norder >= 2 && order[0] == h && order[1] == a && holder_asked_at_order == 0); /* the holder FIRST: the wrong order */
+    (void)a;
+}
 int main(void)
 {
+    test_holder_14c0_asked_last();
+    test_holder_14c0_cancel_keeps_network();
+    test_holder_ordinary_flags_regression_asked_first();
+    test_holder_quits_last();
+    test_holder_not_running();
+    test_holder_and_theme();
+    test_holder_silent();
+    test_holder_cancel();
+    test_holder_send_fails();
     test_decide_cancel();
     test_decide_dont_save();
     test_decide_long_save();

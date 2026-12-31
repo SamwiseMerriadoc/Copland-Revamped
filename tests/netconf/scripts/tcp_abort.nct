@@ -1,0 +1,15 @@
+# SCRIPT    tcp_abort
+# PURPOSE   tcp_abort() on an established connection sends a RST (sequence number = next byte to send),
+#           discards the connection and any queued data; later peer segments for it get a RST.
+# RFC       793 3.8 (ABORT call: send a reset), 1122 4.2.2.13
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_abort
+require ops=tcp_connect,tcp_abort,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+app tcp_abort name=C
+expect tcp flags=+R sport=$cport dport=$pport seq=$snd within=100
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=8192 data="more"
+expect tcp flags=R sport=$cport dport=$pport seq=$snd within=100

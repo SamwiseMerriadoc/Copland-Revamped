@@ -1,0 +1,33 @@
+# SCRIPT    udp_length_rules
+# PURPOSE   UDP length field consistency.  Length larger than the IP payload, smaller than
+#           the 8-byte header, and a frame cut short (IP total length > frame) are dropped silently.  A length SHORTER than
+#           the IP payload (trailing bytes) delivers exactly ulen-8 bytes.  Ethernet
+#           padding of tiny frames must not leak into the payload (1-byte and 0-byte data).
+# RFC       768 (Length), 1122 3.2.1.2/4.1.3.? (invalid datagrams are dropped)
+# MILESTONE M1
+# POLICY    "Trailing bytes after UDP length are ignored" is our choice; RFC 768 only says
+#           the length field is the datagram length.
+# NEEDS     udp_open, udp_recv
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 768 (Length: octets of the user datagram including header and data; the datagram carries that many).
+require ops=udp_open,udp_recv
+start
+app udp_open name=U port=7000
+send udp sport=1 dport=7000 data="hello" ulen=100 csum=0
+send udp sport=1 dport=7000 data="hello" csum=0 trunc=44
+send udp sport=1 dport=7000 data="hello" ulen=7 csum=0
+send udp sport=1 dport=7000 data="hello" ulen=0 csum=0
+send udp sport=1 dport=7000 data="hello" ulen=0xFFFF csum=0
+app udp_recv name=U none=1
+expect_none eth for=100
+send udp sport=2 dport=7000 data="0123456789" ulen=11 csum=0
+app udp_recv name=U data="012" from_port=2
+send udp sport=3 dport=7000 data="Q"
+app udp_recv name=U data="Q" from_port=3
+send udp sport=4 dport=7000
+app udp_recv name=U len=0 from_port=4
+send udp sport=0 dport=7000 data="s0"
+app udp_recv name=U data="s0" from_port=0

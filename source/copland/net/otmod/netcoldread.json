@@ -1,0 +1,32 @@
+{
+  "elf": "build/otmod/netcoldread.ppc.o",
+  "out_pef": "build/otmod/NetColdRead.pef",
+  "main": "NetColdReadMain",
+  "exports": [],
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "imports": {
+    "dprintf": "Debugger",
+    "WaitNextEvent": "InterfaceLib",
+    "TickCount": "InterfaceLib",
+    "InitGraf": "InterfaceLib",
+    "InitFonts": "InterfaceLib",
+    "InitWindows": "InterfaceLib",
+    "InitMenus": "InterfaceLib",
+    "TEInit": "InterfaceLib",
+    "InitDialogs": "InterfaceLib",
+    "InitCursor": "InterfaceLib",
+    "FlushEvents": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "PBReadSync": "InterfaceLib",
+    "PBGetCatInfoSync": "InterfaceLib",
+    "UpTime": "Timing",
+    "AddDurationToAbsolute": "Timing",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel"
+  },
+  "code_pointers": true
+}

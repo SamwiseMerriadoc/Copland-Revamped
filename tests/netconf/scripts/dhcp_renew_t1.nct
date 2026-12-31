@@ -1,0 +1,26 @@
+# SCRIPT    dhcp_renew_t1
+# PURPOSE   RENEWING: around T1 (120 s, from option 58) the client sends a UNICAST REQUEST to the
+#           server with ciaddr = leased address and WITHOUT options 50 and 54.  The ACK restarts
+#           the timers, so the next renewal does not come at once but about T1 after the second ACK.
+# RFC       2131 4.4.5 (at T1 the client enters RENEWING; T1 is counted from the lease start), 4.3.2
+#           (REQUEST in RENEWING state: ciaddr set, no options 50/54)
+# MILESTONE M2
+# POLICY    RFC 2131 gives no timer precision.  lwIP counts DHCP time in coarse ticks of 60 s
+#           (DHCP_COARSE_TIMER_SECS, dhcp.c dhcp_coarse_tmr; T1 is rounded to the nearest minute and the first tick comes
+#           0-60 s after the bind), so the suite allows ONE timer period (60 s) of tolerance either way: the
+#           first renewal must come within T1 +- 60 s of the ACK.  T1 = 120 s keeps this meaningful.
+# NEEDS     get_ip
+require ops=get_ip
+config dhcp=1
+clock step=100
+arp_auto on
+start
+set bind_lease=300 bind_t1=120 bind_t2=262
+include lib/dhcp_bind.nci
+expect dhcp msgtype=REQUEST ciaddr=192.168.1.50 reqip=none serverid=none src=192.168.1.50 dst=192.168.1.1 eth_dst=02:00:00:00:00:02 sport=68 dport=67 xid=@rxid at=$t0+60000..$t0+180000
+send dhcp type=ACK xid=$rxid yiaddr=192.168.1.50 lease=300 t1=120 t2=262 mask=255.255.255.0 router=192.168.1.1 dnssrv=192.168.1.1 dst=192.168.1.50 eth_dst=02:aa:bb:cc:dd:01
+set t1=$now
+app expect_ip ip=192.168.1.50
+# the ACK restarted the timers: no new renewal for at least T1 - one period
+expect_none dhcp msgtype=REQUEST for=50s
+expect dhcp msgtype=REQUEST ciaddr=192.168.1.50 at=$t1+60000..$t1+180000

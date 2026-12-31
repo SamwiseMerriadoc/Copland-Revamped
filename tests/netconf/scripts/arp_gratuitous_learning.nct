@@ -1,0 +1,22 @@
+# SCRIPT    arp_gratuitous_learning
+# PURPOSE   A host already in the cache that announces a new MAC with a gratuitous ARP
+#           (sender = target = its own address) has its entry updated: the next datagram
+#           we send to it uses the new MAC and needs no ARP request.  The gratuitous
+#           packet itself gets no reply (we are not the target).
+# RFC       826 (Packet Reception: "If the pair <protocol type, sender protocol address>
+#           is already in my translation table, update the sender hardware address")
+# MILESTONE M1
+# POLICY    Only the merge into an EXISTING entry is asserted.  Whether a gratuitous ARP
+#           may also CREATE an entry is not asserted (826 says no; many stacks say yes).
+# NEEDS     udp_open, udp_sendto
+require ops=udp_open,udp_sendto
+arp_auto off
+start
+send arp op=request spa=192.168.1.2 tpa=192.168.1.10
+expect arp op=reply within=20
+send arp op=request sha=02:00:00:00:00:99 spa=192.168.1.2 tpa=192.168.1.2
+expect_none arp for=100
+app udp_open name=U port=5000
+app udp_sendto name=U ip=192.168.1.2 port=9 data="hi"
+expect udp sport=5000 dport=9 dst=192.168.1.2 data="hi" eth_dst=02:00:00:00:00:99 within=20
+expect_none arp for=100

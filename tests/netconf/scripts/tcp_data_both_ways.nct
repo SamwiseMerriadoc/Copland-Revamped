@@ -1,0 +1,22 @@
+# SCRIPT    tcp_data_both_ways
+# PURPOSE   On an established connection application data is carried in both directions: our data
+#           segment has the right seq/ack and payload; peer data is acknowledged (within 500 ms at
+#           most, RFC 1122 4.2.3.2) and read by the application unchanged.
+# RFC       793 3.7, 1122 4.2.3.2 (delayed ACK < 0.5 s)
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_send, tcp_recv, poll_event
+require ops=tcp_connect,tcp_send,tcp_recv,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+app tcp_send name=C data="hello"
+expect tcp flags=A sport=$cport dport=$pport seq=$snd ack=$rcv len=5 data="hello" within=100
+set snd=$snd+5
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=8192
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=PA win=8192 data="world!"
+set rcv=$rcv+6
+expect tcp flags=A seq=$snd ack=$rcv len=0 within=500
+app expect_event type=data name=C within=100
+app tcp_recv name=C data="world!"
+app tcp_recv name=C none=1

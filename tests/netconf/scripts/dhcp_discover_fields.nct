@@ -1,0 +1,13 @@
+# SCRIPT    dhcp_discover_fields
+# PURPOSE   A stack configured for DHCP starts by broadcasting DISCOVER: from 0.0.0.0:68 to
+#           255.255.255.255:67 in a broadcast Ethernet frame, within 11 s (RFC: random delay of
+#           1-10 s), BOOTREQUEST, htype 1 / hlen 6, our MAC in chaddr, ciaddr/yiaddr/siaddr/
+#           giaddr zero, magic cookie, message type 1, and a Parameter Request List (option 55).
+# RFC       2131 3.1 step 1, 4.1 (ciaddr), 4.4.1; 2132 9.6 (53), 9.8 (55), 2 (cookie)
+# MILESTONE M2
+# POLICY    Presence of option 55 is a SHOULD in RFC 2131 4.4.1; asserted here.
+config dhcp=1
+arp_auto on
+start
+expect dhcp msgtype=DISCOVER op=1 htype=1 hlen=6 chaddr=02:aa:bb:cc:dd:01 xid=@xid ciaddr=0 yiaddr=0 siaddr=0 giaddr=0 cookie=1 opt=55 src=0.0.0.0 dst=255.255.255.255 sport=68 dport=67 eth_dst=ff:ff:ff:ff:ff:ff eth_src=02:aa:bb:cc:dd:01 within=11s
+app expect_ip none

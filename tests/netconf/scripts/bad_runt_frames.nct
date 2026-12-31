@@ -1,0 +1,38 @@
+# SCRIPT    bad_runt_frames
+# PURPOSE   Frames too short to hold what their headers promise (0, 1, 5, 13 and 14 bytes; Ethernet
+#           type IP/ARP with 0..33 / 0..41 bytes behind it) are discarded without a crash, a hang,
+#           a reply or a memory leak; the stack still answers an ARP request afterwards.
+# RFC       894 (Ethernet encapsulation), 826, 791 3.2 (robustness principle, RFC 793 2.10 / 1122 1.2.2)
+# MILESTONE M4
+# MEMORY    growth bound 2048 bytes over the whole script
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+start
+app mem_baseline
+send eth frame=""
+send eth frame="ff"
+send eth frame="ffffffffff"
+send eth frame="ffffffffffff02000000000208"
+send eth frame="ffffffffffff020000000002 0806"
+send eth frame="ffffffffffff0200000000020800"
+send eth frame="ffffffffffff020000000002080045"
+send eth frame="ffffffffffff0200000000020800450000"
+send eth frame="ffffffffffff02000000000208004500001c000100004001"
+repeat n=42 var=i
+  send icmp type=echo trunc=$i
+endrepeat
+repeat n=42 var=i
+  send arp op=request trunc=$i
+endrepeat
+repeat n=52 var=i
+  send udp dport=7 data="abcdefghij" trunc=$i
+endrepeat
+repeat n=54 var=i
+  send tcp sport=1 dport=2 flags=S trunc=$i
+endrepeat
+expect_none eth for=200
+app mem_check max_growth=2048
+include lib/alive.nci

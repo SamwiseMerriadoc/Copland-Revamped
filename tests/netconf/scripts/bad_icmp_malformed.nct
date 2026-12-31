@@ -1,0 +1,29 @@
+# SCRIPT    bad_icmp_malformed
+# PURPOSE   Truncated and nonsensical ICMP messages: shorter than the 8-byte header (0..7 bytes), error
+#           messages quoting a header shorter than 20 bytes or one with a bogus IHL, unknown codes,
+#           (echo with code != 0 is a separate INFO script, bad_icmp_echo_code).  No crash, no reply to errors, memory flat, alive afterwards.
+# RFC       792 (message formats; an ICMP error is only sent/accepted for a complete original header), 1122 3.2.2
+#           ("MUST NOT send an ICMP error message in response to an ICMP error message"; no rule is applied to
+#           echo code != 0 here)
+# MILESTONE M4
+# MEMORY    growth bound 2048 bytes
+start
+app mem_baseline
+send ip proto=1 data=""
+send ip proto=1 hex=08
+send ip proto=1 hex=0800
+send ip proto=1 hex=080000
+send ip proto=1 hex=08000000
+send ip proto=1 hex=0800000000
+send ip proto=1 hex=080000000000
+send ip proto=1 hex=08000000000000
+send icmp type=unreach code=3 hex=45
+send icmp type=unreach code=3 hex=4500
+send icmp type=unreach code=3 hex=0000000000000000000000000000000000000000
+send icmp type=unreach code=3 hex=4f00001c000100004011000000000000000000000000000000000000
+send icmp type=timeex code=0 hex=45
+send icmp type=unreach code=255 hex=4500001c00010000401100000a0000010a000002
+send icmp type=redirect code=1 rest=0xC0A80101 hex=4500001c00010000401100000a0000010a000002
+expect_none eth for=200
+app mem_check max_growth=2048
+include lib/alive.nci

@@ -1,0 +1,105 @@
+EXPECTED RESULTS -- netconf level-0 suite (87 scripts)
+Recorded 2026-12-23 on Linux x86-64, gcc, `make PLUGIN=<plug-in> run`; identical with SAN=1
+(AddressSanitizer + UBSan + LeakSanitizer, runner and plug-in): no sanitizer report, no leak.
+Each run takes about 1-2 s (the null and toy stacks well under a second).  Exit status of the runner: non-zero whenever there is any FAIL.
+
+Reading the verdicts
+  PASS  every expectation held.
+  FAIL  an expectation did not hold, or the stack crashed / hung / emitted a malformed frame.
+  SKIP  an optional operation is missing (op not provided), or a script marked "optional" failed.
+  INFO  an observation, neither PASS nor FAIL: the script says `informational` (no RFC rule decides it; today
+        bad_icmp_echo_code and bad_tcp_synfin).  Separately, `info` lines inside a script (# INFO ...) print a measured value, e.g. a give-up
+        time; they never change the verdict.  The summary counts INFO scripts and INFO lines separately.
+
+Re-run 2026-12-23 (night) with 87 scripts: bad_tcp_flag_combos lost its SYN+FIN lines (they are the new INFO script bad_tcp_synfin), and the new
+script tcp_retransmit_warm measures the give-up of a warm connection.  Every PASS/FAIL set below is unchanged; the two new scripts add two SKIPs to
+the null and toy stacks (they need tcp_*).  Verified plain and SAN=1: identical verdicts.  (The "INFO scripts" of null/toy: bad_tcp_synfin is SKIPped
+there, so the INFO count stays 1.)
+
+Changes since the first recording (design decisions 2026-12-23, see README "Script rules"): the scripted peer answers ARP requests for
+its own address in every script (no `arp_auto off` except in the scripts that test ARP itself); DHCP gets 30 s of virtual time to bind and
+the stack must not send from the offered address before it owns it; the echo-with-code!=0 check moved to the INFO script
+bad_icmp_echo_code; tcp_retransmit_backoff and tcp_syn_retransmit test only the RFC lower limits of R2 (100 s / 180 s) and print the real give-up
+time.  The reference stacks below fail the scripts they fail because of real behaviour, not because of these changes.
+
+== plugins/null_stack.c  (does nothing)  --  0 PASS, 31 FAIL, 55 SKIP, 1 INFO
+  FAIL (31) -- every script that needs no optional op and expects ANY positive behaviour, plus every
+  malformed/fuzz script, because each ends with a liveness check (a plain ARP request must be answered):
+    arp_other_address_silent arp_request_reply bad_arp_cache_flood bad_arp_fields bad_checksums 
+    bad_dhcp_option_lengths bad_fuzz_dhcp bad_fuzz_mixed bad_fuzz_mutate bad_fuzz_random 
+    bad_icmp_malformed bad_ip_fragments bad_ip_header_fields bad_ip_length_fields bad_ip_options 
+    bad_runt_frames bad_tcp_header dhcp_discover_fields dhcp_discover_retransmit 
+    dhcp_option_parsing dhcp_wrong_xid_ignored icmp_echo_bad_checksum_dropped 
+    icmp_echo_broadcast_policy icmp_echo_reply icmp_no_error_about_error icmp_port_unreachable 
+    icmp_ttl_handling ipv4_dst_filter ipv4_fragments_dropped ipv4_options_accepted 
+    tcp_syn_closed_port 
+  INFO (1)  bad_icmp_echo_code: "no reply to echo with code != 0" (the null stack sends nothing at all)
+  SKIP (55) -- scripts that need udp_*, tcp_*, dns_resolve, get_ip or poll_event, which null_stack does not provide:
+    arp_cache_expiry arp_gateway_offlink arp_gratuitous_learning arp_unknown_query_retry 
+    bad_dns_lengths bad_dns_names bad_fuzz_tcp_state bad_fuzz_udp_state bad_tcp_flag_combos 
+    bad_tcp_huge_window bad_tcp_synfin bad_udp_queue_flood dhcp_exchange dhcp_lease_expiry dhcp_nak_restart 
+    dhcp_option_dns dhcp_option_router_mask dhcp_rebind_t2 dhcp_renew_t1 dns_answer_parsing 
+    dns_cname_chain dns_nxdomain dns_query_encoding dns_spoof_resistance dns_timeout_retry 
+    dns_truncated_answer tcp_abort tcp_ack_every_second_segment tcp_active_open tcp_close_active 
+    tcp_close_passive tcp_connect_refused tcp_data_both_ways tcp_delayed_ack_bound 
+    tcp_fast_retransmit tcp_half_open tcp_out_of_order tcp_out_of_order_queue tcp_passive_open 
+    tcp_passive_syn_rcvd tcp_peer_mss_respected tcp_retransmit_backoff tcp_retransmit_warm tcp_rst_handling 
+    tcp_seq_wraparound tcp_simultaneous_close tcp_syn_retransmit tcp_time_wait 
+    tcp_window_scaling_absent tcp_zero_window_probe udp_bind_conflict udp_broadcast_receive 
+    udp_checksum_rules udp_length_rules udp_receive_send 
+
+== plugins/toy_stack.c  (ARP + ICMP echo + UDP + port-unreachable)  --  35 PASS, 13 FAIL, 38 SKIP, 1 INFO
+  PASS (35) -- all of M1 (ARP, ICMP, UDP) and the M4 scripts that M1 features can face:
+    arp_cache_expiry arp_gateway_offlink arp_gratuitous_learning arp_other_address_silent 
+    arp_request_reply arp_unknown_query_retry bad_arp_cache_flood bad_arp_fields bad_checksums 
+    bad_fuzz_mixed bad_fuzz_mutate bad_fuzz_random bad_fuzz_udp_state bad_icmp_malformed 
+    bad_ip_fragments bad_ip_header_fields bad_ip_length_fields bad_ip_options bad_runt_frames 
+    bad_tcp_header bad_udp_queue_flood icmp_echo_bad_checksum_dropped icmp_echo_broadcast_policy 
+    icmp_echo_reply icmp_no_error_about_error icmp_port_unreachable icmp_ttl_handling 
+    ipv4_dst_filter ipv4_fragments_dropped ipv4_options_accepted udp_bind_conflict 
+    udp_broadcast_receive udp_checksum_rules udp_length_rules udp_receive_send 
+  FAIL (13) -- all EXPECTED: toy_stack has no DHCP client and no TCP, so it sends no DISCOVER and no RST:
+    bad_dhcp_option_lengths bad_fuzz_dhcp dhcp_discover_fields dhcp_discover_retransmit 
+    dhcp_exchange dhcp_lease_expiry dhcp_nak_restart dhcp_option_parsing dhcp_option_router_mask 
+    dhcp_rebind_t2 dhcp_renew_t1 dhcp_wrong_xid_ignored tcp_syn_closed_port 
+    (dhcp_* need a DISCOVER within 11 s of start; tcp_syn_closed_port needs a RST for a SYN to a closed port;
+     bad_dhcp_option_lengths and bad_fuzz_dhcp use DHCP and end by requiring the DISCOVER.)
+
+  INFO (1)  bad_icmp_echo_code: "no reply to echo with code != 0" (toy_stack answers only echo code 0)
+  SKIP (38) -- toy_stack provides no tcp_* / dns_resolve / poll_event:
+    bad_dns_lengths bad_dns_names bad_fuzz_tcp_state bad_tcp_flag_combos bad_tcp_huge_window 
+    bad_tcp_synfin     dhcp_option_dns dns_answer_parsing dns_cname_chain dns_nxdomain dns_query_encoding 
+    dns_spoof_resistance dns_timeout_retry dns_truncated_answer tcp_abort 
+    tcp_ack_every_second_segment tcp_active_open tcp_close_active tcp_close_passive 
+    tcp_connect_refused tcp_data_both_ways tcp_delayed_ack_bound tcp_fast_retransmit tcp_half_open 
+    tcp_out_of_order tcp_out_of_order_queue tcp_passive_open tcp_passive_syn_rcvd 
+    tcp_peer_mss_respected tcp_retransmit_backoff tcp_retransmit_warm tcp_rst_handling tcp_seq_wraparound 
+    tcp_simultaneous_close tcp_syn_retransmit tcp_time_wait tcp_window_scaling_absent 
+    tcp_zero_window_probe 
+
+== Not part of the deliverable: throw-away scratch_stack (a local scratch build, NOT committed)
+  A ~600-line stack with ARP-reply, DHCP, DNS and TCP written only to execute the DHCP/DNS/TCP scripts
+  end to end and shake out script bugs: 58 PASS, 14 FAIL, 13 SKIP, 2 INFO (re-run 2026-12-23 night with 87 scripts: tcp_retransmit_warm passes, bad_tcp_synfin is INFO
+  "held", the 14 FAILs are the same).  The 14 FAILs
+  are all explained: 9 ICMP/IPv4 scripts (scratch has no ICMP), 5 memory-bound scripts (its memory_in_use() reports
+  sizeof(state) = 280 KB > the 256 KB limit the scripts declare) and none in a DNS/DHCP/TCP behaviour script.
+  Its give-up times printed as INFO: 511 s for data (cold and warm) and for a SYN.
+  Five hand-made mutations of it (no RTO back-off, DNS id not checked, DHCP renew broadcast, RST accepted
+  at any sequence, ACK number not checked in SYN-RECEIVED) were each caught by the intended script(s) -- re-checked on
+  2026-12-23 with the changed scripts (sed edits of the scratch source, new failures against the unmutated run):
+    no RTO back-off            -> tcp_retransmit_backoff, tcp_syn_retransmit (and tcp_zero_window_probe)
+    DNS id not checked         -> dns_spoof_resistance
+    DHCP renew sent broadcast  -> dhcp_renew_t1, dhcp_rebind_t2
+    RST accepted at any seq.   -> tcp_rst_handling
+    ACK not checked in SYN_RCVD-> tcp_passive_syn_rcvd
+  and a sixth, new one: give up after 5 retransmissions instead of 8 -> tcp_retransmit_backoff and tcp_syn_retransmit fail the
+  new R2 lower limits ("unexpected event (error|reset|closed)").  A stack that sends from the offered DHCP address before
+  binding is caught by the `expect_none ip src=` line of lib/dhcp_bind.nci (primitive checked on toy_stack with its own address).
+  This shows the scripts are executable and discriminating; it is NOT a conformance claim for any stack.
+
+== Reproduce
+  cd tests/netconf
+  make check                                    # runner self-test + syntax/key check of all 87 scripts
+  make PLUGIN=plugins/null_stack.c run          # expect exit status 1, 0 PASS / 31 FAIL / 55 SKIP / 1 INFO
+  make PLUGIN=plugins/toy_stack.c run           # expect exit status 1, 35 PASS / 13 FAIL / 38 SKIP / 1 INFO
+  make PLUGIN=plugins/toy_stack.c SAN=1 run     # same numbers, no sanitizer output

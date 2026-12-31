@@ -1,0 +1,37 @@
+# SCRIPT    bad_ip_options
+# PURPOSE   IP options that run past the header or lie about their length: type with no length byte,
+#           length 0 (an endless loop in a naive parser), length 1, length larger than the options area,
+#           record-route with pointer beyond its length, a 40-byte options area of 0x83 bytes, options of
+#           NOPs only, End-of-options in the middle (a few of these are legal and may be answered).
+#           Carried by echo, UDP and TCP.  Survive; no
+#           memory growth; stack alive.
+# RFC       791 3.1 (options), 1122 3.2.1.8
+# MILESTONE M4
+# MEMORY    growth bound 2048 bytes
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+start
+app mem_baseline
+send icmp type=echo ipopts=83
+send icmp type=echo ipopts=8300
+send icmp type=echo ipopts=830000
+send icmp type=echo ipopts=8301
+send icmp type=echo ipopts=83FF
+send icmp type=echo ipopts=07FF0400
+send icmp type=echo ipopts=0703FF00
+send icmp type=echo ipopts=070B0400000000000000
+send icmp type=echo ipopts=0100010001000100
+send icmp type=echo ipopts=00FFFFFF
+send icmp type=echo ipopts=83838383838383838383838383838383838383838383838383838383838383838383838383838383
+send icmp type=echo ipopts=01010101010101010101010101010101010101010101010101010101010101010101010101010101
+send udp dport=7 data="x" ipopts=8300
+send udp dport=7 data="x" ipopts=83FF
+send tcp sport=1 dport=2 flags=S ipopts=8300
+send tcp sport=1 dport=2 flags=S ipopts=0703FF00
+# some of the options above are legal (NOP runs, EOL first) and may be answered: nothing is asserted about replies
+flush
+app mem_check max_growth=2048
+include lib/alive.nci

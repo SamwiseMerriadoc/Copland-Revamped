@@ -69,7 +69,7 @@ static void make_font(ch_buf *f, int composite_of, int uni_gid, int italic)
     u16(&t[0], 3), u16(&t[0], 1), ch_buf_u32(&t[0], 282);
     u16(&t[0], 0), u16(&t[0], 262), u16(&t[0], 0);
     for (int i = 0; i < 256; i++)
-        ch_buf_u8(&t[0], i == '0' ? 1 : i == 0xDB ? 2 : 0);
+        ch_buf_u8(&t[0], (uint8_t)(i == '0' ? 1 : i == 0xDB ? 2 : 0));
     u16(&t[0], 4), u16(&t[0], 40), u16(&t[0], 0), u16(&t[0], 6), u16(&t[0], 4), u16(&t[0], 1), u16(&t[0], 2);
     u16(&t[0], '0'), u16(&t[0], 0xA4), u16(&t[0], 0xFFFF), u16(&t[0], 0);
     u16(&t[0], '0'), u16(&t[0], 0xA4), u16(&t[0], 0xFFFF);

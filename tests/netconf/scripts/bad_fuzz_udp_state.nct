@@ -1,0 +1,26 @@
+# SCRIPT    bad_fuzz_udp_state
+# PURPOSE   Fuzzing with application state: UDP socket bound to port 7000 and a held-back ARP resolution
+#           (datagram queued for an unanswered neighbour) while 100,000 mutated frames (seed 4, aimed at
+#           UDP port 7000) arrive.  Same survival, validity and memory rules as bad_fuzz_mutate; the
+#           socket still works afterwards.
+# RFC       1122 1.2.2; no RFC fixes the exact reaction
+# MILESTONE M4
+# MEMORY    growth bound 65536 bytes
+# NEEDS     udp_open, udp_sendto, udp_recv
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+require ops=udp_open,udp_sendto,udp_recv
+config mem=262144
+start
+app udp_open name=U port=7000
+app udp_sendto name=U ip=192.168.1.77 port=9 data="held"
+app mem_baseline
+fuzz seed=4 count=100000 mode=mixed udp_port=7000 max_growth=65536
+app mem_check max_growth=65536
+app udp_recv name=U drain=1
+send udp sport=4001 dport=7000 data="still-works"
+app udp_recv name=U data="still-works" from_port=4001
+include lib/alive.nci

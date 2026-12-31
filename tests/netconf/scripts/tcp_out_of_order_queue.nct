@@ -1,0 +1,18 @@
+# SCRIPT    tcp_out_of_order_queue
+# PURPOSE   OPTIONAL quality check: a stack that keeps out-of-order data acknowledges it cumulatively
+#           the moment the gap is filled (ack jumps by 10 after the 5 missing bytes arrive) without
+#           needing the early segment to be sent again.
+# RFC       1122 4.2.2.20 ("a TCP SHOULD be capable of queueing out-of-order segments")
+# MILESTONE M3 (optional: a failure is reported as SKIP)
+# NEEDS     tcp_connect, tcp_recv
+optional reason="RFC 1122 4.2.2.20 SHOULD queue out-of-order segments"
+require ops=tcp_connect,tcp_recv,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv+5 ack=$snd flags=A win=8192 data="WORLD"
+expect tcp flags=A ack=$rcv within=50
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=8192 data="HELLO"
+expect tcp flags=A ack=$rcv+10 within=600
+app tcp_recv name=C data="HELLOWORLD"

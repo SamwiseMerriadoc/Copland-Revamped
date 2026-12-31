@@ -1,0 +1,31 @@
+# SCRIPT    tcp_syn_retransmit
+# PURPOSE   An unanswered SYN is retransmitted with the same ISN, first after 0.5-4 s, then with
+#           growing intervals; the attempt is not abandoned before 180 s have passed since the first SYN.
+#           There is NO upper limit: the real give-up time is only reported (INFO line), never judged.
+# RFC       1122 4.2.3.5: "R2 for a SYN segment MUST be set large enough to provide retransmission of the
+#           segment for at least 3 minutes"; no upper limit.
+#           6298 5.5: every expiry of the retransmission timer doubles the RTO (so each interval is longer
+#           than the previous one); 6298 2.1 / 5.7 (RTO of the SYN, initial 1 s, SHOULD 3 s after a SYN timeout).
+# MILESTONE M3
+# POLICY    First SYN retransmission accepted between 0.5 s and 4 s (RFC 6298 2.1: 1 s).  The 3 minutes are the
+#           RFC's; an earlier version of this script only demanded 60 s and an upper limit of 15 min (both dropped).
+# NEEDS     tcp_connect, poll_event
+require ops=tcp_connect,poll_event
+clock step=10
+arp_auto on
+start
+set tsend=$now
+app tcp_connect name=C ip=192.168.1.2 port=80
+expect tcp flags=S dport=80 seq=@iss within=100
+expect tcp flags=S dport=80 seq=$iss delta=500..4000
+expect tcp flags=S dport=80 seq=$iss delta=>prev
+expect tcp flags=S dport=80 seq=$iss delta=>prev
+# RFC 1122 4.2.3.5: SYN retransmission continues for at least 180 s (time left = tsend + 180 s - now)
+# a stack with a 500 ms timer tick (lwIP) must be ticked clearly finer than that, or its timers run late
+clock step=50
+app expect_no_event type=error|reset|closed for=$tsend+180000-$now
+# R2 has no upper limit: measure when the stack gives up (up to 24 h of virtual time) and report it
+app wait_event type=error|closed within=24h var=giveup
+set total=$now-$tsend
+info text="give-up: the connection attempt failed after (counted from the first SYN)" ms=$total when=$giveup
+info text="give-up: NO failure reported within 24 h of virtual time after the 180 s window; ran for" ms=$total whenzero=$giveup

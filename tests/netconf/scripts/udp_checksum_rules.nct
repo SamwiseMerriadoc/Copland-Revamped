@@ -1,0 +1,26 @@
+# SCRIPT    udp_checksum_rules
+# PURPOSE   Checksum 0 (= "not computed") is accepted; a wrong non-zero checksum causes the
+#           datagram to be discarded silently (no delivery, no ICMP); a correct checksum
+#           of 0xFFFF (the transmitted form of a computed 0) is not needed to test here.
+# RFC       768 ("If the computed checksum is zero, it is transmitted as all ones"; "an all
+#           zero transmitted checksum value means that the transmitter generated no checksum"),
+#           1122 4.1.3.4 (MUST discard bad checksums, MUST accept datagrams without)
+# MILESTONE M1
+# NEEDS     udp_open, udp_recv
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 768 (Checksum: all zero = none computed) and RFC 1122 4.1.3.4: a datagram with a non-zero, invalid checksum
+#            MUST be silently discarded; one with checksum 0 is accepted.
+require ops=udp_open,udp_recv
+start
+app udp_open name=U port=7000
+send udp sport=4321 dport=7000 data="zero" csum=0
+app udp_recv name=U data="zero"
+send udp sport=4321 dport=7000 data="bad1" csum=bad
+send udp sport=4321 dport=7000 data="bad2" csum=1
+app udp_recv name=U none=1
+expect_none eth for=100
+send udp sport=4321 dport=7000 data="good"
+app udp_recv name=U data="good"

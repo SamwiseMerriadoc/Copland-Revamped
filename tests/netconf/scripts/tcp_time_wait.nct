@@ -1,0 +1,33 @@
+# SCRIPT    tcp_time_wait
+# PURPOSE   After we close first the connection lingers in TIME-WAIT: a retransmitted peer FIN is ACKed
+#           again 1 s and 30 s later (never answered with RST); after ten minutes the state is gone (a
+#           stray segment draws RST) and memory use returned to its starting level (bound 512 bytes).
+# RFC       793 3.5 (TIME-WAIT, 2 MSL), 1122 4.2.2.13
+# MILESTONE M3
+# POLICY    Lower bound 30 s, upper bound 10 min for TIME-WAIT; RFC 793 says 2 x MSL (4 min); the memory
+#           bound of 512 bytes is arbitrary.
+# NEEDS     tcp_connect, tcp_close, memory_in_use
+require ops=tcp_connect,tcp_close,poll_event
+clock step=100
+arp_auto on
+start
+app mem_baseline
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+app tcp_close name=C
+expect tcp flags=FA seq=$snd ack=$rcv within=100
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+1 flags=A win=8192
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+1 flags=FA win=8192
+expect tcp flags=A seq=$snd+1 ack=$rcv+1 within=100
+advance 1s
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+1 flags=FA win=8192
+expect tcp flags=A seq=$snd+1 ack=$rcv+1 within=100
+advance 29s
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+1 flags=FA win=8192
+expect tcp flags=A seq=$snd+1 ack=$rcv+1 within=100
+expect_none tcp flags=R
+advance 10m
+flush
+send tcp sport=$pport dport=$cport seq=$rcv+1 ack=$snd+1 flags=A win=8192 data="late"
+expect tcp flags=R sport=$cport dport=$pport seq=$snd+1 within=100
+app mem_check max_growth=512

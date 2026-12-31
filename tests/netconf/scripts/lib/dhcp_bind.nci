@@ -1,0 +1,13 @@
+# Library: complete a DHCP exchange (DISCOVER, OFFER, REQUEST, ACK) for 192.168.1.50/24.
+# In : bind_lease (seconds), bind_t1, bind_t2 (seconds)      Out: xid, address assumed; t0 = time of the ACK
+expect dhcp msgtype=DISCOVER xid=@xid within=11s
+send dhcp type=OFFER xid=$xid yiaddr=192.168.1.50 lease=$bind_lease t1=$bind_t1 t2=$bind_t2 mask=255.255.255.0 router=192.168.1.1 dnssrv=192.168.1.1
+expect dhcp msgtype=REQUEST xid=$xid reqip=192.168.1.50 serverid=192.168.1.1 within=5s
+send dhcp type=ACK xid=$xid yiaddr=192.168.1.50 lease=$bind_lease t1=$bind_t1 t2=$bind_t2 mask=255.255.255.0 router=192.168.1.1 dnssrv=192.168.1.1
+set t0=$now
+app expect_ip ip=192.168.1.50 within=30s
+set tbound=$now
+expect_none ip src=192.168.1.50 for=1
+expect_none arp op=request spa=192.168.1.50 tpa!=192.168.1.50 for=1
+assume ip=192.168.1.50 mask=255.255.255.0
+flush

@@ -5871,6 +5871,56 @@ static void case_alcnt_real_ok(void)
     g_hook_returned = 1;
 }
 
+/* ------------------------------------------------------------------ ethernet_pci_reopen (F-80, EthernetPCIBuiltIn InitStreamModule) */
+static const uint32_t ethpci_at[] = {
+    0x00000108u, 0x0000010Cu, 0x00000110u, 0x00000114u,
+    0x00000118u, 0x0000011Cu, 0x00000120u, 0x00000124u,
+    0x00000128u, 0x0000012Cu, 0x00000130u, 0x00000134u,
+    0x00000138u, 0x0000013Cu,
+};
+static const uint32_t ethpci_before[] = {
+    0x9421FFC0u, 0x90610058u, 0x38600001u, 0x98610038u,
+    0x38820080u, 0x80A40000u, 0x28050000u, 0x4082000Cu,
+    0x38C00000u, 0x98C10038u, 0x88610038u, 0x38210040u,
+    0x4E800020u, 0x00000000u,
+};
+static const uint32_t ethpci_after[] = {
+    0x7C0802A6u, 0x90010008u, 0x9421FFC0u, 0x80A20080u,
+    0x28050000u, 0x4082000Cu, 0x4BFFFEE1u, 0x80A20080u,
+    0x3085FFFFu, 0x7C642910u, 0x38210040u, 0x80010008u,
+    0x7C0803A6u, 0x4E800020u,
+};
+static const b11_op b11_ethpci = { ethpci_at, ethpci_before, ethpci_after, sizeof ethpci_at / sizeof ethpci_at[0],
+    ch_stage4b_test_ethernet_pci_reopen_patch };
+
+static void case_ethpci_wrong_hash(void) { once_refused(&b11_ethpci, 0, 1); }
+static void case_ethpci_wrong_context(void) { once_refused(&b11_ethpci, 7, 0); }
+static void case_ethpci_wrong_first(void) { once_refused(&b11_ethpci, 1, 0); }
+static void case_ethpci_wrong_last(void) { once_refused(&b11_ethpci, 14, 0); }
+static void case_ethpci_wrong_result(void) { once_refused(&b11_ethpci, 0, 0); }
+static void case_ethpci_twice(void) { once_twice(&b11_ethpci); }
+static void case_ethpci_patch_ok(void) { b11_patch_ok(&b11_ethpci); }
+
+/* the real driver file (data fork, 56080 bytes) of the 7500 disk and the result the project's own tool made of it */
+static void case_ethpci_real_ok(void)
+{
+    ch_buf b, r;
+
+    if (!fbb20_read_pair("ethpci_real_ok", "/build/f80/EthernetPCIBuiltIn_in.data", "/build/f80/EthernetPCIBuiltIn_out.data", &b, &r))
+        return;
+    ch_stage4b_test_ethernet_pci_reopen_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "ethpci_real_ok: not the bytes of the reference\n");
+        exit(2);
+    }
+    ch_stage4b_test_ethernet_pci_reopen_patch(&b, NULL, NULL);
+    if (b.len != r.len || memcmp(b.p, r.p, b.len) != 0) {
+        fprintf(stderr, "ethpci_real_ok: the second run changed the driver\n");
+        exit(2);
+    }
+    g_hook_returned = 1;
+}
+
 /* ------------------------------------------------------------------ lists_missing_cell_length (F-67) */
 static const uint32_t celllen_at[] = { 0x000022F4u, 0x00002360u, 0x00002364u, 0x00002368u, 0x0000236Cu };
 static const uint32_t celllen_before[] = { 0x4800006Cu, 0x8061006Cu, 0x38800000u, 0xB0830000u, 0x38210050u };
@@ -6165,6 +6215,171 @@ static void case_stclose_real_ok(void)
     free(code);
     g_hook_returned = 1;
 }
+
+/* ------------------------------------------------------------------ opentransport_configurator_name
+ * Synthetic forks of the real length (630782): zeros, with the Apple name at 18488. The pins are those of the
+ * synthetic bytes (the *_override parameters); the real pins need the real library. The volume cases use a small
+ * synthetic catalog (paths and one catalog buffer with the file type at rec + 4). */
+#define ON_LEN 630782u
+#define ON_AT 18488u
+
+static const uint8_t on_apple[24] = { 'O', 'T', 'A', 'T', 'a', 'l', 'k', 'C', 'o', 'n', 'f', 'i',
+                                      'g', 'u', 'r', 'a', 't', 'o', 'r', 'L', 'i', 'b', 0, 0 };
+static const uint8_t on_net[24] = { 'O', 'T', 'N', 'e', 't', 'C', 'o', 'n', 'f', 'i', 'g', 'u',
+                                    'r', 'a', 't', 'o', 'r', 'L', 'i', 'b', 0, 0, 0, 0 };
+
+/* name: the 24 bytes at ON_AT */
+static void on_fork(ch_buf *b, size_t len, const uint8_t name[24])
+{
+    size_t i;
+
+    ch_buf_init(b);
+    ch_buf_zero(b, len);
+    for (i = 0; i < len; i++)
+        b->p[i] = (uint8_t)(i * 7u + 3u); /* not all zero: a patch that clears more than 20 bytes shows */
+    if (len >= ON_AT + 24)
+        memcpy(b->p + ON_AT, name, 24);
+}
+
+static void on_pins(const uint8_t in_name[24], char sha_in[65], char sha_out[65])
+{
+    ch_buf b;
+
+    on_fork(&b, ON_LEN, in_name);
+    ch_sha256_hex(b.p, b.len, sha_in);
+    memcpy(b.p + ON_AT, on_net, 24);
+    ch_sha256_hex(b.p, b.len, sha_out);
+    ch_buf_free(&b);
+}
+
+static void case_otname_wrong_size(void)
+{
+    ch_buf b;
+
+    on_fork(&b, ON_LEN - 1u, on_apple);
+    ch_stage4b_test_configurator_name_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_otname_wrong_hash(void)
+{
+    ch_buf b;
+
+    on_fork(&b, ON_LEN, on_apple); /* a synthetic fork is not the F-78 output */
+    ch_stage4b_test_configurator_name_patch(&b, NULL, NULL);
+    g_hook_returned = 1;
+}
+
+static void case_otname_wrong_name(void)
+{
+    static const uint8_t other[24] = { 'O', 'T', 'X', 'T', 'a', 'l', 'k', 'C', 'o', 'n', 'f', 'i',
+                                       'g', 'u', 'r', 'a', 't', 'o', 'r', 'L', 'i', 'b', 0, 0 };
+    ch_buf b;
+    char sha_in[65], sha_out[65];
+
+    on_pins(other, sha_in, sha_out); /* the input pin passes, so the name check is what refuses */
+    on_fork(&b, ON_LEN, other);
+    ch_stage4b_test_configurator_name_patch(&b, sha_in, sha_out);
+    g_hook_returned = 1;
+}
+
+static void case_otname_wrong_result(void)
+{
+    ch_buf b;
+    char sha_in[65], sha_out[65];
+
+    on_pins(on_apple, sha_in, sha_out);
+    sha_out[0] = sha_out[0] == '0' ? '1' : '0';
+    on_fork(&b, ON_LEN, on_apple);
+    ch_stage4b_test_configurator_name_patch(&b, sha_in, sha_out);
+    g_hook_returned = 1;
+}
+
+/* exactly 20 bytes change (18490..18509), the 24 byte window is the new name, the length stays; a second run: no change */
+static void case_otname_patch_ok(void)
+{
+    ch_buf b, ref;
+    char sha_in[65], sha_out[65];
+    size_t i, changed = 0;
+    int run;
+
+    on_pins(on_apple, sha_in, sha_out);
+    on_fork(&b, ON_LEN, on_apple);
+    on_fork(&ref, ON_LEN, on_apple);
+    ch_stage4b_test_configurator_name_patch(&b, sha_in, sha_out);
+    if (b.len != ON_LEN) {
+        fprintf(stderr, "otname: the length changed\n");
+        exit(2);
+    }
+    for (i = 0; i < b.len; i++) {
+        if (b.p[i] != ref.p[i]) {
+            changed++;
+            if (i < 18490u || i > 18509u) {
+                fprintf(stderr, "otname: byte %lu changed, outside 18490..18509\n", (unsigned long)i);
+                exit(2);
+            }
+        }
+    }
+    if (changed != 20u || memcmp(b.p + ON_AT, on_net, 24) != 0) {
+        fprintf(stderr, "otname: %lu bytes changed (20 expected) or the window is not the new name\n",
+                (unsigned long)changed);
+        exit(2);
+    }
+    memcpy(ref.p, b.p, b.len);
+    for (run = 0; run < 2; run++) { /* the second run on the result: accepted, no change */
+        ch_stage4b_test_configurator_name_patch(&b, sha_in, sha_out);
+        if (b.len != ON_LEN || memcmp(b.p, ref.p, b.len) != 0) {
+            fprintf(stderr, "otname: a run on the patched fork changed it\n");
+            exit(2);
+        }
+    }
+    g_hook_returned = 1;
+}
+
+/* the synthetic catalog: the library, and (mode) the configurator: 0 shlb, 1 absent, 2 type 'APPL', 3 twice */
+static void on_volume(int lib, int mode)
+{
+    static char p_lib[] = "Vol:Mac OS Folder:System Libraries:OpenTransportLib";
+    static char p_cfg[] = "Vol:Mac OS Folder:System Libraries:OTNetConfiguratorLib";
+    static char p_cfg2[] = "Vol2:Mac OS Folder:System Libraries:OTNetConfiguratorLib";
+    ch_hfs_file f[3];
+    ch_buf ct;
+    size_t n = 0;
+
+    memset(f, 0, sizeof f);
+    ch_buf_init(&ct);
+    ch_buf_zero(&ct, 2048);
+    if (lib) {
+        f[n].path = p_lib;
+        f[n].leaf_node = 0;
+        f[n].data_off = 100;
+        memcpy(ct.p + 100 + 4, "shlb", 4);
+        n++;
+    }
+    if (mode != 1) {
+        f[n].path = p_cfg;
+        f[n].leaf_node = 1;
+        f[n].data_off = 100;
+        memcpy(ct.p + 512 + 100 + 4, mode == 2 ? "APPL" : "shlb", 4);
+        n++;
+    }
+    if (mode == 3) {
+        f[n].path = p_cfg2;
+        f[n].leaf_node = 1;
+        f[n].data_off = 200;
+        memcpy(ct.p + 512 + 200 + 4, "shlb", 4);
+        n++;
+    }
+    ch_stage4b_test_configurator_name_volume(f, n, &ct);
+    ch_buf_free(&ct);
+    g_hook_returned = 1;
+}
+
+static void case_otname_no_library(void) { on_volume(0, 0); }
+static void case_otname_no_configurator(void) { on_volume(1, 1); }
+static void case_otname_configurator_type(void) { on_volume(1, 2); }
+static void case_otname_configurator_twice(void) { on_volume(1, 3); }
+static void case_otname_volume_ok(void) { on_volume(1, 0); }
 
 /* ------------------------------------------------------------------ request checks in three system servers:
  * inputdevices_getdata_check, filemanagercore_newstore_check, hfsfs_supports_request_bound. The words here are
@@ -14201,6 +14416,63 @@ static void case_sdpanelinst_twice(void) { startup_panel_run(SDP_TWICE); }
 static void case_sdpanelinst_wrong_pef(void) { startup_panel_run(SDP_WRONG_PEF); }
 static void case_sdpanelinst_no_library(void) { startup_panel_run(SDP_NO_LIBRARY); }
 
+/* ------------------------------------------------------------------ tcpip_panel_install (the last operation of the
+ * network group; here alone, on the B2 source disk after the placeholders, without the icons: the made-up volume of
+ * test_goldenpatch_network_install.c covers the state with the icons): "TCP/IP" is our program, the disk is clean by hfscheck. */
+enum { TCP_OK, TCP_TWICE, TCP_WRONG_PEF };
+
+static void tcpip_panel_run(int mode)
+{
+    static ch_buf img;
+    static ch_hfs v;
+    ch_stage4b_inputs in;
+    char path[4096];
+    ch_buf ct, pef, data;
+    ch_hfs_file *files = NULL;
+    const ch_hfs_file *f;
+    size_t n_files;
+
+    snprintf(path, sizeof path, "%s%s", GOLDENPATCH_SOURCE_ROOT, INSTALL_ASSET);
+    ch_hfs_open(path, &v);
+    if (ch_read_file(path, &img) != 0)
+        ch_die("cannot read %s", path);
+    memset(&in, 0, sizeof in);
+    in.system_dir = OWN_DIR;
+    ch_stage4b_test_run_op("placeholder_panels_install", &img, &v, &in);
+    if (mode == TCP_WRONG_PEF)
+        in.system_dir = bad_dir("TCPIPPanel.pef");
+    ch_stage4b_test_run_op("tcpip_panel_install", &img, &v, &in);
+    if (mode == TCP_TWICE)
+        ch_stage4b_test_run_op("tcpip_panel_install", &img, &v, &in);
+
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(&v, &img, v.ct_exts, v.ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    f = ch_hfs_find(files, n_files, ":" PL_PANELS "TCP/IP");
+    ch_buf_init(&pef);
+    ch_buf_init(&data);
+    if (ch_read_file(OWN_DIR "/TCPIPPanel.pef", &pef) != 0 || f == NULL)
+        ch_die("no panel");
+    ch_hfs_read_fork_buf(&v, &img, f->d_exts, f->d_lg_len, &data);
+    if (data.len != pef.len || memcmp(data.p, pef.p, pef.len) != 0 || f->r_lg_len == 0) {
+        fprintf(stderr, "tcpip_panel_install: the panel is not as it should be\n");
+        return;
+    }
+    char check[sizeof GOLDENPATCH_TEST_HFSCHECK + 80];
+    snprintf(check, sizeof check, "\"%s\" gp_tcpip_panel.img", GOLDENPATCH_TEST_HFSCHECK);
+    if (ch_write_file("gp_tcpip_panel.img", img.p, img.len) != 0)
+        ch_die("cannot write the disk for hfscheck");
+    if (system(check) != 0) {
+        fprintf(stderr, "tcpip_panel_install: hfscheck does not find the disk clean\n");
+        return;
+    }
+    remove("gp_tcpip_panel.img");
+    g_hook_returned = 1;
+}
+static void case_tcpipinst_ok(void) { tcpip_panel_run(TCP_OK); }
+static void case_tcpipinst_twice(void) { tcpip_panel_run(TCP_TWICE); }
+static void case_tcpipinst_wrong_pef(void) { tcpip_panel_run(TCP_WRONG_PEF); }
+
 static void case_startinst_ok(void) { start_install_run(SL_OK); }
 static void case_startinst_twice(void) { start_install_run(SL_TWICE); }
 static void case_startinst_wrong_pef(void) { start_install_run(SL_WRONG_PEF); }
@@ -21452,6 +21724,16 @@ static const tc_case g_cases[] = {
     { "stclose_patch_ok", 0, NULL, case_stclose_patch_ok },
     { "stclose_window_ok", 0, NULL, case_stclose_window_ok },
     { "stclose_real_ok", 0, NULL, case_stclose_real_ok },
+    { "otname_wrong_size", 1, "has 630781 bytes", case_otname_wrong_size },
+    { "otname_wrong_hash", 1, "refusing the configurator name patch", case_otname_wrong_hash },
+    { "otname_wrong_name", 1, "unexpected OpenTransportLib bytes at 18488", case_otname_wrong_name },
+    { "otname_wrong_result", 1, "not the expected bytes", case_otname_wrong_result },
+    { "otname_no_library", 1, "Expected 1 HFS file ending in ':System Libraries:OpenTransportLib'", case_otname_no_library },
+    { "otname_no_configurator", 1, "OTNetConfiguratorLib is not installed (found 0)", case_otname_no_configurator },
+    { "otname_configurator_type", 1, "is not a file of type shlb", case_otname_configurator_type },
+    { "otname_configurator_twice", 1, "is not installed (found 2)", case_otname_configurator_twice },
+    { "otname_patch_ok", 0, NULL, case_otname_patch_ok },
+    { "otname_volume_ok", 0, NULL, case_otname_volume_ok },
     { "lastclick_wrong_hash", 1, "refusing the LLastClick glue patch", case_lastclick_wrong_hash },
     { "lastclick_wrong_context", 1, "unexpected Lists bytes at code+0x7b4c", case_lastclick_wrong_context },
     { "lastclick_wrong_word", 1, "unexpected Lists bytes at code+0x7b6c", case_lastclick_wrong_word },
@@ -21528,6 +21810,14 @@ static const tc_case g_cases[] = {
     { "compmoved_real_ok", 0, NULL, case_compmoved_real_ok },
     { "compinst_twice", 0, NULL, case_compinst_twice },
     { "compinst_patch_ok", 0, NULL, case_compinst_patch_ok },
+    { "ethpci_wrong_hash", 1, "refusing the Ethernet driver reopen patch", case_ethpci_wrong_hash },
+    { "ethpci_wrong_context", 1, "unexpected EthernetPCIBuiltIn bytes at code+0x120", case_ethpci_wrong_context },
+    { "ethpci_wrong_first", 1, "unexpected EthernetPCIBuiltIn bytes at code+0x108", case_ethpci_wrong_first },
+    { "ethpci_wrong_last", 1, "unexpected EthernetPCIBuiltIn bytes at code+0x13c", case_ethpci_wrong_last },
+    { "ethpci_wrong_result", 1, "not the expected bytes", case_ethpci_wrong_result },
+    { "ethpci_twice", 0, NULL, case_ethpci_twice },
+    { "ethpci_patch_ok", 0, NULL, case_ethpci_patch_ok },
+    { "ethpci_real_ok", 0, NULL, case_ethpci_real_ok },
     { "complist_wrong_hash", 1, "refusing the component connection list patch", case_complist_wrong_hash },
     { "complist_wrong_context", 1, "unexpected Components bytes at code+0x232c", case_complist_wrong_context },
     { "complist_wrong_first", 1, "unexpected Components bytes at code+0x2338", case_complist_wrong_first },
@@ -21889,6 +22179,9 @@ static const tc_case g_cases[] = {
     { "sdpanelinst_twice", 1, "is not the placeholder panel", case_sdpanelinst_twice },
     { "sdpanelinst_wrong_pef", 1, "does not match its pinned hash", case_sdpanelinst_wrong_pef },
     { "sdpanelinst_no_library", 1, "is not the project's library", case_sdpanelinst_no_library },
+    { "tcpipinst_ok", 0, NULL, case_tcpipinst_ok },
+    { "tcpipinst_twice", 1, "is not the placeholder panel", case_tcpipinst_twice },
+    { "tcpipinst_wrong_pef", 1, "does not match its pinned hash", case_tcpipinst_wrong_pef },
     { "startinst_ok", 0, NULL, case_startinst_ok },
     { "startinst_twice", 1, "is not the D11E4 original", case_startinst_twice },
     { "startinst_wrong_pef", 1, "does not match its pinned hash", case_startinst_wrong_pef },

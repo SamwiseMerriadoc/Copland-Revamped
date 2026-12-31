@@ -1,0 +1,14 @@
+# SCRIPT    tcp_delayed_ack_bound
+# PURPOSE   A single small data segment is acknowledged, but never later than 500 ms after its arrival
+#           (the delayed-ACK limit); the ACK carries the right numbers and no data.
+# RFC       1122 4.2.3.2 ("delay MUST be less than 0.5 seconds"), 5681 4.2
+# MILESTONE M3
+# NEEDS     tcp_connect
+require ops=tcp_connect,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=PA win=8192 data="12345"
+expect tcp flags=A sport=$cport dport=$pport seq=$snd ack=$rcv+5 len=0 within=500
+expect_none tcp for=2s

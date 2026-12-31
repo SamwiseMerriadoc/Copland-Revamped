@@ -56,6 +56,44 @@ if(COPLAND_BUILD_TESTS)
         tests/unit/test_local_diag_host.c
     )
     target_link_libraries(test_local_diag_host PRIVATE copland_local_diag)
+    # The net_* tests run sh, make, cc and unshare: POSIX only, like the other sh-based tests (not registered on Windows).
+    if(NOT WIN32)
+        # Round 8/9 host tests of the Open Transport module, the DLPI client, the TCP/UDP partner and the join (all C99, no network: the last two run in `unshare -rn` and are skipped, exit 77, where that is not allowed)
+        add_test(NAME net_otmod_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/otmod check")
+        add_test(NAME net_ethlink_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/ethlink check")
+        add_test(NAME net_dlpi_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/dlpi check")
+        add_test(NAME net_inet_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/inet check")
+        add_test(NAME net_partner_selftest COMMAND sh -c "unshare -rn true 2>/dev/null || exit 77; make -C ${CMAKE_SOURCE_DIR}/tests/net/stack partner")
+        add_test(NAME net_join_host COMMAND sh -c "unshare -rn true 2>/dev/null || exit 77; make -C ${CMAKE_SOURCE_DIR}/tests/net/stack join")
+        set_tests_properties(net_partner_selftest net_join_host PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+        # The network files goldenpatch installs are the shipping builds (2026-12-26): no debugger text in the stored files
+        # (always checked), nor in the built ones (exit 77 = SKIPPED, said loudly, where they are not built), and the text of
+        # THIRD_PARTY_NOTICES.md is the notice file's.
+        add_test(NAME net_shipping_pefs_stored COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_shipping_pefs.sh --stored ${CMAKE_SOURCE_DIR})
+        add_test(NAME net_shipping_pefs_built COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_shipping_pefs.sh --built ${CMAKE_SOURCE_DIR})
+        # the stored Shut Down Helper holds the step that asks the network holder to quit last (quit_holder): found by the creator 'TCPh' as an immediate pair in the code, not by a debug string
+        add_test(NAME net_shutdown_helper_holder COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_shutdown_helper_holder.sh ${CMAKE_SOURCE_DIR})
+        # the result reporting of the network test programs is in no shipping file or source, and the pinned network PEFs are unchanged
+        add_test(NAME net_no_nr_report_in_shipping COMMAND sh -c "sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_no_nr_report_in_shipping.sh --self-test && sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_no_nr_report_in_shipping.sh ${CMAKE_SOURCE_DIR}")
+        add_test(NAME net_third_party_notices COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_shipping_pefs.sh --notices ${CMAKE_SOURCE_DIR})
+        # The notice text names every copyright line and licence wording of the lwIP files that go into the build: against the stored
+        # list (config/notices/lwip_used_files.txt) always; the list against the .d files of `make net-ship` where they are there (77 = SKIPPED, loud).
+        add_test(NAME net_lwip_notice_stored COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_lwip_notice.sh --stored ${CMAKE_SOURCE_DIR})
+        add_test(NAME net_lwip_notice_built COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_lwip_notice.sh --built ${CMAKE_SOURCE_DIR})
+        set_tests_properties(net_shipping_pefs_built net_lwip_notice_built PROPERTIES SKIP_RETURN_CODE 77)
+        # tests/net/stack builds into one build directory: the stack, partner and join tests must not compile there at the same time (ctest -j)
+        add_test(NAME net_stack_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/stack run")
+        add_test(NAME net_tpi_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/tpi run")
+        add_test(NAME net_panel_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/panel check")
+        add_test(NAME net_drvpatch_host COMMAND sh -c "make -C ${CMAKE_SOURCE_DIR}/tests/net/drvpatch check")
+        set_tests_properties(net_partner_selftest net_join_host net_stack_host PROPERTIES RESOURCE_LOCK net_stack_build)
+        set_tests_properties(net_stack_host net_tpi_host net_panel_host net_drvpatch_host PROPERTIES TIMEOUT 900)
+        foreach(wire_check holder_events holder_tvect nolog)
+            add_test(NAME net_wire_${wire_check} COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_${wire_check}.sh ${CMAKE_SOURCE_DIR})
+        endforeach()
+        set_tests_properties(net_otmod_host net_dlpi_host net_inet_host PROPERTIES TIMEOUT 900)
+        add_test(NAME net_wire_source_af_unix_only COMMAND sh ${CMAKE_SOURCE_DIR}/tests/net/wire/check_source.sh ${CMAKE_SOURCE_DIR})
+    endif()
     add_test(NAME unit_local_diag_host COMMAND test_local_diag_host)
 
     add_executable(test_b2s_drivers_host
@@ -497,6 +535,12 @@ if(COPLAND_BUILD_TESTS)
     add_test(NAME unit_paging_limit_host COMMAND test_paging_limit_host)
     add_executable(test_menu_clock_host tests/unit/test_menu_clock_host.c)
     add_test(NAME unit_menu_clock_host COMMAND test_menu_clock_host)
+    # Power cut: every prefix of every TCP/IP Preferences file tc_format writes (and of the Shut Down files) means the full file or off.
+    add_executable(test_tcpip_prefix_host tests/unit/test_tcpip_prefix_host.c)
+    add_test(NAME unit_tcpip_prefix_host COMMAND test_tcpip_prefix_host)
+    # Power cut, second half: the new text followed by the tail of an older, longer text (every mix new[0..k) + old[k..) of two files); more than one connect= line, or a format=2 file without its right end= line, reads as off.
+    add_executable(test_tcpip_torn_host tests/unit/test_tcpip_torn_host.c)
+    add_test(NAME unit_tcpip_torn_host COMMAND test_tcpip_torn_host)
     add_executable(test_key_repeat_host tests/unit/test_key_repeat_host.c)
     add_test(NAME unit_key_repeat_host COMMAND test_key_repeat_host)
     target_include_directories(test_key_repeat_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/copland)
@@ -615,11 +659,18 @@ if(COPLAND_BUILD_TESTS)
     add_executable(test_startup_disk_panel_host tests/unit/test_startup_disk_panel_host.c)
     target_include_directories(test_startup_disk_panel_host PRIVATE include/copland)
     add_test(NAME unit_startup_disk_panel_host COMMAND test_startup_disk_panel_host)
+    # "TCP/IP": what the panel shows, takes and writes, against a made-up network. Asset-free.
+    add_executable(test_tcpip_panel_host tests/unit/test_tcpip_panel_host.c)
+    target_include_directories(test_tcpip_panel_host PRIVATE include/copland)
+    add_test(NAME unit_tcpip_panel_host COMMAND test_tcpip_panel_host)
     # What the panels call for time zone, shut-down warning and Documents folder. Asset-free.
     add_executable(test_panel_settings_host tests/unit/test_panel_settings_host.c)
     add_test(NAME unit_panel_settings_host COMMAND test_panel_settings_host)
     add_executable(test_shutdown_helper_host tests/unit/test_shutdown_helper_host.c)
     add_test(NAME unit_shutdown_helper_host COMMAND test_shutdown_helper_host)
+    # NetBye (net54 test program, never shipped): the send/finish state machine of source/copland/net/otmod/netbye_logic.h. Asset-free.
+    add_executable(test_netbye_host tests/unit/test_netbye_host.c)
+    add_test(NAME unit_netbye_host COMMAND test_netbye_host)
     add_executable(test_finder_watch_host tests/unit/test_finder_watch_host.c)
     add_test(NAME unit_finder_watch_host COMMAND test_finder_watch_host)
     add_executable(test_sleep_helper_host tests/unit/test_sleep_helper_host.c)
@@ -806,6 +857,35 @@ if(COPLAND_BUILD_TESTS)
     endforeach()
     foreach(gp_case second_run wrong_hash wrong_result wrong_site wrong_context)
         set_tests_properties(unit_goldenpatch_hfs_limits_${gp_case} PROPERTIES WILL_FAIL TRUE)
+    endforeach()
+
+    # The network group (stage4b.c): a made-up volume, the stored files of config/pef/canonical. One case per run.
+    add_executable(test_goldenpatch_network_install
+                 tests/unit/test_goldenpatch_network_install.c
+                 tools/host/goldenpatch/stage4b.c
+                 tools/host/goldenpatch/euro_fonts.c
+                 tools/host/goldenpatch/hfs_hcopy.c)
+    target_compile_definitions(test_goldenpatch_network_install PRIVATE GOLDENPATCH_RSRC_TEST
+        GOLDENPATCH_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(test_goldenpatch_network_install PRIVATE coplandhost)
+    target_include_directories(test_goldenpatch_network_install PRIVATE tools/host/goldenpatch "${RDL_GEN_DIR}")
+    set(GP_NET_OK_CASES ok second_patches gossamer panel_no_icons)
+    set(GP_NET_REFUSED_CASES second_group not_gossamer_reaches
+        pef_missing_0 pef_missing_1 pef_missing_2 pef_missing_3 pef_missing_4 pef_missing_5 pef_missing_6
+        pef_missing_7 pef_missing_8 pef_missing_9 pef_missing_10
+        pef_wrong_0 pef_wrong_1 pef_wrong_2 pef_wrong_3 pef_wrong_4 pef_wrong_5 pef_wrong_6 pef_wrong_7
+        pef_wrong_8 pef_wrong_9 pef_wrong_10
+        libs_alone_wrong_7 libs_alone_missing_1 notice_missing notice_wrong
+        no_otlib no_input no_startup no_eth wrong_otlib wrong_input wrong_startup wrong_eth
+        exists_0 exists_1 exists_2 exists_3 exists_4 exists_5 exists_6 exists_7 exists_8
+        no_room no_libs_folder hook_wrong startup_wrong
+        panel_missing panel_other panel_rsrc panel_alone_other panel_alone_wrong_pef panel_twice)
+    foreach(gp_case ${GP_NET_OK_CASES} ${GP_NET_REFUSED_CASES})
+        add_test(NAME unit_goldenpatch_network_${gp_case}
+                 COMMAND test_goldenpatch_network_install --child ${gp_case})
+    endforeach()
+    foreach(gp_case ${GP_NET_REFUSED_CASES})
+        set_tests_properties(unit_goldenpatch_network_${gp_case} PROPERTIES WILL_FAIL TRUE)
     endforeach()
 
     set(GP_RSRC_GUARD_CASES
@@ -1055,6 +1135,11 @@ if(COPLAND_BUILD_TESTS)
         alcnt_wrong_first
         alcnt_wrong_last
         alcnt_wrong_result
+        ethpci_wrong_hash
+        ethpci_wrong_context
+        ethpci_wrong_first
+        ethpci_wrong_last
+        ethpci_wrong_result
         complist_wrong_hash
         complist_wrong_context
         complist_wrong_first
@@ -1202,7 +1287,9 @@ if(COPLAND_BUILD_TESTS)
         kct_wrong_hash kct_wrong_recv kct_wrong_send kct_wrong_stub_last kct_wrong_stub_first
         kct_wrong_result kct_twice
         palunlock_wrong_hash palunlock_wrong_word palunlock_wrong_result palunlock_twice
-        stclose_wrong_hash stclose_wrong_context stclose_wrong_store stclose_wrong_result)
+        stclose_wrong_hash stclose_wrong_context stclose_wrong_store stclose_wrong_result
+        otname_wrong_size otname_wrong_hash otname_wrong_name otname_wrong_result otname_no_library
+        otname_no_configurator otname_configurator_type otname_configurator_twice)
     list(APPEND GP_RSRC_GUARD_CASES qtl_built_twice qtl_wrong_layout qtl_no_import qtl_not_relayable
          qtl_no_rsrc qtl_bad_appledouble qtl_wrong_data qtl_wrong_rsrc qtl_no_file qtl_no_option
          qtl_wrong_placeholder qtl_wrong_placeholder_rsrc
@@ -1300,12 +1387,12 @@ if(COPLAND_BUILD_TESTS)
                         sleepinst_twice sleepinst_wrong_pef sleepfnd_no_helper
                         usbinst_twice usbinst_wrong_pef usbinst_no_dir
                         startinst_twice startinst_wrong_pef warninst_twice warninst_wrong_pef navdocs_unpatched
-                        navdocs_twice nvreply_twice bsx_no_dir bsx_wrong_pef bsx_wrong_last_pef bsx_other_file bsx_part bsx_no_room bsx_startup pv_no_dir pv_wrong_pef pv_wrong_par_pef pv_missing pv_wrong_old pv_other_file pv_part pv_no_room pv_no_extras sdpanelinst_twice sdpanelinst_wrong_pef sdpanelinst_no_library runop_unknown themeinst_twice themeinst_wrong_pef themeinst_no_repair copper_twice copper_wrong_input copper_no_room viewerinst_twice viewerinst_wrong_pef viewerinst_damaged viewerinst_pieces viewerinst_full)
+                        navdocs_twice nvreply_twice bsx_no_dir bsx_wrong_pef bsx_wrong_last_pef bsx_other_file bsx_part bsx_no_room bsx_startup pv_no_dir pv_wrong_pef pv_wrong_par_pef pv_missing pv_wrong_old pv_other_file pv_part pv_no_room pv_no_extras sdpanelinst_twice sdpanelinst_wrong_pef sdpanelinst_no_library tcpipinst_twice tcpipinst_wrong_pef runop_unknown themeinst_twice themeinst_wrong_pef themeinst_no_repair copper_twice copper_wrong_input copper_no_room viewerinst_twice viewerinst_wrong_pef viewerinst_damaged viewerinst_pieces viewerinst_full)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
             set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
         endforeach()
-        foreach(gp_case powerinst_ok panelinst_ok energyinst_ok plinst_ok smallinst_ok amalias_ok amalias_again amalias_user_folder oldpanel_ok oldpanel_twice oldpanel_changed palunlock_real_ok shutinst_ok usbinst_ok startinst_ok warninst_ok navdocs_real_ok navdocs_paths nvreply_real_ok sleepinst_ok diskrest_ok diskrest_twice b20inst_ok cstrip_ok cstrip_no_placeholders aminst_ok aminst_no_placeholder bsx_ok bsx_twice pv_ok pv_upgrade pv_twice sdpanelinst_ok themeinst_ok copper_real_ok viewerinst_ok viewerinst_no_desktop viewerinst_user_no_desktop viewerinst_user_damaged viewerinst_user_pieces viewerinst_user_full numinst_ok)
+        foreach(gp_case powerinst_ok panelinst_ok energyinst_ok plinst_ok smallinst_ok amalias_ok amalias_again amalias_user_folder oldpanel_ok oldpanel_twice oldpanel_changed palunlock_real_ok shutinst_ok usbinst_ok startinst_ok warninst_ok navdocs_real_ok navdocs_paths nvreply_real_ok sleepinst_ok diskrest_ok diskrest_twice b20inst_ok cstrip_ok cstrip_no_placeholders aminst_ok aminst_no_placeholder bsx_ok bsx_twice pv_ok pv_upgrade pv_twice sdpanelinst_ok tcpipinst_ok themeinst_ok copper_real_ok viewerinst_ok viewerinst_no_desktop viewerinst_user_no_desktop viewerinst_user_damaged viewerinst_user_pieces viewerinst_user_full numinst_ok)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
         endforeach()
@@ -1413,7 +1500,7 @@ if(COPLAND_BUILD_TESTS)
              COMMAND test_goldenpatch_rsrc_guard --child chooser_patch_ok)
     add_test(NAME unit_goldenpatch_rsrc_aedm_patch_ok
              COMMAND test_goldenpatch_rsrc_guard --child aedm_patch_ok)
-    foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length tharrow_real_ok tharrow_v1_unregistered treelinks_patch_ok treelinks_tree lastclick_twice lastclick_patch_ok lastclick_glue lastclick_real_ok structres_patch_ok structres_real_ok rsrcren_patch_ok rsrcren_rules rsrcren_real_ok rsrcmap_patch_ok rsrcmap_rules rsrcmap_real_ok growfork_ok celllen_twice celllen_patch_ok celllen_real_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok sysname_ok sysname_exact_end eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok setsyncs_patch_ok setsyncs_real_ok itemtitle_patch_ok itemtitle_real_ok aeresend_patch_ok aeresend_real_ok synlock_patch_ok synlock_real_ok gxclip_patch_ok gxclip_cave gxclip_real_ok gxdepth_patch_ok gxdepth_real_ok nvdirect_patch_ok nvdirect_real_ok sfoutput_patch_ok sfoutput_real_ok sbvolume_real_ok asyncrec_patch_ok asyncrec_real_ok dispprefs_patch_ok dispprefs_real_ok qdtext_real_ok themebw_patch_ok themebw_zero_tail themebw_real_ok trial_patch_ok trial_counts trial_real_ok framerings_patch_ok framerings_real_ok cliprow_patch_ok cliprow_real_ok qd1632_patch_ok qd1632_real_ok shutfnd_real_ok sleepfnd_real_ok gcbat_patch_ok gcbat_real_ok alcnt_twice alcnt_patch_ok alcnt_real_ok complist_twice complist_patch_ok complist_real_ok sndshared_twice sndshared_patch_ok sndshared_routine sndshared_callback sndshared_real_ok sndrate_twice sndrate_patch_ok sndrate_route sndrate_real_ok hfsum_patch_ok hfsum_rules hfsum_real_ok aedml_patch_ok aedml_real_ok hfsgd_patch_ok hfsgd_marked_ok hfsgd_rules hfsgd_marked_rules hfsgd_real_ok indev_code indev_real_ok fsrr_real_ok hfsgc_stream hfsgc_mapped hfsgc_marked indev_return_real sbinput_real_ok fsub_open_flow apmenu_ok palunlock_patch_ok palunlock_branch_words compmoved_patch_ok compmoved_real_ok compinst_twice compinst_patch_ok stclose_patch_ok stclose_window_ok stclose_real_ok eppcsrv_rules adbsrv_rules eppcsrv_real_ok adbsrv_real_ok eppcsrv_strings eppcsrv_notify eppcsrv_sel1 adbsrv_group sfchk_patch_ok sfchk_rules sfchk_real_ok nvrq_patch_ok nvrq_accept nvrq_read_copy nvrq_queued nvrq_copy nvrq_nomem nvrq_real_ok dmq_patch_ok dmq_accept dmq_admin dmq_unit dmq_entry dmq_reply dmq_real_ok psrv_patch_ok psrv_rules psrv_real_ok fsd_patch_ok fsd_real_ok indevchk_patch_ok indevchk_rules indevchk_real_ok fmcchk_patch_ok fmcchk_rules fmcchk_real_ok hfsbnd_patch_ok hfsbnd_rules hfsbnd_real_ok about_ok about_ok_grow about_ok_table about_ok_table_three about_ok_three about_ok_eight)
+foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length tharrow_real_ok tharrow_v1_unregistered treelinks_patch_ok treelinks_tree lastclick_twice lastclick_patch_ok lastclick_glue lastclick_real_ok structres_patch_ok structres_real_ok rsrcren_patch_ok rsrcren_rules rsrcren_real_ok rsrcmap_patch_ok rsrcmap_rules rsrcmap_real_ok growfork_ok celllen_twice celllen_patch_ok celllen_real_ok finder_about_patch_ok coremenu_patch_ok menusdiv_patch_ok soundbundle_patch_ok menusshow_patch_ok mempurge_patch_ok mempurge_real_ok getdiraccess_patch_ok getdiraccess_real_ok ctb_image_ok ctb_pef_ok interfacelib_patch_ok draglib_patch_ok sysmenu_ok sysname_ok sysname_exact_end eofgrow_patch_ok eofgrow_real_ok exactlen_patch_ok exactlen_real_ok aenull_patch_ok aenull_real_ok mapbody_rules_ok mapbody_equiv_ok mapbody_patch_ok mapbody_real_ok fontdir_patch_ok fontdir_real_ok trapset_patch_ok trapset_real_ok sharedrec_patch_ok sharedrec_real_ok hwcfg_patch_ok hwcfg_real_ok aesign_patch_ok aesign_real_ok spell_patch_ok spell_real_ok ctxtype_patch_ok floatcls_patch_ok rejoin_patch_ok aeown_patch_ok ctxtype_real_ok floatcls_real_ok rejoin_real_ok aeown_real_ok privateif_patch_ok privateif_real_ok rdl_patch_ok rdl_real_ok f46_start_patch_ok f46_start_real_ok setsyncs_patch_ok setsyncs_real_ok itemtitle_patch_ok itemtitle_real_ok aeresend_patch_ok aeresend_real_ok synlock_patch_ok synlock_real_ok gxclip_patch_ok gxclip_cave gxclip_real_ok gxdepth_patch_ok gxdepth_real_ok nvdirect_patch_ok nvdirect_real_ok sfoutput_patch_ok sfoutput_real_ok sbvolume_real_ok asyncrec_patch_ok asyncrec_real_ok dispprefs_patch_ok dispprefs_real_ok qdtext_real_ok themebw_patch_ok themebw_zero_tail themebw_real_ok trial_patch_ok trial_counts trial_real_ok framerings_patch_ok framerings_real_ok cliprow_patch_ok cliprow_real_ok qd1632_patch_ok qd1632_real_ok shutfnd_real_ok sleepfnd_real_ok gcbat_patch_ok gcbat_real_ok alcnt_twice alcnt_patch_ok alcnt_real_ok complist_twice complist_patch_ok complist_real_ok sndshared_twice sndshared_patch_ok sndshared_routine sndshared_callback sndshared_real_ok sndrate_twice sndrate_patch_ok sndrate_route sndrate_real_ok hfsum_patch_ok hfsum_rules hfsum_real_ok aedml_patch_ok aedml_real_ok hfsgd_patch_ok hfsgd_marked_ok hfsgd_rules hfsgd_marked_rules hfsgd_real_ok indev_code indev_real_ok fsrr_real_ok hfsgc_stream hfsgc_mapped hfsgc_marked indev_return_real sbinput_real_ok fsub_open_flow apmenu_ok palunlock_patch_ok palunlock_branch_words compmoved_patch_ok compmoved_real_ok compinst_twice compinst_patch_ok stclose_patch_ok stclose_window_ok stclose_real_ok eppcsrv_rules adbsrv_rules eppcsrv_real_ok adbsrv_real_ok eppcsrv_strings eppcsrv_notify eppcsrv_sel1 adbsrv_group sfchk_patch_ok sfchk_rules sfchk_real_ok nvrq_patch_ok nvrq_accept nvrq_read_copy nvrq_queued nvrq_copy nvrq_nomem nvrq_real_ok dmq_patch_ok dmq_accept dmq_admin dmq_unit dmq_entry dmq_reply dmq_real_ok psrv_patch_ok psrv_rules psrv_real_ok fsd_patch_ok fsd_real_ok indevchk_patch_ok indevchk_rules indevchk_real_ok fmcchk_patch_ok fmcchk_rules fmcchk_real_ok hfsbnd_patch_ok hfsbnd_rules hfsbnd_real_ok about_ok about_ok_grow about_ok_table about_ok_table_three about_ok_three about_ok_eight ethpci_twice ethpci_patch_ok ethpci_real_ok otname_patch_ok otname_volume_ok)
         add_test(NAME unit_goldenpatch_rsrc_${gp_ok}
                  COMMAND test_goldenpatch_rsrc_guard --child ${gp_ok})
     endforeach()

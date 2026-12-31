@@ -1,0 +1,14 @@
+# SCRIPT    arp_request_reply
+# PURPOSE   A request for our own IPv4 address is answered with an ARP reply that
+#           carries our MAC, goes unicast to the requester and is sent exactly once.
+# RFC       826 (Packet Reception: "Am I the target protocol address? ... send reply")
+# MILESTONE M1
+# DEFAULTS  us 192.168.1.10 / 02:aa:bb:cc:dd:01, peer 192.168.1.2 / 02:00:00:00:00:02
+arp_auto off
+start
+send arp op=request spa=192.168.1.2 tpa=192.168.1.10
+expect arp op=reply hw=1 pro=0x800 hlen=6 plen=4 sha=02:aa:bb:cc:dd:01 spa=192.168.1.10 tha=02:00:00:00:00:02 tpa=192.168.1.2 eth_dst=02:00:00:00:00:02 eth_src=02:aa:bb:cc:dd:01 within=20
+expect_none arp for=200
+# a second request is answered again (no one-shot behaviour)
+send arp op=request spa=192.168.1.2 tpa=192.168.1.10
+expect arp op=reply tpa=192.168.1.2 within=20

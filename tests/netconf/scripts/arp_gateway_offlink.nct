@@ -1,0 +1,16 @@
+# SCRIPT    arp_gateway_offlink
+# PURPOSE   A destination outside our subnet is reached through the default gateway:
+#           the ARP request names the GATEWAY (192.168.1.1), never the remote host, and
+#           the datagram keeps the remote IP destination with the gateway's MAC.
+# RFC       1122 3.3.1.1 (next hop selection), 826
+# MILESTONE M1
+# NEEDS     udp_open, udp_sendto
+require ops=udp_open,udp_sendto
+arp_auto off
+start
+app udp_open name=U port=5000
+app udp_sendto name=U ip=8.8.8.8 port=53 data="q"
+expect arp op=request tpa=192.168.1.1 within=50
+expect_none arp tpa=8.8.8.8
+send arp op=reply spa=192.168.1.1 sha=02:00:00:00:00:fe eth_src=02:00:00:00:00:fe tpa=192.168.1.10
+expect udp dst=8.8.8.8 dport=53 data="q" eth_dst=02:00:00:00:00:fe within=20

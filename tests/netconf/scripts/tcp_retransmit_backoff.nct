@@ -1,0 +1,36 @@
+# SCRIPT    tcp_retransmit_backoff
+# PURPOSE   Unacknowledged data is retransmitted with the SAME sequence number after an initial RTO
+#           of 150 ms - 4 s, and every following retransmission waits longer than the previous one
+#           (exponential back-off).  The connection must not be given up before 100 s have passed since the
+#           first transmission (R2 >= 100 s).  There is NO upper limit: the real give-up time is only
+#           reported (INFO line), never judged.
+# RFC       1122 4.2.3.5: R2 (the time after which the connection is closed) "MUST be at least 100 seconds";
+#           the RFC sets no upper limit, so only the lower limit is tested.
+#           6298 5.5: when the retransmission timer expires the host MUST back off the RTO (double it), so
+#           each retransmission interval is longer than the one before; 6298 2.4 (RTO at least 1 s is a
+#           SHOULD; 2.1 initial 1 s): the suite only requires 150 ms .. 4 s for the first one.
+# MILESTONE M3
+# POLICY    Lower RTO bound 150 ms (RFC 6298 says 1 s, Linux uses 200 ms).  R2 lower bound is the RFC's 100 s.
+# NEEDS     tcp_connect, tcp_send, poll_event
+require ops=tcp_connect,tcp_send,poll_event
+clock step=10
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+set tsend=$now
+app tcp_send name=C data="data!"
+expect tcp seq=$snd len=5 data="data!" within=100
+expect tcp seq=$snd len=5 data="data!" delta=150..4000
+expect tcp seq=$snd len=5 data="data!" delta=>prev
+expect tcp seq=$snd len=5 data="data!" delta=>prev
+expect tcp seq=$snd len=5 data="data!" delta=>prev
+# RFC 1122 4.2.3.5: no give-up before 100 s after the first transmission (time left = tsend + 100 s - now)
+# a stack with a 500 ms timer tick (lwIP) must be ticked clearly finer than that, or its timers run late
+clock step=50
+app expect_no_event type=error|reset|closed for=$tsend+100000-$now
+# R2 has no upper limit: measure when the stack gives up (up to 24 h of virtual time) and report it
+app wait_event type=error|closed within=24h var=giveup
+set total=$now-$tsend
+info text="give-up: the stack reported the connection failed after (counted from the first transmission)" ms=$total when=$giveup
+info text="give-up: NO failure reported within 24 h of virtual time after the 100 s window; ran for" ms=$total whenzero=$giveup

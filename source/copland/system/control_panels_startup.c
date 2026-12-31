@@ -17,6 +17,8 @@
  *     delay and the rate in effect, also with no file, for programs that read them.
  *  7. the RAM disk ("ramdisk=1" and "ramsize=N" megabytes in "Memory Preferences"), through our library
  *     "RAMDisk"; its contents do not outlive the restart, so it starts empty.
+ *  8. TCP/IP: the "TCP/IP Holder" is started ONLY when "TCP/IP Preferences" says connect=ethernet with valid settings; no file or
+ *     connect=off (the state after a fresh install): nothing starts and the network stack is not even loaded (tcpip_backend.h).
  * For 1 and 2 a missing file or key means that nothing is done; without a library that part is left out. It
  * never sounds or shows an error.
  *
@@ -279,13 +281,116 @@ static void ram_disk(void)
         (void)CallUniversalProc(create, 0xF1, (uint32_t)mb);
 }
 
+/* "TCP/IP": the holder only when the settings file says on. The module is NOT asked here (that would load the stack for nothing). */
+#include "tcpip_backend.h"
+
+/* Test-build lines (STARTUP_DEBUG_LINES, round 35; never in the shipped program): what the start-up program read and decided about TCP/IP, as text for the debugger. No address, no name. */
+#ifdef STARTUP_DEBUG_LINES
+extern void dprintf(uint32_t unused, const char *format, ...);
+static char gDbgLine[160];
+static uint32_t gDbgLen;
+static void dbg_begin(const char *s) { gDbgLen = 0; while (*s && gDbgLen < 100u) { gDbgLine[gDbgLen++] = *s++; } gDbgLine[gDbgLen] = '\0'; }
+static void dbg_num(long v)
+{
+    char d[12]; int n = 0; unsigned long u = v < 0 ? 0ul - (unsigned long)v : (unsigned long)v;
+    if (v < 0 && gDbgLen < 150u) gDbgLine[gDbgLen++] = '-';
+    do { d[n++] = (char)('0' + u % 10ul); u /= 10ul; } while (u && n < 11);
+    while (n && gDbgLen < 150u) gDbgLine[gDbgLen++] = d[--n];
+    gDbgLine[gDbgLen] = '\0';
+}
+static void dbg_text(const char *s) { while (*s && gDbgLen < 150u) gDbgLine[gDbgLen++] = *s++; gDbgLine[gDbgLen] = '\0'; }
+static void dbg_emit(void) { gDbgLine[gDbgLen] = '\0'; dprintf(0, gDbgLine); }
+#define DBG_SAY(text) do { dbg_begin("STARTUP: "); dbg_text(text); dbg_emit(); } while (0)
+#else
+#define DBG_SAY(text) ((void)0)
+#endif
+static int tp_load(void *ctx, TcSettings *s)
+{
+    char buf[TC_FORMAT_MAX + 1];
+    int32_t n = sf_read(TC_PREFS_NAME, buf, TC_FORMAT_MAX);
+    (void)ctx;
+    if (n <= 0)
+        return -1;
+    tc_load(buf, (size_t)n, s);
+    return 0;
+}
+static int tp_status(void *ctx, TcInfo *i)
+{
+    (void)ctx;
+    i->have = 0;
+    return -1;
+}
+static int tp_running(void *ctx)
+{
+    ProcessSerialNumber psn = {0, 0};
+    (void)ctx;
+    while (GetNextProcess(&psn) == 0) {
+        ProcessInfoRec info;
+        info.length = 60;
+        info.name = 0;
+        for (volatile int i = 0; i < 13; i++)
+            info.rest[i] = 0;
+        if (GetProcessInformation(&psn, &info) == 0 && info.rest[3] == 0x54435068u /* 'TCPh' */)
+            return 1;
+    }
+    return 0;
+}
+static int tp_launch(void *ctx)
+{
+    static LaunchParamBlockRec block; /* zero, without a memset */
+    FSSpec spec;
+    int16_t vref;
+    int32_t dir;
+    (void)ctx;
+    if (FindFolder(kOnSystemDisk, FOURCC('m', 'a', 'c', 's'), 0, &vref, &dir) != noErr ||
+        FSMakeFSSpec(vref, dir, (const uint8_t *)"\x0d" "TCP/IP Holder", &spec) != noErr)
+        return -1;
+    block.launchBlockID = kExtendedBlock;
+    block.launchEPBLength = 32;
+    block.launchControlFlags = kLaunchContinue | kLaunchNoFileFlags;
+    block.launchAppSpec = &spec;
+    return LaunchApplication(&block) == noErr ? 0 : -1;
+}
+static void tcpip_start(void)
+{
+    TbOs os;
+    os.ctx = 0;
+    os.async = 0;
+    os.status_begin = 0;
+    os.status_poll = 0;
+    os.save_settings = 0;
+    os.load_settings = tp_load;
+    os.status = tp_status;
+    os.holder_running = tp_running;
+    os.launch_holder = tp_launch;
+    os.quit_holder = 0;
+    os.wait = 0;
+    os.ticks = 0;
+#ifdef STARTUP_DEBUG_LINES
+    {   TcSettings ds; int lrc;
+        tc_defaults(&ds);
+        lrc = os.load_settings(os.ctx, &ds);
+        dbg_begin("STARTUP: TCP/IP settings: load rc "); dbg_num(lrc); dbg_text(" connect "); dbg_num(ds.connect); dbg_text(" configure "); dbg_num(ds.configure);
+        dbg_text(" should_start "); dbg_num(th_should_start(&ds)); dbg_text(" holder_running "); dbg_num(os.holder_running(os.ctx)); dbg_emit();
+    }
+#endif
+    {   int sr = tb_startup(&os);
+        (void)sr;
+#ifdef STARTUP_DEBUG_LINES
+        dbg_begin("STARTUP: tb_startup -> "); dbg_num(sr); dbg_text(" (1 holder launched, 0 nothing to do, -1 launch failed)"); dbg_emit();
+#endif
+    }
+}
+
 void ControlPanelsStartupMain(void)
 {
+    DBG_SAY("Control Panels Startup started");
     for (int i = 0; !finder_runs(); i++) {
         if (i >= kWaitMostSeconds)
             return;
         sleep_seconds(1);
     }
+    DBG_SAY("the Finder is running");
     int unclean = shutdown_session_begin(); /* first, so that a power loss from here on is noticed */
     sleep_seconds(kSettleSeconds); /* the desktop is drawn just after the Finder appears */
     /* a theme on trial: confirmed only on the Finder's answer; with no way to hear it, never */
@@ -310,6 +415,8 @@ void ControlPanelsStartupMain(void)
     if (unclean && shutdown_warning_is_on())
         start_warning();
     ram_disk();
+    DBG_SAY("the other jobs are done, TCP/IP next");
+    tcpip_start();
     if (trial && watch_finder(&watch, kConfirmLastTicks))
         ap_confirm_start();
     if (handler)

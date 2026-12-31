@@ -1,0 +1,33 @@
+# SCRIPT    tcp_passive_syn_rcvd
+# PURPOSE   Handshake corner cases on a listener: (1) a retransmitted SYN is answered with a SYN-ACK
+#           carrying the SAME ISN; (2) an unacknowledged SYN-ACK is retransmitted by the stack (first
+#           retry after 0.5-6 s); (3) a RST in SYN-RECEIVED returns the connection to LISTEN without an
+#           'accept' event, and a new SYN from another port is accepted normally; (4) an ACK
+#           with a wrong acknowledgement number draws a RST and no 'accept' event.
+# RFC       793 3.4 (SYN-RECEIVED), 3.9, 6298 5.7
+# MILESTONE M3
+# NEEDS     tcp_listen, poll_event
+require ops=tcp_listen,poll_event
+clock step=10
+arp_auto on
+start
+app tcp_listen name=L port=8080
+send tcp sport=42000 dport=8080 seq=700 flags=S win=8192 mss=1460
+expect tcp flags=SA sport=8080 dport=42000 seq=@iss ack=701 within=100
+send tcp sport=42000 dport=8080 seq=700 flags=S win=8192 mss=1460
+expect tcp flags=SA sport=8080 dport=42000 seq=$iss ack=701 within=100
+expect tcp flags=SA sport=8080 dport=42000 seq=$iss ack=701 delta=500..6000
+send tcp sport=42000 dport=8080 seq=701 flags=R win=0
+app expect_no_event for=200
+flush
+send tcp sport=42001 dport=8080 seq=900 flags=S win=8192 mss=1460
+expect tcp flags=SA sport=8080 dport=42001 seq=@iss2 ack=901 within=100
+send tcp sport=42001 dport=8080 seq=901 ack=$iss2+1 flags=A win=8192
+app expect_event type=accept listener=L as=S within=100
+# (4) an ACK whose acknowledgement number is wrong must not complete the handshake: it draws a RST
+#     whose sequence number is that ack value, and no 'accept' event is produced
+send tcp sport=42002 dport=8080 seq=1200 flags=S win=8192 mss=1460
+expect tcp flags=SA sport=8080 dport=42002 seq=@iss3 ack=1201 within=100
+send tcp sport=42002 dport=8080 seq=1201 ack=$iss3+77 flags=A win=8192
+expect tcp flags=R sport=8080 dport=42002 seq=$iss3+77 within=100
+app expect_no_event type=accept for=100

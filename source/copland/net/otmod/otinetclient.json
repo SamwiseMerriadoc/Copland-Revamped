@@ -1,0 +1,42 @@
+{
+  "elf": "build/otmod/otinetclient.ppc.o",
+  "out_pef": "build/otmod/OTInetClientLib.pef",
+  "imports": {
+    "OTStreamOpen": "OTNativeClientLib",
+    "OTStreamClose": "OTNativeClientLib",
+    "OTOpenProviderOnStreamPriv": "OTNativeClientLib",
+    "OTCloseProvider": "OTClientLib",
+    "OTPutMessage": "OTClientLib",
+    "OTGetMessage": "OTClientLib",
+    "OTSetNonBlocking": "OTClientLib",
+    "OTSetSynchronous": "OTClientLib",
+    "OTCanMakeSyncCall": "OTUtilityLib",
+    "Delay": "InterfaceLib",
+    "TickCount": "InterfaceLib"
+  },
+  "code_pointers": true,
+  "exports": [
+    "OTInetGetInterfaceInfo",
+    "OTOpenInternetServices",
+    "OTInetStringToAddress",
+    "OTInetAddressToName",
+    "OTInetMailExchange",
+    "OTInetQuery",
+    "OTInetSysInfo",
+    "OTInetStringToHost",
+    "OTInetHostToString",
+    "CNetOpen",
+    "CNetClose",
+    "CNetSetAddr",
+    "CNetIfaceDown",
+    "CNetStatus",
+    "CNetStatusStart",
+    "CNetEntropy",
+    "CNetStatusPoll",
+    "CNetDiskTimes",
+    "CNetHolderState",
+    "CNetHolderBeat",
+    "CNetSeedGet",
+    "CNetSeedPut"
+  ]
+}

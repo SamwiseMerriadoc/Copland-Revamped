@@ -1,0 +1,24 @@
+# SCRIPT    bad_arp_cache_flood
+# PURPOSE   20,000 ARP requests for our address from 20,000 different (fake) hosts, then 20,000 ARP replies
+#           for 20,000 addresses we never asked about: the ARP cache is bounded, so memory growth stays
+#           within 65536 bytes, and the stack still resolves and answers afterwards.
+# RFC       826, 1122 2.3.2.1 (cache must not grow without bound is implicit), 5227
+# MILESTONE M4
+# MEMORY    growth bound 65536 bytes (arbitrary: says "bounded", not how small)
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+start
+app mem_baseline
+repeat n=20000 var=i
+  send arp op=request sha=02:00:00:00:00:00+$i spa=10.0.0.0+$i tpa=192.168.1.10
+endrepeat
+flush
+repeat n=20000 var=i
+  send arp op=reply sha=02:00:00:01:00:00+$i spa=10.1.0.0+$i tpa=192.168.1.10
+endrepeat
+flush
+app mem_check max_growth=65536
+include lib/alive.nci

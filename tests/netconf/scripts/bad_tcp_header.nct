@@ -1,0 +1,32 @@
+# SCRIPT    bad_tcp_header
+# PURPOSE   TCP header abuse sent to a closed port: data offset 0..4 (below minimum), 6..15 beyond the
+#           segment, options that run past the header (kind with no length, length 0 - the classic infinite
+#           loop - length 1, length 255, MSS with length 3, window scale with length 2), a 40-byte options
+#           area of 0x08/0x00 pairs.  Survive; whether a RST is sent is not asserted; stack alive.
+# RFC       793 3.1, 1122 4.2.2.5 (options: unknown/illegal options ignored)
+# MILESTONE M4
+# MEMORY    growth bound 2048 bytes
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+start
+app mem_baseline
+repeat n=16 var=i
+  send tcp sport=5555 dport=9 flags=S seq=1 doff=$i
+  send tcp sport=5555 dport=9 flags=A seq=1 ack=1 doff=$i data="data"
+endrepeat
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=02
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=0200
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=0801
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=0800
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=02FF
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=020305
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=0302
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=0408
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=08000800080008000800080008000800080008000800080008000800080008000800080008000800
+send tcp sport=5555 dport=9 flags=S seq=1 tcpopts=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+expect_none tcp len>=1 for=100
+app mem_check max_growth=2048
+include lib/alive.nci

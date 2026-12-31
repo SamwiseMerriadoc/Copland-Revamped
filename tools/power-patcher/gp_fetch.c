@@ -430,9 +430,10 @@ static int kind_of(const char *p)
 {
     int k = 0;
     /* the tracked build inputs of the patch step (goldenpatch, enduserpatch, mkcfmapp: C99 programs
-     * beside this one, so no scripts are downloaded since 2026-12-19) */
+     * beside this one, so no scripts are downloaded since 2026-12-19); config/notices/ (2026-12-26): the text
+     * third_party_notices_install writes onto the disk */
     if (g_str_has_prefix(p, "config/pef/canonical/") || g_str_has_prefix(p, "config/pict/") ||
-        g_str_has_prefix(p, "config/boot/"))
+        g_str_has_prefix(p, "config/boot/") || g_str_has_prefix(p, "config/notices/"))
         k |= 1;
     if (g_str_has_prefix(p, "documentation/") || g_str_has_suffix(p, ".md"))
         k |= 2;

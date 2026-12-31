@@ -1,0 +1,26 @@
+# SCRIPT    tcp_half_open
+# PURPOSE   Half-open connection handling.  (1) An ACK that acknowledges data we never sent is answered
+#           with an ACK (current seq / ack) and otherwise dropped; the connection survives.  (2) A new SYN
+#           (peer rebooted, new ISN) on an established connection draws an ACK, not a reset or a new
+#           accept; when the peer then answers with RST (seq = the ack we sent) the connection is reset.
+# RFC       793 3.9 (SEG.ACK > SND.NXT: send ACK; SYN in window: error), 5961 4.2 (challenge ACK), 1122 4.2.2.13
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_send
+require ops=tcp_connect,tcp_send,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+1000 flags=A win=8192
+expect tcp flags=A seq=$snd ack=$rcv len=0 within=100
+app expect_no_event for=100
+app tcp_send name=C data="ok"
+expect tcp seq=$snd len=2 data="ok" within=100
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+2 flags=A win=8192
+set snd=$snd+2
+flush
+send tcp sport=$pport dport=$cport seq=$rcv+0x20000000 flags=S win=8192
+expect tcp flags=A seq=$snd ack=$rcv len=0 within=100
+expect_none tcp flags=R for=100
+send tcp sport=$pport dport=$cport seq=$rcv flags=R win=0
+app expect_event type=reset name=C within=100

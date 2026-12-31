@@ -1,0 +1,6 @@
+# Liveness probe used at the end of every malformed-input script: a stack that crashed,
+# hung or wedged does not answer a plain ARP request for its own address.
+# Needs: a started stack with an IPv4 address (assume ip=... after DHCP).
+flush
+send arp op=request spa=192.168.1.2 tpa=192.168.1.10
+expect arp op=reply spa=192.168.1.10 tpa=192.168.1.2 within=100

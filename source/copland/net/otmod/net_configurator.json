@@ -1,0 +1,14 @@
+{
+  "elf": "build/otmod/net_configurator.ppc.o",
+  "out_pef": "build/otmod/OTNetConfiguratorLib.pef",
+  "imports": {
+    "dprintf": "Debugger",
+    "GetSharedLibrary": "CodeFragments",
+    "FindSymbol": "CodeFragments",
+    "OTStreamOpen": "OTNativeClientLib"
+  },
+  "exports": [
+    "OTSetupConfigurator",
+    "OTStartupConfigurator"
+  ]
+}

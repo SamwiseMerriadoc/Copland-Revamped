@@ -1,0 +1,21 @@
+# SCRIPT    bad_fuzz_mixed
+# PURPOSE   100,000 frames from a FIXED-SEED generator (seed 3, mode mixed) are fed to a freshly started
+#           stack: both kinds mixed.
+#           The run must not crash or hang (the runner isolates each script in its own process with a
+#           3-minute wall-clock watchdog), every frame the stack emits must be well formed (the runner
+#           checks IP/ICMP/UDP/TCP checksums on every frame), memory must stay under the configured limit
+#           and under the growth bound below, and a plain ARP request is still answered afterwards.
+# RFC       1122 1.2.2 (robustness principle), 791, 793; no RFC fixes the exact reaction
+# MILESTONE M4
+# MEMORY    growth bound 65536 bytes over 100,000 frames; absolute limit = config mem (262144)
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+config mem=262144
+start
+app mem_baseline
+fuzz seed=3 count=100000 mode=mixed max_growth=65536
+app mem_check max_growth=65536
+include lib/alive.nci

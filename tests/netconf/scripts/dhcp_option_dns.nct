@@ -1,0 +1,23 @@
+# SCRIPT    dhcp_option_dns
+# PURPOSE   The DNS server (option 6) from the ACK is the one that receives DNS queries.
+# RFC       2132 3.8 (domain name server option); 1035
+# MILESTONE M2
+# NEEDS     get_ip, dns_resolve
+require ops=get_ip,dns_resolve
+config dhcp=1
+# the peer also plays the DNS server 192.168.1.53 and answers ARP for it (RFC 826: the owner of the address answers)
+arp_auto on also=192.168.1.53
+start
+expect dhcp msgtype=DISCOVER xid=@xid within=11s
+send dhcp type=OFFER xid=$xid yiaddr=192.168.1.50 lease=3600 mask=255.255.255.0 router=192.168.1.1 dnssrv=192.168.1.53
+expect dhcp msgtype=REQUEST xid=$xid within=5s
+send dhcp type=ACK xid=$xid yiaddr=192.168.1.50 lease=3600 mask=255.255.255.0 router=192.168.1.1 dnssrv=192.168.1.53
+# RFC 5227 2.1.1 (probing before use) / 2131 4.4.1 (client SHOULD probe): the address may take several seconds,
+# so allow 30 s of virtual time, and nothing may be sent FROM the offered address before the stack owns it.
+app expect_ip ip=192.168.1.50 within=30s
+expect_none ip src=192.168.1.50 for=1
+expect_none arp op=request spa=192.168.1.50 tpa!=192.168.1.50 for=1
+assume ip=192.168.1.50 mask=255.255.255.0
+flush
+app dns_resolve name=Q host=www.example.com
+expect dns qr=0 qname=www.example.com dst=192.168.1.53 dport=53 src=192.168.1.50 within=100

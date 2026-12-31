@@ -1,0 +1,29 @@
+# SCRIPT    dhcp_lease_expiry
+# PURPOSE   With a dead server the lease runs out: at expiry (300 s) the stack gives up the address
+#           (get_ip = 0), stops answering ARP for it, and starts a fresh DISCOVER.
+# RFC       2131 4.4.5 ("If the lease expires ... the client MUST stop using the address and
+#           return to INIT"), 4.4.1; 5227 2.1.1 (probing delays the bind by several seconds, see lib/dhcp_bind.nci)
+# MILESTONE M2
+# POLICY    RFC 2131 gives no timer precision.  Tolerance chosen by the suite: ONE coarse timer period (60 s, the
+#           period of lwIP's DHCP lease timer, DHCP_COARSE_TIMER_SECS): the address must still be held 60 s before
+#           the lease ends and must be gone 60 s after it.  A lease of 300 s keeps the check meaningful.
+# NEEDS     get_ip
+require ops=get_ip
+config dhcp=1
+clock step=100
+arp_auto on
+start
+set bind_lease=300 bind_t1=150 bind_t2=262
+include lib/dhcp_bind.nci
+# still held one tolerance period before the lease ends
+app expect_ip ip=192.168.1.50
+advance 235s
+app expect_ip ip=192.168.1.50
+# gone one tolerance period after it ended
+advance 125s
+app expect_ip none
+# back in INIT: a fresh DISCOVER was sent when the lease ended (it is still queued)
+expect dhcp msgtype=DISCOVER within=15s
+flush
+send arp op=request spa=192.168.1.2 tpa=192.168.1.50
+expect_none arp op=reply for=200

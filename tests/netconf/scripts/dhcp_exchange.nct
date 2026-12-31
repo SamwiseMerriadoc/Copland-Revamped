@@ -1,0 +1,24 @@
+# SCRIPT    dhcp_exchange
+# PURPOSE   Full DISCOVER / OFFER / REQUEST / ACK.  The REQUEST (SELECTING state) repeats the xid,
+#           carries the offered address (option 50) and the server identifier (option 54) and has
+#           ciaddr = 0.  After the ACK the stack owns 192.168.1.50 (get_ip) and answers ARP for it.
+# RFC       2131 3.1 steps 2-5, 4.3.2 (REQUEST in SELECTING state), 4.4.1; 2132 9.x
+# MILESTONE M2
+# NEEDS     get_ip
+require ops=get_ip
+config dhcp=1
+arp_auto on
+start
+expect dhcp msgtype=DISCOVER xid=@xid within=11s
+send dhcp type=OFFER xid=$xid yiaddr=192.168.1.50 lease=3600 mask=255.255.255.0 router=192.168.1.1 dnssrv=192.168.1.1
+expect dhcp msgtype=REQUEST xid=$xid ciaddr=0 reqip=192.168.1.50 serverid=192.168.1.1 chaddr=02:aa:bb:cc:dd:01 dst=255.255.255.255 sport=68 dport=67 within=5s
+app expect_ip none
+send dhcp type=ACK xid=$xid yiaddr=192.168.1.50 lease=3600 mask=255.255.255.0 router=192.168.1.1 dnssrv=192.168.1.1
+# RFC 5227 2.1.1 (probing before use) / 2131 4.4.1 (client SHOULD probe): the address may take several seconds,
+# so allow 30 s of virtual time, and nothing may be sent FROM the offered address before the stack owns it.
+app expect_ip ip=192.168.1.50 within=30s
+expect_none ip src=192.168.1.50 for=1
+expect_none arp op=request spa=192.168.1.50 tpa!=192.168.1.50 for=1
+assume ip=192.168.1.50 mask=255.255.255.0
+send arp op=request spa=192.168.1.2 tpa=192.168.1.50
+expect arp op=reply spa=192.168.1.50 tpa=192.168.1.2 within=100

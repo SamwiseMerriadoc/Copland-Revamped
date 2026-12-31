@@ -1,0 +1,20 @@
+{
+  "elf": "build/pef/nettest_module.ppc.o",
+  "out_pef": "build/pef/OTModl_nettest.pef",
+  "imports": {
+    "dprintf": "Debugger",
+    "mi_open_comm": "OTKernelLib",
+    "mi_close_comm": "OTKernelLib",
+    "putnext": "OTKernelLib",
+    "qreply": "OTKernelLib",
+    "allocb": "OTKernelLib",
+    "freemsg": "OTKernelLib",
+    "flushq": "OTKernelLib"
+  },
+  "exports": [
+    "GetOTnettestInstallInfo",
+    "GetOTInstallInfo",
+    "InitStreamModule",
+    "TerminateStreamModule"
+  ]
+}

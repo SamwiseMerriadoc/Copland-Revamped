@@ -1,0 +1,17 @@
+# SCRIPT    arp_other_address_silent
+# PURPOSE   ARP requests for addresses that are not ours, unsolicited replies and
+#           requests with a foreign destination MAC produce no traffic.  A final
+#           request for our address proves the stack is alive (so a dead stack fails).
+# RFC       826 (only the target protocol address owner replies)
+# MILESTONE M1
+arp_auto off
+start
+send arp op=request spa=192.168.1.2 tpa=192.168.1.11
+send arp op=request spa=192.168.1.2 tpa=192.168.1.9
+send arp op=request spa=192.168.1.2 tpa=10.0.0.10
+send arp op=reply spa=192.168.1.2 tpa=192.168.1.10
+send arp op=reply spa=192.168.1.3 sha=02:00:00:00:00:03 tpa=192.168.1.99 tha=02:00:00:00:00:77 eth_dst=02:00:00:00:00:77
+expect_none eth for=300
+# liveness
+send arp op=request spa=192.168.1.2 tpa=192.168.1.10
+expect arp op=reply tpa=192.168.1.2 within=20

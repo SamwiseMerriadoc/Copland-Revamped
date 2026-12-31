@@ -40,6 +40,10 @@ static uint32_t gRecords, gRecordBytes[25];
 static int gNoTimeLimit, gServerAt;
 static const OSStatus *gServerResults;
 static void (*gOnGet)(void);                 /* what another task does while a GetEvents call is blocked */
+/* the network stack's entropy queue (entry "NetEntropy", property "Queue"): present only when gEntropyEntryError == 0 */
+static int       gEntropyLookups, gEntropyNotices;
+static OSStatus  gEntropyEntryError = -2538, gEntropyPropertyError, gEntropyNoticeResult;
+static uint32_t  gEntropyQueueId = 700, gEntropyP1, gEntropyP2, gEntropyP3;
 static uint32_t gQueueNotices[64];           /* notices of the filter's own queues, by queue - 1000 */
 
 void DebugStr(const char *message)
@@ -85,6 +89,12 @@ OSStatus SendMessageSync(uint32_t object, uint32_t type, const void *contents, u
 OSStatus RegLookupEntry(uint32_t txn, const IDRegRef *root, const char *path, IDRegRef *entry)
 {
     int power = !strcmp(path, "PowerManagement");
+    if (!strcmp(path, "NetEntropy")) {
+        memset(entry, 0, sizeof *entry);
+        entry->word[0] = 2;
+        gEntropyLookups++;
+        return gEntropyEntryError;
+    }
     CHECK(txn == 0 && root == 0 && (power || !strcmp(path, ":Families:family-tree:InputDev")));
     memset(entry, 0, sizeof *entry);
     entry->word[0] = (uint32_t)power;
@@ -104,6 +114,11 @@ OSStatus RegGetProperty(uint32_t txn, const IDRegRef *entry, const char *name, u
     if (!strcmp(name, "InputSettings"))
         return read_settings_property(name, value, size);
     CHECK(txn == 0 && instance == 0 && *size == 4);
+    if (entry->word[0] == 2) {
+        CHECK(!strcmp(name, "Queue"));
+        *(uint32_t *)value = gEntropyQueueId;
+        return gEntropyPropertyError;
+    }
     if (entry->word[0]) {
         CHECK(!strcmp(name, "user-activity"));
         *(uint32_t *)value = gQueueId;
@@ -129,6 +144,11 @@ uint32_t AbsoluteToTicks(uint32_t hi, uint32_t lo)
 
 OSStatus NotifyKernelQueue(uint32_t queue, void *p1, void *p2, void *p3)
 {
+    if (queue == gEntropyQueueId) { /* the network stack's entropy queue: the time words only, p3 is 0 */
+        gEntropyP1 = (uint32_t)(uintptr_t)p1; gEntropyP2 = (uint32_t)(uintptr_t)p2; gEntropyP3 = (uint32_t)(uintptr_t)p3;
+        gEntropyNotices++;
+        return gEntropyNoticeResult;
+    }
     if (queue > 1000) { /* the filter's own queues */
         gQueueNotices[(queue - 1000u) % 64]++;
         return 0;
@@ -303,16 +323,19 @@ static void test_filter_path(void)
     gNoTimeLimit = 1;
 
     /* a key down: handed out at once, no task yet */
+    gEntropyEntryError = 0; gEntropyQueue = 0; gEntropyLook = 0u - kReportTicks; gEntropySent = 0; gEntropyNotices = 0;
     gTicks = 10000;
     serve_key(0, 1);
     CHECK(InputDevGetEvents(100, 0x7FFFFFFF, 100, buffer, &count, &more) == 0);
     CHECK(count == 1 && more == 0 && b[16] == 0 && b[17] == 1 && gTasks == 0);
+    CHECK(gEntropyNotices == 1 && gEntropyP1 == 5 && gEntropyP2 == 10000 && gEntropyP3 == 0);   /* the driver's key: its time only */
 
     /* the next call needs a time: a task, and a wait of half a second; then the repeat */
     gOnWait = time_passes;
     gWaitResult = -30000; /* the wait ran out */
     CHECK(InputDevGetEvents(100, 0x7FFFFFFF, 100, buffer, &count, &more) == 0);
     CHECK(gTasks == 1 && count == 1 && b[17] == 2 && gLastWait >= 500 && gLastWait <= 520 && gTicks >= 10030);
+    CHECK(gEntropyNotices == 1);                                  /* the repeat is the filter's own: no notice */
 
     /* the device delivers the key up through the task: the repeat ends */
     gOnWait = reader_delivers;
@@ -450,6 +473,63 @@ static int events(uint32_t ticks)
     return gNotices - before;
 }
 
+/* Network plan 3b: the time of the driver's events goes to the network stack's queue, nothing else */
+static void test_entropy(void)
+{
+    gSendResult = 0; gReply[0] = 1; gReply[1] = 0; gNoticeResult = 0; gPowerEntryError = 0; gPowerPropertyError = 0; gQueueId = 500;
+    /* (a) the stack is off: nothing sent, looked up once a second */
+    gEntropyEntryError = -2538; gEntropyQueue = 0; gEntropyLook = 0u - kReportTicks; gEntropySent = 0; gEntropyNotices = 0; gEntropyLookups = 0;
+    events(50000); events(50010); events(50059);
+    CHECK(gEntropyNotices == 0 && gEntropyLookups == 1);
+    events(50060);
+    CHECK(gEntropyNotices == 0 && gEntropyLookups == 2);
+    /* a property that is missing is the same */
+    gEntropyEntryError = 0; gEntropyPropertyError = -2539;
+    events(50120);
+    CHECK(gEntropyNotices == 0 && gEntropyLookups == 3 && gEntropyQueue == 0);
+    /* (b) the stack is on: one notice per tick, the time words, p3 = 0 */
+    gEntropyPropertyError = 0;
+    events(50180);
+    CHECK(gEntropyNotices == 1 && gEntropyQueue == 700 && gEntropyP1 == 5 && gEntropyP2 == 50180 && gEntropyP3 == 0);
+    events(50180);                                                 /* the same tick */
+    CHECK(gEntropyNotices == 1);
+    events(50181);
+    CHECK(gEntropyNotices == 2 && gEntropyP2 == 50181 && gEntropyLookups == 4);
+    /* no event, no notice (a call that returns nothing) */
+    gReply[0] = 0;
+    events(50200);
+    CHECK(gEntropyNotices == 2);
+    gReply[0] = 1;
+    /* (d) a failed notice: the queue is forgotten and looked up again after a second */
+    gEntropyNoticeResult = -2;
+    events(50300);
+    CHECK(gEntropyNotices == 3 && gEntropyQueue == 0);
+    gEntropyNoticeResult = 0; gEntropyEntryError = -2538;
+    events(50301);
+    CHECK(gEntropyNotices == 3 && gEntropyLookups == 5);          /* more than a second since the last look (50180): looked again, not found */
+    events(50330);
+    CHECK(gEntropyNotices == 3 && gEntropyLookups == 5);          /* 29 ticks: not again */
+    events(50400);
+    CHECK(gEntropyNotices == 3 && gEntropyLookups == 6);
+    gEntropyEntryError = 0;
+    events(50460);
+    CHECK(gEntropyNotices == 4 && gEntropyQueue == 700);
+    /* the holder was quit or killed: its entry is deleted (not found) or its property is 0: nothing is sent, nothing blocks, it looks again a second later */
+    gEntropyQueueId = 0; gEntropyQueue = 0; gEntropyLook = 0u - kReportTicks; { int n0 = gEntropyNotices, l0 = gEntropyLookups;
+      events(60000); events(60010); events(60059);
+      CHECK(gEntropyNotices == n0 && gEntropyLookups == l0 + 1);
+      events(60060);
+      CHECK(gEntropyNotices == n0 && gEntropyLookups == l0 + 2); }
+    gEntropyQueueId = 700;
+    events(60200);
+    CHECK(gEntropyNotices == 4 + 1 && gEntropyQueue == 700);
+    /* (f) tick wrap */
+    events(0xFFFFFFFEu); events(0xFFFFFFFFu); events(0u);
+    CHECK(gEntropyNotices == 8);
+    /* the time words, not the tick, are what the stack gets */
+    CHECK(gEntropyP1 == 5);
+}
+
 int main(void)
 {
     IDRegRef device = { { 11, 12, 13, 14 } };
@@ -475,7 +555,7 @@ int main(void)
     CHECK(total == 3 && more == 64);
 
     /* the first event, even at tick 0, reports */
-    CHECK(gClocks == 1 && gNotices == 1 && gNoticedQueue == 500 && gPowerLookups == 1);
+    CHECK(gClocks == 2 && gNotices == 1 && gNoticedQueue == 500 && gPowerLookups == 1);
 
     /* results pass through; GetDeviceData alone returns noErr */
     gSendResult = -30299;
@@ -496,7 +576,7 @@ int main(void)
     CHECK(events(1000) == 0);
     gSendResult = 0;
     gReply[0] = 0;
-    CHECK(events(1000) == 0 && gClocks == 1);
+    CHECK(events(1000) == 0 && gClocks == 2);
     gReply[0] = 1;
 
     /* once a second at most, and the queue is kept */
@@ -540,6 +620,7 @@ int main(void)
 
     test_filter_path();
     test_close();
+    test_entropy();
 
     printf("input devices library: %d checks, %d failures\n", gChecks, gFailures);
     return gFailures != 0;

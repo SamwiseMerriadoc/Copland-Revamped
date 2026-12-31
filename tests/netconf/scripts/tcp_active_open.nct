@@ -1,0 +1,13 @@
+# SCRIPT    tcp_active_open
+# PURPOSE   tcp_connect() sends one SYN from an unprivileged port with a random-looking ISN, window > 0
+#           and an MSS option of 1460 (MTU 1500 - 40), no data, no ACK.  The peer's SYN-ACK is answered
+#           by an ACK with seq = ISN+1 / ack = peer ISN+1 and the application gets 'connected'.
+# RFC       793 3.4 (three-way handshake), 1122 4.2.2.6 (MSS option, SHOULD be MTU-40), 4.2.2.9 (ISN)
+# MILESTONE M3
+# NEEDS     tcp_connect, poll_event
+require ops=tcp_connect,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+expect_none tcp for=200

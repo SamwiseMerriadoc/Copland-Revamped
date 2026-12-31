@@ -1,0 +1,9 @@
+# Library: passive open on listener L (port lport) from peer port pcport, completed.
+# In : lport, pcport, pisn, pwin, pmss
+# Out: iss, snd (= iss+1), rcv (= pisn+1); connection handle name S; event 'accept' consumed.
+app tcp_listen name=L port=$lport
+send tcp sport=$pcport dport=$lport seq=$pisn flags=S win=$pwin mss=$pmss
+expect tcp flags=SA sport=$lport dport=$pcport seq=@iss ack=$pisn+1 mss=1460 len=0 win!=0 within=100
+send tcp sport=$pcport dport=$lport seq=$pisn+1 ack=$iss+1 flags=A win=$pwin
+app expect_event type=accept listener=L as=S within=100
+set snd=$iss+1 rcv=$pisn+1

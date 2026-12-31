@@ -1,0 +1,19 @@
+# SCRIPT    tcp_close_active
+# PURPOSE   Orderly close started by us: tcp_close() sends FIN+ACK (seq = next byte, ack = peer's next),
+#           the peer ACKs it and sends its own FIN, we ACK that (seq = our FIN + 1, ack = peer FIN + 1)
+#           and the application sees the peer's end-of-stream.
+# RFC       793 3.5 (closing a connection: FIN-WAIT-1/2, TIME-WAIT)
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_close
+require ops=tcp_connect,tcp_close,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+app tcp_close name=C
+expect tcp flags=FA sport=$cport dport=$pport seq=$snd ack=$rcv len=0 within=100
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+1 flags=A win=8192
+expect_none tcp for=100
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+1 flags=FA win=8192
+expect tcp flags=A seq=$snd+1 ack=$rcv+1 len=0 within=100
+app expect_event type=closed name=C within=100

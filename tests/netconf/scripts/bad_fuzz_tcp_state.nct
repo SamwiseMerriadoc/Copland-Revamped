@@ -1,0 +1,21 @@
+# SCRIPT    bad_fuzz_tcp_state
+# PURPOSE   Fuzzing with TCP state: a listener on 8080, an established connection to the peer, a pending
+#           DNS query and queued unsent data, while 100,000 mutated frames (seed 5, aimed at TCP port 8080
+#           and UDP port 7000) arrive.  Survival, frame validity and memory rules as in bad_fuzz_mutate.
+# RFC       1122 1.2.2; 793; no RFC fixes the exact reaction
+# MILESTONE M4
+# MEMORY    growth bound 131072 bytes
+# NEEDS     tcp_listen, tcp_connect, tcp_send, dns_resolve
+require ops=tcp_listen,tcp_connect,tcp_send,dns_resolve,poll_event
+config mem=524288
+arp_auto on
+start
+app tcp_listen name=L port=8080
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+app tcp_send name=C fill=Q n=20000 sent=0..20000
+app dns_resolve name=Q host=pending.example.com
+app mem_baseline
+fuzz seed=5 count=100000 mode=mixed tcp_port=8080 udp_port=7000 max_growth=131072
+app mem_check max_growth=131072
+include lib/alive.nci

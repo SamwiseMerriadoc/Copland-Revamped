@@ -1,0 +1,22 @@
+# SCRIPT    tcp_zero_window_probe
+# PURPOSE   When the peer closes its window to 0 the stack stops sending data (at most a 1-byte or empty
+#           probe), keeps probing at a bounded rate (1-12 probes in 60 s) and, as soon as a window update
+#           arrives, sends the waiting bytes.
+# RFC       793 3.7 (probing zero windows), 1122 4.2.2.17
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_send
+require ops=tcp_connect,tcp_send,poll_event
+clock step=20
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=0
+app tcp_send name=C data="0123456789"
+expect_none tcp len>=2 for=100
+advance 60s
+either expect tcp flags=A seq=$snd len=1 || expect tcp flags=A seq=$snd-1 len=0
+expect_none tcp len>=2
+expect_count tcp len<=1 n=0..12
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=8192
+either expect tcp flags=A seq=$snd len=10 data="0123456789" within=500 || expect tcp flags=A seq=$snd+1 len=9 data="123456789" within=500

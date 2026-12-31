@@ -1,0 +1,26 @@
+# SCRIPT    arp_cache_expiry
+# PURPOSE   A learned mapping is used while fresh (no ARP traffic) and is re-verified
+#           after ten minutes of virtual time: the next datagram triggers a new request.
+# RFC       1122 2.3.2.1 ("Timeout ... on the order of a minute")
+# MILESTONE M1
+# POLICY    10 minutes is deliberately generous; a cache that never expires fails.
+# NEEDS     udp_open, udp_sendto
+require ops=udp_open,udp_sendto
+clock step=100
+arp_auto off
+start
+app udp_open name=U port=5000
+app udp_sendto name=U ip=192.168.1.2 port=9 data="a"
+expect arp op=request tpa=192.168.1.2 within=50
+send arp op=reply spa=192.168.1.2 tpa=192.168.1.10
+expect udp dport=9 data="a" eth_dst=02:00:00:00:00:02 within=20
+# fresh entry: used without asking
+advance 5s
+app udp_sendto name=U ip=192.168.1.2 port=9 data="b"
+expect udp dport=9 data="b" eth_dst=02:00:00:00:00:02 within=20
+expect_none arp for=100
+# expired entry
+advance 10m
+flush
+app udp_sendto name=U ip=192.168.1.2 port=9 data="c"
+expect arp op=request tpa=192.168.1.2 within=200

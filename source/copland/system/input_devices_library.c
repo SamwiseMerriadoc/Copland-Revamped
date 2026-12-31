@@ -90,6 +90,10 @@ static uint32_t gLockMade, gSettingsRead, gSettingsKnown;
 static uint32_t gServer;                                         /* InputDevicesServer's object */
 static uint32_t gPowerQueue;                                     /* 0: not found yet */
 static uint32_t gLastReport = 0u - kReportTicks;                 /* so that the first event reports */
+static uint32_t gEntropyQueue;                                   /* the network stack's queue; 0: not known */
+static uint32_t gEntropyLook = 0u - kReportTicks;                /* tick of the last look for it */
+static uint32_t gLastEntropyTick;                                /* tick of the last notice */
+static int      gEntropySent;                                    /* a notice has been sent since the library started */
 
 /* A one-word property of a registry entry; *word is meaningful only on success. */
 static OSStatus id_property(const char *path, const char *name, uint32_t *word)
@@ -139,6 +143,36 @@ static void id_report_activity(void)
     }
     if (NotifyKernelQueue(queue, (void *)kPMUserActivityNotice, 0, 0) != 0)
         gPowerQueue = 0;                                         /* the server has been restarted */
+}
+
+/*
+ * The time of an event that the DRIVER delivered, for the network stack's random data (network plan 3b). Only the time goes:
+ * never a key code, a position or a device (p3 is 0). Not sent for what the filter makes up itself (key repeat, Mouse Keys): the
+ * three callers are the records of the server (id_get_plain, id_hand_on, id_feed_records), not the three id_report_activity calls
+ * on the output side. At most one notice a tick. The stack publishes entry "NetEntropy" with the property "Queue" only while it
+ * is switched on: not found is no error and costs one look a second. A failed notice forgets the queue.
+ */
+static void id_report_driver_time(void)
+{
+    IDTime now;
+    uint32_t ticks, queue;
+    UpTime(&now);
+    ticks = AbsoluteToTicks(now.hi, now.lo);
+    if (gEntropySent && ticks == gLastEntropyTick)
+        return;
+    queue = gEntropyQueue;
+    if (queue == 0) {
+        if (ticks - gEntropyLook < kReportTicks)
+            return;
+        gEntropyLook = ticks;
+        if (id_property("NetEntropy", "Queue", &queue) != 0 || queue == 0)
+            return;
+        gEntropyQueue = queue;
+    }
+    gLastEntropyTick = ticks;
+    gEntropySent = 1;
+    if (NotifyKernelQueue(queue, (void *)(uintptr_t)now.hi, (void *)(uintptr_t)now.lo, 0) != 0)
+        gEntropyQueue = 0;                                       /* the stack was switched off or restarted */
 }
 
 static void id_lock_make(void)
@@ -271,6 +305,8 @@ static void id_feed_records(IdConn *c, const uint32_t *stage, uint32_t count)
     IfTime t;
     uint32_t at = 0, i;
     int toggle = 0;
+    if (count != 0)
+        id_report_driver_time();
     id_now(&t);
     id_refresh(&t);
     id_lock();
@@ -395,8 +431,10 @@ static OSStatus id_get_plain(uint32_t connection, int32_t timeOut, uint32_t buff
                            ID_ADDRESS(events), reply);
     *count = reply[0];
     *additionalSize = reply[1];
-    if (err == 0 && reply[0] != 0)
+    if (err == 0 && reply[0] != 0) {
         id_report_activity();
+        id_report_driver_time();
+    }
     return err;
 }
 
@@ -410,6 +448,7 @@ static OSStatus id_hand_on(const uint32_t *stage, uint32_t cap, uint32_t got, ui
     *count = got;
     *additionalSize = more;
     id_report_activity();
+    id_report_driver_time();
     return 0;
 }
 

@@ -1,0 +1,19 @@
+# SCRIPT    dns_nxdomain
+# PURPOSE   RCODE 3 (name does not exist) and NOERROR with no answer both end the lookup with
+#           a failure event, promptly, and without retrying the query.
+# RFC       1035 4.1.1 (RCODE), 1034 4.3.1
+# MILESTONE M2
+# NEEDS     dns_resolve, poll_event
+require ops=dns_resolve,poll_event
+arp_auto on
+start
+app dns_resolve name=Q1 host=nothere.example.com
+expect dns qr=0 qname=nothere.example.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=nothere.example.com rcode=NXDOMAIN aa=1
+app expect_event type=dns_fail name=Q1 within=100
+expect_none dns for=60s
+app dns_resolve name=Q2 host=nodata.example.com
+expect dns qr=0 qname=nodata.example.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=nodata.example.com
+app expect_event type=dns_fail name=Q2 within=100
+expect_none dns for=60s

@@ -13,7 +13,8 @@
  * and switches off by the path it already has. When the user turns to something else, this program ends
  * and nothing happens. A program that takes high-level events and has been in front is waited for without a time
  * limit while its question stands. It never switches the Mac off itself. Background-only programs and the Finder are
- * not asked. Choosing again starts another helper (LaunchApplication does not look for a running copy):
+ * not asked; the one exception is the network holder (quit_holder, round 30), which is asked last, after every program
+ * has agreed. Choosing again starts another helper (LaunchApplication does not look for a running copy):
  * the newest one goes on, the older ones end.
  *
  * Never "all gone" on an error. A process is gone only when a complete list does not have it: a list that
@@ -119,6 +120,7 @@ enum {
     kGiveUpUnawareTicks = 5 * 60, /* no high-level events: nothing in D11E4 turns 'quit' into anything for it */
     kBadListTicks = 60,           /* how long a list with an error is tried again */
     kBusyListTicks = 30 * 60,     /* how long a program may take to start */
+    kHolderWaitTicks = 5 * 60,    /* the network holder is waited for this long: a switch-off, not a server wait */
     kErrEndOfList = -600,         /* procNotFound */
     kErrTimeout = -1712,
     kErrUserCanceled = -128,      /* the Finder shows no message for it */
@@ -402,6 +404,48 @@ static int new_dialog(const Windows *before, const Windows *now)
     return 0;
 }
 
+/* ====================================================================== debugger lines (TEST BUILDS ONLY)
+ * OTMOD_DEBUG_LINES: the helper prints what it sees to the debugger (process list, the holder found or not, the result of the quit event, how long it waited).
+ * The shipped build has no such lines and no dprintf import (config/pef/shutdown_helper.json). No line contains a '%'. */
+#ifdef OTMOD_DEBUG_LINES
+extern void dprintf(uint32_t unused, const char *format, ...); /* Debugger */
+static char dbg_buf[120];
+static int dbg_len;
+static void dbg_s(const char *t)
+{
+    while (*t && dbg_len < (int)sizeof dbg_buf - 1)
+        dbg_buf[dbg_len++] = *t++;
+    dbg_buf[dbg_len] = 0;
+}
+static void dbg_n(uint32_t v, int hex)
+{
+    char d[12];
+    int n = 0;
+    do {
+        uint32_t k = hex ? (v & 15u) : (v % 10u);
+        d[n++] = (char)(k < 10u ? '0' + k : 'a' + (k - 10u));
+        v = hex ? (v >> 4) : (v / 10u);
+    } while (v && n < 11);
+    while (n && dbg_len < (int)sizeof dbg_buf - 1)
+        dbg_buf[dbg_len++] = d[--n];
+    dbg_buf[dbg_len] = 0;
+}
+static void dbg_begin(const char *t)
+{
+    dbg_len = 0;
+    dbg_s("SHD: ");
+    dbg_s(t);
+}
+static void dbg_end(void) { dbg_buf[dbg_len] = 0; dprintf(0, dbg_buf); }
+#define DBG_LINE(t) do { dbg_begin(t); dbg_end(); } while (0)
+#define DBG_NUM(t, v) do { dbg_begin(t); dbg_n((uint32_t)(v), 0); dbg_end(); } while (0)
+#define DBG_HEX(t, v) do { dbg_begin(t); dbg_s("0x"); dbg_n((uint32_t)(v), 1); dbg_end(); } while (0)
+#else
+#define DBG_LINE(t) ((void)0)
+#define DBG_NUM(t, v) ((void)0)
+#define DBG_HEX(t, v) ((void)0)
+#endif
+
 /* ====================================================================== Apple events */
 /* 'aevt' with 'inte' = 'alwi' */
 static OSErr make_event(uint32_t eventID, const ProcessSerialNumber *to, AEDesc *event)
@@ -437,7 +481,11 @@ static void answer_finder(const Helper *h, uint32_t command, int32_t error, cons
     }
     if (error != 0 && error != kErrUserCanceled)
         (void)SetFrontProcess(&h->finder); /* so that its message is seen */
-    (void)send_and_dispose(&event);
+    {
+        OSErr sent = send_and_dispose(&event);
+        DBG_NUM("answer to the Finder sent, AESend error ", (uint32_t)sent);
+        (void)sent;
+    }
 }
 
 /* ====================================================================== asking */
@@ -558,6 +606,60 @@ static int name_is(const uint8_t *name, const char *want)
     return 1;
 }
 
+/* The network holder ('TCPh': "TCP/IP Holder", background only, so never asked above) switches TCP/IP off cleanly
+ * (one DHCPRELEASE, its run marker deleted) when it is told to quit. It is told only when every ordinary program has
+ * agreed, i.e. when nothing can cancel the shut down any more, and before the Finder is answered (the volumes are
+ * closed after that). Not running: no delay. Not gone after 5 s, or any error: go on; the marker then stays, which is
+ * true: TCP/IP was not switched off cleanly. */
+static void quit_holder(Helper *h)
+{
+    ProcessSerialNumber psn;
+    AEDesc event;
+    uint32_t start;
+    int i;
+    OSErr err;
+    DBG_LINE("quit_holder entered");
+    if (!get_list(h, &list_now)) {
+        DBG_LINE("quit_holder: no believable process list: the holder is not asked");
+        return;
+    }
+    DBG_NUM("processes seen: ", list_now.count);
+    for (i = 0; i < list_now.count; i++) {
+        DBG_NUM("  process ", i);
+        DBG_HEX("    signature ", list_now.e[i].signature);
+        DBG_HEX("    mode ", list_now.e[i].mode);
+        DBG_NUM("    is this helper (1) or the Finder (2), else 0: ", i == list_now.self ? 1 : (i == list_now.finder ? 2 : 0));
+    }
+    for (i = 0; i < list_now.count; i++)
+        if (list_now.e[i].signature == FOUR('T', 'C', 'P', 'h') && i != list_now.self)
+            break;
+    if (i == list_now.count) {
+        DBG_LINE("holder NOT found (no process with the creator TCPh): nothing to ask");
+        return;
+    }
+    DBG_NUM("holder found at index ", i);
+    copy_psn(&psn, &list_now.e[i].psn);
+    err = make_event(FOUR('q', 'u', 'i', 't'), &psn, &event);
+    if (err) {
+        DBG_NUM("make_event failed, error ", (uint32_t)err);
+        return;
+    }
+    err = send_and_dispose(&event);
+    if (err) {
+        DBG_NUM("AESend of quit failed, error ", (uint32_t)err);
+        return;
+    }
+    DBG_LINE("quit sent; waiting for the holder to end (bounded)");
+    for (start = TickCount(); TickCount() - start < (uint32_t)kHolderWaitTicks;) {
+        give_time();
+        if (walk(h, &list_now) == kListOk && find(&list_now, &psn) < 0) {
+            DBG_NUM("holder gone after ticks ", TickCount() - start);
+            return;
+        }
+    }
+    DBG_LINE("holder still there after the bounded wait: going on");
+}
+
 static void run_helper(void *handler)
 {
     Helper h;
@@ -572,6 +674,7 @@ static void run_helper(void *handler)
     h.self.hi = h.self.lo = h.finder.hi = h.finder.lo = 0;
     h.have_finder = 0;
     h.handler = handler;
+    DBG_LINE("helper entered");
     if (GetCurrentProcess(&h.self))
         return;
     for (start = TickCount(); !look(&h.self, &info, name); give_time())
@@ -601,8 +704,11 @@ static void run_helper(void *handler)
                 return;
             if (choose(&h, &list_now) >= 0)
                 continue;
+            DBG_LINE("no program left to ask: quit_holder, then the theme confirmation, then the session end, then the answer");
+            quit_holder(&h);        /* the network holder (background only) is asked LAST, after every program agreed; bounded 5 s */
             confirm_theme(&h);      /* all agreed: a theme on trial may be confirmed (TM-2); silent */
-            shutdown_session_end(); /* before the answer: the Finder switches off on it */
+            shutdown_session_end(); /* before the answer: the Finder switches off on it (batch 20); after the holder left, so a normal Shut Down counts only when it went through */
+            DBG_LINE("answering the Finder");
             answer_finder(&h, command, 0, &h.self);
             return;
         }

@@ -1,0 +1,14 @@
+# SCRIPT    bad_icmp_echo_code
+# PURPOSE   INFO only: what does the stack do with an echo request whose ICMP code is not 0 (1 and 255)?
+#           The outcome of this script is always INFO, never PASS or FAIL.
+# RFC       792 (Echo or Echo Reply Message: the echo request is type 8 with code 0; no behaviour is
+#           defined for any other code), 1122 3.2.2.6 (a host MUST answer an echo request; says nothing about
+#           code != 0).  Because the RFCs are silent, answering and staying silent are both acceptable.
+# MILESTONE M4
+# POLICY    Observation only (design decision, see tests/netconf/README.md Script rules): reported as INFO.
+informational held="no reply to echo with code != 0" broke="echo request with code != 0 is answered"
+start
+send icmp type=echo code=1 id=1 seq=1 data="x"
+expect_none eth for=200
+send icmp type=echo code=255 id=1 seq=2 data="x"
+expect_none eth for=200

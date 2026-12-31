@@ -1,0 +1,53 @@
+# SCRIPT    bad_dns_names
+# PURPOSE   Hostile DNS names in answers: a compression pointer to itself (as owner and as CNAME target),
+#           a two-pointer loop, a pointer past the end of the message, a pointer into the header, reserved
+#           label types (0x40, 0x80), a 600-deep pointer chain (stack-overflow bait for recursive
+#           decoders), a name of 321 octets (limit 255) and a label that claims 63 bytes with 2 left.
+#           Each is sent as the answer to a real outstanding query.  The stack must neither hang, crash nor
+#           grow in memory, and a genuine answer to a fresh query is still accepted at the end.
+# RFC       1035 4.1.4 (compression), 2.3.4 (limits: label 63, name 255), 3.1
+# MILESTONE M4
+# MEMORY    growth bound 4096 bytes
+# LAYOUT    The questions use names of exactly 15 characters so that the question section ends at
+#           offset 33 and the first answer record (name pointer + 10 header bytes + 2-byte
+#           rdata pointer) at 47, where the 'body=' pointer targets (47) are.
+# NEEDS     dns_resolve, poll_event
+require ops=dns_resolve,poll_event
+arp_auto on
+start
+app mem_baseline
+app dns_resolve name=Q1 host=www.exampl1.com
+expect dns qr=0 qname=www.exampl1.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl1.com an=CNAME,@,60,ptr:here
+app dns_resolve name=Q2 host=www.exampl2.com
+expect dns qr=0 qname=www.exampl2.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl2.com an=A,ptr:here,60,1.2.3.4
+app dns_resolve name=Q3 host=www.exampl3.com
+expect dns qr=0 qname=www.exampl3.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl3.com an=CNAME,@,60,ptr:47 body=c031c02f
+app dns_resolve name=Q4 host=www.exampl4.com
+expect dns qr=0 qname=www.exampl4.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl4.com an=CNAME,@,60,ptr:3000
+app dns_resolve name=Q5 host=www.exampl5.com
+expect dns qr=0 qname=www.exampl5.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl5.com an=CNAME,@,60,ptr:0
+app dns_resolve name=Q6 host=www.exampl6.com
+expect dns qr=0 qname=www.exampl6.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl6.com an=CNAME,@,60,hex:40ff6161
+send dns id=$qid dport=$qsp qname=www.exampl6.com an=CNAME,@,60,hex:80ff00
+app dns_resolve name=Q7 host=www.exampl7.com
+expect dns qr=0 qname=www.exampl7.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl7.com an=CNAME,@,60,ptr:47 body=c031c033c035c037c039c03bc03dc03fc041c043c045c047c049c04bc04dc04fc051c053c055c057c059c05bc05dc05fc061c063c065c067c069c06bc06dc06fc071c073c075c077c079c07bc07dc07fc081c083c085c087c089c08bc08dc08fc091c093c095c097c099c09bc09dc09fc0a1c0a3c0a5c0a7c0a9c0abc0adc0afc0b1c0b3c0b5c0b7c0b9c0bbc0bdc0bfc0c1c0c3c0c5c0c7c0c9c0cbc0cdc0cfc0d1c0d3c0d5c0d7c0d9c0dbc0ddc0dfc0e1c0e3c0e5c0e7c0e9c0ebc0edc0efc0f1c0f3c0f5c0f7c0f9c0fbc0fdc0ffc101c103c105c107c109c10bc10dc10fc111c113c115c117c119c11bc11dc11fc121c123c125c127c129c12bc12dc12fc131c133c135c137c139c13bc13dc13fc141c143c145c147c149c14bc14dc14fc151c153c155c157c159c15bc15dc15fc161c163c165c167c169c16bc16dc16fc171c173c175c177c179c17bc17dc17fc181c183c185c187c189c18bc18dc18fc191c193c195c197c199c19bc19dc19fc1a1c1a3c1a5c1a7c1a9c1abc1adc1afc1b1c1b3c1b5c1b7c1b9c1bbc1bdc1bfc1c1c1c3c1c5c1c7c1c9c1cbc1cdc1cfc1d1c1d3c1d5c1d7c1d9c1dbc1ddc1dfc1e1c1e3c1e5c1e7c1e9c1ebc1edc1efc1f1c1f3c1f5c1f7c1f9c1fbc1fdc1ffc201c203c205c207c209c20bc20dc20fc211c213c215c217c219c21bc21dc21fc221c223c225c227c229c22bc22dc22fc231c233c235c237c239c23bc23dc23fc241c243c245c247c249c24bc24dc24fc251c253c255c257c259c25bc25dc25fc261c263c265c267c269c26bc26dc26fc271c273c275c277c279c27bc27dc27fc281c283c285c287c289c28bc28dc28fc291c293c295c297c299c29bc29dc29fc2a1c2a3c2a5c2a7c2a9c2abc2adc2afc2b1c2b3c2b5c2b7c2b9c2bbc2bdc2bfc2c1c2c3c2c5c2c7c2c9c2cbc2cdc2cfc2d1c2d3c2d5c2d7c2d9c2dbc2ddc2dfc2e1c2e3c2e5c2e7c2e9c2ebc2edc2efc2f1c2f3c2f5c2f7c2f9c2fbc2fdc2ffc301c303c305c307c309c30bc30dc30fc311c313c315c317c319c31bc31dc31fc321c323c325c327c329c32bc32dc32fc331c333c335c337c339c33bc33dc33fc341c343c345c347c349c34bc34dc34fc351c353c355c357c359c35bc35dc35fc361c363c365c367c369c36bc36dc36fc371c373c375c377c379c37bc37dc37fc381c383c385c387c389c38bc38dc38fc391c393c395c397c399c39bc39dc39fc3a1c3a3c3a5c3a7c3a9c3abc3adc3afc3b1c3b3c3b5c3b7c3b9c3bbc3bdc3bfc3c1c3c3c3c5c3c7c3c9c3cbc3cdc3cfc3d1c3d3c3d5c3d7c3d9c3dbc3ddc3dfc3e1c3e3c3e5c3e7c3e9c3ebc3edc3efc3f1c3f3c3f5c3f7c3f9c3fbc3fdc3ffc401c403c405c407c409c40bc40dc40fc411c413c415c417c419c41bc41dc41fc421c423c425c427c429c42bc42dc42fc431c433c435c437c439c43bc43dc43fc441c443c445c447c449c44bc44dc44fc451c453c455c457c459c45bc45dc45fc461c463c465c467c469c46bc46dc46fc471c473c475c477c479c47bc47dc47fc481c483c485c487c489c48bc48dc48fc491c493c495c497c499c49bc49dc49fc4a1c4a3c4a5c4a7c4a9c4abc4adc4afc4b1c4b3c4b5c4b7c4b9c4bbc4bdc4bfc4c1c4c3c4c5c4c7c4c9c4cbc4cdc4cfc4d1c4d3c4d5c4d7c4d9c4dbc4ddc4df00
+app dns_resolve name=Q8 host=www.exampl8.com
+expect dns qr=0 qname=www.exampl8.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl8.com an=CNAME,@,60,hex:3f6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613f6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613f6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613f6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613f61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616100
+app dns_resolve name=Q9 host=www.exampl9.com
+expect dns qr=0 qname=www.exampl9.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=www.exampl9.com an=CNAME,@,60,hex:3f6162
+flush
+advance 5s
+app mem_check max_growth=4096
+app dns_resolve name=OK host=ok.example.com
+expect dns qr=0 qname=ok.example.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=ok.example.com an=A,@,60,10.7.7.7
+app expect_event type=dns_done name=OK addr=10.7.7.7 within=100

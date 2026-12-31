@@ -179,6 +179,10 @@ void ch_stage4b_test_menus_item_title_patch(const ch_buf *fork, size_t m_off, si
 void ch_stage4b_test_gx_reset_entry_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* opentransport_stream_close_byte (F-78): the OpenTransportLib data fork in place; NULL overrides = the real pins. */
 void ch_stage4b_test_stream_close_byte_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* opentransport_configurator_name: the OpenTransportLib data fork in place (input = F-78 output); NULL overrides = the real pins. */
+void ch_stage4b_test_configurator_name_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* The volume check: OpenTransportLib once, OTNetConfiguratorLib once and of type shlb; dies otherwise. */
+void ch_stage4b_test_configurator_name_volume(const ch_hfs_file *files, size_t n_files, const ch_buf *ct);
 
 /* gx_window_clip_follows_visrgn on a data fork */
 void ch_stage4b_test_gx_window_clip_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
@@ -249,6 +253,8 @@ void ch_stage4b_test_hfs_exchange(ch_buf *fork);
 void ch_stage4b_test_hfs_extents(ch_buf *fork);
 /* hfsfs_paging_limit_protect (B4 L19 + X4) on a copy of HFSFileSystem's data fork. */
 void ch_stage4b_test_hfs_limits(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+/* ethernet_pci_reopen (F-80) on a copy of EthernetPCIBuiltIn's data fork (not in the op table yet). */
+void ch_stage4b_test_ethernet_pci_reopen_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* fscommon_failed_read_releases / hfsfs_gone_disk_close on a copy of the file's data fork. */
 void ch_stage4b_test_fs_read_release(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 void ch_stage4b_test_hfs_gone_close(ch_buf *fork, const char *sha_in_override, const char *sha_out_override,
@@ -354,7 +360,7 @@ void ch_stage4b_test_about_layout(const uint8_t *rsrc, size_t rlen, const char *
 
 /* Apply every ported stage-4b+ op in reference order, but RETURN at the first not-yet-ported op
  * instead of ch_die-ing, so a test can drive the full ported chain on an image whose target files
- * have been relocated. Gated (gossamer_only) ops are skipped exactly as ch_stage4b_apply does.
+ * have been relocated. Gated ops (CH_GATE_*) are skipped exactly as ch_stage4b_apply does.
  * *op is the running op counter: the caller seeds it with the reference number reached before
  * stage 4b (pm7500 = 15, gossamer = 27), it advances by one per op actually run, and the return
  * value is that final op number, so the moved-file CTest can assert the whole ported prefix ran
@@ -367,6 +373,7 @@ int ch_stage4b_test_apply_ported(ch_buf *work, ch_hfs *v, const ch_stage4b_input
  * CTest can compare them between its baseline and relocated runs. Same build condition. */
 extern const char *const ch_stage4b_test_added_files[];
 extern const size_t ch_stage4b_test_n_added_files;
+extern const size_t ch_stage4b_test_n_added_not_gossamer; /* the last n of them: the network group's, none on the Beige G3 */
 
 /* sound_family_output_info: the transform on a synthetic SoundFamily data fork, patched IN PLACE; overrides as
  * above. */
@@ -390,6 +397,14 @@ void ch_stage4b_test_kcore_timer(ch_buf *fork, const char *sha_in_override, cons
 /* palettes_unlock_ctable (F-74): the one-word Palettes patch; NULL overrides = the real input
  * and output SHA-256. ch_die (exit 1) on a wrong hash, wrong bytes at the site, or a result with another hash. */
 void ch_stage4b_test_palettes_unlock(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
+
+/* The network group's input pins for a made-up volume (NULL = keep the real one); see net_pins in stage4b.c. */
+void ch_stage4b_test_network_pins(const char *eth_in, const char *eth_out, const char *otlib_in,
+                                  const char *otlib_out, const char *input_in, const char *startup_in);
+
+/* The forks of the old "TCP/IP" file on a made-up volume (the placeholder panel; with_icons: after panel_icons_install),
+ * as tcpip_panel_install expects them. *data and *rsrc are made here; the caller frees them. */
+void ch_stage4b_test_tcpip_placeholder(const ch_stage4b_inputs *in, int with_icons, ch_buf *data, ch_buf *rsrc);
 
 /* Run one operation of the table by name on the image in *work, as the apply loop does. */
 void ch_stage4b_test_run_op(const char *name, ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in);

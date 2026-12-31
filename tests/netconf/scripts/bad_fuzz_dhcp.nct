@@ -1,0 +1,22 @@
+# SCRIPT    bad_fuzz_dhcp
+# PURPOSE   Fuzzing a DHCP client in the middle of an exchange: after its DISCOVER, 100,000 mutated frames
+#           (seed 6; DHCP OFFERs built with the real transaction id, then corrupted) arrive.  Survival,
+#           frame validity and memory rules as in bad_fuzz_mutate; afterwards the client still talks DHCP
+#           (it emits a DHCP message within 130 s of virtual time).
+# RFC       2131; 1122 1.2.2; no RFC fixes the exact reaction
+# MILESTONE M4
+# MEMORY    growth bound 65536 bytes
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+config dhcp=1 mem=262144
+clock step=100
+start
+expect dhcp msgtype=DISCOVER xid=@xid within=11s
+app mem_baseline
+fuzz seed=6 count=100000 mode=mutate max_growth=65536
+app mem_check max_growth=65536
+advance 3s
+expect dhcp within=130s

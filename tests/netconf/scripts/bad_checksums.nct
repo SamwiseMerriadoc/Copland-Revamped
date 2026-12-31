@@ -1,0 +1,22 @@
+# SCRIPT    bad_checksums
+# PURPOSE   Wrong checksums at every layer are discarded BEFORE any reply is generated: IP header checksum
+#           (echo, UDP, TCP SYN), ICMP echo checksum, UDP checksum to an unbound port (no ICMP error),
+#           TCP checksum on a SYN to a closed port (no RST) and on a SYN to a listener (no SYN-ACK).
+# RFC       791 3.1, 792, 768, 793 3.1, 1122 3.2.1.2, 4.2.2.? (bad checksum: discard silently)
+# MILESTONE M4
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  robustness, RFC 1122 1.2.2 (robustness principle) plus the individual rules named under RFC above.
+start
+send icmp type=echo ipcsum=bad
+send icmp type=echo csum=bad
+send icmp type=echo csum=0
+send udp sport=1 dport=9999 data="x" ipcsum=bad
+send udp sport=1 dport=9999 data="x" csum=bad
+send tcp sport=5555 dport=9 flags=S seq=1 ipcsum=bad
+send tcp sport=5555 dport=9 flags=S seq=1 csum=bad
+send tcp sport=5555 dport=9 flags=S seq=1 csum=0
+expect_none eth for=300
+include lib/alive.nci

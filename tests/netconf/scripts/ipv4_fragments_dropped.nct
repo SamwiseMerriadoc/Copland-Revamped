@@ -1,0 +1,27 @@
+# SCRIPT    ipv4_fragments_dropped
+# PURPOSE   With reassembly OFF (policy_reassemble=0) every fragment - first, middle or
+#           last - is dropped without an answer and without ICMP error, memory does not
+#           grow, and the same echo request unfragmented is answered.
+# RFC       791 3.2 (fragmentation), 1122 3.3.2 (reassembly MUST be supported by hosts)
+# MILESTONE M1
+# POLICY    STRICT/SAFE: the suite sets policy_reassemble=0 and requires the stack to
+#           honour it.  RFC 1122 says hosts MUST reassemble; a full stack therefore
+#           has to offer the switch (documented deviation, see README "Policies").
+# ARP        The scripted peer answers the stack's ARP request for its own address like a real host (runner default).
+#            RFC 826 (Packet Reception): the owner of the target protocol address replies; RFC 1122 2.3.2.2: a datagram
+#            waiting for resolution is kept and sent once the address is resolved.  The expected reply therefore
+#            follows that exchange (the exchange takes no virtual time).
+# RFC BASIS  RFC 1122 3.3.2 says hosts MUST reassemble; dropping fragments is the suite's POLICY (see above), not an RFC
+#            rule.  The final echo (RFC 1122 3.2.2.6) proves the stack still answers.
+config reassemble=0
+start
+app mem_baseline
+repeat n=200 var=i
+  send ip proto=1 ipid=$i+100 mf=1 frag=0 hex=0800000000010001
+  send ip proto=1 ipid=$i+100 mf=1 frag=1 hex=0001020304050607
+  send ip proto=1 ipid=$i+100 mf=0 frag=2 hex=08090a0b0c0d0e0f
+endrepeat
+expect_none eth for=300
+app mem_check max_growth=0
+send icmp type=echo id=1 seq=1
+expect icmp type=echoreply id=1 seq=1 within=20

@@ -1,0 +1,27 @@
+# SCRIPT    arp_unknown_query_retry
+# PURPOSE   Sending to an unresolved on-link address makes the stack broadcast ONE ARP
+#           request at once, not flood (no second request inside 900 ms), retry later,
+#           and when the answer arrives the held datagram is sent to the learned MAC.
+#           After a long silence the stack must have stopped asking.
+# RFC       826; 1122 2.3.2.1 (ARP flood prevention: max 1 request/s per destination;
+#           packets waiting for resolution: keep at least the latest)
+# MILESTONE M1
+# POLICY    "Gives up within 60 s" is our choice (1122 requires rate limiting, not a limit).
+# NEEDS     udp_open, udp_sendto
+require ops=udp_open,udp_sendto
+arp_auto off
+start
+app udp_open name=U port=5000
+app udp_sendto name=U ip=192.168.1.77 port=9 data="x"
+expect arp op=request sha=02:aa:bb:cc:dd:01 spa=192.168.1.10 tpa=192.168.1.77 eth_dst=ff:ff:ff:ff:ff:ff within=50
+expect_none arp tpa=192.168.1.77 for=900
+expect arp op=request tpa=192.168.1.77 delta=100..5000
+send arp op=reply sha=02:00:00:00:00:77 spa=192.168.1.77 tha=02:aa:bb:cc:dd:01 tpa=192.168.1.10
+expect udp dst=192.168.1.77 dport=9 data="x" eth_dst=02:00:00:00:00:77 within=20
+# unanswered destination: no endless asking
+flush
+app udp_sendto name=U ip=192.168.1.78 port=9 data="y"
+expect arp op=request tpa=192.168.1.78 within=50
+advance 60s
+flush
+expect_none arp tpa=192.168.1.78 for=60s

@@ -16,6 +16,7 @@
 # B4 (2026-12-23): Grand Central and Heathrow: an interrupt line reported high twice no longer clears the latched event
 # B4 (2026-12-23): SCSI disk: START STOP UNIT stops and starts a fixed disk (2 s spin-up, commands refused while stopped); MESH and 53C94 wait for the target's REQ; a FIFO access after the command phase is no longer fatal
 # B4 (2026-12-23): sound: when the host's sound server goes away, the guest's sound DMA is drained at the sample rate instead of stopping
+# B4 (2026-12-24, net round 7): Ethernet frame path (only when COPLAND_ENET_LINK is set; unset = chip unchanged): MACE loop-back (User_Test), transmit/receive through the DBDMA channels with receive status bytes in the order the driver reads them, chip + DMA interrupts, address filter, transmit held until ENXMT, MACCC reads back, S5 of the transmit channel (the driver's Tx list waits on it), interrupt/DBDMA trace lines for the Ethernet channels, frame link `reflect` or `unix:EMU_PATH,PEER_PATH` (AF_UNIX datagram only, no host network code)
 # Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
 diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
@@ -2835,3 +2836,738 @@ index 1d2752e0..4a374593 100644
      if (!env_vars.empty()) {
          OfConfigUtils ofnvram;
          if (!ofnvram.init()) {
+diff --git a/devices/common/dbdma.cpp b/devices/common/dbdma.cpp
+index f580f63b..033e21a2 100644
+--- a/devices/common/dbdma.cpp
++++ b/devices/common/dbdma.cpp
+@@ -183,8 +183,12 @@ void DMAChannel::finish_cmd() {
+ 
+             // the channel stops interpreting while the wait condition is true
+             this->is_waiting = cond;
+-            if (cond)
++            if (cond) {
++                if (this->trace_cmds && this->n_traced < 24)
++                    LOG_F(INFO, "DBDMA %s: command waits (w=%d wait_select=0x%08X ch_stat=0x%04X): the channel stops here until the status bit or a WAKE changes",
++                          this->get_name().c_str(), (int)(saved_cmd_bits & 3), (unsigned)this->wait_select, (unsigned)this->ch_stat);
+                 return;
++            }
+         }
+ 
+         this->ch_stat &= ~CH_STAT_BT;
+@@ -209,6 +213,13 @@ void DMAChannel::finish_cmd() {
+ 
+     this->update_cmd();
+ 
++    if (this->trace_cmds && this->n_traced < 24 && this->cur_cmd < DBDMA_Cmd::STOP) {
++        this->n_traced++;
++        LOG_F(INFO, "DBDMA %s: command done: cmd=%d bits=0x%02X req=%u res=%u xferStatus=0x%04X (ch_stat 0x%04X) next cmd_ptr=0x%X",
++              this->get_name().c_str(), (int)this->cur_cmd, saved_cmd_bits, (unsigned)READ_WORD_LE_A(&this->cur_host->req_count),
++              (unsigned)this->res_count, (unsigned)(this->ch_stat | CH_STAT_ACTIVE), (unsigned)this->ch_stat, (unsigned)this->cmd_ptr);
++    }
++
+     if (this->cur_cmd < DBDMA_Cmd::STOP && !branch_taken)
+         this->cmd_ptr += 16;
+ 
+@@ -297,6 +308,8 @@ void DMAChannel::update_irq(uint8_t cmd_bits) {
+                 }
+             }
+             if (cond) {
++                if (this->trace_cmds && this->n_traced < 40)
++                    LOG_F(INFO, "DBDMA %s: interrupt raised (cmd bits 0x%02X)", this->get_name().c_str(), cmd_bits);
+                 if (int_ctrl) {
+                     TimerManager::get_instance()->add_immediate_timer([this] {
+                         this->int_ctrl->ack_dma_int(this->irq_id, 1);
+@@ -481,7 +494,11 @@ void DMAChannel::xfer_from_device() {
+     this->queue_data += got_bytes;
+     this->res_count -= got_bytes;
+     this->queue_len -= got_bytes;
+-    if (!this->queue_len) {
++    if (this->eop) {                       // a device that moves packets (MACE) ended the packet: a short INPUT command is complete
++        this->eop = false;
++        this->queue_len = 0;
++        this->finish_cmd();
++    } else if (!this->queue_len) {
+         this->finish_cmd();
+     } else if (got_bytes) {
+         LOG_F(WARNING, "%s: got unexpected amount of data in xfer_from_device",
+diff --git a/devices/common/dbdma.h b/devices/common/dbdma.h
+index 543d0525..94003217 100644
+--- a/devices/common/dbdma.h
++++ b/devices/common/dbdma.h
+@@ -128,6 +128,19 @@ public:
+     bool            dma_is_ready() override;
+     void            xfer_retry() override;
+ 
++    // Copland local (round 7, MACE): a device that moves packets needs to know where a packet ends.
++    // cmd_is_last(): the command being interpreted is OUTPUT_LAST / INPUT_LAST (end of the frame on transmit).
++    // input_waiting(): an INPUT command is in progress and still has room (a received frame may be handed over with xfer_retry()).
++    // end_input_packet(): called by a device from inside xfer_from(): the packet ended, finish the INPUT command with the
++    //   remaining count in res_count (a short packet), instead of waiting for the buffer to fill.
++    bool            cmd_is_last() const { return cmd_in_progress && (cur_cmd == DBDMA_Cmd::OUTPUT_LAST || cur_cmd == DBDMA_Cmd::INPUT_LAST); }
++    bool            input_waiting() const { return cmd_in_progress && queue_len != 0 && (cur_cmd == DBDMA_Cmd::INPUT_MORE || cur_cmd == DBDMA_Cmd::INPUT_LAST); }
++    void            end_input_packet() { this->eop = true; }
++    void            set_trace(bool on) { this->trace_cmds = on; }
++    // Copland local (round 7): a device drives general purpose status bits S0..S7 (net9 trial 3: the Tx list of the MACE driver waits on S5).
++    void            device_status(uint8_t mask, uint8_t val) { this->ch_stat = (uint16_t)((this->ch_stat & ~(uint16_t)mask) | (val & mask)); }
++    void            device_wake() { if (this->is_waiting && this->is_active()) { this->is_waiting = false; this->resume(); } }
++
+     void register_dma_int(InterruptCtrl* int_ctrl_obj, uint64_t irq_id) {
+         this->int_ctrl = int_ctrl_obj;
+         this->irq_id   = irq_id;
+@@ -164,6 +177,9 @@ private:
+     uint32_t branch_select  = 0;
+     uint32_t wait_select    = 0;
+ 
++    bool     trace_cmds      = false;   // Copland local: log the first completed commands (MACE channels only)
++    uint32_t n_traced        = 0;
++    bool     eop             = false;   // end_input_packet() was called during this transfer
+     bool     cmd_in_progress = false;
+     bool     is_paused       = false;
+     bool     is_waiting      = false;   // waiting for the current command's wait condition
+diff --git a/devices/ethernet/framelink.cpp b/devices/ethernet/framelink.cpp
+new file mode 100644
+index 00000000..da3fa955
+--- /dev/null
++++ b/devices/ethernet/framelink.cpp
+@@ -0,0 +1,96 @@
++/* Copland local (round 7): see framelink.h. The only socket family named in this file is AF_UNIX. */
++#include <devices/ethernet/framelink.h>
++#include <loguru.hpp>
++
++#include <cerrno>
++#include <cstring>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++FrameLink::~FrameLink()
++{
++    if (this->fd_ >= 0) {
++        close(this->fd_);
++        if (!this->own_.empty())
++            unlink(this->own_.c_str());
++    }
++}
++
++FrameLink::Mode FrameLink::configure(const char* spec)
++{
++    this->mode_ = NONE;
++    if (spec == nullptr || *spec == 0 || strcmp(spec, "none") == 0)
++        return this->mode_;
++    if (strcmp(spec, "reflect") == 0) {
++        this->mode_ = REFLECT;
++        LOG_F(INFO, "ENET: frame link = reflect");
++        return this->mode_;
++    }
++    if (strncmp(spec, "unix:", 5) == 0) {
++        std::string s(spec + 5);
++        size_t comma = s.find(',');
++        struct sockaddr_un a;
++        if (comma == std::string::npos || comma == 0 || comma + 1 >= s.size()) {
++            LOG_F(ERROR, "ENET: COPLAND_ENET_LINK=unix:EMU_PATH,PEER_PATH expected, got '%s': no link", spec);
++            return this->mode_;
++        }
++        this->own_  = s.substr(0, comma);
++        this->peer_ = s.substr(comma + 1);
++        if (this->own_.size() >= sizeof a.sun_path || this->peer_.size() >= sizeof a.sun_path) {
++            LOG_F(ERROR, "ENET: socket path too long: no link");
++            return this->mode_;
++        }
++        this->fd_ = socket(AF_UNIX, SOCK_DGRAM, 0);
++        if (this->fd_ < 0) {
++            LOG_F(ERROR, "ENET: socket(AF_UNIX) failed: %s: no link", strerror(errno));
++            return this->mode_;
++        }
++        memset(&a, 0, sizeof a);
++        a.sun_family = AF_UNIX;
++        strcpy(a.sun_path, this->own_.c_str());
++        unlink(this->own_.c_str());
++        if (bind(this->fd_, (struct sockaddr*)&a, sizeof a) != 0) {
++            LOG_F(ERROR, "ENET: bind(%s) failed: %s: no link", this->own_.c_str(), strerror(errno));
++            close(this->fd_);
++            this->fd_ = -1;
++            return this->mode_;
++        }
++        this->mode_ = UNIX_DGRAM;
++        LOG_F(INFO, "ENET: frame link = AF_UNIX datagram, own %s, peer %s", this->own_.c_str(), this->peer_.c_str());
++        return this->mode_;
++    }
++    LOG_F(ERROR, "ENET: unknown COPLAND_ENET_LINK '%s': no link", spec);
++    return this->mode_;
++}
++
++bool FrameLink::send(const uint8_t* frame, int len)
++{
++    if (this->mode_ == REFLECT) {
++        this->n_tx++;
++        return true;
++    }
++    if (this->mode_ != UNIX_DGRAM || len < 14 || len > 1514)
++        return false;
++    struct sockaddr_un a;
++    memset(&a, 0, sizeof a);
++    a.sun_family = AF_UNIX;
++    strncpy(a.sun_path, this->peer_.c_str(), sizeof a.sun_path - 1);
++    if (sendto(this->fd_, frame, (size_t)len, MSG_DONTWAIT, (struct sockaddr*)&a, sizeof a) == len) {
++        this->n_tx++;
++        return true;
++    }
++    this->n_lost++;     // nobody listens at the peer path: like a cable without a host
++    return false;
++}
++
++int FrameLink::poll(uint8_t* buf, int cap)
++{
++    if (this->mode_ != UNIX_DGRAM)
++        return 0;
++    ssize_t n = recv(this->fd_, buf, (size_t)cap, MSG_DONTWAIT);
++    if (n < 14 || n > 1514)
++        return 0;
++    this->n_rx++;
++    return (int)n;
++}
+diff --git a/devices/ethernet/framelink.h b/devices/ethernet/framelink.h
+new file mode 100644
+index 00000000..49e7ca1b
+--- /dev/null
++++ b/devices/ethernet/framelink.h
+@@ -0,0 +1,43 @@
++/* Copland local (round 7): the frame link of the emulated Ethernet chip. NOT upstream code.
++ *
++ * COPLAND_ENET_LINK selects it (read once, when the chip is made):
++ *   unset / "none"           no link: the chip behaves exactly as before this change (no frame ever moves)
++ *   "reflect"                every transmitted frame comes back to the receiver (what the driver's LoopBackTests need; no peer)
++ *                            CHIP TEST ONLY (2026-12-25): a real Ethernet never returns a station's own frames, so protocols that probe
++ *                            (AppleTalk AARP, DHCP ARP probes, ACD) see their own probes as another host. Never use it for protocol tests; use "unix:".
++ *   "unix:EMU_PATH,PEER_PATH" an AF_UNIX datagram socket bound at EMU_PATH, frames sent to PEER_PATH; one datagram = one Ethernet
++ *                            frame without CRC (14..1514 bytes). This is the ONLY kind of host connection that exists here:
++ *                            the source names no other socket family, so frames never enter the host's network stack.
++ * Run it under `unshare -rn` as well (tests/net/wire/check_closed.sh shows the three walls). */
++#ifndef FRAMELINK_H
++#define FRAMELINK_H
++
++#include <cstdint>
++#include <string>
++
++class FrameLink {
++public:
++    enum Mode { NONE = 0, REFLECT, UNIX_DGRAM };
++
++    FrameLink() = default;
++    ~FrameLink();
++
++    // parse the setting; returns the mode (NONE when unset or not understood: a message is logged)
++    Mode configure(const char* spec);
++    Mode mode() const { return this->mode_; }
++
++    // send one frame (without CRC); returns true if it went out (REFLECT: always true, the caller loops it back)
++    bool send(const uint8_t* frame, int len);
++    // fetch one waiting frame without blocking; returns its length (>= 14) or 0
++    int  poll(uint8_t* buf, int cap);
++
++    uint32_t n_tx = 0, n_rx = 0, n_lost = 0;
++
++private:
++    Mode        mode_ = NONE;
++    int         fd_   = -1;
++    std::string peer_;
++    std::string own_;
++};
++
++#endif
+diff --git a/devices/ethernet/mace.cpp b/devices/ethernet/mace.cpp
+index e45a4cc..474ddfc 100644
+--- a/devices/ethernet/mace.cpp
++++ b/devices/ethernet/mace.cpp
+@@ -23,9 +23,14 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ 
+ #include <devices/deviceregistry.h>
+ #include <devices/ethernet/mace.h>
++#include <devices/common/dbdma.h>
+ #include <loguru.hpp>
+ 
++#include <core/timermanager.h>
++
+ #include <cinttypes>
++#include <cstdlib>
++#include <cstring>
+ 
+ using namespace MaceEnet;
+ 
+@@ -33,7 +38,7 @@ uint8_t MaceController::read(uint8_t reg_offset)
+ {
+     switch (reg_offset) {
+     case MaceReg::Rcv_FIFO:
+-        return 0; //No FIFO yet
++        return 0; //No FIFO yet (the frame path goes through the DMA channel only)
+     case MaceReg::Rcv_Frame_Ctrl:
+         return this->rcv_fc;
+     case MaceReg::Xmit_Frame_Stat:
+@@ -48,6 +53,8 @@ uint8_t MaceController::read(uint8_t reg_offset)
+         uint8_t ret_val = this->int_stat;
+         this->int_stat = 0;
+         LOG_F(9, "%s: all interrupt flags cleared", this->name.c_str());
++        if (this->link_on)
++            this->update_irq();
+         return ret_val;
+     }
+     case MaceReg::Interrupt_Mask:
+@@ -59,7 +66,7 @@ uint8_t MaceController::read(uint8_t reg_offset)
+     case MaceReg::FIFO_Config:
+         return this->fifo_ctrl;
+     case MaceReg::MAC_Config_Ctrl:
+-        return this->mac_cc;
++        return this->link_on ? this->mac_cfg : this->mac_cc;   // round 7: with a link the register reads back what was written (the driver does read-modify-write; before, it read 0)
+     case MaceReg::PLS_Config_Ctrl:
+         return this->pls_cc;
+     case MaceReg::PHY_Config_Ctrl:
+@@ -87,11 +94,30 @@ void MaceController::write(uint8_t reg_offset, uint8_t value)
+         break;
+     case MaceReg::Interrupt_Mask:
+         this->int_mask = value;
++        if (this->link_on) {
++            this->trace_reg("IMR", value);
++            this->update_irq();
++        }
++        break;
++    case MaceReg::Xmit_Frame_Ctrl:
++        if (this->link_on) { this->trace_reg("XMTFC", value); this->xmt_fc = value; break; }
++        LOG_F(INFO, "%s: writing 0x%X to register %d", this->name.c_str(), value, reg_offset);
++        break;
++    case MaceReg::User_Test:
++        if (this->link_on) { this->trace_reg("UTR", value); this->user_test = value; break; }
++        LOG_F(INFO, "%s: writing 0x%X to register %d", this->name.c_str(), value, reg_offset);
+         break;
+     case MaceReg::BIU_Config_Ctrl:
+         if (value & BIU_SWRST) {
+             LOG_F(INFO, "%s: soft reset asserted", this->name.c_str());
+             value &= ~BIU_SWRST; // acknowledge soft reset
++            if (this->link_on)
++                this->ensure_poll();
++            if (this->link_on) {          // the chip forgets its frame state (not its address)
++                this->tx_buf.clear(); this->tx_hold.clear(); this->rx_q.clear(); this->rx_off = 0;
++                this->int_stat = 0; this->xmt_fs = 0; this->user_test = 0; this->xmt_fc = 0;
++                this->update_irq();
++            }
+         }
+         this->biu_ctrl = value;
+         break;
+@@ -99,7 +125,13 @@ void MaceController::write(uint8_t reg_offset, uint8_t value)
+         this->fifo_ctrl = value;
+         break;
+     case MaceReg::MAC_Config_Ctrl:
+-        this->mac_cfg = value;
++        if (this->link_on) {
++            this->trace_reg("MACCC", value);
++            this->mac_cfg = value;
++            this->ensure_poll();
++            this->flush_tx_hold();            // H: the transmit FIFO sends what it holds once ENXMT is set
++        } else
++            this->mac_cfg = value;
+         break;
+     case MaceReg::PLS_Config_Ctrl:
+         if (value != 7)
+@@ -142,6 +174,256 @@ void MaceController::write(uint8_t reg_offset, uint8_t value)
+     }
+ }
+ 
++/* ============================================================================================================
++ * Copland local (round 7): the frame path. Everything below runs only when COPLAND_ENET_LINK is set.
++ * Evidence classes (AGENTS.md rule 2): V = read in the Copland driver's disassembly or in this tree; H = hypothesis, taken from the
++ * Am79C940/950 data sheet as remembered and from the Linux mace driver; the data sheet is not in the project tree.
++ *   V  the driver's LoopBackTests writes User_Test 0x84 and 0x82 (two loop-back steps; the 0xC0 written afterwards is the normal operating mode, not a third step, round 8) and sets MAC_Config_Ctrl bit 0, then sends one frame through the
++ *      transmit DMA list and expects it in the receive DMA list (design note ETHERNET_PLAN 1.2).
++ *   H  MAC_Config_Ctrl: bit 0 ENRCV, bit 1 ENXMT, bit 2 DRCVBC (drop broadcast), bit 3 DRCVPA (drop physical-address frames),
++ *      bit 7 PROM (promiscuous).
++ *   H  Interrupt: bit 0 XMTINT, bit 1 RCVINT; Interrupt_Mask: a set bit masks that interrupt; the chip interrupt line is high while
++ *      (Interrupt & ~Interrupt_Mask) != 0; reading Interrupt clears it.
++ *   H  Xmit_Frame_Stat: bit 7 XMTSV "status valid"; the other bits are errors and stay 0.
++ *   V  (driver) a received frame arrives in the receive buffer as frame + 4 bytes FCS + 4 receive status bytes: byte 0 = count 7..0,
++ *      byte 1 = error flags (7..4) and count 11..8, bytes 2 and 3 unused by the driver; the count includes the FCS.
++ *   H  each of the two User_Test values of LoopBackTests (0x84, 0x82) means "internal loop-back": the frame sent is received by the chip itself.
++ * A mismatch with the real chip shows as LoopBackTests failing or the driver reporting receive errors; both are visible in the guest. */
++void MaceController::link_init()
++{
++    const char* spec = getenv("COPLAND_ENET_LINK");
++    if (this->link.configure(spec) == FrameLink::NONE)
++        return;
++    this->link_on = true;
++    this->use_reflect = (this->link.mode() == FrameLink::REFLECT);
++    // The poll timer is NOT started here: the constructor runs before ppcexec has given TimerManager its time callback
++    // (an add_cyclic_timer then ends in std::bad_function_call). It starts at the first register access that needs it.
++    LOG_F(INFO, "MACE: frame path enabled (COPLAND_ENET_LINK=%s)", spec);
++}
++
++void MaceController::ensure_poll()
++{
++    if (this->poll_timer != 0 || !this->link_on || this->link.mode() != FrameLink::UNIX_DGRAM)
++        return;
++    // poll the socket every millisecond of emulated time; idempotent, so a chip reset or a second call never makes a second timer
++    this->poll_timer = TimerManager::get_instance()->add_cyclic_timer(1000000ULL, [this]() { this->poll_link(); });
++}
++
++void MaceController::update_irq()
++{
++    uint8_t level = (this->int_stat & ~this->int_mask) ? 1 : 0;
++    if (level != this->irq_level) {
++        this->irq_level = level;
++        if (this->int_ctrl != nullptr)
++            this->int_ctrl->ack_int(this->irq_id, level);
++    }
++}
++
++static uint32_t eth_crc32(const uint8_t* p, int n)
++{
++    uint32_t c = 0xFFFFFFFFu;
++    for (int i = 0; i < n; i++) {
++        c ^= p[i];
++        for (int k = 0; k < 8; k++)
++            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
++    }
++    return ~c;
++}
++
++bool MaceController::accept_frame(const uint8_t* f, int len, bool loopback) const
++{
++    if (!(this->mac_cfg & 0x01))       // ENRCV off: the receiver is off
++        return false;
++    if (loopback)                      // H: an internal loop-back frame is not filtered
++        return true;
++    if (this->mac_cfg & 0x80)          // PROM
++        return true;
++    if (len < 14)
++        return false;
++    bool bcast = true;
++    for (int i = 0; i < 6; i++)
++        if (f[i] != 0xFF) bcast = false;
++    if (bcast)
++        return !(this->mac_cfg & 0x04);        // DRCVBC drops broadcasts
++    if (f[0] & 1) {                            // multicast: logical address filter (hash of the 64-bit table) -- H: accepted if the table has any bit set
++        return this->log_addr != 0;
++    }
++    uint64_t dst = 0;
++    for (int i = 0; i < 6; i++)
++        dst |= (uint64_t)f[i] << (8 * i);
++    return !(this->mac_cfg & 0x08) && dst == (this->phys_addr & 0xFFFFFFFFFFFFULL);
++}
++
++void MaceController::receive_frame(const uint8_t* f, int len, bool loopback)
++{
++    if (len < 14 || len > 1514 || !this->accept_frame(f, len, loopback)) {
++        this->n_rx_dropped++;
++        return;
++    }
++    if (this->rx_q.size() >= 32) {            // the chip has no room: the frame is lost, as on a real one (counted)
++        this->n_rx_dropped++;
++        if (this->missed_pkts < 255) this->missed_pkts++;
++        return;
++    }
++    std::vector<uint8_t> v(f, f + len);
++    uint32_t crc = eth_crc32(f, len);
++    int cnt = len + 4;                        // H: the count includes the FCS
++    v.push_back((uint8_t)crc); v.push_back((uint8_t)(crc >> 8)); v.push_back((uint8_t)(crc >> 16)); v.push_back((uint8_t)(crc >> 24));
++    // V (net8 trial 2 + driver disassembly, ProcessRxStatusBytes 0xa1f8): status byte 0 = count 7..0; status byte 1: bits 7..4 are
++    // error flags (0x80, 0x40, 0x20, 0x10; each counted as an error and the packet dropped), bits 3..0 = count 11..8.  The count
++    // includes the 4 FCS bytes; the driver sets the packet length to count - 4.  (Round 7 first had the two bytes the other way round.)
++    v.push_back((uint8_t)cnt);                   // status byte 0: count 7..0
++    v.push_back((uint8_t)((cnt >> 8) & 0x0F));   // status byte 1: no error flags, count 11..8
++    v.push_back(0);                              // RFS2
++    v.push_back(0);                              // RFS3
++    this->rx_q.push_back(std::move(v));
++    this->n_rx_frames++;
++    if (this->n_rx_frames <= 8)
++        LOG_F(INFO, "MACE: rx frame #%u queued, %d bytes%s", this->n_rx_frames, len, loopback ? " (loop-back)" : "");
++    this->kick_rx();
++}
++
++void MaceController::kick_rx()
++{
++    DMAChannel* rx = dynamic_cast<DMAChannel*>(this->channel_obj);
++    if (rx != nullptr && !this->rx_q.empty() && rx->input_waiting())
++        rx->xfer_retry();
++}
++
++void MaceController::notify(DmaChannel* ch_obj, DmaMsg msg)
++{
++    if (!this->link_on)
++        return;
++    this->ensure_poll();
++    if (msg == DMA_MSG_START && ch_obj == this->channel_obj)
++        this->kick_rx();
++    if (msg == DMA_MSG_START && ch_obj != this->channel_obj) {       // the transmit channel starts: the chip is idle, S5 high
++        if (this->tx_ch == nullptr)
++            this->tx_ch = dynamic_cast<DMAChannel*>(ch_obj);
++        if (this->tx_hold.empty())
++            this->tx_status(true);
++    }
++}
++
++int MaceController::xfer_from(DmaChannel* ch_obj, uint8_t* buf, int len)
++{
++    if (!this->link_on)
++        return len;                           // as before this change
++    if (this->rx_q.empty())
++        return 0;                             // nothing yet: the INPUT command waits, receive_frame() retries it
++    std::vector<uint8_t>& fr = this->rx_q.front();
++    int n = (int)(fr.size() - this->rx_off);
++    if (n > len) n = len;                     // the buffer is smaller than the frame: the rest is lost (H: real chip flags overflow)
++    memcpy(buf, fr.data() + this->rx_off, (size_t)n);
++    this->rx_q.pop_front();
++    this->rx_off = 0;
++    DMAChannel* ch = dynamic_cast<DMAChannel*>(ch_obj);
++    if (ch != nullptr)
++        ch->end_input_packet();               // one INPUT command = one frame
++    if (this->n_rx_delivered++ < 8)
++        LOG_F(INFO, "MACE: rx frame delivered to the DMA buffer, %d bytes (buffer %d)", n, len);
++    this->int_stat |= 0x02;                   // RCVINT
++    this->update_irq();
++    return n;
++}
++
++void MaceController::tx_status(bool done)
++{
++    if (this->tx_ch == nullptr)
++        return;
++    this->tx_ch->device_status(0x20, done ? 0x20 : 0);
++    if (done)
++        this->tx_ch->device_wake();
++}
++
++int MaceController::xfer_to(DmaChannel* ch_obj, uint8_t* buf, int len)
++{
++    if (!this->link_on)
++        return len;                           // as before this change
++    if (this->tx_ch == nullptr)
++        this->tx_ch = dynamic_cast<DMAChannel*>(ch_obj);
++    if (this->tx_buf.empty())
++        this->tx_status(false);               // a frame starts: S5 low until it is sent (H, see the comment at transmit())
++    this->tx_buf.insert(this->tx_buf.end(), buf, buf + len);
++    DMAChannel* ch = dynamic_cast<DMAChannel*>(ch_obj);
++    if (ch != nullptr && ch->cmd_is_last()) {
++        std::vector<uint8_t> f;
++        f.swap(this->tx_buf);
++        this->transmit(f.data(), (int)f.size());
++    }
++    return len;
++}
++
++void MaceController::transmit(const uint8_t* f, int len)
++{
++    if (len < 14) {                                 // not a frame
++        LOG_F(INFO, "MACE: transmit ignored (%d bytes)", len);
++        return;
++    }
++    if (len > 1514)
++        len = 1514;
++    if (!(this->mac_cfg & 0x02)) {                  // H: ENXMT off: the bytes wait in the transmit FIFO and go out when ENXMT is set (round 7, from net7eth: the driver starts the DMA first)
++        if (this->tx_hold.size() < 8) {
++            this->tx_hold.emplace_back(f, f + len);
++            if (this->n_tx_held++ < 8)
++                LOG_F(INFO, "MACE: transmit held, ENXMT off (MACCC=0x%02X, %d bytes, %u waiting)", this->mac_cfg, len, (unsigned)this->tx_hold.size());
++        } else
++            LOG_F(INFO, "MACE: transmit FIFO full while ENXMT is off: frame lost");
++        return;
++    }
++    this->n_tx_frames++;
++    if (this->n_tx_frames <= 64)
++        LOG_F(INFO, "MACE: tx frame #%u, %d bytes, User_Test=0x%02X MACCC=0x%02X dst %02X:%02X:%02X:%02X:%02X:%02X", this->n_tx_frames, len, this->user_test, this->mac_cfg, f[0], f[1], f[2], f[3], f[4], f[5]);
++    if (this->n_tx_frames <= 64 && !(this->user_test == 0x84 || this->user_test == 0x82)) {       // round 8: the bytes of the first normal-mode frames (what protocol is it?)
++        char hx[2 * 64 + 1];
++        int k, m = len < 64 ? len : 64;
++        for (k = 0; k < m; k++) snprintf(hx + 2 * k, 3, "%02X", f[k]);
++        LOG_F(INFO, "MACE: tx frame #%u bytes: %s", this->n_tx_frames, hx);
++    }
++    // H: User_Test selects an internal loop-back for the two values the driver's LoopBackTests uses; 0xC0 (written after the test) is normal mode
++    bool loop = (this->user_test == 0x84 || this->user_test == 0x82);
++    if (loop || this->use_reflect)
++        this->receive_frame(f, len, loop);
++    else
++        (void)this->link.send(f, len);
++    this->xmt_fs = 0x80;                        // XMTSV, no error bit
++    this->int_stat |= 0x01;                     // XMTINT
++    this->update_irq();
++    // V (driver, ABCVendorTransmitOnePacket 0xbd80): the Tx list is OUTPUT_LAST with wait-if-false on S5 (wait_select mask 0x20 value 0x20), then
++    // LOAD_QUAD XMTFS, LOAD_QUAD Interrupt with "interrupt always", STOP.  So the channel must see S5 = 1 when the frame is out, or the
++    // list never completes (net9 trial 3: one frame, then nothing).  H: the real chip drives S5 as "transmit done / ready".
++    this->tx_status(true);
++}
++
++void MaceController::flush_tx_hold()
++{
++    if (!(this->mac_cfg & 0x02) || this->tx_hold.empty())
++        return;
++    std::deque<std::vector<uint8_t>> q;
++    q.swap(this->tx_hold);
++    while (!q.empty()) {
++        this->transmit(q.front().data(), (int)q.front().size());
++        q.pop_front();
++    }
++}
++
++void MaceController::trace_reg(const char* name, uint8_t v)
++{
++    if (this->n_trace++ < 40)
++        LOG_F(INFO, "MACE: %s <- 0x%02X (tx_hold %u, tx_buf %u, rx_q %u)", name, v, (unsigned)this->tx_hold.size(), (unsigned)this->tx_buf.size(), (unsigned)this->rx_q.size());
++}
++
++void MaceController::poll_link()
++{
++    uint8_t buf[1600];
++    for (int i = 0; i < 8; i++) {               // at most a few frames per tick
++        int n = this->link.poll(buf, sizeof buf);
++        if (n <= 0)
++            break;
++        this->receive_frame(buf, n, false);
++    }
++}
++
+ static const DeviceDescription Mace_Descriptor = {
+     MaceController::create, {}, {}, HWCompType::MMIO_DEV | HWCompType::ETHER_MAC
+ };
+diff --git a/devices/ethernet/mace.h b/devices/ethernet/mace.h
+index 4cbdbc4..8e6ec52 100644
+--- a/devices/ethernet/mace.h
++++ b/devices/ethernet/mace.h
+@@ -26,9 +26,15 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ 
+ #include <devices/common/dmacore.h>
+ #include <devices/common/hwcomponent.h>
++#include <devices/common/hwinterrupt.h>
++#include <devices/common/dbdma.h>
++#include <devices/ethernet/framelink.h>
++#include <core/timermanager.h>
+ 
+ #include <cinttypes>
++#include <deque>
+ #include <memory>
++#include <vector>
+ 
+ /** Known MACE chip IDs. */
+ constexpr auto MACE_ID_REV_B0 = 0x0940;    // Darwin-0.3 source
+@@ -86,9 +92,10 @@ public:
+     MaceController(uint16_t id) {
+         this->chip_id = id;
+         this->set_name("MACE");
++        this->link_init();
+         this->supports_types(HWCompType::MMIO_DEV | HWCompType::ETHER_MAC);
+     }
+-    ~MaceController() = default;
++    ~MaceController() { if (this->poll_timer) TimerManager::get_instance()->cancel_timer(this->poll_timer); }
+ 
+     static std::unique_ptr<HWComponent> create() {
+         return std::unique_ptr<MaceController>(new MaceController(MACE_ID_REV_A2));
+@@ -98,6 +105,23 @@ public:
+     uint8_t read(uint8_t reg_offset);
+     void    write(uint8_t reg_offset, uint8_t value);
+ 
++    // ---- Copland local (round 7): frame path. Only active when COPLAND_ENET_LINK selects a link (framelink.h); without it
++    //      none of the code below runs and the chip is what it was (registers only, nothing ever moves).
++    bool    link_enabled() const { return this->link_on; }
++    void    set_int_ctrl(InterruptCtrl* ic, uint64_t irq) { this->int_ctrl = ic; this->irq_id = irq; }
++    int     xfer_from(DmaChannel* ch_obj, uint8_t* buf, int len) override;   // receive DMA: hands a received frame to the INPUT command
++    int     xfer_to(DmaChannel* ch_obj, uint8_t* buf, int len) override;     // transmit DMA: collects the frame, sends it at OUTPUT_LAST
++    void    notify(DmaChannel* ch_obj, DmaMsg msg) override;
++    void    poll_link();                                                     // timer: frames waiting on the link
++    // test hooks (host unit test of the chip class)
++    void    force_link(FrameLink::Mode m) { this->link_on = (m != FrameLink::NONE); this->use_reflect = (m == FrameLink::REFLECT); }
++    void    tx_frame(const uint8_t* f, int len) { this->transmit(f, len); }
++    int     tx_held() const { return (int)this->tx_hold.size(); }
++    int     rx_pending() const { return (int)this->rx_q.size(); }
++    void    inject_frame(const uint8_t* f, int len) { this->receive_frame(f, len, false); }
++    uint8_t irq_state() const { return this->irq_level; }
++    uint32_t n_tx_frames = 0, n_rx_frames = 0, n_rx_dropped = 0;
++
+ private:
+     uint16_t    chip_id;          // per-instance MACE Chip ID
+     uint8_t     addr_cfg      = 0;
+@@ -123,6 +147,33 @@ private:
+     // interrupt stuff
+     uint8_t     int_stat  = 0;
+     uint8_t     int_mask  = 0;
++
++    // ---- Copland local (round 7)
++    bool            link_on      = false;       // COPLAND_ENET_LINK set and understood
++    bool            use_reflect  = false;
++    uint8_t         xmt_fc       = 0;           // Xmit_Frame_Ctrl
++    uint8_t         user_test    = 0;           // User_Test (29): loop-back selector of the driver's LoopBackTests
++    InterruptCtrl*  int_ctrl     = nullptr;
++    uint64_t        irq_id       = 0;
++    uint8_t         irq_level    = 0;
++    FrameLink       link;
++    std::vector<uint8_t>               tx_buf;  // the frame being collected from the transmit DMA
++    std::deque<std::vector<uint8_t>>   tx_hold; // complete frames waiting for ENXMT
++    std::deque<std::vector<uint8_t>>   rx_q;    // frames (with FCS and the four receive status bytes) waiting for an INPUT command
++    size_t          rx_off       = 0;           // bytes of rx_q.front() already handed over
++    uint32_t        poll_timer   = 0;
++    DMAChannel*     tx_ch        = nullptr;     // the transmit DMA channel (seen at the first xfer_to)
++    void            tx_status(bool done);     // S5 of the transmit channel: 1 = chip idle / frame sent, 0 = frame in progress or held
++    uint32_t        n_rx_delivered = 0, n_tx_held = 0, n_trace = 0;
++    void            link_init();
++    void            ensure_poll();
++    void            update_irq();
++    void            transmit(const uint8_t* f, int len);
++    void            receive_frame(const uint8_t* f, int len, bool loopback);
++    bool            accept_frame(const uint8_t* f, int len, bool loopback) const;
++    void            kick_rx();
++    void            flush_tx_hold();
++    void            trace_reg(const char* name, uint8_t v);
+ };
+ 
+ #endif // MACE_H
+diff --git a/devices/ioctrl/grandcentral.cpp b/devices/ioctrl/grandcentral.cpp
+index f9978c98..9eda635a 100644
+--- a/devices/ioctrl/grandcentral.cpp
++++ b/devices/ioctrl/grandcentral.cpp
+@@ -123,8 +123,14 @@ GrandCentral::GrandCentral() : PCIDevice("mac-io_grandcentral"), InterruptCtrl()
+     this->enet_rx_dma = std::unique_ptr<DMAChannel> (new DMAChannel("mace_enet_rx"));
+     this->enet_rx_dma->register_dma_int(this, this->register_dma_int(IntSrc::DMA_ETHERNET_Rx));
+     this->enet_tx_dma->connect(this->mace);
++    if (this->mace->link_enabled()) {                   // Copland local (round 7): log the first commands of the Ethernet channels
++        this->enet_tx_dma->set_trace(true);
++        this->enet_rx_dma->set_trace(true);
++    }
+     this->enet_rx_dma->connect(this->mace);
+     this->mace->connect(this->enet_rx_dma.get());
++    if (this->mace->link_enabled())      // Copland local (round 7): the chip interrupt, only with a frame link
++        this->mace->set_int_ctrl(this, this->register_dev_int(IntSrc::ETHERNET));
+ 
+     // connect floppy disk HW
+     this->swim3 = dynamic_cast<Swim3::Swim3Ctrl*>(gMachineObj->get_comp_by_name("Swim3"));
+@@ -437,6 +443,10 @@ void GrandCentral::write(uint32_t rgn_start, uint32_t offset, uint32_t value, in
+             break;
+         case MIO_INT_CLEAR1:
+             value = BYTESWAP_32(value);
++            if (this->mace != nullptr && this->mace->link_enabled() && (value & ((1u << 0x0E) | (1u << 0x02) | (1u << 0x03))) && this->n_enet_int_log < 40) {
++                this->n_enet_int_log++;
++                LOG_F(INFO, "GC: guest clears interrupt bits 0x%X (Ethernet part 0x%X)", (unsigned)value, (unsigned)(value & ((1u << 0x0E) | (1u << 0x02) | (1u << 0x03))));
++            }
+             if ((this->int_mask & MACIO_INT_MODE) && (value & MACIO_INT_CLR)) {
+                 this->int_events = 0;
+                 this->clear_cpu_int();
+@@ -523,6 +533,12 @@ uint64_t GrandCentral::register_dma_int(IntSrc src_id) {
+ }
+ 
+ void GrandCentral::ack_int_common(uint64_t irq_id, uint8_t irq_line_state) {
++    if (this->mace != nullptr && this->mace->link_enabled() && (irq_id & ((1ULL << 0x0E) | (1ULL << 0x02) | (1ULL << 0x03))) && this->n_enet_int_log < 40) {
++        this->n_enet_int_log++;
++        LOG_F(INFO, "GC: Ethernet interrupt %s line %s (levels 0x%X events 0x%X mask 0x%X)",
++              (irq_id & (1ULL << 0x0E)) ? "chip 0x0E" : ((irq_id & (1ULL << 0x02)) ? "DMA Tx 0x02" : "DMA Rx 0x03"),
++              irq_line_state ? "high" : "low", (unsigned)this->int_levels, (unsigned)this->int_events, (unsigned)this->int_mask);
++    }
+     // native mode:   set IRQ bits in int_events on a 0-to-1 transition
+     // emulated mode: set IRQ bits in int_events on all transitions
+ 
+diff --git a/devices/ioctrl/macio.h b/devices/ioctrl/macio.h
+index 5c90cd5c..c3ac9ae7 100644
+--- a/devices/ioctrl/macio.h
++++ b/devices/ioctrl/macio.h
+@@ -219,7 +219,8 @@ private:
+     std::unique_ptr<AwacsScreamer>      awacs;   // AWACS audio codec instance
+     std::unique_ptr<MeshStub>           mesh_stub = nullptr;
+ 
+-    MaceController*     mace;       // Ethernet cell within Curio
++    MaceController*     mace = nullptr;       // Ethernet cell within Curio
++    uint32_t            n_enet_int_log = 0;   // Copland local: log budget of the Ethernet interrupt trace
+     ViaCuda*            viacuda;    // VIA cell with Cuda MCU attached to it
+     EsccController*     escc;       // ESCC serial controller cell within Curio
+     MeshBase*           mesh;       // internal SCSI (fast)

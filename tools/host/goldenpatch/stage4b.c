@@ -13427,6 +13427,129 @@ static void apply_opentransport_stream_close_byte(ch_buf *work, ch_hfs *v, const
     ch_buf_free(&fork);
 }
 
+/* The pins of the files the network group reads from the disk, in one place. The group's operations read them from
+ * here, so that a test can set others for a made-up volume (ch_stage4b_test_network_pins, GOLDENPATCH_RSRC_TEST);
+ * a real run always has the values below. eth_in/eth_out: EthernetPCIBuiltIn before and after F-80 (ethernet_pci_reopen);
+ * otlib_in/otlib_out: OpenTransportLib's data fork before and after opentransport_configurator_name; input_in:
+ * the project's InputDevices library as input_family_install leaves it; startup_in: "Control Panels Startup" as
+ * block_storage_extras_install / input_family_install leave it. */
+static struct {
+    const char *eth_in, *eth_out, *otlib_in, *otlib_out, *input_in, *startup_in;
+} net_pins; /* the real values are set by net_pins_defaults(), defined with the group (their macros come later) */
+static void net_pins_defaults(void);
+
+/* ------------------------------------------------------------------ opentransport_configurator_name.
+ * Open Transport's OTConfigScan loads one configurator library, by the name stored in OpenTransportLib's data fork:
+ * "OTATalkConfiguratorLib" + 2 NUL bytes at fork offset 18488. Without a change our OTNetConfiguratorLib is never
+ * loaded and every program that calls OTOpenEndpoint("tcp" / "udp") fails with -3205. The 24 bytes become
+ * "OTNetConfiguratorLib" + 4 NUL bytes (20 bytes change: 18490..18509). The recipe is the one of
+ * tests/net/drvpatch/drvpatch.c (dp_otlib_guard, entry 1) and source/copland/net/otmod/make_otmod_image.sh step 3.
+ *
+ * ORDER: after opentransport_stream_close_byte (F-78), so the input is the F-78 output and the output is the fork
+ * with both changes. Like its neighbours the op does not apply a word of another op: a fork still in the Apple state
+ * is refused with "run opentransport_stream_close_byte first". A fork that already has both changes is accepted
+ * (second run: no change). Any other fork (size, SHA-256, or a name that is not the Apple name) is refused.
+ *
+ * VOLUME CHECK: refused unless the volume being patched holds :System Libraries:OTNetConfiguratorLib (a file of type
+ * 'shlb'). A disk whose OpenTransportLib asks for a configurator that is not there would lose AppleTalk too.
+ * network_libraries_install (the network group at the end of the table) installs that file, and this operation runs
+ * after it (2026-12-26: moved from ch_stage4b_extra_ops into the table; its input is still the F-78 output, which
+ * the earlier operation opentransport_stream_close_byte leaves, and nothing in between touches the library).
+ *
+ * Pins: the input is the F-78 output (OTLIB_CLOSE_OUT_SHA256). The result pin is VERIFIED: the data fork of
+ * OpenTransportLib on a scratch disk of the network work carries sha d5df369fbd7a... and, with the 24 bytes reverted,
+ * hashes to 6231385f... (F-78 output) and, with the F-78 word also reverted, to 0906cc1a... (Apple). */
+#define OTLIB_NAME_LEN 630782u
+#define OTLIB_NAME_AT 18488u
+#define OTLIB_NAME_SIZE 24u
+#define OTLIB_NAME_OUT_SHA256 "d5df369fbd7a0eb30cc991acbc60f08401e1fb14f9fc1eeb3e065ed708c8f3eb"
+#define OTLIB_CONFIGURATOR_PATH ":System Libraries:OTNetConfiguratorLib"
+
+static const uint8_t otname_old[OTLIB_NAME_SIZE] = { 'O', 'T', 'A', 'T', 'a', 'l', 'k', 'C', 'o', 'n', 'f', 'i',
+                                                     'g', 'u', 'r', 'a', 't', 'o', 'r', 'L', 'i', 'b', 0, 0 };
+static const uint8_t otname_new[OTLIB_NAME_SIZE] = { 'O', 'T', 'N', 'e', 't', 'C', 'o', 'n', 'f', 'i', 'g', 'u',
+                                                     'r', 'a', 't', 'o', 'r', 'L', 'i', 'b', 0, 0, 0, 0 };
+
+static void configurator_name_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    char sha[65];
+
+    if (fork->len != OTLIB_NAME_LEN)
+        ch_die("OpenTransportLib has %lu bytes, %lu expected; refusing the configurator name patch",
+               (unsigned long)fork->len, (unsigned long)OTLIB_NAME_LEN);
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_out) == 0)
+        return;
+    if (strcmp(sha, OTLIB_CLOSE_IN_SHA256) == 0)
+        ch_die("OpenTransportLib is the Apple original: run opentransport_stream_close_byte first; refusing the "
+               "configurator name patch");
+    if (strcmp(sha, sha_in) != 0)
+        ch_die("OpenTransportLib is not the known input; refusing the configurator name patch");
+    if (memcmp(fork->p + OTLIB_NAME_AT, otname_old, OTLIB_NAME_SIZE) != 0)
+        ch_die("unexpected OpenTransportLib bytes at %u (the configurator name)", (unsigned)OTLIB_NAME_AT);
+    memcpy(fork->p + OTLIB_NAME_AT, otname_new, OTLIB_NAME_SIZE);
+    ch_sha256_hex(fork->p, fork->len, sha);
+    if (strcmp(sha, sha_out) != 0)
+        ch_die("the configurator name OpenTransportLib result is not the expected bytes");
+}
+
+/* The library to patch; dies when OTNetConfiguratorLib is not on the volume exactly once, or is not a 'shlb' file. */
+static const ch_hfs_file *configurator_name_volume(const ch_hfs_file *files, size_t n_files, const ch_buf *ct)
+{
+    const size_t sl = strlen(OTLIB_CONFIGURATOR_PATH);
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, OTLIB_PATH);
+    const ch_hfs_file *cfg = NULL;
+    size_t i, hits = 0;
+
+    for (i = 0; i < n_files; i++) {
+        const size_t pl = strlen(files[i].path);
+        if (pl >= sl && memcmp(files[i].path + pl - sl, OTLIB_CONFIGURATOR_PATH, sl) == 0) {
+            hits++;
+            cfg = &files[i];
+        }
+    }
+    if (hits != 1)
+        ch_die("%s is not installed (found %lu); refusing the configurator name patch: without it OpenTransportLib "
+               "would lose AppleTalk too",
+               OTLIB_CONFIGURATOR_PATH, (unsigned long)hits);
+    {
+        const size_t rec = (size_t)cfg->leaf_node * 512u + cfg->data_off;
+
+        if (rec + 8 > ct->len || memcmp(ct->p + rec + 4, "shlb", 4) != 0)
+            ch_die("%s is not a file of type shlb; refusing the configurator name patch", OTLIB_CONFIGURATOR_PATH);
+    }
+    return ent;
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_configurator_name_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    configurator_name_fork(fork, sha_in_override ? sha_in_override : OTLIB_CLOSE_OUT_SHA256,
+                           sha_out_override ? sha_out_override : OTLIB_NAME_OUT_SHA256);
+}
+
+void ch_stage4b_test_configurator_name_volume(const ch_hfs_file *files, size_t n_files, const ch_buf *ct)
+{
+    (void)configurator_name_volume(files, n_files, ct);
+}
+#endif
+
+static void apply_opentransport_configurator_name(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                  const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent;
+    ch_buf fork;
+
+    net_pins_defaults();
+    ent = configurator_name_volume(files, n_files, ct);
+    (void)in;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    configurator_name_fork(&fork, net_pins.otlib_in, net_pins.otlib_out);
+    pad_to_physical(&fork, ent->d_py_len, "OpenTransportLib");
+    ch_hfs_write_fork(v, work, ent->d_exts, fork.p, fork.len);
+    ch_buf_free(&fork);
+}
+
 /* ------------------------------------------------------------------ request checks in two system servers (F-73).
  * A server checks a field of a request before it uses it. Every request the shipped clients send takes the same path
  * as before; a refused one is answered. New code is appended to section 0; the sites are single words. The input and
@@ -15042,11 +15165,26 @@ static void apply_scsiserver_held_checks(ch_buf *work, ch_hfs *v, const ch_stage
     r4_apply(work, v, files, n_files, ct, R4_SCSI_HELD);
 }
 
+/* Where an op runs. Until 2026-12-26 this was the flag gossamer_only (0 = every machine, 1 = Beige G3 only); the
+ * network group needs the third value: the owner decided that only the 7500 and the 7100 get network files (the
+ * 7100 disk is made from the finished pm7500 disk, so it is the same group: build_pm7100.sh touches none of them). */
+enum {
+    CH_GATE_ALL = 0,          /* every machine */
+    CH_GATE_GOSSAMER_ONLY = 1, /* the Beige G3 only (in->gossamer) */
+    CH_GATE_NOT_GOSSAMER = 2   /* every machine except the Beige G3 */
+};
+
 typedef struct {
     const char *name; /* the reference op name, verbatim */
-    unsigned gossamer_only;
+    unsigned gate;    /* CH_GATE_* */
     ch_stage4b_fn fn; /* NULL = not yet ported */
 } ch_stage4b_op;
+
+/* 1 when an op with this gate does not run on this machine. */
+static int gate_skips(unsigned gate, int gossamer)
+{
+    return (gate == CH_GATE_GOSSAMER_ONLY && !gossamer) || (gate == CH_GATE_NOT_GOSSAMER && gossamer);
+}
 
 /* ------------------------------------------------------------------ disk_rest (B4 batch 14).
  * Puts our Block Storage plug-in "BSDiskRest" in front of D11E4's BSSCSIDisk, which keeps doing all disk I/O,
@@ -19656,18 +19794,26 @@ static const PpPanel *b20_table_entry(const char *name)
 }
 
 /* 1 if the file's two forks are what placeholder_panels_install writes for this entry. */
-static int b20_is_placeholder(const ch_buf *work, const ch_hfs *v, const ch_hfs_file *f, const PpPanel *p)
+/* The resource fork placeholder_panels_install writes for this entry. */
+static void placeholder_rsrc(const PpPanel *p, ch_buf *rsrc)
 {
     static uint8_t cppd[PLACEHOLDER_CPPD_ROOM];
     ch_resource res = { { 'C', 'p', 'P', 'D' }, 128, NULL, 0 };
-    ch_buf rsrc, have_r, have_d;
-    char member[32], sha[65];
-    int same;
+    char member[32];
 
     res.data = cppd;
     res.len = pp_serialize(p, cppd, sizeof cppd);
     placeholder_member_name(p->name, member);
-    ch_cfmapp_rsrc_with(member, 0, PLACEHOLDER_SIZE_KB, 0x58E0u, &res, 1, &rsrc);
+    ch_cfmapp_rsrc_with(member, 0, PLACEHOLDER_SIZE_KB, 0x58E0u, &res, 1, rsrc);
+}
+
+static int b20_is_placeholder(const ch_buf *work, const ch_hfs *v, const ch_hfs_file *f, const PpPanel *p)
+{
+    ch_buf rsrc, have_r, have_d;
+    char sha[65];
+    int same;
+
+    placeholder_rsrc(p, &rsrc);
     ch_buf_init(&have_r);
     ch_buf_init(&have_d);
     ch_hfs_read_fork_buf(v, work, f->r_exts, f->r_lg_len, &have_r);
@@ -21109,10 +21255,647 @@ static void apply_finder_about_layout(ch_buf *work, ch_hfs *v, const ch_stage4b_
     ch_buf_free(&rsrc);
 }
 
+/* ------------------------------------------------------------------ ethernet_pci_reopen (F-80).
+ * The 7500's driver EthernetPCIBuiltIn answers a second open of the port with "no": its InitStreamModule returns
+ * only whether the private block pointer (TOC+0x80) is set, TerminateStreamModule (run by OpenTransportLib's
+ * close) frees that block and clears the pointer, and the one routine that sets it again (ValidateHardware, code
+ * offset 0) runs only at the port scan. OpenTransportLib then takes the failure path of its open and crashes in
+ * its cleanup (a record pointer that is not a record). Repair: InitStreamModule calls ValidateHardware first when
+ * the pointer is clear (14 words, code+0x108..0x13C: a stack frame with the link register, a bl to code+0, the
+ * result is "pointer set" as before). A pointer that is set gives the same answer as before. The file is the
+ * same on the 7500, Beige G3 and 7100 disks (the 7100's Ethernet is Enet PDM and does not load it). Two runs
+ * leave the file as it is. Since 2026-12-26 the operation is the last member of the network group (below) and is
+ * gated CH_GATE_NOT_GOSSAMER: the owner decided that only the 7500 and the 7100 get network files, so the Beige G3
+ * image no longer has this change. */
+#define ETHPCI_PATH ":Hardware Support:EthernetPCIBuiltIn"
+#define ETHPCI_IN_SHA256 "d9a9643e1c7ba2db0fa33b32f21cebe1c99ee3f6b44309126e11aa6a67af6f50"
+#define ETHPCI_OUT_SHA256 "0a4e0ffce9e265cfcf46bbc992412cecb8d47bf11772e43bea406d54e5dcca58"
+
+static const ch_word_patch ethpci_words[] = {
+    { 0x00108u, 0x9421FFC0u, 0x7C0802A6u },
+    { 0x0010Cu, 0x90610058u, 0x90010008u },
+    { 0x00110u, 0x38600001u, 0x9421FFC0u },
+    { 0x00114u, 0x98610038u, 0x80A20080u },
+    { 0x00118u, 0x38820080u, 0x28050000u },
+    { 0x0011Cu, 0x80A40000u, 0x4082000Cu },
+    { 0x00120u, 0x28050000u, 0x4BFFFEE1u },
+    { 0x00124u, 0x4082000Cu, 0x80A20080u },
+    { 0x00128u, 0x38C00000u, 0x3085FFFFu },
+    { 0x0012Cu, 0x98C10038u, 0x7C642910u },
+    { 0x00130u, 0x88610038u, 0x38210040u },
+    { 0x00134u, 0x38210040u, 0x80010008u },
+    { 0x00138u, 0x4E800020u, 0x7C0803A6u },
+    { 0x0013Cu, 0x00000000u, 0x4E800020u },
+};
+
+static void ethernet_pci_reopen_fork(ch_buf *fork, const char *sha_in, const char *sha_out)
+{
+    word_patch_fork_once(fork, "EthernetPCIBuiltIn", "Ethernet driver reopen", sha_in, sha_out, ethpci_words,
+                         N_WORDS(ethpci_words));
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+void ch_stage4b_test_ethernet_pci_reopen_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override)
+{
+    ethernet_pci_reopen_fork(fork, sha_in_override ? sha_in_override : ETHPCI_IN_SHA256,
+                             sha_out_override ? sha_out_override : ETHPCI_OUT_SHA256);
+}
+#endif
+
+static void apply_ethernet_pci_reopen(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                                      size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, ETHPCI_PATH);
+    ch_buf fork;
+
+    net_pins_defaults();
+    (void)in;
+    (void)ct;
+    ch_hfs_read_fork_buf(v, work, ent->d_exts, ent->d_lg_len, &fork);
+    ethernet_pci_reopen_fork(&fork, net_pins.eth_in, net_pins.eth_out);
+    pad_to_physical(&fork, ent->d_py_len, "EthernetPCIBuiltIn");
+    ch_hfs_write_fork(v, work, ent->d_exts, fork.p, fork.len);
+    ch_buf_free(&fork);
+}
+
+/* ================================================================== the network group (2026-12-26).
+ * Everything a disk needs for the network, as ONE group of operations at the end of the table, in this order:
+ *   network_install_preflight           checks everything below, writes nothing
+ *   network_libraries_install           the seven libraries and the "TCP/IP Holder" (new files)
+ *   opentransport_configurator_name     OpenTransportLib asks for OTNetConfiguratorLib (above; its input is the F-78 output)
+ *   inputdevices_timing_hook_install    InputDevices with the timing hook for the stack's entropy queue
+ *   control_panels_startup_network_install   "Control Panels Startup" that starts the holder
+ *   third_party_notices_install         the lwIP licence text (new file)
+ *   ethernet_pci_reopen                 F-80, the driver of the 7500 (above)
+ *   tcpip_panel_install                 the "TCP/IP" placeholder panel becomes the project's panel (with the icons it has)
+ * A disk made by the normal build then equals the test disks of the network work in these files, except that the
+ * eight network files are the SHIPPING builds (DEBUG_LINES=0: no debugger text), "Control Panels Startup" is the
+ * shipping build, the test programs are not there, and there is no TCP/IP Preferences file: the network is OFF
+ * after the install. The group writes no settings file, no log and no address or name; the panel writes the settings.
+ *
+ * WHO GETS IT: every op of the group has the gate CH_GATE_NOT_GOSSAMER. The owner decided that only the 7500 and the
+ * 7100 get network files; the Beige G3 gets none (and, since F-80 moved into the group, not the Ethernet driver
+ * change either). The 7100 disk is made from the finished pm7500 disk by build_pm7100.sh, which touches none of
+ * these files, so it has all of them; the F-80 change sits unused there (the 7100's Ethernet is Enet PDM).
+ *
+ * ALL OR NOTHING: goldenpatch (and the Power Patcher and the end-user patcher, which run goldenpatch --end-user) work
+ * on an in-memory copy of the disk and write the output file only after the last operation (goldenpatch.c, "work" and
+ * ch_write_file(dst_path) after ch_stage4b_apply). A ch_die in any operation ends the process with nothing written;
+ * the staging file <dst>.partial is removed by an atexit handler. network_install_preflight is the first of the
+ * group, so that a disk the group cannot take is refused with the name of the part before the group's first write.
+ *
+ * THE PANEL (tcpip_panel_install) is the group's last operation and a replacement, not a new file: the preflight checks that the
+ * old "TCP/IP" is the placeholder (with or without the contributed icons, both forks byte for byte), that the stored panel is the
+ * pinned one, and that there is room; the operation keeps the old file's icons, Finder flags and dates (see its comment).
+ *
+ * A SECOND RUN: the file installs (libraries, holder, notices) refuse "already on the disk", like usb_family_install
+ * and shutdown_warning_install; the patches of existing files (name, hook, start-up, F-80) accept their own result and
+ * change nothing, like their neighbours. network_install_preflight refuses a disk that has any of the new names, so
+ * a run on the output of a run is refused as a whole.
+ *
+ * THE STORED FILES are tracked in config/pef/canonical (and config/notices) and pinned here by SHA-256; they are the
+ * output of `make net-ship` (the eight network files, DEBUG_LINES=0, SOURCE_DATE_EPOCH fixed), of `make pef` for
+ * InputDevices (built with the entropy hook) and "Control Panels Startup". A change of any of those sources changes
+ * the bytes: to refresh the pins, build, copy the files over config/pef/canonical (InputDevices.pef becomes
+ * InputDevicesEntropy.pef, ControlPanelsStartup.pef becomes ControlPanelsStartupNet.pef), take `sha256sum` of each
+ * and put it here and into config/pef/canonical/README.md. tests/unit/test_network_pef_shipping.c fails when a stored
+ * network file carries debugger text. */
+#define NET_FOLDER_LIBS ":Mac OS Folder:System Libraries"
+#define NET_FOLDER_SYSTEM ":Mac OS Folder"
+#define NET_INPUT_PATH ":System Libraries:InputDevices"
+#define NET_INPUT_PEF "InputDevicesEntropy.pef"
+/* VERIFIED: the data fork of InputDevices on the hand-made network disk (build/pef/InputDevices.pef at 7e57bc55) */
+#define NET_INPUT_HOOK_SHA256 "260b0dd55d288566089125f4641e85694eea5914a3ab08de1b77f6e087498c81"
+#define NET_STARTUP_PATH ":Mac OS Folder:Extensions:" PANEL_STARTUP_NAME
+#define NET_STARTUP_PEF "ControlPanelsStartupNet.pef"
+#define NET_STARTUP_NEW_SHA256 "106ecd216c444ecce2d77218245cf2e0ce86f28795d2de8c51e30de5473d9d3c"
+
+/* The notice file. The place and the name are the owner's to approve: change NETWORK_NOTICES_FOLDER (a path below
+ * the volume root, ':' before every part) and NETWORK_NOTICES_NAME here, nothing else. Its type is 'TEXT' and its
+ * creator is the Viewer's ('CpVw'; "Viewer" is on branch temp/b21-viewer, VW_CREATOR in its stage4b.c, with 'TEXT' among
+ * the types its bundle lists), so that a double click opens it there. The text is tracked in
+ * config/notices/third_party_notices.txt (the same text is in THIRD_PARTY_NOTICES.md) and is written with CR line ends,
+ * as Mac OS text files have them. */
+#define NETWORK_NOTICES_FOLDER ":Mac OS Folder"
+#define NETWORK_NOTICES_NAME "Third-Party Notices"
+#define NETWORK_NOTICES_TYPE "TEXT"
+#define NETWORK_NOTICES_CREATOR "CpVw"
+#define NETWORK_NOTICES_REL "/config/notices/third_party_notices.txt"
+#define NETWORK_NOTICES_SHA256 "dfee55c7311dbc3a83219168ca0b392b27b82e2c8dd8bae38943024676406101"
+
+typedef struct {
+    const char *folder; /* its folder below the volume root */
+    const char *name;   /* the name on the disk */
+    const char *cfrg;   /* the 'cfrg' member name (the name mkcfmapp --name gave it) */
+    const char *pef;    /* the stored file in --system-files */
+    const char *sha;
+    int library;        /* 1: an import library (type 'shlb', no 'SIZE'), 0: a program */
+    const char *type, *creator;
+    uint32_t size_kb;
+    uint16_t size_flags;
+} net_file;
+
+/* SHA-256 of the stored files: from `make net-ship` (shipping build, SOURCE_DATE_EPOCH=1798000000), 2026-12-26 */
+static const net_file net_files[] = {
+    { NET_FOLDER_LIBS, "OTNetConfiguratorLib", "OTNetConfiguratorLib", "OTNetConfiguratorLib.pef",
+      "2b37b6759f83b08634dbb94614047afe24460eb73ddf47cead65564b3423c7f3", 1, "shlb", "CSTS", 0, 0 },
+    { NET_FOLDER_LIBS, "OTNetStackLib", "OTNetStackLib", "OTNetStackLib.pef",
+      "362195d188d60eb83d0d3b712333e17d0e51257977666e23550c55d43768363a", 1, "shlb", "CSTS", 0, 0 },
+    { NET_FOLDER_LIBS, "OTInetClientLib", "OTInetClientLib", "OTInetClientLib.pef",
+      "ab176cab865d33697a85ced6fbf00c6fb157d6f29784135e063d921bea5c82fa", 1, "shlb", "CSTS", 0, 0 },
+    { NET_FOLDER_LIBS, "OTModl$tcp", "OTModl$tcp", "OTModl_tcp.pef",
+      "aca12e38db68017c4147d6e6dbb7bf9f6dec4d783e20608715d84c336a074608", 1, "shlb", "CSTS", 0, 0 },
+    { NET_FOLDER_LIBS, "OTModl$udp", "OTModl$udp", "OTModl_udp.pef",
+      "3fba4ba70d8c4a9c969ef45826ffbb7b75b1252df328e64b45cde8340399f16a", 1, "shlb", "CSTS", 0, 0 },
+    { NET_FOLDER_LIBS, "OTModl$rawip", "OTModl$rawip", "OTModl_rawip.pef",
+      "5b8fc3be5666d2e9ed47a71109cecd306914482e158b24103b0bb20db216e567", 1, "shlb", "CSTS", 0, 0 },
+    { NET_FOLDER_LIBS, "OTModl$dnr", "OTModl$dnr", "OTModl_dnr.pef",
+      "c06cb7327fe65737986c40368e9ced56035255603289e8c1b9fe80ee9a79c577", 1, "shlb", "CSTS", 0, 0 },
+    /* the file is "TCP/IP Holder", its 'cfrg' member "TCPIPHolder" (otmod.mk: mkcfmapp --name TCPIPHolder --creator
+     * TCPh --size-kb 96 --size-flags 0x14C0, HOLDER_KB / HOLDER_FLAGS; background only, so the shut down helper leaves it to quit_holder, asked last) */
+    { NET_FOLDER_SYSTEM, "TCP/IP Holder", "TCPIPHolder", "TCPIPHolder.pef",
+      "7454e2b8769bfe11108f9757700ae3845bca368c5f1ecd04605326a2766734a9", 0, "APPL", "TCPh", 96, 0x14C0u },
+};
+#define NET_FILES_N (sizeof net_files / sizeof net_files[0])
+
+static void net_pins_defaults(void)
+{
+    if (!net_pins.eth_in) {
+        net_pins.eth_in = ETHPCI_IN_SHA256;
+        net_pins.eth_out = ETHPCI_OUT_SHA256;
+        net_pins.otlib_in = OTLIB_CLOSE_OUT_SHA256;
+        net_pins.otlib_out = OTLIB_NAME_OUT_SHA256;
+        net_pins.input_in = INPUT_LIB_SHA256;
+        net_pins.startup_in = BSX_STARTUP_NEW_SHA256; /* = panel_programs[1].pef_sha: the Control Panels Startup the table before the group leaves (the batch 21 program with the theme on trial; the same bytes as b21_staged2/pm7500.img, 2026-12-26) */
+    }
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* Other input pins for a made-up volume; NULL keeps the real one. */
+void ch_stage4b_test_network_pins(const char *eth_in, const char *eth_out, const char *otlib_in,
+                                  const char *otlib_out, const char *input_in, const char *startup_in)
+{
+    net_pins_defaults();
+    if (eth_in)
+        net_pins.eth_in = eth_in;
+    if (eth_out)
+        net_pins.eth_out = eth_out;
+    if (otlib_in)
+        net_pins.otlib_in = otlib_in;
+    if (otlib_out)
+        net_pins.otlib_out = otlib_out;
+    if (input_in)
+        net_pins.input_in = input_in;
+    if (startup_in)
+        net_pins.startup_in = startup_in;
+}
+#endif
+
+/* The CNID of the folder at path (":A:B", below the volume root, CNID 2); 0 when a part is missing. */
+static uint32_t net_folder_id(const ch_buf *ct, const char *path)
+{
+    uint32_t id = 2;
+    const char *p = path;
+
+    while (*p == ':' && id != 0) {
+        const char *q = strchr(p + 1, ':');
+        size_t len = q ? (size_t)(q - p - 1) : strlen(p + 1);
+        char part[40];
+
+        if (len == 0 || len > 31)
+            return 0;
+        memcpy(part, p + 1, len);
+        part[len] = 0;
+        id = ch_hcopy_child_folder(ct, id, part);
+        p += 1 + len;
+    }
+    return id;
+}
+
+/* The dates of a folder's record, as the other installs give their new files. */
+static void net_folder_dates(const ch_buf *ct, uint32_t folder, uint32_t *cr_dat, uint32_t *md_dat)
+{
+    size_t rec = ch_hcopy_folder_record(ct, folder);
+
+    *cr_dat = ch_rd32(ct->p + rec + 10);
+    *md_dat = ch_rd32(ct->p + rec + 14);
+}
+
+/* The text file as the disk gets it: the tracked file (LF line ends) checked by hash, then CR line ends. */
+static void net_read_notice(const ch_stage4b_inputs *in, ch_buf *out)
+{
+    const char *root = in->files_root ? in->files_root : GOLDENPATCH_SOURCE_ROOT;
+    size_t plen = strlen(root) + sizeof NETWORK_NOTICES_REL;
+    char *path = ch_xmalloc(plen), sha[65];
+    ch_buf raw;
+    size_t i;
+
+    snprintf(path, plen, "%s%s", root, NETWORK_NOTICES_REL);
+    if (ch_read_file(path, &raw) != 0)
+        ch_die("cannot read %s (the third-party notices)", path);
+    ch_sha256_hex(raw.p, raw.len, sha);
+    if (strcmp(sha, NETWORK_NOTICES_SHA256) != 0)
+        ch_die("%s does not match its pinned hash (%.16s...)", path, NETWORK_NOTICES_SHA256);
+    ch_buf_init(out);
+    for (i = 0; i < raw.len; i++)
+        ch_buf_u8(out, (uint8_t)(raw.p[i] == '\n' ? '\r' : raw.p[i]));
+    ch_buf_free(&raw);
+    free(path);
+}
+
+/* The data fork of the file `suffix`, hashed against `want` (or a second hash `want2`, NULL: none). */
+static int net_fork_is(const ch_buf *work, ch_hfs *v, const ch_hfs_file *files, size_t n_files, const char *suffix,
+                       const char *want, const char *want2)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, suffix);
+
+    return data_fork_is(work, v, ent, want) || (want2 && data_fork_is(work, v, ent, want2));
+}
+
+/* One new file: a folder that must exist and a name that must not be in it. */
+static uint32_t net_new_name_folder(const ch_buf *ct, const char *folder_path, const char *name, const char *who)
+{
+    uint32_t folder = net_folder_id(ct, folder_path);
+
+    if (folder == 0)
+        ch_die("%s: the disk has no \"%s\"; refusing the network install", who, folder_path);
+    if (ch_hcopy_has_child(ct, folder, name))
+        ch_die("%s: \"%s\" is already on the disk (in %s); refusing to install it again", who, name, folder_path);
+    return folder;
+}
+
+/* Blocks a fork of len bytes takes. */
+static uint32_t net_blocks(const ch_hfs *v, size_t len)
+{
+    return (uint32_t)((len + v->dr_al_blk_siz - 1) / v->dr_al_blk_siz);
+}
+
+static void net_room(const ch_buf *work, const ch_hfs *v, uint32_t need, const char *who)
+{
+    need += 8; /* the catalog may take more nodes */
+    if (ch_rd16(work->p + v->hfs_base + 1024 + 34) < need) /* drFreeBks */
+        ch_die("%s: no room on the disk for the network install (%u free blocks needed)", who, (unsigned)need);
+}
+
+/* ------------------------------------------------------------------ tcpip_panel_install (B4, network; the LAST operation of the network group).
+ * The "TCP/IP" placeholder becomes the program of source/copland/system/tcpip_panel.c (the panel of the network).
+ * It imports only InterfaceLib and Appearance (OTInetClientLib is looked up when it runs), so it opens on a Mac
+ * without the network; it starts ":Mac OS Folder:TCP/IP Holder", which network_libraries_install puts on the disk,
+ * and it writes "TCP/IP Preferences" itself (this operation installs no settings file).
+ * WHAT THE OLD FILE IS: placeholder_panels_install wrote it, and panel_icons_install (earlier in the table) appended
+ * the six icon resources of ID -16455 to its resource fork and set the Finder flag fHasCustomIcon. So the old file is
+ * exactly one of two things, and each is compared byte for byte (both forks): the placeholder as written (no icons;
+ * a disk on which panel_icons_install did not run) or the placeholder with the six icons of its row. Anything else is
+ * refused. The new file keeps what the old one had: if it had the icons, the new resource fork is the one mkcfmapp
+ * makes ('cfrg' TCPIPPanel, 'SIZE' 384 KB) plus the same six icon resources, and the Finder flags are the old
+ * ones, so the Finder shows the contributed icon and the panel, which reads its own icon -16455 (panel_own_icon.h,
+ * SP_OWN_ICON), draws it in its window. The dates are the old file's. Everything is checked before the first byte is
+ * written; the group's preflight checks the same things first. */
+#define TCPIP_PANEL_PATH ":Mac OS Folder:Control Panels:TCP/IP"
+#define TCPIP_PANEL_PEF "TCPIPPanel.pef"
+#define TCPIP_PANEL_PEF_SHA256 "e1afbc213714a33a3ed6ffc4c647e37407eef5ce5b68fa5050cbb4ece7946b40"
+#define TCPIP_PANEL_NAME "TCP/IP"
+#define TCPIP_PANEL_CREATOR "CpTC"
+
+static const panel_icon_row *tcpip_icon_row(void)
+{
+    size_t r;
+
+    for (r = 0; r < PANEL_ICON_ROW_COUNT; r++)
+        if (strcmp(panel_icon_rows[r].panel, TCPIP_PANEL_NAME) == 0)
+            return &panel_icon_rows[r];
+    ch_die("tcpip_panel_install: the icon list has no row \"" TCPIP_PANEL_NAME "\"");
+}
+
+/* The resource fork of the old file: the placeholder's, with (with_icons) the six icons of the row appended. */
+static void tcpip_old_rsrc(int with_icons, ch_buf *rsrc)
+{
+    ch_buf plain;
+    ch_resource res[PI_TYPES];
+    const char *why;
+
+    placeholder_rsrc(b20_table_entry(TCPIP_PANEL_NAME), &plain);
+    if (!with_icons) {
+        *rsrc = plain;
+        return;
+    }
+    pi_resources(tcpip_icon_row(), res);
+    why = pi_fork_append(plain.p, plain.len, res, PI_TYPES, rsrc);
+    if (why != NULL)
+        ch_die("tcpip_panel_install: the placeholder's resource fork: %s", why);
+    ch_buf_free(&plain);
+}
+
+/* 1 = the placeholder as written, 2 = the placeholder with the six icons; dies (naming who) when it is neither. */
+static int tcpip_panel_state(const ch_buf *work, const ch_hfs *v, const ch_hfs_file *files, size_t n_files,
+                             const ch_buf *ct, const char *who, const ch_hfs_file **out)
+{
+    const ch_hfs_file *old;
+    ch_buf have_d, have_r, want;
+    char sha[65];
+    size_t rec;
+    int k, state = 0;
+
+    if (!has_file(files, n_files, TCPIP_PANEL_PATH))
+        ch_die("%s: \"" TCPIP_PANEL_NAME "\" is not the placeholder panel (the disk has no such file); refusing to replace it",
+               who);
+    old = ch_hfs_find(files, n_files, TCPIP_PANEL_PATH);
+    rec = (size_t)old->leaf_node * 512u + old->data_off;
+    if (rec + 102u > ct->len || ct->p[rec] != 2 || memcmp(ct->p + rec + 4, "APPL", 4) != 0 ||
+        memcmp(ct->p + rec + 8, TCPIP_PANEL_CREATOR, 4) != 0)
+        ch_die("%s: \"" TCPIP_PANEL_NAME "\" is not the placeholder panel (not an 'APPL' of creator '" TCPIP_PANEL_CREATOR
+               "'); refusing to replace it", who);
+    ch_buf_init(&have_d);
+    ch_buf_init(&have_r);
+    ch_hfs_read_fork_buf(v, work, old->d_exts, old->d_lg_len, &have_d);
+    ch_hfs_read_fork_buf(v, work, old->r_exts, old->r_lg_len, &have_r);
+    ch_sha256_hex(have_d.p, have_d.len, sha);
+    if (strcmp(sha, PLACEHOLDER_PEF_SHA256) == 0) {
+        for (k = 1; k <= 2 && state == 0; k++) {
+            tcpip_old_rsrc(k == 2, &want);
+            if (have_r.len == want.len && memcmp(have_r.p, want.p, want.len) == 0)
+                state = k;
+            ch_buf_free(&want);
+        }
+    }
+    ch_buf_free(&have_d);
+    ch_buf_free(&have_r);
+    if (state == 0)
+        ch_die("%s: \"" TCPIP_PANEL_NAME "\" is not the placeholder panel (its forks are not the placeholder's, with or "
+               "without the contributed icons); refusing to replace it", who);
+    *out = old;
+    return state;
+}
+
+#ifdef GOLDENPATCH_RSRC_TEST
+/* The forks of the old file as the host test builds a made-up volume's "TCP/IP" (with_icons: after panel_icons_install). */
+void ch_stage4b_test_tcpip_placeholder(const ch_stage4b_inputs *in, int with_icons, ch_buf *data, ch_buf *rsrc)
+{
+    read_own_pef(in, PLACEHOLDER_PEF, PLACEHOLDER_PEF_SHA256, data);
+    tcpip_old_rsrc(with_icons, rsrc);
+}
+#endif
+
+static void apply_tcpip_panel_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, const ch_hfs_file *files,
+                                      size_t n_files, ch_buf *ct)
+{
+    static const char who[] = "tcpip_panel_install";
+    const ch_hfs_file *old;
+    ch_hcopy_file f;
+    ch_buf pef, plain, rsrc;
+    ch_resource res[PI_TYPES];
+    uint8_t creator[4];
+    uint32_t folder;
+    size_t rec;
+    int state;
+    const char *why;
+
+    state = tcpip_panel_state(work, v, files, n_files, ct, who, &old);
+    read_own_pef(in, TCPIP_PANEL_PEF, TCPIP_PANEL_PEF_SHA256, &pef); /* checked before the delete */
+    ch_cfmapp_rsrc("TCPIPPanel", 0, 384, 0x58E0u, &plain);
+    if (state == 2) {
+        pi_resources(tcpip_icon_row(), res);
+        why = pi_fork_append(plain.p, plain.len, res, PI_TYPES, &rsrc);
+        if (why != NULL)
+            ch_die("%s: the panel's resource fork: %s", who, why);
+        ch_buf_free(&plain);
+    } else {
+        rsrc = plain;
+    }
+    net_room(work, v, net_blocks(v, pef.len) + net_blocks(v, rsrc.len) + 2u, who);
+    rec = (size_t)old->leaf_node * 512u + old->data_off;
+    folder = old->par_id;
+    memcpy(creator, TCPIP_PANEL_CREATOR, 4);
+    memset(&f, 0, sizeof f);
+    f.folder_id = folder;
+    f.name = TCPIP_PANEL_NAME;
+    f.type = (const uint8_t *)"APPL";
+    f.creator = creator;
+    f.data = pef.p;
+    f.data_len = pef.len;
+    f.rsrc = rsrc.p;
+    f.rsrc_len = rsrc.len;
+    f.cr_dat = ch_rd32(ct->p + rec + 44);
+    f.md_dat = ch_rd32(ct->p + rec + 48);
+    f.finder_flags = ch_rd16(ct->p + rec + 12);
+    f.label = TCPIP_PANEL_PATH;
+    ch_hcopy_delete_file(work, v, ct, old);
+    ch_hcopy_add_file(work, v, &f);
+    ch_buf_free(&rsrc);
+    ch_buf_free(&pef);
+}
+
+/* ---- network_install_preflight: everything the group needs, checked before the group's first write. Dies with the
+ * name of the part that is wrong. Reads nothing it does not need and changes nothing. */
+static void apply_network_install_preflight(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                            const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const char who[] = "network_install_preflight";
+    ch_buf pef, hook, startup, notice;
+    uint32_t need = 0;
+    size_t i;
+
+    net_pins_defaults();
+    if (in->gossamer)
+        ch_die("%s: this is the Beige G3 image; the network group is for the 7500 and the 7100 only", who);
+
+    /* 1. every stored file is there and is the pinned one (read_own_pef names the file) */
+    for (i = 0; i < NET_FILES_N; i++) {
+        read_own_pef(in, net_files[i].pef, net_files[i].sha, &pef);
+        need += net_blocks(v, pef.len) + 1;
+        ch_buf_free(&pef);
+    }
+    read_own_pef(in, NET_INPUT_PEF, NET_INPUT_HOOK_SHA256, &hook);
+    need += net_blocks(v, hook.len) + 1;
+    ch_buf_free(&hook);
+    read_own_pef(in, NET_STARTUP_PEF, NET_STARTUP_NEW_SHA256, &startup);
+    need += net_blocks(v, startup.len);
+    ch_buf_free(&startup);
+    net_read_notice(in, &notice);
+    need += net_blocks(v, notice.len);
+    ch_buf_free(&notice);
+    read_own_pef(in, TCPIP_PANEL_PEF, TCPIP_PANEL_PEF_SHA256, &pef); /* the panel: the new file; the old one's blocks are freed */
+    need += net_blocks(v, pef.len) + 4u;
+    ch_buf_free(&pef);
+
+    /* 2. every file the group changes is there with a known input (or has the result already) */
+    if (!has_file(files, n_files, OTLIB_PATH))
+        ch_die("%s: OpenTransportLib is not on the disk", who);
+    if (!net_fork_is(work, v, files, n_files, OTLIB_PATH, net_pins.otlib_in, net_pins.otlib_out))
+        ch_die("%s: OpenTransportLib is not the known input (the F-78 output); refusing the network install", who);
+    if (!has_file(files, n_files, NET_INPUT_PATH))
+        ch_die("%s: InputDevices is not on the disk", who);
+    if (!net_fork_is(work, v, files, n_files, NET_INPUT_PATH, net_pins.input_in, NET_INPUT_HOOK_SHA256))
+        ch_die("%s: InputDevices is not the known input (the project's library of input_family_install); refusing "
+               "the network install", who);
+    if (!has_file(files, n_files, NET_STARTUP_PATH))
+        ch_die("%s: \"" PANEL_STARTUP_NAME "\" is not on the disk", who);
+    if (!net_fork_is(work, v, files, n_files, NET_STARTUP_PATH, net_pins.startup_in, NET_STARTUP_NEW_SHA256))
+        ch_die("%s: \"" PANEL_STARTUP_NAME "\" is not the known input; refusing the network install", who);
+    if (!has_file(files, n_files, ETHPCI_PATH))
+        ch_die("%s: EthernetPCIBuiltIn is not on the disk", who);
+    if (!net_fork_is(work, v, files, n_files, ETHPCI_PATH, net_pins.eth_in, net_pins.eth_out))
+        ch_die("%s: EthernetPCIBuiltIn is not the known input; refusing the network install", who);
+
+    /* 3. none of the new names is there yet, and every folder is */
+    for (i = 0; i < NET_FILES_N; i++)
+        (void)net_new_name_folder(ct, net_files[i].folder, net_files[i].name, who);
+    (void)net_new_name_folder(ct, NETWORK_NOTICES_FOLDER, NETWORK_NOTICES_NAME, who);
+    {   const ch_hfs_file *panel; /* the "TCP/IP" panel is still the placeholder (with or without the icons) */
+        (void)tcpip_panel_state(work, v, files, n_files, ct, who, &panel);
+    }
+
+    /* 4. room (the new files; the replaced ones are counted whole) */
+    net_room(work, v, need, who);
+}
+
+/* ---- network_libraries_install: the seven libraries in "System Libraries" and the "TCP/IP Holder" in "Mac OS Folder".
+ * The forks are the ones mkcfmapp makes (what the test disks have): a library has a 'cfrg' 0, type 'shlb', creator
+ * 'CSTS'; the holder is a program ('cfrg' 0 and 'SIZE' -1, 96 KB, flags 0x14C0 = background only + high-level-event aware, as the shut down helpers). Everything is read and checked
+ * before the first file is written. */
+static void apply_network_libraries_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                            const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const char who[] = "network_libraries_install";
+    ch_buf pef[NET_FILES_N];
+    uint32_t folder[NET_FILES_N], cr[NET_FILES_N], md[NET_FILES_N], need = 0;
+    size_t i;
+
+    (void)files;
+    (void)n_files;
+    for (i = 0; i < NET_FILES_N; i++) {
+        folder[i] = net_new_name_folder(ct, net_files[i].folder, net_files[i].name, who);
+        net_folder_dates(ct, folder[i], &cr[i], &md[i]);
+        read_own_pef(in, net_files[i].pef, net_files[i].sha, &pef[i]);
+        need += net_blocks(v, pef[i].len) + 1;
+    }
+    net_room(work, v, need, who);
+    for (i = 0; i < NET_FILES_N; i++) {
+        ch_buf rsrc;
+
+        ch_cfmapp_rsrc(net_files[i].cfrg, net_files[i].library, net_files[i].size_kb, net_files[i].size_flags, &rsrc);
+        add_program_file(work, v, folder[i], net_files[i].name, net_files[i].type, net_files[i].creator, &pef[i],
+                         &rsrc, cr[i], md[i]);
+        ch_buf_free(&rsrc);
+        ch_buf_free(&pef[i]);
+    }
+}
+
+/* ---- inputdevices_timing_hook_install: InputDevices, with the hook that gives the time of each driver event to the
+ * stack's entropy queue (source/copland/system/input_devices_library.c, commit 7e57bc55), in place of the project's
+ * library of input_family_install.
+ * THE DECISION (where the operation sits and what it takes in): it is a full replacement, a build of the SAME source
+ * plus the hook, so it needs no other operation's edit of the library. Which operations change the library, in table
+ * order: power_family_install puts the project's build there (D11E4's InputDevices a48786189f8a..., then e65c732955c1),
+ * input_family_install takes a disk with an older build (INPUT_LIB_PREV_SHA256) to e65c732955c1 and leaves one that has
+ * it; no operation after it changes the file (VERIFIED by reading every use of NET_INPUT_PATH and ":System
+ * Libraries:InputDevices" in this file). So the operation sits at the end of the table, and its input pin is the
+ * canonical e65c732955c1 (INPUT_LIB_SHA256, config/pef/canonical/InputDevices.pef). The hook library must be rebuilt
+ * from the changed source and its pin refreshed whenever the library's source changes; the other operations stay.
+ * The result equals the test disks' file in both forks, type and creator: data fork 260b0dd55d28, type 'shlb' (the
+ * canonical file on the disk is type 'maxb' with a 543-byte resource fork), creator 'maxx', resource fork of mkcfmapp
+ * --library. The file is therefore made again (the old one removed, a new one added with the old one's dates, creator
+ * and Finder flags). A second run on the result changes nothing. */
+static void apply_inputdevices_timing_hook_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                   const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, NET_INPUT_PATH);
+    size_t rec = (size_t)ent->leaf_node * 512 + ent->data_off;
+    ch_hcopy_file f;
+    ch_buf pef, rsrc;
+    uint8_t creator[4], type_old[4];
+    uint16_t flags;
+    uint32_t folder = ent->par_id;
+
+    net_pins_defaults();
+    if (rec + 52 > ct->len)
+        ch_die("InputDevices: catalog record runs past the catalog");
+    memcpy(type_old, ct->p + rec + 4, 4);
+    if (data_fork_is(work, v, ent, NET_INPUT_HOOK_SHA256)) {
+        if (memcmp(type_old, "shlb", 4) != 0)
+            ch_die("InputDevices has the timing hook but is not of type shlb; refusing");
+        return; /* a second run */
+    }
+    if (!data_fork_is(work, v, ent, net_pins.input_in))
+        ch_die("InputDevices is not the known input (the project's library of input_family_install); refusing the "
+               "timing hook");
+    read_own_pef(in, NET_INPUT_PEF, NET_INPUT_HOOK_SHA256, &pef);
+    net_room(work, v, net_blocks(v, pef.len) + 1, "inputdevices_timing_hook_install");
+    ch_cfmapp_rsrc("InputDevices", 1, 0, 0, &rsrc);
+
+    memcpy(creator, ct->p + rec + 8, 4);
+    flags = ch_rd16(ct->p + rec + 12);
+    memset(&f, 0, sizeof f);
+    f.folder_id = folder;
+    f.name = "InputDevices";
+    f.type = (const uint8_t *)"shlb";
+    f.creator = creator;
+    f.data = pef.p;
+    f.data_len = pef.len;
+    f.rsrc = rsrc.p;
+    f.rsrc_len = rsrc.len;
+    f.cr_dat = ch_rd32(ct->p + rec + 44);
+    f.md_dat = ch_rd32(ct->p + rec + 48);
+    f.finder_flags = flags;
+    f.label = NET_INPUT_PATH;
+    ch_hcopy_delete_file(work, v, ct, ent);
+    ch_hcopy_add_file(work, v, &f);
+    ch_buf_free(&pef);
+    ch_buf_free(&rsrc);
+}
+
+/* ---- control_panels_startup_network_install: "Control Panels Startup" that also starts the TCP/IP Holder (only when
+ * TCP/IP Preferences says connect=ethernet; it prints nothing): the SHIPPING build of source/copland/system/
+ * control_panels_startup.c, config/pef/canonical/ControlPanelsStartupNet.pef.
+ * THE DECISION: a new operation with its own pin, and not a new pin for the older operations. Those (sounds_monitors_
+ * install, block_storage_extras_install, input_family_install) install the canonical ControlPanelsStartup.pef on every
+ * machine, the Beige G3 included, and their pins are part of the hash lists and tests; the network start-up program
+ * must reach only the machines that have the network files, so it needs its own gate, and the Beige G3 keeps the
+ * program it has. The input is what those operations leave (panel_programs[1].pef_sha, 85dfd7720649...); the data fork is
+ * replaced and the resource fork stays ('cfrg' names the fragment, not its length). A second run changes nothing. */
+static void apply_control_panels_startup_network_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    const ch_hfs_file *ent = ch_hfs_find(files, n_files, NET_STARTUP_PATH);
+    ch_buf pef;
+
+    net_pins_defaults();
+    if (data_fork_is(work, v, ent, NET_STARTUP_NEW_SHA256))
+        return; /* a second run */
+    if (!data_fork_is(work, v, ent, net_pins.startup_in))
+        ch_die("\"" PANEL_STARTUP_NAME "\" is not the known input; refusing the network start-up program");
+    read_own_pef(in, NET_STARTUP_PEF, NET_STARTUP_NEW_SHA256, &pef);
+    if (pef.len > ent->d_py_len)
+        ch_hcopy_grow_data_fork(work, v, ct, ent, pef.p, pef.len);
+    else
+        install_d_fork(work, v, ent, PANEL_STARTUP_NAME, &pef, ct);
+    ch_buf_free(&pef);
+}
+
+/* ---- third_party_notices_install: the notice file (see NETWORK_NOTICES_*), a new file with no resource fork. */
+static void apply_third_party_notices_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                              const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    static const char who[] = "third_party_notices_install";
+    uint32_t folder, cr, md;
+    ch_buf text, none;
+
+    (void)files;
+    (void)n_files;
+    folder = net_new_name_folder(ct, NETWORK_NOTICES_FOLDER, NETWORK_NOTICES_NAME, who);
+    net_folder_dates(ct, folder, &cr, &md);
+    net_read_notice(in, &text);
+    net_room(work, v, net_blocks(v, text.len), who);
+    ch_buf_init(&none);
+    add_program_file(work, v, folder, NETWORK_NOTICES_NAME, NETWORK_NOTICES_TYPE, NETWORK_NOTICES_CREATOR, &text,
+                     &none, cr, md);
+    ch_buf_free(&text);
+}
+
 /* Reference order: golden_ops_ref_pm7500.txt ops 16-50; the gossamer list is the same with
  * gossamer_identity inserted after the b2s ops (golden_ops_ref_gossamer.txt ops 28-63). */
 static const ch_stage4b_op ch_stage4b_ops[] = {
-    { "gossamer_identity", 1, apply_gossamer_identity },
+    { "gossamer_identity", CH_GATE_GOSSAMER_ONLY, apply_gossamer_identity },
     { "finder_menu_title", 0, apply_finder_menu_title },
     { "blue_box_vectors", 0, apply_blue_box_vectors },
     { "obit_interaction", 0, apply_obit_interaction },
@@ -21225,7 +22008,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "lists_last_click_glue", 0, apply_lists_last_click_glue },
     { "intermediatelibs_struct_results", 0, apply_intermediatelibs_struct_results },
     { "quicktime_library_install", 0, apply_quicktime_library_install },
-    { "psmotherboard_gc_bat_supervisor", 1, apply_psmotherboard_gc_bat_supervisor },
+    { "psmotherboard_gc_bat_supervisor", CH_GATE_GOSSAMER_ONLY, apply_psmotherboard_gc_bat_supervisor },
     { "placeholder_panels_install", 0, apply_placeholder_panels_install },
     { "small_panels_install", 0, apply_small_panels_install },
     { "apple_menu_control_panels_alias", 0, apply_apple_menu_control_panels_alias },
@@ -21253,6 +22036,9 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "appleevents_resend_keeps_reply", 0, apply_appleevents_resend_keeps_reply },
     { "synchronization_waiter_leave", 0, apply_synchronization_waiter_leave },
     { "opentransport_stream_close_byte", 0, apply_opentransport_stream_close_byte },
+    /* opentransport_configurator_name is in the network group at the end of this table: it needs the operation that
+     * installs :System Libraries:OTNetConfiguratorLib before it, and its input (the F-78 output) is not touched by
+     * any operation in between. */
     { "fsdispatch_trailer_guard", 0, apply_fsdispatch_trailer_guard },
     { "fsdispatch_array_guard", 0, apply_fsdispatch_array_guard },
     { "fsdispatch_area_guard", 0, apply_fsdispatch_area_guard },
@@ -21306,6 +22092,18 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     /* finder_about_layout (B4 batch 21): the new text of the About This Macintosh window. Last: it only rewrites two
      * views of the Finder's resource fork, and no pin of an earlier op reads them. */
     { "finder_about_layout", 0, apply_finder_about_layout },
+    /* The network group (see "the network group" above): the Beige G3 gets none of it (CH_GATE_NOT_GOSSAMER). Keep
+     * the group together and in this order: the preflight first, then the installs, the name patch after the install
+     * of the library it names, F-80 last. */
+    { "network_install_preflight", CH_GATE_NOT_GOSSAMER, apply_network_install_preflight },
+    { "network_libraries_install", CH_GATE_NOT_GOSSAMER, apply_network_libraries_install },
+    { "opentransport_configurator_name", CH_GATE_NOT_GOSSAMER, apply_opentransport_configurator_name },
+    { "inputdevices_timing_hook_install", CH_GATE_NOT_GOSSAMER, apply_inputdevices_timing_hook_install },
+    { "control_panels_startup_network_install", CH_GATE_NOT_GOSSAMER, apply_control_panels_startup_network_install },
+    { "third_party_notices_install", CH_GATE_NOT_GOSSAMER, apply_third_party_notices_install },
+    { "ethernet_pci_reopen", CH_GATE_NOT_GOSSAMER, apply_ethernet_pci_reopen },
+    /* The "TCP/IP" panel: last, after the libraries and the start-up program it belongs to. */
+    { "tcpip_panel_install", CH_GATE_NOT_GOSSAMER, apply_tcpip_panel_install },
 };
 static const size_t ch_stage4b_ops_n = sizeof ch_stage4b_ops / sizeof ch_stage4b_ops[0];
 
@@ -21340,6 +22138,8 @@ void ch_stage4b_test_run_op(const char *name, ch_buf *work, ch_hfs *v, const ch_
             op = &ch_stage4b_extra_ops[i];
     if (!op)
         ch_die("no operation %s", name);
+    if (gate_skips(op->gate, in->gossamer))
+        return; /* as ch_stage4b_apply: a gated op does nothing on the other machines */
     ch_buf_init(&ct);
     ch_hfs_read_fork_buf(v, work, v->ct_exts, v->ct_fl_sz, &ct);
     n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
@@ -21364,7 +22164,7 @@ static int stage4b_run(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in, int
         ch_buf ct;
         ch_hfs_file *files = NULL;
         size_t n_files;
-        if (o->gossamer_only && !in->gossamer)
+        if (gate_skips(o->gate, in->gossamer))
             continue; /* gated op: no checkpoint line when it does not apply */
         if (in->end_user && o->fn == apply_early_pool_for_ceiling && in->ram_ceiling_mb <= 256)
             continue; /* frozen `if ceiling > 256`: only end-user builds go below the default */
@@ -21490,7 +22290,19 @@ const char *const ch_stage4b_test_added_files[] = {
     /* pc_volumes_install */
     ":Hardware Support:BSPCVolStore",
     ":Hardware Support:BSPCVolPar",
+    /* network_libraries_install, third_party_notices_install (the other operations of the group change files) */
+    ":Mac OS Folder:System Libraries:OTNetConfiguratorLib",
+    ":Mac OS Folder:System Libraries:OTNetStackLib",
+    ":Mac OS Folder:System Libraries:OTInetClientLib",
+    ":Mac OS Folder:System Libraries:OTModl$tcp",
+    ":Mac OS Folder:System Libraries:OTModl$udp",
+    ":Mac OS Folder:System Libraries:OTModl$rawip",
+    ":Mac OS Folder:System Libraries:OTModl$dnr",
+    ":Mac OS Folder:TCP/IP Holder",
+    ":Mac OS Folder:" NETWORK_NOTICES_NAME,
 };
+/* The last this many entries are the network group's: the Beige G3 has none of them. */
+const size_t ch_stage4b_test_n_added_not_gossamer = 9;
 const size_t ch_stage4b_test_n_added_files =
     sizeof ch_stage4b_test_added_files / sizeof ch_stage4b_test_added_files[0];
 #endif /* GOLDENPATCH_MOVED_TEST */

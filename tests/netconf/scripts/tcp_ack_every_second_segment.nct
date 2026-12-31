@@ -1,0 +1,15 @@
+# SCRIPT    tcp_ack_every_second_segment
+# PURPOSE   OPTIONAL: two full-sized segments in a row are acknowledged at once by one ACK covering both
+#           (an ACK for at least every second full-sized segment).
+# RFC       1122 4.2.3.2, 5681 4.2 ("SHOULD ... at least every second full-sized segment")
+# MILESTONE M3 (optional: a failure is reported as SKIP)
+# NEEDS     tcp_connect
+optional reason="RFC 5681 4.2 ACK at least every 2nd full-sized segment"
+require ops=tcp_connect,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=65535 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=65535 fill=a n=1460
+send tcp sport=$pport dport=$cport seq=$rcv+1460 ack=$snd flags=A win=65535 fill=b n=1460
+expect tcp flags=A seq=$snd ack=$rcv+2920 len=0 within=50

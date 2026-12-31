@@ -1,0 +1,27 @@
+# SCRIPT    tcp_out_of_order
+# PURPOSE   A segment that arrives ahead of a gap is NOT delivered to the application and triggers an
+#           immediate duplicate ACK for the missing byte; once the gap is filled (and the early data
+#           repeated) the application reads the whole stream in order and everything is acknowledged
+#           cumulatively.  A pure duplicate of old data is re-ACKed and not delivered twice.
+# RFC       793 3.9, 1122 4.2.2.20, 5681 3.2 (out-of-order data: immediate ACK)
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_recv
+require ops=tcp_connect,tcp_recv,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv+5 ack=$snd flags=A win=8192 data="WORLD"
+expect tcp flags=A seq=$snd ack=$rcv len=0 within=50
+app tcp_recv name=C none=1
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=8192 data="HELLO"
+advance 600
+expect tcp flags=A ack=$rcv+5|$rcv+10
+# repeat the early part: valid whether or not the stack kept it
+send tcp sport=$pport dport=$cport seq=$rcv+5 ack=$snd flags=A win=8192 data="WORLD"
+expect tcp flags=A seq=$snd ack=$rcv+10 within=600
+app tcp_recv name=C data="HELLOWORLD"
+# duplicate of already delivered data
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd flags=A win=8192 data="HELLO"
+expect tcp flags=A seq=$snd ack=$rcv+10 within=600
+app tcp_recv name=C none=1

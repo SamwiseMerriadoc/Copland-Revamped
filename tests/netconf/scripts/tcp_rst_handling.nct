@@ -1,0 +1,22 @@
+# SCRIPT    tcp_rst_handling
+# PURPOSE   RST processing on an established connection: a RST whose sequence number is far outside the
+#           receive window is ignored (connection keeps working); a RST with the expected sequence number
+#           resets the connection (event 'reset', no answer segment), after which sending fails.
+# RFC       793 3.4 (reset processing: RST valid only if its sequence number is in the window), 5961 3.2
+# MILESTONE M3
+# NEEDS     tcp_connect, tcp_send
+require ops=tcp_connect,tcp_send,poll_event
+arp_auto on
+start
+set pport=80 pisn=1000 pwin=8192 pmss=1460
+include lib/tcp_active_est.nci
+send tcp sport=$pport dport=$cport seq=$rcv+0x40000000 flags=R win=0
+expect_none tcp for=100
+app expect_no_event type=reset|error|closed for=100
+app tcp_send name=C data="alive"
+expect tcp seq=$snd len=5 data="alive" within=100
+send tcp sport=$pport dport=$cport seq=$rcv ack=$snd+5 flags=A win=8192
+send tcp sport=$pport dport=$cport seq=$rcv flags=R win=0
+app expect_event type=reset name=C within=100
+expect_none tcp for=200
+app tcp_send name=C data="dead" fails=1

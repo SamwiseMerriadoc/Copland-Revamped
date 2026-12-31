@@ -1,0 +1,28 @@
+# SCRIPT    bad_tcp_huge_window
+# PURPOSE   A peer that advertises the biggest possible window (65535, window scale 14 = 1 GB) while we
+#           queue 1,000,000 bytes: memory stays under the configured limit (256 KiB) and the stack stays
+#           alive; sequence numbers far outside the receive window are ignored.
+# RFC       793 3.7 (window), 7323 2.3 (scale <= 14), 1122 4.2.2.16
+# MILESTONE M4
+# MEMORY    absolute limit = config mem (262144); growth bound 262144
+# NEEDS     tcp_connect, tcp_send
+require ops=tcp_connect,tcp_send,poll_event
+config mem=262144
+arp_auto on
+start
+app mem_baseline
+app tcp_connect name=C ip=192.168.1.2 port=80
+expect tcp flags=S dport=80 sport=@cport seq=@iss within=100
+send tcp sport=80 dport=$cport seq=1000 ack=$iss+1 flags=SA win=65535 mss=1460 wscale=14
+expect tcp flags=A seq=$iss+1 ack=1001 within=100
+app tcp_send name=C fill=H n=1000000 sent=0..1000000
+advance 2s
+app mem_check max_growth=262144
+send tcp sport=80 dport=$cport seq=0x7FFFFFFF ack=$iss+1 flags=A win=65535 data="far away"
+send tcp sport=80 dport=$cport seq=0x80000001 ack=$iss+1 flags=A win=65535 data="far away"
+send tcp sport=80 dport=$cport seq=1001 ack=$iss+0x7FFFFFFF flags=A win=65535
+send tcp sport=80 dport=$cport seq=1001 ack=$iss-5 flags=A win=65535
+advance 2s
+app mem_check max_growth=262144
+flush
+include lib/alive.nci

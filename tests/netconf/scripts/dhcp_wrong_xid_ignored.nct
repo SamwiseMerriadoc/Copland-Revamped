@@ -1,0 +1,16 @@
+# SCRIPT    dhcp_wrong_xid_ignored
+# PURPOSE   An OFFER whose transaction id does not match, one addressed to another client
+#           hardware address, and an ACK/OFFER that is really a BOOTREQUEST (op=1) are ignored:
+#           no REQUEST follows.  The genuine OFFER is then accepted.
+# RFC       2131 4.3.1-4.4.1 (xid and chaddr identify the reply), 2131 2 (op field)
+# MILESTONE M2
+config dhcp=1
+arp_auto on
+start
+expect dhcp msgtype=DISCOVER xid=@xid within=11s
+send dhcp type=OFFER xid=$xid+1 yiaddr=192.168.1.51 lease=3600
+send dhcp type=OFFER xid=$xid yiaddr=192.168.1.52 lease=3600 chaddr=02:aa:bb:cc:dd:99
+send dhcp type=OFFER xid=$xid yiaddr=192.168.1.53 lease=3600 op=1
+expect_none dhcp msgtype=REQUEST for=2s
+send dhcp type=OFFER xid=$xid yiaddr=192.168.1.50 lease=3600
+expect dhcp msgtype=REQUEST xid=$xid reqip=192.168.1.50 within=5s

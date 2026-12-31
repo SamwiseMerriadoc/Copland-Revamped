@@ -1,0 +1,36 @@
+{
+  "elf": "build/otmod/otmod_udp.ppc.o",
+  "out_pef": "build/otmod/OTModl_udp.pef",
+  "code_pointers": true,
+  "tvect_pointers": [
+    "m_open",
+    "m_close",
+    "m_rput",
+    "m_rsrv",
+    "m_wput",
+    "m_wsrv",
+    "m_lrput",
+    "m_lrsrv",
+    "m_lwsrv"
+  ],
+  "imports": {
+    "otm_open": "OTNetStackLib",
+    "otm_close": "OTNetStackLib",
+    "otm_wput": "OTNetStackLib",
+    "otm_wsrv": "OTNetStackLib",
+    "otm_rput": "OTNetStackLib",
+    "otm_rsrv": "OTNetStackLib",
+    "otm_lrput": "OTNetStackLib",
+    "otm_lrsrv": "OTNetStackLib",
+    "otm_lwsrv": "OTNetStackLib",
+    "otm_init_module": "OTNetStackLib",
+    "otm_term_module": "OTNetStackLib",
+    "otm_note_load": "OTNetStackLib"
+  },
+  "exports": [
+    "GetOTInstallInfo",
+    "GetOTudpInstallInfo",
+    "InitStreamModule",
+    "TerminateStreamModule"
+  ]
+}

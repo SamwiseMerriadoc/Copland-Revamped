@@ -9,6 +9,8 @@
 # one line at a time and no other int operands. Run from the repository root.
 # Also C4702: "return value;" as the next statement of the block after ch_die(...), which never returns. It sees
 # that one shape only. tools/host/copland_play is left out (not built on Windows).
+# Also C4244: ch_buf_u8(buf, cond ? a : b) where an arm is a name or an expression (an int, not a constant) and the
+# argument is not cast to (uint8_t); write ch_buf_u8(buf, (uint8_t)(cond ? a : b)). Ternaries of constants are left alone.
 value='(0[xX]0*([89a-fA-F][0-9a-fA-F]|[1-9a-fA-F][0-9a-fA-F]{2,})|12[89]|1[3-9][0-9]|[2-9][0-9]{2}|[1-9][0-9]{3,})'
 cast="\\([ ]*(signed +)?(char|int8_t)[ ]*\\)[ ]*(\\([ ]*$value[uUlL]*[ ]*\\)|$value[uUlL]*([^0-9a-zA-Z_]|\$))"
 
@@ -129,6 +131,13 @@ dead_returns() {
     return $bad
 }
 
+# Prints "file:line: text" for each C4244 case in DIR...; status 1 if there are any.
+narrow_ternaries() {
+    found=$(grep -rnE --include='*.c' --include='*.h' 'ch_buf_u8[ ]*\([^;]*\?[^;]*:[ ]*[A-Za-z_(]' "$@" | grep -vE 'ch_buf_u8[ ]*\([^,]*,[ ]*\(uint8_t\)') || return 0
+    printf '%s\n' "$found"
+    return 1
+}
+
 if [ "$1" = --self-test ]; then
     tmp=$(mktemp -d) || exit 2
     mkdir -p "$tmp/tools/host" "$tmp/tests/unit"
@@ -151,7 +160,13 @@ if [ "$1" = --self-test ]; then
         'g() {' '    if (x)' '        ch_die("b");' '    return 1;' '}' 'h() {' '    ch_die("c");' '    return;' '}' \
         > "$tmp/tests/unit/dead.c"
     dead=$(cd "$tmp" && dead_returns tests/unit | cut -d: -f1,2 | tr '\n' ' ')
+    printf '%s\n' "ch_buf_u8(out, a == 1 ? 'x' : raw.p[i]);" "ch_buf_u8(&b, a ? b : (c));" > "$tmp/tests/unit/narrow_bad.c"
+    printf '%s\n' "ch_buf_u8(out, (uint8_t)(a == 1 ? 'x' : raw.p[i]));" "ch_buf_u8(z, o->bad ? 0x02 : 0x01);" \
+        "ch_buf_u8(&b, (uint8_t)x);" > "$tmp/tests/unit/narrow_good.c"
+    narrow=$(cd "$tmp" && narrow_ternaries tests/unit | cut -d: -f1,2 | tr '\n' ' ')
     rm -rf "$tmp"
+    [ "$narrow" = "tests/unit/narrow_bad.c:1 tests/unit/narrow_bad.c:2 " ] ||
+        { echo "check_msvc_casts: self-test, narrowing ternaries found: $narrow"; exit 1; }
     [ "$dead" = "tests/unit/dead.c:5 " ] ||
         { echo "check_msvc_casts: self-test, dead returns found: $dead"; exit 1; }
     [ "$got" = "tests/unit/test_linked.c tools/host/bare.c " ] ||
@@ -193,6 +208,11 @@ fi
 if ! found=$(dead_returns "$@"); then
     printf '%s\n' "$found"
     echo "check_msvc_casts: MSVC C4702; ch_die never returns: drop the return."
+    exit 1
+fi
+if ! found=$(narrow_ternaries "$@"); then
+    printf '%s\n' "$found"
+    echo "check_msvc_casts: MSVC C4244; cast the ternary: ch_buf_u8(buf, (uint8_t)(c ? a : b))."
     exit 1
 fi
 echo "MSVC constant-cast, macro redefinition, signed/unsigned and dead-return check PASS."

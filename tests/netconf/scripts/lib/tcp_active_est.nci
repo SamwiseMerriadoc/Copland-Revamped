@@ -1,0 +1,10 @@
+# Library: active open of a TCP connection to the peer, completed with the three-way handshake.
+# In : pport (peer port), pisn (peer initial seq), pwin (peer window), pmss (peer MSS option)
+# Out: cport (our ephemeral port), iss (our ISN), snd (= iss+1, our next seq), rcv (= pisn+1,
+#      next seq expected from the peer); handle name C; event 'connected' consumed.
+app tcp_connect name=C ip=192.168.1.2 port=$pport
+expect tcp flags=S sport=@cport sport=1024..65535 dport=$pport seq=@iss ack=0 win!=0 mss=1460 len=0 src=192.168.1.10 dst=192.168.1.2 within=100
+send tcp sport=$pport dport=$cport seq=$pisn ack=$iss+1 flags=SA win=$pwin mss=$pmss
+expect tcp flags=A sport=$cport dport=$pport seq=$iss+1 ack=$pisn+1 len=0 within=100
+app expect_event type=connected name=C within=100
+set snd=$iss+1 rcv=$pisn+1

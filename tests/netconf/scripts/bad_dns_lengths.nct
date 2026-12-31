@@ -1,0 +1,39 @@
+# SCRIPT    bad_dns_lengths
+# PURPOSE   Length lies in DNS answers: A record with RDLENGTH 0, 3, 5 and 65535, header counts of 65535
+#           (answers, authority, additional, questions), QDCOUNT 2 and 0 with an answer, a header with
+#           counts but no body, a name cut off mid-label, a datagram of 11 bytes (short header) and of 0
+#           bytes, an unknown class (CH) and an unknown record type.  Survive; flat memory; a genuine
+#           answer to a fresh query is accepted at the end.
+# RFC       1035 4.1.1 (counts), 3.2 (RR format), 2.3.4
+# MILESTONE M4
+# MEMORY    growth bound 4096 bytes
+# NEEDS     dns_resolve, poll_event
+require ops=dns_resolve,poll_event
+arp_auto on
+start
+app mem_baseline
+app dns_resolve name=Q1 host=a1.example.com
+expect dns qr=0 qname=a1.example.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 rdlen=0
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 rdlen=3
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 rdlen=5
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 rdlen=65535
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 ancount=65535
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 nscount=65535 arcount=65535
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 qdcount=65535
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 qdcount=2
+send dns id=$qid dport=$qsp qname=a1.example.com an=A,@,60,1.2.3.4 qdcount=0
+send dns id=$qid dport=$qsp qd=0 qdcount=1 ancount=1
+send dns id=$qid dport=$qsp qd=0 qdcount=1 body=03777777
+send dns id=$qid dport=$qsp qd=0 qdcount=0 ancount=1 body=00
+send udp sport=53 dport=$qsp src=192.168.1.1 hex=0001020304050607080910
+send udp sport=53 dport=$qsp src=192.168.1.1
+send dns id=$qid dport=$qsp qname=a1.example.com qclass=3 an=A,@,60,1.2.3.4
+send dns id=$qid dport=$qsp qname=a1.example.com an=0xFF00,@,60,hex:0102
+flush
+advance 5s
+app mem_check max_growth=4096
+app dns_resolve name=OK host=ok.example.com
+expect dns qr=0 qname=ok.example.com id=@qid sport=@qsp within=100
+send dns id=$qid dport=$qsp qname=ok.example.com an=A,@,60,10.7.7.7
+app expect_event type=dns_done name=OK addr=10.7.7.7 within=100

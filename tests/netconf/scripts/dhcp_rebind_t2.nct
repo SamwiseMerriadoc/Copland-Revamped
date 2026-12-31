@@ -1,0 +1,23 @@
+# SCRIPT    dhcp_rebind_t2
+# PURPOSE   REBINDING: when the server never answers the unicast renewals, around T2 (262 s) the client
+#           BROADCASTS a REQUEST (ciaddr = leased address, no options 50/54) to any server, and keeps
+#           the address until the lease ends.  An ACK to the rebind request restores normal operation.
+# RFC       2131 4.4.5 (at T2 the client enters REBINDING; T2 is counted from the lease start), 4.3.2
+#           (REBINDING: broadcast), 4.4.1
+# MILESTONE M2
+# POLICY    RFC 2131 gives no timer precision.  lwIP counts DHCP time in coarse ticks of 60 s
+#           (DHCP_COARSE_TIMER_SECS; dhcp.c dhcp_coarse_tmr), so the suite allows ONE timer period (60 s) of tolerance
+#           either way: renewal within T1 +- 60 s, rebind within T2 +- 60 s of the ACK.
+# NEEDS     get_ip
+require ops=get_ip
+config dhcp=1
+clock step=100
+arp_auto on
+start
+set bind_lease=300 bind_t1=120 bind_t2=262
+include lib/dhcp_bind.nci
+expect dhcp msgtype=REQUEST ciaddr=192.168.1.50 dst=192.168.1.1 at=$t0+60000..$t0+180000
+expect dhcp msgtype=REQUEST ciaddr=192.168.1.50 reqip=none serverid=none dst=255.255.255.255 eth_dst=ff:ff:ff:ff:ff:ff xid=@rxid at=$t0+202000..$t0+322000
+app expect_ip ip=192.168.1.50
+send dhcp type=ACK xid=$rxid yiaddr=192.168.1.50 lease=300 t1=120 t2=262 mask=255.255.255.0 router=192.168.1.1 dst=192.168.1.50 eth_dst=02:aa:bb:cc:dd:01
+app expect_ip ip=192.168.1.50
