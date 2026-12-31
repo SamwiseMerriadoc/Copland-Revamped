@@ -16481,7 +16481,7 @@ static const ch_own_program small_panel_programs[SMALL_PANEL_COUNT] = {
     { "Control Panels", "ColorSync", "APPL", "ColorSyncPanel.pef",
       "801f73f0cacb9fa84920743a7eea5477b599641af603d4f90df8c4e36d408f91", 384, 0x58E0u, "CpCy" },
     { "Control Panels", "Date & Time", "APPL", "DateTimePanel.pef",
-      "fd12f3b3d4fe63f08e3ae615028d88cd77acef7f086d29cd66da8439290d8af9", 384, 0x58E0u, "CpDT" },
+      "d54b452607a0e21278edd8c6f18c0a52e5bf541bc69d5f8e5ee619e36932b284", 384, 0x58E0u, "CpDT" },
     { "Control Panels", "Keyboard", "APPL", "KeyboardPanel.pef",
       "d9ddac5779b80e90499a0c79c13de8378ce4bfcdb676d5e3feb2b2c5308eeab9", 384, 0x58E0u, "CpKb" },
     { "Control Panels", "Memory", "APPL", "MemoryPanel.pef",
