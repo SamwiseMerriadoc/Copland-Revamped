@@ -17,4 +17,4 @@ $(BUILD)/ethlink_tests: ethlink_tests.c $(DL)/ethlink.c $(DL)/ethlink.h $(DL)/dl
 	$(CC) $(CFLAGS) ethlink_tests.c $(DL)/ethlink.c $(DL)/dlpi.c -o $@
 check:
 	$(MAKE) all
-	$(MAKE) all SAN=1
+	sh ../san_run.sh $(CC) $(MAKE) all SAN=1

@@ -20,7 +20,7 @@ $(BUILD)/drvpatch_tool: drvpatch_tool.c drvpatch.c drvpatch.h
 	$(CC) $(CFLAGS) drvpatch_tool.c drvpatch.c -o $@
 check:
 	$(MAKE) all
-	$(MAKE) all SAN=1
+	sh ../san_run.sh $(CC) $(MAKE) all SAN=1
 clean:
 	rm -rf build
 .PHONY: all check clean

@@ -20,7 +20,7 @@ $(BUILD)/tcpip_settings_tests: tcpip_settings_tests.c $(ROOT)/source/copland/sys
 	$(CC) $(CFLAGS) tcpip_settings_tests.c -o $@
 check:
 	$(MAKE) all
-	$(MAKE) all SAN=1
+	sh ../san_run.sh $(CC) $(MAKE) all SAN=1
 clean:
 	rm -rf build
 $(BUILD)/tcpip_holder_tests: tcpip_holder_tests.c $(ROOT)/source/copland/system/tcpip_holder_logic.h $(ROOT)/source/copland/system/tcpip_settings.h $(ROOT)/source/copland/net/stack/ns_abi.h

@@ -127,5 +127,5 @@ hashes in [`stage4b.c`](../../../tools/host/goldenpatch/stage4b.c) and the image
 (the eight files; fixed `SOURCE_DATE_EPOCH`, `DEBUG_LINES=0`), copy `build/net_ship/otmod/*.pef` over the names above,
 build `InputDevices.pef` and `ControlPanelsStartup.pef` with `make pef`, copy them to the two names above, take
 `sha256sum` of each and put the values into this table and into `net_files[]` / `NET_INPUT_HOOK_SHA256` /
-`NET_STARTUP_NEW_SHA256` in [`stage4b.c`](../../../tools/host/goldenpatch/stage4b.c). `tests/unit/test_network_pef_shipping.c`
+`NET_STARTUP_NEW_SHA256` in [`stage4b.c`](../../../tools/host/goldenpatch/stage4b.c). `tests/net/wire/check_shipping_pefs.sh`
 fails when one of the stored network files has debugger text.

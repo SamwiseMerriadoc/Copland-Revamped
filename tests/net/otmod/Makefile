@@ -100,10 +100,10 @@ ent-tick: $(BUILD)/ent_tick_tests
 
 check:
 	$(MAKE) --no-print-directory SAN=0 ent-tick
-	$(MAKE) --no-print-directory SAN=1 ent-tick
+	sh ../san_run.sh $(CC) $(MAKE) --no-print-directory SAN=1 ent-tick
 	$(MAKE) --no-print-directory SAN=0 run
-	$(MAKE) --no-print-directory SAN=1 run
-	$(MAKE) --no-print-directory SAN=1 PATCHED=1 run
+	sh ../san_run.sh $(CC) $(MAKE) --no-print-directory SAN=1 run
+	sh ../san_run.sh $(CC) $(MAKE) --no-print-directory SAN=1 PATCHED=1 run
 
 .PHONY: all run check clean ent-tick
 clean:

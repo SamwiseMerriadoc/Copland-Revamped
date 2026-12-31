@@ -31,7 +31,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Fedora dependencies
         run: |
-          dnf install -y cmake gcc gcc-c++ make python3
+          # The net_* tests compare with cmp/diff (diffutils) and run a sanitizer pass (libasan, libubsan);
+          # none of the three is in the fedora:40 base image or comes with gcc.
+          dnf install -y cmake gcc gcc-c++ make python3 diffutils libasan libubsan
       - name: Build & Run Host Unit Tests
         run: |
           cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release

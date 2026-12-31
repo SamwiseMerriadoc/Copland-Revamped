@@ -36,7 +36,12 @@ stored() {
     [ $fail -eq 0 ] && echo "PASS  the stored network files carry no debugger text"
 }
 
+need_cmp() {
+    command -v cmp >/dev/null 2>&1 || { echo "FAIL  cmp is not installed (package diffutils): nothing was compared"; exit 1; }
+}
+
 built() {
+    need_cmp
     missing=0
     for n in $built_names; do [ -f "$root/build/pef/$n.pef" ] || missing=1; done
     if [ $missing -eq 1 ]; then
@@ -55,6 +60,7 @@ built() {
 }
 
 notices() {
+    need_cmp
     a="$root/config/notices/third_party_notices.txt"
     m="$root/THIRD_PARTY_NOTICES.md"
     [ -f "$a" ] && [ -f "$m" ] || { echo "FAIL  $a or $m is missing"; fail=1; return; }

@@ -21358,7 +21358,7 @@ static void apply_ethernet_pci_reopen(ch_buf *work, ch_hfs *v, const ch_stage4b_
  * InputDevices (built with the entropy hook) and "Control Panels Startup". A change of any of those sources changes
  * the bytes: to refresh the pins, build, copy the files over config/pef/canonical (InputDevices.pef becomes
  * InputDevicesEntropy.pef, ControlPanelsStartup.pef becomes ControlPanelsStartupNet.pef), take `sha256sum` of each
- * and put it here and into config/pef/canonical/README.md. tests/unit/test_network_pef_shipping.c fails when a stored
+ * and put it here and into config/pef/canonical/README.md. tests/net/wire/check_shipping_pefs.sh fails when a stored
  * network file carries debugger text. */
 #define NET_FOLDER_LIBS ":Mac OS Folder:System Libraries"
 #define NET_FOLDER_SYSTEM ":Mac OS Folder"
@@ -21372,7 +21372,7 @@ static void apply_ethernet_pci_reopen(ch_buf *work, ch_hfs *v, const ch_stage4b_
 
 /* The notice file. The place and the name are the owner's to approve: change NETWORK_NOTICES_FOLDER (a path below
  * the volume root, ':' before every part) and NETWORK_NOTICES_NAME here, nothing else. Its type is 'TEXT' and its
- * creator is the Viewer's ('CpVw'; "Viewer" is on branch temp/b21-viewer, VW_CREATOR in its stage4b.c, with 'TEXT' among
+ * creator is the Viewer's ('CpVw'; VW_CREATOR of "Viewer", with 'TEXT' among
  * the types its bundle lists), so that a double click opens it there. The text is tracked in
  * config/notices/third_party_notices.txt (the same text is in THIRD_PARTY_NOTICES.md) and is written with CR line ends,
  * as Mac OS text files have them. */
@@ -21426,7 +21426,7 @@ static void net_pins_defaults(void)
         net_pins.otlib_in = OTLIB_CLOSE_OUT_SHA256;
         net_pins.otlib_out = OTLIB_NAME_OUT_SHA256;
         net_pins.input_in = INPUT_LIB_SHA256;
-        net_pins.startup_in = BSX_STARTUP_NEW_SHA256; /* = panel_programs[1].pef_sha: the Control Panels Startup the table before the group leaves (the batch 21 program with the theme on trial; the same bytes as b21_staged2/pm7500.img, 2026-12-26) */
+        net_pins.startup_in = BSX_STARTUP_NEW_SHA256; /* = panel_programs[1].pef_sha: the Control Panels Startup the table before the group leaves (the batch 21 program with the theme on trial) */
     }
 }
 
@@ -21851,7 +21851,7 @@ static void apply_inputdevices_timing_hook_install(ch_buf *work, ch_hfs *v, cons
  * install, block_storage_extras_install, input_family_install) install the canonical ControlPanelsStartup.pef on every
  * machine, the Beige G3 included, and their pins are part of the hash lists and tests; the network start-up program
  * must reach only the machines that have the network files, so it needs its own gate, and the Beige G3 keeps the
- * program it has. The input is what those operations leave (panel_programs[1].pef_sha, 85dfd7720649...); the data fork is
+ * program it has. The input is what those operations leave (panel_programs[1].pef_sha); the data fork is
  * replaced and the resource fork stays ('cfrg' names the fragment, not its length). A second run changes nothing. */
 static void apply_control_panels_startup_network_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
                                                          const ch_hfs_file *files, size_t n_files, ch_buf *ct)

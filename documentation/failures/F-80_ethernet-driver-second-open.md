@@ -4,7 +4,7 @@
 **Date:** 2026-12-25  
 **Target Platform:** Power Mac 7500 (`pm7500`, DingusPPC, Open Firmware 1.0.5, PowerPC 601), Ethernet through the MACE behind Grand Central. Same driver file on the `pmg3dt` and `pm7100` disks; no failure on `pm7100` (section 2.6); `pmg3dt`: UNKNOWN (no network run on that machine).  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4 "Appalachia"). Driver `Hardware Support:EthernetPCIBuiltIn` (data fork 56,080 bytes, SHA-256 `d9a9643e1c7ba2db0fa33b32f21cebe1c99ee3f6b44309126e11aa6a67af6f50`, file type `ndrv`/`maxx`); library `System Libraries:OpenTransportLib` (630,782 bytes).  
-**Status:** **FAILURE F-80 DISSECTED; REPAIRED IN SCRATCH IMAGES, NOT IN AN IMAGE YET** (`VERIFIED` code reading of both files, `VERIFIED` runs on scratch disks 2026-12-25; the repair is a goldenpatch operation, host-tested, written but not in the operation table; no golden image holds it).
+**Status:** **FAILURE F-80 DISSECTED; REPAIRED IN SCRATCH IMAGES, NOT IN A PROMOTED IMAGE YET** (`VERIFIED` code reading of both files, `VERIFIED` runs on scratch disks 2026-12-25; the repair is a goldenpatch operation, host-tested, in the operation table since 2026-12-31 (network group, not the Beige G3); no golden image holds it).
 
 **Failure-series note:** numbered F-80 (B4 series) on 2026-12-24.
 
@@ -64,7 +64,7 @@ Nothing in the stock system opens and closes `enet0` twice (`ctl8`). The first p
 
 ### 2.6 The 7100 (`VERIFIED` for the controls)
 
-`net25ctl3b` and `net25ctl4b` (7100) ran with 0 exceptions; NetUp's second run opens `enet0` twice without fault (`net22 s2_r2`). The 7100 cannot yet carry frames in the emulator (no AMIC Ethernet DMA), which is a separate matter.
+`net25ctl3b` and `net25ctl4b` (7100) ran with 0 exceptions; NetUp's second run opens `enet0` twice without fault (`net22 s2_r2`). On 2026-12-25 the 7100 could not yet carry frames in the emulator (no AMIC Ethernet DMA), a separate matter; on 2026-12-31 the 7100 carried DHCP frames with the AMIC emulator build.
 
 ## 3. Code, Shim, or Patch Changes
 

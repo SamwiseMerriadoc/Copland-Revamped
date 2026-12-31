@@ -27,7 +27,7 @@
 #ifdef OTMOD_DEBUG_LINES
 #define OTM_PRE "OTMOD: "
 #else
-#define OTM_PRE "" /* the shipped module keeps no debugger text (test_network_pef_shipping.c) */
+#define OTM_PRE "" /* the shipped module keeps no debugger text (tests/net/wire/check_shipping_pefs.sh) */
 #endif
 #define OTM_TIMER_MS 100u
 /* ONE owner for every stream of the module: T_CONN_RES may only accept onto an endpoint of the SAME owner (tpi.c h_conn_res: TPROVMISMATCH),

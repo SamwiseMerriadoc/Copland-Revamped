@@ -18,7 +18,7 @@ $(BUILD)/dlpi_tests: dlpi_tests.c $(SRC)/dlpi.c $(SRC)/dlpi.h
 	$(CC) $(CFLAGS) dlpi_tests.c $(SRC)/dlpi.c -o $@
 check:
 	$(MAKE) all
-	$(MAKE) all SAN=1
+	sh ../san_run.sh $(CC) $(MAKE) all SAN=1
 PPC_CC   ?= powerpc64-linux-gnu-gcc
 BE_QEMU  ?= qemu-ppc-static
 BE_FLAGS := -m32 -mbig-endian -mcpu=750 -msoft-float -msdata=none -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -O1 -g -std=c99 -Wall -Wextra -Werror -DDLPI_BE -I$(SRC) -I../lwip_host/be -I$(ROOT)/source/copland/net/port

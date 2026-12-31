@@ -196,6 +196,7 @@ check-ppc: ppc-check be-check
 clean:
 	rm -rf build
 
+# (partner and join: a fresh short directory per run, so two checkouts do not share sockets; AF_UNIX paths hold 108 bytes)
 # ---- round 8: the TCP/UDP partner of the closed test network (source in ../wire; AF_UNIX only) ----
 $(BUILD)/partner_io.o: ../wire/partner_io.c ../wire/partner_io.h
 	@mkdir -p $(dir $@)
@@ -206,8 +207,7 @@ $(BUILD)/tcp_partner.o: ../wire/tcp_partner.c ../wire/partner_io.h ../wire/dhcp_
 $(BUILD)/tcp_partner: $(BUILD)/tcp_partner.o $(BUILD)/partner_io.o $(NS_OBJ) $(LWIP_OBJ) $(PORT_OBJ)
 	$(CC) $^ -o $@ $(LDFLAGS)
 partner: $(BUILD)/tcp_partner
-	@rm -rf /tmp/cw14_partner; mkdir -p /tmp/cw14_partner
-	@echo "== tcp_partner self-test (inside unshare -rn)"; unshare -rn env $(ASAN_ENV) $(BUILD)/tcp_partner --selftest /tmp/cw14_partner
+	@d=$$(mktemp -d /tmp/netp.XXXXXX) || exit 1; echo "== tcp_partner self-test (inside unshare -rn)"; unshare -rn env $(ASAN_ENV) $(BUILD)/tcp_partner --selftest $$d; rc=$$?; rm -rf $$d; exit $$rc
 .PHONY: partner
 
 # ---- round 8: the join on the host (ethlink + DLPI + driver model + AF_UNIX link + tcp_partner) ----
@@ -216,6 +216,5 @@ $(BUILD)/join_tests: ../join/join_tests.c $(DLPI_DIR)/dlpi.c $(DLPI_DIR)/ethlink
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_O) -Wno-unused-function -Wno-unused-variable $(INCS) -I. -I$(DLPI_DIR) ../join/join_tests.c $(DLPI_DIR)/dlpi.c $(DLPI_DIR)/ethlink.c $(BUILD)/partner_io.o $(NS_OBJ) $(LWIP_OBJ) $(PORT_OBJ) -o $@ $(LDFLAGS)
 join: $(BUILD)/join_tests $(BUILD)/tcp_partner
-	@rm -rf /tmp/cw14_join; mkdir -p /tmp/cw14_join
-	@echo "== the join (inside unshare -rn)"; unshare -rn sh -c '$(BUILD)/tcp_partner --peer /tmp/cw14_join/peer.sock --emu /tmp/cw14_join/own.sock --seconds 90 > /tmp/cw14_join/partner.log 2>&1 & pp=$$!; sleep 1; env $(ASAN_ENV) $(BUILD)/join_tests /tmp/cw14_join/peer.sock /tmp/cw14_join/own.sock; rc=$$?; kill $$pp; exit $$rc'
+	@d=$$(mktemp -d /tmp/netj.XXXXXX) || exit 1; echo "== the join (inside unshare -rn)"; unshare -rn sh -c '$(BUILD)/tcp_partner --peer "$$0/peer.sock" --emu "$$0/own.sock" --seconds 90 > "$$0/partner.log" 2>&1 & pp=$$!; sleep 1; env $(ASAN_ENV) $(BUILD)/join_tests "$$0/peer.sock" "$$0/own.sock"; rc=$$?; kill $$pp; exit $$rc' $$d; rc=$$?; [ $$rc -eq 0 ] || tail -n 40 $$d/partner.log; rm -rf $$d; exit $$rc
 .PHONY: join

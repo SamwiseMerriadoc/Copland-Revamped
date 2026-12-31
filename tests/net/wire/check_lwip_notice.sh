@@ -28,6 +28,7 @@ mkdir -p "$tmp"
 trap 'rm -rf "$tmp"' EXIT
 fail=0
 bad() { echo "FAIL  $*"; fail=1; }
+command -v cmp >/dev/null 2>&1 || { echo "FAIL  cmp is not installed (package diffutils): nothing was compared"; exit 1; }
 
 # the copyright lines of the files given on stdin (paths below $lwip), emails and trailing blanks removed
 copylines() {

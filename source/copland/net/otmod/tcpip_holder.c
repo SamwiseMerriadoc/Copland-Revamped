@@ -1,6 +1,6 @@
 /* tcpip_holder.c - "TCP/IP Holder": the small background-only program that keeps TCP/IP switched on (design decision, 2026-12-25; the network plan
  * step 4, HOLDER_DESIGN in tcpip_holder_logic.h).  A thin shell: all decisions are in ../../system/tcpip_holder_logic.h (host-tested, tests/net/panel); this file is the Toolbox loop, the
- * Open Transport streams and the disk reads.  NOT YET RUN: the first live run is net29.  Started by the start-up program (control_panels_startup.c)
+ * Open Transport streams and the disk reads.  Started by the start-up program (control_panels_startup.c)
  * only when the settings say TCP/IP is on (that part waits for batch 20); it refuses to run twice (STATUS_GET says a holder is already there).
  *
  * Disk reads: 24 reads of 512 bytes, no-cache bit, 20+ ms apart, from THIS (the main) task, before the first connection; the completion times (UpTime, in nanoseconds) go to the stack in ONE private
@@ -425,9 +425,10 @@ static void hb_stop(void)
     if (!gHbOn) return;
     gHbRun = 0;
     (void)NotifyKernelQueue(gHbQueue, 0, 0, H_HB_QUIT);
-    (void)WaitOnKernelQueue(gHbDone, &p1, &p2, &p3, H_HB_STOP_WAIT_MS);
+    OSStatus er = WaitOnKernelQueue(gHbDone, &p1, &p2, &p3, H_HB_STOP_WAIT_MS);
     gHbOn = 0;
-    if (gDnrLockOn) { (void)DeleteLock(&gDnrLock); gDnrLockOn = 0; }
+    /* The lock is deleted only when the task has answered: after a timeout it may still be inside it, so the lock is only given up (the program is ending). */
+    if (gDnrLockOn) { if (er == 0) (void)DeleteLock(&gDnrLock); gDnrLockOn = 0; }
     say("heartbeat: preemptive task stopped");
 }
 

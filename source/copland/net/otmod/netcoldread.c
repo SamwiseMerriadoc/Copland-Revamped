@@ -1,6 +1,6 @@
 /* netcoldread.c - "NetColdRead" (round 22, net28): a throw-away MEASUREMENT program for ENTROPY_SEED_DESIGN.md section 9a (the stack times its own small uncached reads of the
  * startup disk). It answers: does a File Manager read with the no-cache bit (ioPosMode bit 5, noCacheMask 0x20) reach the disk, how long does a 512-byte read take in microseconds,
- * and is the same read answered faster the second time (a cache)?  Design decision: design note ENTROPY_SEED_DESIGN section 9.
+ * and is the same read answered faster the second time (a cache)?
  *
  * READ ONLY. The file is opened with fsRdPerm (1); the program imports no write call at all (no FSWrite, PBWrite, SetEOF, FSpCreate, FlushVol; the import list in netcoldread.json
  * is the proof, tests/net/otmod/check_imports.sh checks it). The catalog entry (data fork length, modification date) is printed before and after. Run it on a SCRATCH disk only

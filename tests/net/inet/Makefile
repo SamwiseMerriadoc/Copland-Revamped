@@ -22,7 +22,7 @@ $(BUILD)/priv_tests: priv_tests.c $(SRC)/inetclient.c $(SRC)/inetclient.h $(SRC)
 	$(CC) $(CFLAGS) priv_tests.c $(SRC)/inetclient.c -o $@
 check:
 	$(MAKE) all
-	$(MAKE) all SAN=1
+	sh ../san_run.sh $(CC) $(MAKE) all SAN=1
 clean:
 	rm -rf build
 .PHONY: all check clean

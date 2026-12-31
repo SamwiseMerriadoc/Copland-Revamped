@@ -118,7 +118,7 @@ __asm__("\t.section \".text\"\n"
 /* ---- log ------------------------------------------------------------------------------------------- */
 /* Test builds only (OTMOD_DEBUG_LINES): the shipped library prints nothing. */
 /* The text of a log line exists only in test builds: the shipped library keeps no debugger text at all (the lint
- * test_network_pef_shipping.c looks for it in the stored PEFs). */
+ * tests/net/wire/check_shipping_pefs.sh looks for it in the stored PEFs). */
 #ifdef OTMOD_DEBUG_LINES
 #define NT_TAG(s) s
 #else
