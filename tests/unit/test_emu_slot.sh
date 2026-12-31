@@ -129,18 +129,18 @@ for p in $PIDS; do kill -9 "$p" 2>/dev/null; done
 PIDS=
 sleep 0.5
 
-# 5b. the default is six slots, on :51 to :56; a seventh holder gets exit 3
+# 5b. the default is eight slots, on :51 to :58; a ninth holder gets exit 3
 n=1
-while [ "$n" -le 6 ]; do
+while [ "$n" -le 8 ]; do
     sh "$TOOL" -- sh -c "$HOLD" sh "$T/d$n" >/dev/null 2>&1 &
     PIDS="$PIDS $!"
     wait_for "$T/d$n" 5 || fail "default: holder $n did not start"
     n=$((n + 1))
 done
-slots=$(cat "$T"/d[1-6] 2>/dev/null | sort | tr '\n' ',')
-check "default: six holders on :51 to :56" "1 :51,2 :52,3 :53,4 :54,5 :55,6 :56," "$slots"
+slots=$(cat "$T"/d[1-8] 2>/dev/null | sort | tr '\n' ',')
+check "default: eight holders on :51 to :58" "1 :51,2 :52,3 :53,4 :54,5 :55,6 :56,7 :57,8 :58," "$slots"
 sh "$TOOL" -- true >/dev/null 2>&1
-check "default: the seventh holder gets exit 3" 3 $?
+check "default: the ninth holder gets exit 3" 3 $?
 for p in $PIDS; do kill -9 "$p" 2>/dev/null; done
 PIDS=
 sleep 0.5
