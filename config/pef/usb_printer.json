@@ -1,0 +1,22 @@
+{
+  "elf": "build/pef/usb_printer.ppc.o",
+  "out_pef": "build/pef/USBPrinterLib.pef",
+  "imports": {
+    "USBClearStall": "USBLib",
+    "USBClose": "USBLib",
+    "USBControl": "USBLib",
+    "USBGetDeviceInfo": "USBLib",
+    "USBGetDeviceList": "USBLib",
+    "USBOpen": "USBLib",
+    "USBTransfer": "USBLib"
+  },
+  "exports": [
+    "USBPrinterClose",
+    "USBPrinterFind",
+    "USBPrinterGetDeviceID",
+    "USBPrinterGetStatus",
+    "USBPrinterOpen",
+    "USBPrinterReset",
+    "USBPrinterWrite"
+  ]
+}

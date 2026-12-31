@@ -191,10 +191,11 @@ USB_HDRS := $(wildcard include/copland/usb*.h $(USB_DIR)/*.h)
 USB_PLUGIN_OBJS := $(addprefix $(PEF_DIR)/,ohci_core.ppc.o usb_ohci_table.ppc.o usb_ohci_d11e4.ppc.o usb_tvector.ppc.o)
 USB_SERVER_OBJS := $(addprefix $(PEF_DIR)/,usb_core.ppc.o usb_proxy.ppc.o usb_server.ppc.o usb_server_d11e4.ppc.o usb_tvector.ppc.o)
 USB_LIB_OBJS    := $(addprefix $(PEF_DIR)/,usb_lib.ppc.o usb_lib_d11e4.ppc.o)
+USB_PRINTER_OBJS := $(PEF_DIR)/usb_printer.ppc.o
 USB_STORAGE_OBJS := $(addprefix $(PEF_DIR)/,usb_msc.ppc.o usb_msc_d11e4.ppc.o)
-USB_OBJS := $(sort $(USB_PLUGIN_OBJS) $(USB_SERVER_OBJS) $(USB_LIB_OBJS) $(USB_STORAGE_OBJS) $(PEF_DIR)/usb_hid.ppc.o $(PEF_DIR)/usb_hid_d11e4.ppc.o)
+USB_OBJS := $(sort $(USB_PLUGIN_OBJS) $(USB_SERVER_OBJS) $(USB_LIB_OBJS) $(USB_PRINTER_OBJS) $(USB_STORAGE_OBJS) $(PEF_DIR)/usb_hid.ppc.o $(PEF_DIR)/usb_hid_d11e4.ppc.o)
 PPC_LD ?= $(subst gcc,ld,$(PPC_CC))
-PEF_TARGETS += $(PEF_DIR)/USBOHCIPlugIn.pef $(PEF_DIR)/USBServer.pef $(PEF_DIR)/USBLib.pef $(PEF_DIR)/USBTest.pef $(PEF_DIR)/USBStorage.pef $(PEF_DIR)/USBKeyboard.pef $(PEF_DIR)/USBMouse.pef
+PEF_TARGETS += $(PEF_DIR)/USBOHCIPlugIn.pef $(PEF_DIR)/USBServer.pef $(PEF_DIR)/USBLib.pef $(PEF_DIR)/USBPrinterLib.pef $(PEF_DIR)/USBTest.pef $(PEF_DIR)/USBPrinterTest.pef $(PEF_DIR)/USBStorage.pef $(PEF_DIR)/USBKeyboard.pef $(PEF_DIR)/USBMouse.pef
 
 # The network files (shipping build): OTNetConfiguratorLib, OTNetStackLib, OTInetClientLib, OTModl_tcp/udp/rawip/dnr and
 # TCPIPHolder, built by source/copland/net/otmod/otmod.mk with DEBUG_LINES=0 (no debugger text; the test build is
@@ -252,7 +253,7 @@ $(PEF_DIR)/USBMouse.pef: $(PEF_DIR)/usb_mouse_link.ppc.o config/pef/usb_mouse.js
 	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_mouse.json
 $(PEF_DIR)/usb_storage_link.ppc.o: $(USB_STORAGE_OBJS)
 	$(PPC_LD) -r -m elf32ppc $^ -o $@
-$(PEF_DIR)/usbtest.ppc.o: $(USB_DIR)/usbtest_program.c $(USB_HDRS) | $(PEF_DIR)
+$(PEF_DIR)/usbtest.ppc.o $(PEF_DIR)/usb_printer_test.ppc.o: $(PEF_DIR)/%.ppc.o: $(USB_DIR)/%_program.c $(USB_HDRS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) -fno-builtin -fno-jump-tables -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/USBOHCIPlugIn.pef: $(PEF_DIR)/usb_ohci_plugin.ppc.o config/pef/usb_ohci_plugin.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_ohci_plugin.json
@@ -260,6 +261,10 @@ $(PEF_DIR)/USBServer.pef: $(PEF_DIR)/usb_server_link.ppc.o config/pef/usb_server
 	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_server.json
 $(PEF_DIR)/USBLib.pef: $(PEF_DIR)/usb_lib_link.ppc.o config/pef/usb_lib.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_lib.json
+$(PEF_DIR)/USBPrinterLib.pef: $(USB_PRINTER_OBJS) config/pef/usb_printer.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_printer.json
+$(PEF_DIR)/USBPrinterTest.pef: $(PEF_DIR)/usb_printer_test.ppc.o config/pef/usb_printer_test.json $(ELF2PEF)
+	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_printer_test.json
 $(PEF_DIR)/USBStorage.pef: $(PEF_DIR)/usb_storage_link.ppc.o config/pef/usb_storage.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/usb_storage.json
 $(PEF_DIR)/USBTest.pef: $(PEF_DIR)/usbtest.ppc.o config/pef/usbtest.json $(ELF2PEF)

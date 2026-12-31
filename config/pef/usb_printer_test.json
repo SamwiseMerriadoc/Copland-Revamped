@@ -1,0 +1,37 @@
+{
+  "elf": "build/pef/usb_printer_test.ppc.o",
+  "out_pef": "build/pef/USBPrinterTest.pef",
+  "main": "USBPrinterTest_Main",
+  "import_stack_words": {
+    "CreateTask": 1
+  },
+  "imports": {
+    "ExitToShell": "InterfaceLib",
+    "FlushVol": "InterfaceLib",
+    "FSClose": "InterfaceLib",
+    "FSMakeFSSpec": "InterfaceLib",
+    "FSpCreate": "InterfaceLib",
+    "FSpOpenDF": "InterfaceLib",
+    "FSWrite": "InterfaceLib",
+    "InitCursor": "InterfaceLib",
+    "InitDialogs": "InterfaceLib",
+    "InitFonts": "InterfaceLib",
+    "InitGraf": "InterfaceLib",
+    "InitMenus": "InterfaceLib",
+    "InitWindows": "InterfaceLib",
+    "SetFPos": "InterfaceLib",
+    "TEInit": "InterfaceLib",
+    "WaitNextEvent": "InterfaceLib",
+    "CreateTask": "Kernel",
+    "CurrentKernelProcessID": "Kernel",
+    "DelayFor": "Kernel",
+    "USBPrinterClose": "USBPrinterLib",
+    "USBPrinterFind": "USBPrinterLib",
+    "USBPrinterGetDeviceID": "USBPrinterLib",
+    "USBPrinterGetStatus": "USBPrinterLib",
+    "USBPrinterOpen": "USBPrinterLib",
+    "USBPrinterReset": "USBPrinterLib",
+    "USBPrinterWrite": "USBPrinterLib"
+  },
+  "exports": []
+}
