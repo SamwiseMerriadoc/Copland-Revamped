@@ -16,6 +16,8 @@
 
 Promoted 2026-12-29 (B4 batch 21): lock waiter repair (F-82), Finder closed-window port repair (F-83), read-only PC disks and CDs, "Numbers" control panel with the euro glyph, "Viewer", Theming Studio TM-2 and "Revamped Copper", 13 control panel icons by a contributor (Apple's File Exchange icon remains local-only), and the updated "About This Macintosh" window. Before it: batch 20, 2026-12-25 23:14.
 
+Built, not promoted (2026-12-31): the time zone in Date & Time, and the project's PageAllocator in place of D11E4's.
+
 | Machine | Image | SHA-256 |
 | --- | --- | --- |
 | Power Mac 7500 (`pm7500`) | `copland_b3_piedmont_256mb_pm7500.img` | `12c26ea5…` |

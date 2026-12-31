@@ -11082,6 +11082,13 @@ static const ch_own_fork sound_forks[] = {
       "SoundFPI.pef", SOUNDFPI_OWN_SHA256 },
 };
 
+/* "PageAllocator", D11E4's page allocator, replaced by the project's rebuild (source/copland/kernel/page_allocator.c). */
+static const ch_own_fork page_allocator_fork[] = {
+    { ":System Libraries:PageAllocator", "PageAllocator",
+      "5c736f963651e3a645dd0a14cdeb36b602098a718de7c1a259390c491d1e0a87", "PageAllocator.pef",
+      "7df38200d9790610e862be12ccf978e455419d3195f117a2d0fee5ce76094b48" },
+};
+
 /* Read <--system-files>/name; ch_die unless it is the pinned PEF. */
 static void read_own_pef(const ch_stage4b_inputs *in, const char *name, const char *sha_want, ch_buf *out)
 {
@@ -11124,6 +11131,12 @@ static void install_own_forks(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *
             install_d_fork(work, v, ent, forks[i].name, &pef, ct);
         ch_buf_free(&pef);
     }
+}
+
+static void apply_page_allocator_rebuild(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
+                                         const ch_hfs_file *files, size_t n_files, ch_buf *ct)
+{
+    install_own_forks(work, v, in, files, n_files, ct, page_allocator_fork, 1);
 }
 
 static void apply_power_family_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
@@ -22180,6 +22193,8 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     /* finder_about_layout (B4 batch 21): the new text of the About This Macintosh window. Last: it only rewrites two
      * views of the Finder's resource fork, and no pin of an earlier op reads them. */
     { "finder_about_layout", 0, apply_finder_about_layout },
+    /* page_allocator_rebuild (B4 list, owner decision 2026-12-24): one data fork; no other op reads it. */
+    { "page_allocator_rebuild", 0, apply_page_allocator_rebuild },
     /* The network group (see "the network group" above): the Beige G3 gets none of it (CH_GATE_NOT_GOSSAMER). Keep
      * the group together and in this order: the preflight first, then the installs, the name patch after the install
      * of the library it names, F-80 last. */

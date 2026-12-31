@@ -12785,6 +12785,9 @@ static const char *bad_dir(const char *name)
     return "gp_bad_system_files";
 }
 
+static void case_pageinst_ok(void) { install_run("page_allocator_rebuild", OWN_DIR, 1); }
+static void case_pageinst_twice(void) { install_run("page_allocator_rebuild", OWN_DIR, 2); }
+static void case_pageinst_wrong_pef(void) { install_run("page_allocator_rebuild", bad_dir("PageAllocator.pef"), 1); }
 static void case_powerinst_ok(void) { install_run("power_family_install", OWN_DIR, 1); }
 static void case_powerinst_twice(void) { install_run("power_family_install", OWN_DIR, 2); }
 static void case_powerinst_no_dir(void) { install_run("power_family_install", NULL, 1); }
@@ -22437,6 +22440,9 @@ static const tc_case g_cases[] = {
     { "sbvolume_wrong_cfrg", 1, "cfrg resource is not the known one", case_sbvolume_wrong_cfrg },
     { "sbvolume_wrong_result", 1, "not the expected bytes", case_sbvolume_wrong_result },
     { "sbvolume_twice", 1, "refusing the sound volume patch", case_sbvolume_twice },
+    { "pageinst_ok", 0, NULL, case_pageinst_ok },
+    { "pageinst_twice", 1, "PageAllocator is not the D11E4 original", case_pageinst_twice },
+    { "pageinst_wrong_pef", 1, "does not match its pinned hash", case_pageinst_wrong_pef },
     { "powerinst_ok", 0, NULL, case_powerinst_ok },
     { "powerinst_twice", 1, "PowerServer is not the D11E4 original", case_powerinst_twice },
     { "powerinst_no_dir", 1, "--system-files DIR is required", case_powerinst_no_dir },

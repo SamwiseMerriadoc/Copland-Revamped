@@ -1389,7 +1389,7 @@ if(COPLAND_BUILD_TESTS)
     endif()
     # The install operations on the B2 source disk (not in the repository): registered only where it exists.
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img")
-        foreach(gp_case powerinst_twice powerinst_no_dir powerinst_wrong_pef panelinst_twice panelinst_wrong_pef
+        foreach(gp_case pageinst_twice pageinst_wrong_pef powerinst_twice powerinst_no_dir powerinst_wrong_pef panelinst_twice panelinst_wrong_pef
                 energyinst_twice energyinst_wrong_pef
                 plinst_twice plinst_wrong_pef plinst_clash plinst_no_room
                 smallinst_twice smallinst_wrong_pef smallinst_no_room
@@ -1406,7 +1406,7 @@ if(COPLAND_BUILD_TESTS)
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
             set_tests_properties(unit_goldenpatch_rsrc_${gp_case} PROPERTIES WILL_FAIL TRUE)
         endforeach()
-        foreach(gp_case powerinst_ok panelinst_ok energyinst_ok plinst_ok smallinst_ok amalias_ok amalias_again amalias_user_folder oldpanel_ok oldpanel_twice oldpanel_changed palunlock_real_ok shutinst_ok usbinst_ok startinst_ok warninst_ok navdocs_real_ok navdocs_paths nvreply_real_ok sleepinst_ok diskrest_ok diskrest_twice b20inst_ok cstrip_ok cstrip_no_placeholders aminst_ok aminst_no_placeholder bsx_ok bsx_twice pv_ok pv_upgrade pv_twice sdpanelinst_ok tcpipinst_ok themeinst_ok copper_real_ok viewerinst_ok viewerinst_no_desktop viewerinst_user_no_desktop viewerinst_user_damaged viewerinst_user_pieces viewerinst_user_full numinst_ok)
+        foreach(gp_case pageinst_ok powerinst_ok panelinst_ok energyinst_ok plinst_ok smallinst_ok amalias_ok amalias_again amalias_user_folder oldpanel_ok oldpanel_twice oldpanel_changed palunlock_real_ok shutinst_ok usbinst_ok startinst_ok warninst_ok navdocs_real_ok navdocs_paths nvreply_real_ok sleepinst_ok diskrest_ok diskrest_twice b20inst_ok cstrip_ok cstrip_no_placeholders aminst_ok aminst_no_placeholder bsx_ok bsx_twice pv_ok pv_upgrade pv_twice sdpanelinst_ok tcpipinst_ok themeinst_ok copper_real_ok viewerinst_ok viewerinst_no_desktop viewerinst_user_no_desktop viewerinst_user_damaged viewerinst_user_pieces viewerinst_user_full numinst_ok)
             add_test(NAME unit_goldenpatch_rsrc_${gp_case}
                      COMMAND test_goldenpatch_rsrc_guard --child ${gp_case})
         endforeach()
