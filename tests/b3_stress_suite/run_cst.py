@@ -147,6 +147,7 @@ ALERT_REFS = {"stop_icon": HERE / "reference/cst15_alert_stop_icon.png",
               "type1_line": HERE / "reference/cst15_alert_type1_line.png"}
 ALERT_MARKER = "[CST] CST-15 ALERT-CHECK"
 OK_FROM_ICON = (311, 69)   # centre of the alert's OK button relative to the stop icon crop's top-left
+ALERT_DISMISS_TRIES = 3
 
 
 def build_helper() -> None:
@@ -213,14 +214,20 @@ def check_cst15_alert(s: CoplandStressSession) -> dict:
     out["found"] = found
     out["alert_shown"] = all(found.values())
     out["dismissed"] = False
+    out["dismiss_tries"] = 0
     if found.get("stop_icon"):
         ix, iy = found["stop_icon"]
-        s.seek_click(ix + OK_FROM_ICON[0], iy + OK_FROM_ICON[1], wait=2.0)
-        after = s.snapshot("cst15_alert_dismissed")
-        out["dismissed"] = _find_template(Image.open(after).convert("RGB"), refs["stop_icon"]) is None
-        out["snapshot_after"] = after.name
+        for attempt in range(1, ALERT_DISMISS_TRIES + 1):   # a busy host can make one click miss
+            s.seek_click(ix + OK_FROM_ICON[0], iy + OK_FROM_ICON[1], wait=2.0)
+            after = s.snapshot("cst15_alert_dismissed" + (f"_{attempt}" if attempt > 1 else ""))
+            out["dismiss_tries"] = attempt
+            out["snapshot_after"] = after.name
+            out["dismissed"] = _find_template(Image.open(after).convert("RGB"), refs["stop_icon"]) is None
+            if out["dismissed"]:
+                break
     out["verdict"] = "PASS" if out["alert_shown"] and out["dismissed"] else "FAIL"
-    log(f"CST-15 alert check: shown={out['alert_shown']} {found} dismissed={out['dismissed']} -> {out['verdict']}")
+    log(f"CST-15 alert check: shown={out['alert_shown']} {found} dismissed={out['dismissed']} "
+        f"tries={out['dismiss_tries']} -> {out['verdict']}")
     return out
 
 
@@ -292,6 +299,31 @@ def classify(events: list[dict]) -> dict:
             other.append(msg)
     return {"telemetry": telemetry, "expected_unhandled": expected, "unexpected": unexpected,
             "other_nub_messages": other, "task_halts_reported": halts, "task_halts_declined": declined}
+
+
+def follow_suite(s: CoplandStressSession, timeout: float) -> tuple[bool, dict | None]:
+    """Log the guest's lines until SUITE END or the timeout; return (suite_end, CST-15 alert check or None).
+
+    The alert check drains the line and so appends to s.events while they are being walked. The walk goes by
+    index, so every event is looked at exactly once, also those that arrive during the check."""
+    suite_end = False
+    alert_check: dict | None = None
+    seen = 0
+    t0 = time.time()
+    while not suite_end and time.time() - t0 < timeout:
+        s.drain(2.0, handle_llnub=True)
+        while seen < len(s.events):
+            e = s.events[seen]
+            seen += 1
+            if e.get("type_hex") == "0x0451" and not e.get("duplicate"):
+                log(f"OS  {e.get('msg')}")
+                if (e.get("msg") or "").startswith(ALERT_MARKER) and alert_check is None:
+                    alert_check = check_cst15_alert(s)
+                if (e.get("msg") or "").startswith("[CST] SUITE END"):
+                    suite_end = True
+    if suite_end:
+        s.drain(3.0, handle_llnub=True)
+    return suite_end, alert_check
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -384,21 +416,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         booted = s.start_and_boot_desktop()
         log(f"boot sequence sent: {booted}")
-        seen = 0
-        t0 = time.time()
-        while time.time() - t0 < args.timeout:
-            s.drain(2.0, handle_llnub=True)
-            for e in s.events[seen:]:
-                if e.get("type_hex") == "0x0451" and not e.get("duplicate"):
-                    log(f"OS  {e.get('msg')}")
-                    if (e.get("msg") or "").startswith(ALERT_MARKER) and alert_check is None:
-                        alert_check = check_cst15_alert(s)
-                    if (e.get("msg") or "").startswith("[CST] SUITE END"):
-                        suite_end = True
-            seen = len(s.events)
-            if suite_end:
-                s.drain(3.0, handle_llnub=True)
-                break
+        suite_end, alert_check = follow_suite(s, args.timeout)
         s.snapshot("cst_final")
     finally:
         s.save_report({"probe": "cst"})

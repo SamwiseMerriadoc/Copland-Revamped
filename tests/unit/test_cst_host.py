@@ -6,6 +6,7 @@ preparation sent to Open Firmware; also the comparison harness's automatic verdi
 (tests/b3_native_reference/compare/run_compare.py, 2026-12-11), which uses run_cst's template finder.
 """
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -353,6 +354,123 @@ class HeldButtonTests(unittest.TestCase):
                      lambda: E.CoplandStressSession.drag_menu(s, 10, 10, 10, 480), lambda: E.CoplandStressSession.menu_select(s, 10, 600)):
             with self.assertRaises(ValueError):
                 call()
+
+
+class FollowSuiteTests(unittest.TestCase):
+    """run_cst.follow_suite (2026-12-31): the CST-15 alert check drains, so events arrive while the list is
+    being walked; SUITE END among them must not be skipped."""
+
+    def test_events_arriving_during_the_alert_check_are_each_seen_once(self):
+        from unittest import mock
+
+        def line(msg):
+            return ev("0x0451", msg)
+
+        class Session:
+            def __init__(s):
+                s.events, s.batches = [], [[line(run_cst.ALERT_MARKER)],
+                                           [line("[CST] CST-15 RESULT PASS"), line("[CST] SUITE END pass=13")]]
+
+            def drain(s, *a, **k):
+                time.sleep(0.01)
+                if s.batches:
+                    s.events.extend(s.batches.pop(0))
+
+        def check(s):
+            s.drain(5.0)
+            return {"verdict": "PASS"}
+
+        s, logged = Session(), []
+        with mock.patch.object(run_cst, "check_cst15_alert", side_effect=check) as chk, \
+                mock.patch.object(run_cst, "log", logged.append):
+            suite_end, alert = run_cst.follow_suite(s, 0.5)
+        self.assertTrue(suite_end)
+        self.assertEqual(alert, {"verdict": "PASS"})
+        self.assertEqual(chk.call_count, 1)
+        self.assertEqual(logged, [f"OS  {e['msg']}" for e in s.events])
+
+
+class AlertDismissTests(unittest.TestCase):
+    """check_cst15_alert (2026-12-31): up to three clicks on OK; PASS only if the alert was shown and is gone."""
+
+    def check(self, gone_after):
+        import tempfile
+        from unittest import mock
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as td:
+            clicks = []
+
+            class Session:
+                def snapshot(s, name):
+                    p = Path(td) / f"{name}.png"
+                    Image.new("RGB", (8, 8)).save(p)
+                    return p
+
+                def seek_click(s, x, y, wait=0.0):
+                    clicks.append((x, y))
+
+            def find(frame, tmpl):
+                return None if len(clicks) >= gone_after else (10, 20)
+
+            with mock.patch.object(run_cst, "_find_template", find), mock.patch.object(run_cst, "log"):
+                return run_cst.check_cst15_alert(Session()), len(clicks)
+
+    @unittest.skipUnless(__import__("importlib.util").util.find_spec("PIL"), "Pillow not installed")
+    def test_tries(self):
+        for gone_after, tries, verdict in ((1, 1, "PASS"), (3, 3, "PASS"), (4, 3, "FAIL")):
+            with self.subTest(gone_after=gone_after):
+                out, clicks = self.check(gone_after)
+                self.assertEqual((out["dismiss_tries"], clicks, out["verdict"]), (tries, tries, verdict))
+
+
+class SeekLostCursorTests(unittest.TestCase):
+    """CoplandStressSession.seek_pointer when the cursor is not found near the host pointer (2026-12-31)."""
+
+    def seek(self, finds, **kw):
+        E = run_cst.E
+        calls = []
+
+        class Session(E.CoplandStressSession):
+            def __init__(s):
+                s.wid, s.cur_x, s.cur_y = "1", 0, 0
+
+            def move_to(s, x, y, step=4):
+                calls.append("move")
+                s.cur_x, s.cur_y = x, y
+
+            def locate_cursor(s, nudge=6, radius=100):
+                calls.append(("locate", radius))
+                return finds.pop(0) if finds else None
+
+            def home_pointer(s):
+                calls.append("home")
+
+            def drain(s, sec=0.5, stop_pat=None, handle_llnub=True):
+                calls.append("wait")
+
+            def _host_step_to(s, x, y, step=2):
+                calls.append("step")
+                s.cur_x, s.cur_y = x, y
+
+        return Session().seek_pointer(465, 171, **kw), calls
+
+    def test_found_at_once_does_nothing_extra(self):
+        self.assertEqual(self.seek([(465, 171)]), (True, ["move", ("locate", 100)]))
+
+    def test_far_cursor_is_found_by_the_whole_screen_search(self):
+        ok, calls = self.seek([None, (385, 211), (465, 171)])
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["move", ("locate", 100), "wait", ("locate", 640), "step", "wait", ("locate", 100)])
+
+    def test_rehomes_when_the_whole_screen_search_fails_too(self):
+        ok, calls = self.seek([None, None, (465, 171)])
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["move", ("locate", 100), "wait", ("locate", 640), "home", "move", ("locate", 100)])
+
+    def test_gives_up_only_after_all_tries(self):
+        ok, calls = self.seek([], max_iter=3)
+        self.assertFalse(ok)
+        self.assertEqual(calls.count("home"), 3)
 
 
 class ParallelEmulatorTests(unittest.TestCase):

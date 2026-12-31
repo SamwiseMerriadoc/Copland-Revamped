@@ -451,6 +451,7 @@ def decode_0451_message(pay: bytes) -> str:
 
 
 SCREEN_SIZE = (640, 480)   # the guest screen of every machine here
+CURSOR_LAG_WAIT = 1.5   # seconds seek_pointer gives a guest that lags before it searches the whole screen
 
 
 def check_pointer_target(x: int, y: int, screen: tuple[int, int] = SCREEN_SIZE) -> None:
@@ -1532,7 +1533,11 @@ class CoplandStressSession:
     def seek_pointer(self, tx: int, ty: int, tol: int = 2, max_iter: int = 6) -> bool:
         """Closed-loop pointer placement: the guest cursor drifts from the host pointer (Mac OS
         mouse acceleration; observed ~(+15, +23) px on pmg3dt), so open-loop move_to() misses
-        small targets such as menu titles. Returns True when within `tol` pixels."""
+        small targets such as menu titles. Returns True when within `tol` pixels.
+
+        A cursor that is not found near the host pointer may lag far behind it (a busy host has not processed
+        the events yet): wait a little and search the whole screen, and if that fails re-home and walk in
+        again. Each such round counts as one of the max_iter tries."""
         check_pointer_target(tx, ty)
         if not self.wid:
             return False
@@ -1540,7 +1545,12 @@ class CoplandStressSession:
         for _ in range(max_iter):
             pos = self.locate_cursor()
             if pos is None:
-                return False
+                self.drain(CURSOR_LAG_WAIT, handle_llnub=True)
+                pos = self.locate_cursor(radius=max(SCREEN_SIZE))   # the window clips it: the whole screen
+            if pos is None:
+                self.home_pointer()
+                self.move_to(tx, ty)
+                continue
             ex, ey = tx - pos[0], ty - pos[1]
             if abs(ex) <= tol and abs(ey) <= tol:
                 return True
