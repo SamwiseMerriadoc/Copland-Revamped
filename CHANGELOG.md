@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## December 2026
 
+- **2026-12-31** — The About This Macintosh window no longer has a credits line (contributor's wish); host-tested, and seen on the emulated `pm7500` and Beige G3 (on no published disk yet) · [development log](documentation/history/development-log/2026-12.md)
 - **2026-12-29** — **B4 batch 21 promoted** (`pm7500` `12c26ea5…`, Gossamer `3576298b…`, `pm7100` `20b608bc…`; previous goldens kept as `*.pre_b4b21.img`): F-82, F-83, read-only PC disks and CDs, "Numbers" with euro, "Viewer", Theming Studio TM-2 & "Revamped Copper", 13 panel icons by a contributor, updated "About This Macintosh" window; 448/448 gate jobs accounted for (emulator only, `D-91` 0/15 repeats; [development log](documentation/history/development-log/2026-12.md#2026-12-29--b4-batch-21-promoted)).
 - **2026-12-26** — Roadmap: the status cells for the B4 hardware systems, the isolation tests, sound input and IMA 4:1 recording are brought up to the state of batch 20; no plan or decision changes · [roadmap](documentation/mvp/roadmap.md#beta-b4-hardware-systems)
 - **2026-12-26** — **The Finder no longer puts a closed window's port back** (failure [F-83](documentation/failures/F-83_finder-restores-closed-window-port.md): a crash in `BitsToMap` some time after a window is closed, seen on emulated `pm7500`): new `goldenpatch` operation `finder_dead_port_restore`; built; passed in the emulator on `pm7500`, `pmg3dt` and `pm7100`; promoted in B4 batch 21 (2026-12-29).

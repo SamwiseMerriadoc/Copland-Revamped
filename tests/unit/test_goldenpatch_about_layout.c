@@ -44,7 +44,7 @@ int main(void)
     expect_int("width Reworked & Restored by", al_width("Reworked & Restored by"), 112);
     expect_int("width Copland Revamped Project,", al_width("Copland Revamped Project,"), 123);
     expect_int("width 2026-2027", al_width("2026-2027"), 53);
-    expect_int("width Icons by a contributor", al_width("Icons by a contributor"), 99);
+    expect_int("width Icons by A Contributor", al_width("Icons by A Contributor"), 102);
     expect_int("width Batch 21", al_width("Batch 21"), 40);
     expect_int("width The Fix-Up Edition", al_width("The Fix-Up Edition"), 82);
     expect_int("width non-ASCII", al_width("caf\xE9"), -1);
@@ -54,6 +54,9 @@ int main(void)
     expect_int("stage text", strcmp(CH_STAGE_NAME, "Appalachia"), 0);
     expect_int("batch text", strncmp(CH_STAGE_BATCH, "Batch ", 6), 0);
 
+    /* no credit line (the table today): the left column's last line ends at 76 and sets the memory row */
+    plan_case(CH_STAGE_NAME, 0, 0, 53, 65, 29);
+    plan_case("The Fix-Up Edition", 0, 1, 65, 77, 30);
     /* one line: the approved mock-up (copyright at 53, credits from 65; 30 dots taller with one credit) */
     plan_case(CH_STAGE_NAME, 1, 0, 53, 65, 30);
     plan_case(CH_STAGE_NAME, 2, 0, 53, 65, 42);
@@ -75,8 +78,8 @@ int main(void)
         fprintf(stderr, "FAIL: a name wider than the column was accepted\n");
         g_bad = 1;
     }
-    if (al_make_plan(CH_STAGE_NAME, 0, &p) == NULL || al_make_plan(CH_STAGE_NAME, AL_MAX_CREDITS + 1, &p) == NULL) {
-        fprintf(stderr, "FAIL: 0 or too many credit lines were accepted\n");
+    if (al_make_plan(CH_STAGE_NAME, AL_MAX_CREDITS + 1, &p) == NULL) {
+        fprintf(stderr, "FAIL: too many credit lines were accepted\n");
         g_bad = 1;
     }
     if (al_make_plan("", 1, &p) == NULL || al_make_plan("Caf\xE9", 1, &p) == NULL) {
@@ -95,6 +98,14 @@ int main(void)
         /* the last left line (top 64, 12 high) ends above the moved memory row of the smallest window */
         al_make_plan(CH_STAGE_NAME, 1, &p);
         expect_int("left lines clear the memory row", al_left_tops[2] + AL_ROW + AL_GAP <= AL_MEMORY_ROW + p.delta, 1);
+        /* without credits both columns still end at least AL_GAP above the moved memory row */
+        for (k = 0; k < 2; k++) {
+            al_make_plan(k ? "The Fix-Up Edition" : CH_STAGE_NAME, 0, &p);
+            expect_int("no credits: left column clears the memory row",
+                       al_left_tops[2] + AL_ROW + AL_GAP <= AL_MEMORY_ROW + p.delta, 1);
+            expect_int("no credits: copyright line clears the memory row",
+                       p.copy_top + AL_ROW + AL_GAP <= AL_MEMORY_ROW + p.delta, 1);
+        }
         expect_int("label clears the value", AL_RIGHT_LEFT + al_width(AL_REVAMPED_LABEL) < AL_RIGHT_MID, 1);
     }
     if (g_bad)

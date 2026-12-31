@@ -2046,7 +2046,7 @@ static void fv_shas(const uint8_t *f, size_t n, fv_pins *pins)
     }
 }
 
-static const char *const fv_names1[1] = { "a contributor" };
+static const char *const fv_names1[1] = { "A Contributor" };
 static const char *const fv_whats1[1] = { "Icons" };
 
 static void fv_run(int variant, size_t slack, const char *stage, const char *const *names, const char *const *whats,
@@ -2140,7 +2140,7 @@ static void case_about_credit_too_wide(void)
 
 static void case_about_credit_non_ascii(void)
 {
-    static const char *const nm[1] = { "A Contri\xA9" "butor" };
+    static const char *const nm[1] = { "A Contrib\xA9" "utor" };
     ch_buf out;
     fv_run(0, 1000, CH_STAGE_NAME, nm, fv_whats1, 1, &out, 0);
     g_hook_returned = 1;
@@ -2228,6 +2228,34 @@ static int fv_top_of(const uint8_t *d, size_t dn, unsigned id, unsigned kind_wan
         p = q;
     }
     return -1;
+}
+
+/* 1 = a fixed-text item of the right column (left 191 or more) has " by " in its text, as every credit line does. */
+static int fv_has_right_credit(const uint8_t *d, size_t dn)
+{
+    size_t p = 0x2A, cnt = ((size_t)d[0x28] << 8) | d[0x29], i, k;
+
+    for (i = 0; i < cnt && p + 22 <= dn; i++) {
+        unsigned l = (d[p + 2] << 8) | d[p + 3], kind = (d[p + 20] << 8) | d[p + 21];
+        size_t q = p + 22;
+
+        if (kind == 0x08FC) {
+            q += 2;
+        } else {
+            q += 8;
+            if (kind == 0x0B54) {
+                size_t len = d[q];
+
+                for (k = 0; l >= 191 && k + 4 <= len; k++)
+                    if (memcmp(d + q + 1 + k, " by ", 4) == 0)
+                        return 1;
+                q += 1 + len;
+                q += q & 1u;
+            }
+        }
+        p = q;
+    }
+    return 0;
 }
 
 /* Check one finished fork. delta = growth of the top part; one_line = "Beta 4 <name>" on one line; copy_top and
@@ -2318,6 +2346,10 @@ static int fv_check(const char *tag, const uint8_t *f0, size_t n0, const ch_buf 
                 fprintf(stderr, "%s: view %d: credit line %lu missing\n", tag, 4000 + view, (unsigned long)k);
                 return 0;
             }
+        if (lines == 0 && fv_has_right_credit(d, dn)) {
+            fprintf(stderr, "%s: view %d: a credit line in the right column\n", tag, 4000 + view);
+            return 0;
+        }
     }
     if (ch_rsrc_get(out->p, out->len, "STR ", 128, &d, &dn) != 1 || dn != 4 || memcmp(d, "\x03" "abc", 4) != 0) {
         fprintf(stderr, "%s: the other resource changed\n", tag);
@@ -2348,10 +2380,12 @@ static void about_run_ok(const char *tag, size_t slack, const char *stage, const
     size_t n = fv_build(&f, slack, 0);
     fv_pins pins;
     ch_buf out;
-    /* delta = last credit's row + 12 + 8 - 55; the credits start at 65 (one line) or 77 (three lines) */
+    /* delta = the lower of (last credit's row + 12) and 76 (the left column's end) + 8 - 55; the credits start at 65
+     * (one line) or 77 (three lines) */
     unsigned cred = one_line ? 65u : 77u, copy = one_line ? 53u : 65u;
-    size_t eff = nm ? cnt : 1; /* the real table has one entry */
-    int delta = (int)(cred + 12u * (unsigned)eff + 8u) - 55;
+    size_t eff = nm ? cnt : 0; /* the real table has no entry */
+    unsigned end = cred + 12u * (unsigned)eff;
+    int delta = (int)((end > 76u ? end : 76u) + 8u) - 55;
 
     fv_shas(f, n, &pins);
     ch_stage4b_test_about_layout(f, n, stage, nm, wh, cnt, pins.p, &out);
@@ -2361,33 +2395,37 @@ static void about_run_ok(const char *tag, size_t slack, const char *stage, const
 
 static void case_about_ok(void)
 {
-    static const char *const t[1] = { "Icons by a contributor" };
+    static const char *const t[1] = { "Icons by A Contributor" };
     about_run_ok("about_ok", 4000, CH_STAGE_NAME, fv_names1, fv_whats1, 1, 1, t, 0);
 }
 
 static void case_about_ok_grow(void)
 {
-    static const char *const t[1] = { "Icons by a contributor" };
+    static const char *const t[1] = { "Icons by A Contributor" };
     about_run_ok("about_ok_grow", 0, CH_STAGE_NAME, fv_names1, fv_whats1, 1, 1, t, 1);
 }
 
 static void case_about_ok_table(void)
 {
-    static const char *const t[1] = { "Icons by a contributor" };
-    about_run_ok("about_ok_table", 4000, CH_STAGE_NAME, NULL, NULL, 0, 1, t, 0); /* the real table */
+    about_run_ok("about_ok_table", 4000, CH_STAGE_NAME, NULL, NULL, 0, 1, NULL, 0); /* the real table: no credit */
+}
+
+static void case_about_ok_table_three(void)
+{
+    about_run_ok("about_ok_table_three", 4000, "The Fix-Up Edition", NULL, NULL, 0, 0, NULL, 0);
 }
 
 static void case_about_ok_three(void)
 {
-    static const char *const t[1] = { "Icons by a contributor" };
+    static const char *const t[1] = { "Icons by A Contributor" };
     about_run_ok("about_ok_three", 4000, "The Fix-Up Edition", fv_names1, fv_whats1, 1, 0, t, 0);
 }
 
 static void case_about_ok_eight(void)
 {
-    static const char *const nm[8] = { "a contributor", "B", "C", "D", "E", "F", "G", "H" };
+    static const char *const nm[8] = { "A Contributor", "B", "C", "D", "E", "F", "G", "H" };
     static const char *const wh[8] = { "Icons", "Icons", "Icons", "Icons", "Icons", "Icons", "Icons", "Icons" };
-    static const char *const t[8] = { "Icons by a contributor", "Icons by B", "Icons by C", "Icons by D",
+    static const char *const t[8] = { "Icons by A Contributor", "Icons by B", "Icons by C", "Icons by D",
                                       "Icons by E",           "Icons by F", "Icons by G", "Icons by H" };
     about_run_ok("about_ok_eight", 4000, CH_STAGE_NAME, nm, wh, 8, 1, t, 0);
 }
@@ -21753,11 +21791,12 @@ static const tc_case g_cases[] = {
     { "about_empty_credit", 1, "empty or too long", case_about_empty_credit },
     { "about_credit_too_wide", 1, "wider than the right column", case_about_credit_too_wide },
     { "about_credit_non_ascii", 1, "not plain ASCII", case_about_credit_non_ascii },
-    { "about_nine_credits", 1, "between 1 and 8", case_about_nine_credits },
+    { "about_nine_credits", 1, "between 0 and 8", case_about_nine_credits },
     { "about_dirty_slack", 1, "data after the map", case_about_dirty_slack },
     { "about_ok", 0, NULL, case_about_ok },
     { "about_ok_grow", 0, NULL, case_about_ok_grow },
     { "about_ok_table", 0, NULL, case_about_ok_table },
+    { "about_ok_table_three", 0, NULL, case_about_ok_table_three },
     { "about_ok_three", 0, NULL, case_about_ok_three },
     { "about_ok_eight", 0, NULL, case_about_ok_eight },
     { "sysname_exact_end", 0, NULL, case_sysname_exact_end },

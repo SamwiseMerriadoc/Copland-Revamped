@@ -19,12 +19,14 @@
  *               that is narrower than the 95 dots from 281 to 376 by at least AL_PAD, else (the name is too wide,
  *               "The Fix-Up Edition") THREE lines: "Beta 4" at row 25, the name at row 38 (at 281 if it fits there, else
  *               at 191, where it has 185 dots), the batch at row 51;
- *       then Apple's copyright line, then one line "<What> by <Name>" for each entry of the credits table;
+ *       then Apple's copyright line, then one line "<What> by <Name>" for each entry of the credits table (which has no
+ *       entry today, so there is no such line);
  *       the batch ("Batch 21") is at 281 under the version in the one-line case at row 38.
- *   Total Memory, Largest Unused Block, the list and the window's lower edge move down by delta, so that the last
- *   credit line ends 8 dots above the old row at 55 + delta. The list keeps its height.
+ *   Total Memory, Largest Unused Block, the list and the window's lower edge move down by delta, so that the lower of
+ *   the two columns (the last credit line or, without credits, the copyright line on the right; "2026-2027" on the left,
+ *   which ends at 76) ends at least 8 dots above the old row at 55 + delta. The list keeps its height.
  * Collisions: the machine's name stays where it was (27..39, x 52..175); the left lines (40..76, x 52..188) end left
- * of the right column (x >= 191) and above the memory row (>= 85); right-column rows never share a top. */
+ * of the right column (x >= 191) and above the memory row (>= 84); right-column rows never share a top. */
 #ifndef COPLAND_ABOUT_LAYOUT_H
 #define COPLAND_ABOUT_LAYOUT_H
 
@@ -77,19 +79,19 @@ typedef struct {
     int name_left;  /* ... and its left edge, 281 or 191 */
     int batch_top;  /* the batch row (its left edge is always 281) */
     int copy_top;   /* Apple's copyright line */
-    int cred_top;   /* the first credit line */
+    int cred_top;   /* the first credit line (where it would be, when there is none) */
     int delta;      /* growth of the top part and of the window */
 } al_plan;
 
-/* The plan for stage `name` and n credit lines; NULL, or why not (a message for ch_die). */
+/* The plan for stage `name` and n credit lines (0 to AL_MAX_CREDITS); NULL, or why not (a message for ch_die). */
 static const char *al_make_plan(const char *name, size_t n, al_plan *p)
 {
-    int w_value, w_name, w_ver;
+    int w_value, w_name, w_ver, right_end, left_end;
     char one[200];
 
     memset(p, 0, sizeof *p);
-    if (n < 1 || n > AL_MAX_CREDITS)
-        return "the number of credit lines is not between 1 and 8";
+    if (n > AL_MAX_CREDITS)
+        return "the number of credit lines is not between 0 and 8";
     if (!name || !*name || strlen(name) > 80)
         return "the stage name is empty or too long";
     w_name = al_width(name);
@@ -116,7 +118,10 @@ static const char *al_make_plan(const char *name, size_t n, al_plan *p)
         p->copy_top = 65;
         p->cred_top = 77;
     }
-    p->delta = p->cred_top + AL_ROW * (int)n + AL_GAP - AL_MEMORY_ROW;
+    /* the memory row goes under the lower end of BOTH columns: with no credit line the left one is the lower */
+    right_end = p->cred_top + AL_ROW * (int)n;
+    left_end = al_left_tops[2] + AL_ROW;
+    p->delta = (right_end > left_end ? right_end : left_end) + AL_GAP - AL_MEMORY_ROW;
     return NULL;
 }
 

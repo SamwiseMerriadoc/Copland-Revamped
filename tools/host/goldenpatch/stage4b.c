@@ -20713,7 +20713,7 @@ static void apply_panel_icons_install(ch_buf *work, ch_hfs *v, const ch_stage4b_
         ch_die("panel_icons_install: --file-exchange-icon is given but the list has no row \"" PI_LOCAL_PANEL "\"; refusing");
     fprintf(stderr, "panel_icons_install: \"" PI_LOCAL_PANEL "\" icon: %s\n",
             local_used ? "LOCAL picture, origin Apple Inc. (--file-exchange-icon; SHA-256 " PI_LOCAL_SHA256 ")"
-                       : "the committed drawing (by a contributor); no --file-exchange-icon");
+                       : "the committed drawing by a contributor; no --file-exchange-icon");
     /* everything is checked: now the writing */
     for (r = 0; r < PANEL_ICON_ROW_COUNT; r++) {
         const ch_hfs_file *ent = &made[r].ent;
@@ -20732,7 +20732,8 @@ static void apply_panel_icons_install(ch_buf *work, ch_hfs *v, const ch_stage4b_
  * The top part of the About This Macintosh window gets more text: three lines under the machine's name ("Reworked &
  * Restored by / Copland Revamped Project, / 2026-2027"), the line "Revamped Version:" with the build's version, stage
  * name and batch ("Beta 4 Appalachia", "Batch 21"), and one line "<What> by <Name>" for each entry of the credits table
- * (today "Icons by a contributor"); the copyright line moves down, the memory row and the list with it. about_layout.h
+ * (no entry today, contributor's wish); the copyright line moves down, the
+ * memory row and the list with it. about_layout.h
  * holds the numbers and the reasons; stage_info.h holds the stage name, version and batch (ONE place, shared with
  * the Finder menu title of Rule 23 and with the Power Patcher).
  *
@@ -20783,11 +20784,13 @@ typedef struct {
     const char *what; /* what they made: "Icons" */
 } about_credit;
 
-/* The ONE credits table: a new contributor is a new line here. The top part grows by 12 dots per line. */
+/* The ONE credits table: a new contributor is a new line here, { "Name", "What" }, ABOVE the end row. The top part
+ * grows by 12 dots per line. It has no entry today; the end row is there because C99 has no empty initialiser, and
+ * ABOUT_CREDITS_N does not count it. */
 static const about_credit about_credits[] = {
-    { "a contributor", "Icons" },
+    { NULL, NULL } /* the end row: always last */
 };
-#define ABOUT_CREDITS_N (sizeof about_credits / sizeof about_credits[0])
+#define ABOUT_CREDITS_N (sizeof about_credits / sizeof about_credits[0] - 1u)
 
 /* The list's own template ('fvew' 4020 / 4021): same data with the list's top inset (the word at 0x16, read by
  * TViewList::Recalc as the first of the four insets of its position record, +0x46) raised by delta, so that the program

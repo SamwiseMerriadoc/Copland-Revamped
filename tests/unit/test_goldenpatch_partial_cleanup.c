@@ -226,8 +226,11 @@
 /* Five more panels get their icons (Date & Time, DialAssist, File Sharing, File Synchronization, Speech: pictures by a
  * contributor, 184 OP lines still; the two own panels draw it in their header too). FINAL hash of the full run WITHOUT
  * --file-exchange-icon (the committed drawing for File Exchange) on 2026-12-26; was 25b9469e... without them.
- * Then finder_dead_port_restore (failure F-83; one more op, 185 OP lines): the value below, not promoted. */
-#define PM7500_GOLDEN_SHA256 "12c26ea557fb068023a9f4b851a1f843b75cd70e2ab9686f2a4e98c8cc82744f"
+ * Then finder_dead_port_restore (failure F-83; one more op, 185 OP lines): 12c26ea5..., the golden of B4 batch 21.
+ * 2026-12-31: finder_about_layout without a credits line (contributor's wish; the credits table has
+ * no entry, so the top part of the window grows by 29 dots, not 30; no more ops, 185 OP lines): the value below, the
+ * FINAL hash of the full run; not promoted. */
+#define PM7500_GOLDEN_SHA256 "ea4e6a116dc2d97921bde4a8c78ffff49524c6ca42064983813689cb63a51c34"
 #define PM7500_OPS 185
 
 static int file_exists(const char *path)
