@@ -206,6 +206,15 @@ static void test_time_zone(void)
     CHECK(tz_step(20700, 1) == 21600 && tz_step(20700, -1) == 19800); /* 05:45 */
     CHECK(tz_step(-12600 - 900, 1) == -12600 && tz_step(-12600 - 900, -1) == -14400);
     CHECK(tz_step(kTzHighest, 1) == kTzLowest && tz_step(kTzLowest, -1) == kTzHighest);
+    int32_t up = kTzLowest, down = kTzHighest; /* the whole range once, each way */
+    for (int i = 0; i < 52; i++) {
+        up = tz_step(up, 1);
+        down = tz_step(down, -1);
+        CHECK(tz_offset_valid(up) && tz_offset_valid(down));
+    }
+    CHECK(up == kTzHighest && down == kTzLowest);
+    tz_format(text, -1800);
+    CHECK(strcmp(text, "GMT-00:30") == 0);
     tz_format(text, 19800);
     CHECK(!strcmp(text, "GMT+05:30"));
     tz_format(text, -28800);

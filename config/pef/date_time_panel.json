@@ -24,6 +24,8 @@
     "FrontWindow": "InterfaceLib",
     "GetDateTime": "InterfaceLib",
     "GetMouse": "InterfaceLib",
+    "ReadLocation": "InterfaceLib",
+    "WriteLocation": "InterfaceLib",
     "GetThemeColor": "Appearance",
     "GetThemePixPat": "Appearance",
     "GlobalToLocal": "InterfaceLib",

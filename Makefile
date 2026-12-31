@@ -533,7 +533,7 @@ $(PEF_DIR)/AppleMenuOptionsPanel.pef: $(PEF_DIR)/apple_menu_options_panel.ppc.o 
 	cd $(CURDIR) && $(ELF2PEF) config/pef/apple_menu_options_panel.json
 
 # Date & Time, Keyboard and Memory, of the same family; Memory reads a folder.
-$(PEF_DIR)/date_time_panel.ppc.o: source/copland/system/date_time_panel.c source/copland/system/date_time_panel_logic.h source/copland/system/menu_clock.h source/copland/system/control_strip_logic.h source/copland/system/settings_files.h $(SP_HEADERS) | $(PEF_DIR)
+$(PEF_DIR)/date_time_panel.ppc.o: source/copland/system/date_time_panel.c source/copland/system/date_time_panel_logic.h source/copland/system/time_zone.h source/copland/system/menu_clock.h source/copland/system/control_strip_logic.h source/copland/system/settings_files.h $(SP_HEADERS) | $(PEF_DIR)
 	$(PPC_CC) $(PPC_CFLAGS) $(SP_CFLAGS) -c $(CURDIR)/$< -o $(CURDIR)/$@
 $(PEF_DIR)/DateTimePanel.pef: $(PEF_DIR)/date_time_panel.ppc.o config/pef/date_time_panel.json $(ELF2PEF)
 	cd $(CURDIR) && $(ELF2PEF) config/pef/date_time_panel.json

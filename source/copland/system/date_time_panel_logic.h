@@ -1,7 +1,8 @@
 /* ---------------------------------------------------------------------------------------------------
  * date_time_panel_logic.h: what "Date & Time" decides and draws, apart from the Toolbox: the calendar of
- * the clock's seconds since 1904-01-01 00:00, the six number fields, their arrows, the menu bar clock's
- * check box (menu_clock.h) and the window. Time zones, the network time server and the formats are greyed.
+ * the clock's seconds since 1904-01-01 00:00, the six number fields, their arrows, the time zone with its
+ * arrows and daylight saving box (time_zone.h), the menu bar clock's check box (menu_clock.h) and the window.
+ * The network time server and the formats are greyed.
  *
  * Plain C99, no Toolbox types (small_panel_rules.h). With SP_DRAW_RULES defined, after the primitives,
  * the drawing rules are compiled as well.
@@ -12,11 +13,12 @@
 #include <stdint.h>
 
 #include "small_panel_rules.h"
+#include "time_zone.h"
 
 /* The fields, in on-screen order. */
 enum { kDtMonth, kDtDay, kDtYear, kDtHour, kDtMinute, kDtSecond, kDtFields };
-/* What else answers: the two arrow pairs. */
-enum { kDtDateUp = kDtFields, kDtDateDown, kDtTimeUp, kDtTimeDown };
+/* What else answers: the three arrow pairs. */
+enum { kDtDateUp = kDtFields, kDtDateDown, kDtTimeUp, kDtTimeDown, kDtZoneUp, kDtZoneDown };
 
 enum {
     kDtFirstYear = 1904,
@@ -28,6 +30,10 @@ enum {
     kDtTimeMid = 132,
     kDtFieldHalf = 10,
     kDtArrowLeft = 180,
+    kDtZoneMid = 186,
+    kDtZoneLeft = 22,
+    kDtZoneWide = 84,
+    kDtZoneArrowLeft = 112,
     kDtRepeatDelay = 30, /* ticks an arrow is held before it repeats */
     kDtRepeatEvery = 8
 };
@@ -46,6 +52,9 @@ typedef struct {
 } DtField;
 static const DtField kDtBoxes[kDtFields] = {{22, 30, kDtDateMid},  {64, 30, kDtDateMid},  {106, 48, kDtDateMid},
                                             {22, 30, kDtTimeMid},  {64, 30, kDtTimeMid},  {106, 30, kDtTimeMid}};
+
+/* The zone's daylight saving box, always live. */
+static const SpControl kDtDaylight = {200, kDtZoneMid, 160, "Daylight saving"};
 
 /* The greyed controls, drawn and answering to nothing; the first is live where the menu bar clock is
  * there. */
@@ -147,10 +156,11 @@ static inline int dt_hit(int h, int v)
         if (h >= kDtBoxes[i].left && h < kDtBoxes[i].left + kDtBoxes[i].width &&
             v >= kDtBoxes[i].mid - kDtFieldHalf && v < kDtBoxes[i].mid + kDtFieldHalf)
             return i;
-    static const int16_t mids[2] = {kDtDateMid, kDtTimeMid};
+    static const int16_t mids[3] = {kDtDateMid, kDtTimeMid, kDtZoneMid};
+    static const int16_t lefts[3] = {kDtArrowLeft, kDtArrowLeft, kDtZoneArrowLeft};
     int wide = kSpArrowWide, high = kSpArrowHigh;
-    for (int i = 0; i < 2; i++)
-        if (h >= kDtArrowLeft && h < kDtArrowLeft + wide && v >= mids[i] - high && v < mids[i] + high)
+    for (int i = 0; i < 3; i++)
+        if (h >= lefts[i] && h < lefts[i] + wide && v >= mids[i] - high && v < mids[i] + high)
             return kDtDateUp + 2 * i + (v >= mids[i]);
     return -1;
 }
@@ -234,20 +244,15 @@ static void dt_draw_fields(const DtTime *t, int date, int time)
         dt_draw_field(t, i, i == date || i == time);
 }
 
-/* "Show clock in menu bar": greyed for -1, else off or on (a box with a cross). */
-static void dt_draw_clock(int state, int pressed)
+/* A live check box: off or on (a box with a cross). */
+static void dt_draw_check(const SpControl *c, int on, int pressed)
 {
-    const SpControl *c = &kDtShowClock;
     int top = c->mid - kSpMark / 2, left = c->left;
-    if (state < 0) {
-        sp_check_off(c);
-        return;
-    }
     sp_set(pressed ? 0x88 : 0xFF);
     sp_box(top, left, top + kSpMark, left + kSpMark);
     sp_set(0);
     sp_frame(top, left, top + kSpMark, left + kSpMark);
-    if (state)
+    if (on)
         for (int i = 2; i < kSpMark - 2; i++) {
             sp_box(top + i, left + i, top + i + 1, left + i + 1);
             sp_box(top + i, left + kSpMark - 1 - i, top + i + 1, left + kSpMark - i);
@@ -255,7 +260,29 @@ static void dt_draw_clock(int state, int pressed)
     sp_title(c, 0);
 }
 
-static void dt_draw_window(const DtTime *t, int date, int time, int clock)
+/* "Show clock in menu bar": greyed for -1. */
+static void dt_draw_clock(int state, int pressed)
+{
+    if (state < 0)
+        sp_check_off(&kDtShowClock);
+    else
+        dt_draw_check(&kDtShowClock, state, pressed);
+}
+
+/* The zone's offset in its box, from the machine location's third word. */
+static void dt_draw_offset(uint32_t zone)
+{
+    char words[kTzTextBytes];
+    int top = kDtZoneMid - kDtFieldHalf, bottom = kDtZoneMid + kDtFieldHalf;
+    sp_set(0xFF);
+    sp_box(top, kDtZoneLeft, bottom, kDtZoneLeft + kDtZoneWide);
+    sp_set(0);
+    sp_frame(top, kDtZoneLeft, bottom, kDtZoneLeft + kDtZoneWide);
+    tz_format(words, tz_offset(zone));
+    sp_text(kDtZoneLeft + kDtZoneWide / 2, kDtZoneMid + 4, words, 1);
+}
+
+static void dt_draw_window(const DtTime *t, int date, int time, int clock, uint32_t zone)
 {
     static const char *const lines[kDtBandLines] = {DT_DISCLAIMER};
     sp_header(kClockArt, "Date & Time");
@@ -270,9 +297,9 @@ static void dt_draw_window(const DtTime *t, int date, int time, int clock)
     sp_arrows(kDtArrowLeft, kDtDateMid, 0, 0);
     sp_arrows(kDtArrowLeft, kDtTimeMid, 0, 0);
     sp_group_box(166, 204, "Time Zone");
-    sp_button_off(176, 22, 196, 182, "Set Time Zone\xC9"); /* MacRoman ellipsis */
-    sp_ink();
-    sp_text(198, 190, "\xD1", 0); /* em dash */
+    dt_draw_offset(zone);
+    sp_arrows(kDtZoneArrowLeft, kDtZoneMid, 0, 0);
+    dt_draw_check(&kDtDaylight, tz_daylight(zone), 0);
     sp_group_box(218, 250, "Menu Bar Clock");
     dt_draw_clock(clock, 0);
     sp_group_box(264, 296, "Network Time Server");

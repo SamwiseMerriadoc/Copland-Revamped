@@ -141,16 +141,18 @@ static void test_hits(void)
         CHECK(dt_hit(f->left - 1, f->mid) != i && dt_hit(f->left + f->width, f->mid) != i);
         CHECK(dt_hit(f->left, f->mid - kDtFieldHalf - 1) != i && dt_hit(f->left, f->mid + kDtFieldHalf) != i);
     }
-    static const int mids[2] = {kDtDateMid, kDtTimeMid};
-    for (int i = 0; i < 2; i++) {
-        int up = i ? kDtTimeUp : kDtDateUp, l = kDtArrowLeft, r = l + kSpArrowWide - 1;
+    static const int mids[3] = {kDtDateMid, kDtTimeMid, kDtZoneMid};
+    static const int ups[3] = {kDtDateUp, kDtTimeUp, kDtZoneUp};
+    static const int lefts[3] = {kDtArrowLeft, kDtArrowLeft, kDtZoneArrowLeft};
+    for (int i = 0; i < 3; i++) {
+        int up = ups[i], l = lefts[i], r = l + kSpArrowWide - 1;
         CHECK(dt_hit(l, mids[i] - kSpArrowHigh) == up && dt_hit(r, mids[i] - 1) == up);
         CHECK(dt_hit(l, mids[i]) == up + 1 && dt_hit(r, mids[i] + kSpArrowHigh - 1) == up + 1);
         CHECK(dt_hit(l - 1, mids[i]) == -1 && dt_hit(r + 1, mids[i]) == -1);
         CHECK(dt_hit(l, mids[i] - kSpArrowHigh - 1) == -1 && dt_hit(l, mids[i] + kSpArrowHigh) == -1);
     }
-    int answered = 0; /* everything below the two live groups is greyed and inert */
-    for (int v = 152; v < kDtHeight; v++)
+    int answered = 0; /* everything below the three live groups is greyed and inert */
+    for (int v = kDtZoneMid + kSpArrowHigh; v < kDtHeight; v++)
         for (int h = 0; h < kSpWidth; h++)
             answered += dt_hit(h, v) >= 0;
     CHECK(answered == 0);
@@ -172,13 +174,14 @@ static void test_text_and_window(void)
     CHECK(kDtBandLines == 1); /* and check_disclaimer: the line is the sentence and fits the width */
     check_disclaimer(lines, kDtBandLines, "The greyed parts are nonfunctional placeholder prototypes.");
     reset_drawn(kDtHeight);
-    dt_draw_window(&kShown, kDtMonth, kDtHour, -1);
+    dt_draw_window(&kShown, kDtMonth, kDtHour, -1, 0x00004D58u); /* +05:30 */
     CHECK(gOutside == 0);
     CHECK(strcmp(gWords, "Date & Time\nCurrent Date\nCurrent Time\n/\n/\n:\n:\n5\n13\n1996\n14\n05\n09\n"
-                         "Time Zone\nSet Time Zone\xC9\n\xD1\nMenu Bar Clock\nShow clock in menu bar\n"
+                         "Time Zone\nGMT+05:30\nDaylight saving\nMenu Bar Clock\nShow clock in menu bar\n"
                          "Network Time Server\nUse a Network Time Server\nFormats\nDate Formats\xC9\n"
                          "Time Formats\xC9\n" DT_DISCLAIMER "\n") == 0);
-    CHECK(strcmp(gFaceWords, "Date & Time\n/\n/\n:\n:\n" DT_DISCLAIMER "\n") == 0 && gGreyBoxes == 0);
+    CHECK(strcmp(gFaceWords, "Date & Time\n/\n/\n:\n:\nDaylight saving\n" DT_DISCLAIMER "\n") == 0 &&
+          gGreyBoxes == 0);
     /* the Formats group ends above the band; the window at its top of 42, with its frame, ends inside 480 */
     CHECK(350 < kDtHeight - sp_band_height(kDtBandLines) && 42 + kDtHeight + 2 <= 478);
 }
@@ -197,12 +200,31 @@ static void test_clock_box(void)
     CHECK(gBoxes > empty && gOutside == 0);
 }
 
+/* The zone's group: its arrows and box answer apart from each other, the box shows the daylight byte. */
+static void test_zone(void)
+{
+    CHECK(sp_hit(&kDtDaylight, 1, kDtDaylight.left, kDtDaylight.mid) == 0);
+    CHECK(dt_hit(kDtDaylight.left, kDtDaylight.mid) == -1);
+    CHECK(sp_hit(&kDtDaylight, 1, kDtZoneArrowLeft, kDtZoneMid) == -1);
+    CHECK(kDtZoneLeft + kDtZoneWide < kDtZoneArrowLeft && kDtZoneArrowLeft + kSpArrowWide < kDtDaylight.left);
+    CHECK(kDtDaylight.left + 18 + (int)strlen(kDtDaylight.title) * kCharWidth <= kDtDaylight.left + kDtDaylight.width);
+    reset_drawn(kDtHeight);
+    dt_draw_offset(0x80FFB9B0u);
+    CHECK(strcmp(gWords, "GMT-05:00\n") == 0 && gOutside == 0);
+    reset_drawn(kDtHeight);
+    dt_draw_check(&kDtDaylight, tz_daylight(0x00000000u), 0);
+    int empty = gBoxes;
+    reset_drawn(kDtHeight);
+    dt_draw_check(&kDtDaylight, tz_daylight(0x80000000u), 0);
+    CHECK(gBoxes > empty);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "--mvg") == 0) {
         if (!preview_open(argv[2], argv[3], kDtHeight))
             return 1;
-        dt_draw_window(&kShown, kDtMonth, kDtHour, -1);
+        dt_draw_window(&kShown, kDtMonth, kDtHour, -1, 0x00004D58u);
         return fclose(gOut) == 0 ? 0 : 1;
     }
     test_calendar();
@@ -211,6 +233,7 @@ int main(int argc, char **argv)
     test_hits();
     test_text_and_window();
     test_clock_box();
+    test_zone();
     printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures != 0;
 }
