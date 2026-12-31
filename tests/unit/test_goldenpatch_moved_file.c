@@ -60,6 +60,7 @@
 #include "coplandhost/hfs.h"
 #include "coplandhost/hfs_expand.h"
 #include "coplandhost/hfs_write.h"
+#include "coplandhost/sha256.h"
 
 #include "../../tools/host/goldenpatch/b2s_apply.h"
 #include "../../tools/host/goldenpatch/golden_prepatches.h"
@@ -437,9 +438,12 @@ static void extract_forks(ch_buf *img, ch_hfs *v, const char *suffix, ch_buf *d_
  * fork data in place with no zero fill, so the bytes past each fork's logical end are whatever the
  * blocks held before and legitimately differ by location: the comparison covers the logical
  * length only. */
-#define MAX_ADDED 64
+#define MAX_ADDED 96 /* 71 files since the network group (2026-12-26) */
 
-static void extract_added(ch_buf *img, ch_hfs *v, ch_buf *out)
+/* gossamer: the last ch_stage4b_test_n_added_not_gossamer files (the network group's) must NOT be on the disk. */
+static int g_failures_added;
+
+static void extract_added(ch_buf *img, ch_hfs *v, ch_buf *out, int gossamer)
 {
     ch_buf ct;
     ch_hfs_file *files = NULL;
@@ -450,9 +454,22 @@ static void extract_added(ch_buf *img, ch_hfs *v, ch_buf *out)
     ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
     n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
     for (i = 0; i < ch_stage4b_test_n_added_files; i++) {
-        const ch_hfs_file *f = ch_hfs_find(files, n_files, ch_stage4b_test_added_files[i]);
+        const ch_hfs_file *f;
         ch_buf_init(&out[2 * i]);
         ch_buf_init(&out[2 * i + 1]);
+        if (gossamer && i >= ch_stage4b_test_n_added_files - ch_stage4b_test_n_added_not_gossamer) {
+            size_t k, sl = strlen(ch_stage4b_test_added_files[i]);
+            for (k = 0; k < n_files; k++) {
+                size_t pl = strlen(files[k].path);
+                if (pl >= sl && strcmp(files[k].path + pl - sl, ch_stage4b_test_added_files[i]) == 0) {
+                    printf("FAIL: the Beige G3 disk has %s (the network group is not for it)\n",
+                           ch_stage4b_test_added_files[i]);
+                    g_failures_added++;
+                }
+            }
+            continue;
+        }
+        f = ch_hfs_find(files, n_files, ch_stage4b_test_added_files[i]);
         if (f->d_lg_len > 0u)
             ch_hfs_read_fork_buf(v, img, f->d_exts, f->d_lg_len, &out[2 * i]);
         if (f->r_lg_len > 0u)
@@ -460,6 +477,42 @@ static void extract_added(ch_buf *img, ch_hfs *v, ch_buf *out)
     }
     ch_hfs_free_catalog(files, n_files);
     ch_buf_free(&ct);
+}
+
+/* The Beige G3 after the whole op list (198 ops): the network group did nothing to the two files it would change on the other machines.
+ * "Control Panels Startup" must be the ordinary build (26,696 B, sha 0f82c3f4..., not ControlPanelsStartupNet) and "InputDevices" the ordinary
+ * canonical build (29,800 B, sha e65c7329..., not InputDevicesEntropy). Compared on the logical length of the data fork. */
+static int check_g3_old_files(ch_buf *img, ch_hfs *v)
+{
+    static const struct { const char *path; size_t len; const char *sha; } want[] = {
+        { ":Extensions:Control Panels Startup", 26696u, "0f82c3f42cf1777cafdf45c8aeba1743df711c5b2c984ece3a4ab8bc3e67de59" },
+        { ":System Libraries:InputDevices", 29800u, "e65c732955c1548d79b9ebf808c4f11d969c2c5f8c33631d55d6d225184d9edf" },
+    };
+    ch_buf ct;
+    ch_hfs_file *files = NULL;
+    size_t n_files, i;
+    int bad = 0;
+    ch_buf_init(&ct);
+    ch_hfs_read_fork_buf(v, img, v->ct_exts, v->ct_fl_sz, &ct);
+    n_files = ch_hfs_parse_catalog(ct.p, ct.len, &files);
+    for (i = 0; i < sizeof want / sizeof want[0]; i++) {
+        const ch_hfs_file *f = ch_hfs_find(files, n_files, want[i].path);
+        ch_buf d;
+        char hex[65];
+        ch_buf_init(&d);
+        if (f->d_lg_len > 0u) ch_hfs_read_fork_buf(v, img, f->d_exts, f->d_lg_len, &d);
+        ch_sha256_hex(d.p, d.len, hex);
+        if (d.len != want[i].len || strcmp(hex, want[i].sha) != 0) {
+            printf("FAIL: the Beige G3 disk has a changed %s (%zu B, %s): the network group is not for it\n", want[i].path, d.len, hex);
+            bad++;
+        } else {
+            printf("ok: the Beige G3 keeps the ordinary %s (%zu B, %.8s)\n", want[i].path, d.len, hex);
+        }
+        ch_buf_free(&d);
+    }
+    ch_hfs_free_catalog(files, n_files);
+    ch_buf_free(&ct);
+    return bad;
 }
 
 static int compare_added(const ch_buf *base, const ch_buf *mov)
@@ -616,7 +669,9 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
     mov_r = ch_xmalloc_array(n_moved_targets, sizeof(ch_buf));
     for (t = 0; t < n_moved_targets; t++)
         extract_forks(&base, &v2, moved_targets[t], &base_d[t], &base_r[t]);
-    extract_added(&base, &v2, added_base);
+    extract_added(&base, &v2, added_base, gossamer);
+    if (gossamer)
+        failures += check_g3_old_files(&base, &v2);
     ch_buf_free(&base);
 
     /* Moved: two-phase relocation. Phase 1 allocates every target's new location and snapshots the
@@ -650,7 +705,7 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
         failures += check_old_unchanged(&work, &v2, &g_moves[t]);
     for (t = 0; t < n_moved_targets; t++)
         extract_forks(&work, &v2, moved_targets[t], &mov_d[t], &mov_r[t]);
-    extract_added(&work, &v2, added_mov);
+    extract_added(&work, &v2, added_mov, gossamer);
     ch_hfs_close(&v2);
 
     /* File-level comparison: identical content at a different allocation layout. */
@@ -671,7 +726,8 @@ static int run_machine(const char *src, int gossamer, int corrupt, const char *g
         }
     }
 
-    failures += compare_added(added_base, added_mov);
+    failures += compare_added(added_base, added_mov) + g_failures_added;
+    g_failures_added = 0;
     free_added(added_base);
     free_added(added_mov);
 
