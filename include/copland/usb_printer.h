@@ -17,7 +17,7 @@
 #include "usb_client.h"
 
 #define USB_CLASS_PRINTER         7u
-#define USB_PRINTER_PIECE         4096u     /* bytes sent at a time */
+#define USB_PRINTER_PIECE         4032u     /* bytes sent at a time: whole packets, and see USB_PROGRAM_DATA */
 #define USB_PRINTER_WAIT          5000u     /* ms, when timeout_ms is 0 */
 
 /* USBPrinterGetStatus: the three bits a printer reports. Good is SELECTED | NO_ERROR. */

@@ -73,6 +73,7 @@ static int32_t control(USBPrinter *printer, uint32_t type, uint32_t request, uin
                        uint32_t *actual)
 {
     USBControlRequest r;
+    int32_t result;
 
     r.request_type = type;
     r.request = request;
@@ -80,7 +81,8 @@ static int32_t control(USBPrinter *printer, uint32_t type, uint32_t request, uin
     r.index = index;
     r.length = length;
     r.timeout_ms = USB_PRINTER_WAIT;
-    return USBControl(printer->handle, &r, printer->buffer, actual);
+    result = USBControl(printer->handle, &r, printer->buffer, actual);
+    return result == (int32_t)USB_ERR_SHORT ? (int32_t)USB_OK : result;     /* an answer may be shorter than its room */
 }
 
 int32_t USBPrinterGetDeviceID(USBPrinter *printer, char *text, uint32_t room)
@@ -142,6 +144,9 @@ int32_t USBPrinterWrite(USBPrinter *printer, const void *data, uint32_t length, 
                 break;
         } else if (result != (int32_t)USB_OK && (result != (int32_t)USB_ERR_TIMEOUT || moved == 0u)) {
             break;                                  /* a slow printer that still takes bytes is no error */
+        } else if (moved == 0u) {
+            result = (int32_t)USB_ERR_PROTOCOL;     /* "done" and nothing sent: never go round for that */
+            break;
         }
         result = (int32_t)USB_OK;
     }

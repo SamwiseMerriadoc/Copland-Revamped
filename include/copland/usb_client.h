@@ -22,6 +22,9 @@ typedef uint32_t USBHandle;
 
 #define USB_WHOLE_DEVICE(id)    ((id) | 0xFFu)
 #define USB_MAX_DATA            16384u      /* of one message; USBTransfer splits longer ones */
+/* What a program outside the kernel's address space may SEND at a time: D11E4's kernel never answers a message
+ * by value of more than 4096 bytes from there (seen in the emulator), and the request takes 32 of them. */
+#define USB_PROGRAM_DATA        4064u
 #define USB_BUFFER_HEADER       48u
 #define USB_BUFFER_SIZE(length) (USB_BUFFER_HEADER + (length))
 #define USB_BUFFER_DATA(buffer) ((void *)((uint8_t *)(buffer) + USB_BUFFER_HEADER))

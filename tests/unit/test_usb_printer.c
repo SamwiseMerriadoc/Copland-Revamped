@@ -122,7 +122,7 @@ int32_t USBControl(USBHandle handle, const USBControlRequest *request, void *buf
     }
     if (actual != NULL)
         *actual = n;
-    return (int32_t)USB_OK;
+    return n < request->length ? (int32_t)USB_ERR_SHORT : (int32_t)USB_OK;  /* as USBLib does */
 }
 
 int32_t USBTransfer(USBHandle handle, uint32_t endpoint, void *buffer, uint32_t length, uint32_t flags,
@@ -131,6 +131,7 @@ int32_t USBTransfer(USBHandle handle, uint32_t endpoint, void *buffer, uint32_t 
     uint32_t n = length < per_call ? length : per_call;
 
     CHECK(handle == 77u && endpoint == 1u && flags == 0u && timeout_ms != 0u && length <= USB_PRINTER_PIECE);
+    CHECK(length <= USB_PROGRAM_DATA);      /* a longer message from a program is never answered */
     CHECK(++calls < 100000u);
     *actual = 0u;
     if (gone != 0u)

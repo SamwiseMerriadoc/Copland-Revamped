@@ -34,7 +34,7 @@ extern void InitCursor(void);
 extern void ExitToShell(void);
 extern uint8_t WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *mouse);
 
-#define JOBS       12u
+#define JOBS       40u
 #define JOB_BYTES  1000003u
 #define PIECE      16384u
 #define RING       8192u
