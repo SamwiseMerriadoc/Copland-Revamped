@@ -17,6 +17,7 @@
 # B4 (2026-12-23): SCSI disk: START STOP UNIT stops and starts a fixed disk (2 s spin-up, commands refused while stopped); MESH and 53C94 wait for the target's REQ; a FIFO access after the command phase is no longer fatal
 # B4 (2026-12-23): sound: when the host's sound server goes away, the guest's sound DMA is drained at the sample rate instead of stopping
 # B4 (2026-12-24, net round 7): Ethernet frame path (only when COPLAND_ENET_LINK is set; unset = chip unchanged): MACE loop-back (User_Test), transmit/receive through the DBDMA channels with receive status bytes in the order the driver reads them, chip + DMA interrupts, address filter, transmit held until ENXMT, MACCC reads back, S5 of the transmit channel (the driver's Tx list waits on it), interrupt/DBDMA trace lines for the Ethernet channels, frame link `reflect` or `unix:EMU_PATH,PEER_PATH` (AF_UNIX datagram only, no host network code)
+# B4 (2026-12-31): OpenHCI USB card with devices (OhciCard; devices/common/usb/ohci_card.*, ohci_core.*, usb_device*.*, new files only): --pci_A1=OhciCard --usb1=msc:FILE | kbd | mouse | printer:FILE | none, --usb2=...; the text file named by DINGUS_USB_CTL plugs, unplugs, types and moves while the guest runs, and sets a printer's status or stalls it
 # Known limitation: a DMA transfer that crosses two separately allocated RAM regions aborts ("size extends outside region"); seen only on the 6100 with two SIMM banks
 
 diff --git a/cpu/ppc/ppcemu.h b/cpu/ppc/ppcemu.h
@@ -3571,3 +3572,2230 @@ index 5c90cd5c..c3ac9ae7 100644
      ViaCuda*            viacuda;    // VIA cell with Cuda MCU attached to it
      EsccController*     escc;       // ESCC serial controller cell within Curio
      MeshBase*           mesh;       // internal SCSI (fast)
+diff --git a/devices/common/usb/ohci_card.cpp b/devices/common/usb/ohci_card.cpp
+new file mode 100644
+index 0000000..be3807a
+--- /dev/null
++++ b/devices/common/usb/ohci_card.cpp
+@@ -0,0 +1,221 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file PCI shell of the OHCI card: registers, DMA, INTA, frame timer, plugging.
++
++    Options: --usb1=msc:FILE | kbd | mouse | printer:FILE | none, --usb2=...
++    At run time: the text file named by DINGUS_USB_CTL; lines added after start are obeyed.
++*/
++
++#include <core/timermanager.h>
++#include <cpu/ppc/ppcmmu.h>
++#include <devices/common/usb/ohci_card.h>
++#include <devices/deviceregistry.h>
++#include <loguru.hpp>
++#include <machines/machineproperties.h>
++#include <core/endianswap.h>
++
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++
++OhciCard::OhciCard() : PCIDevice("usb-ohci-card") {
++    this->supports_types(HWCompType::PCI_DEV | HWCompType::MMIO_DEV);
++
++    // OPTi 82C861, USB OpenHCI
++    this->vendor_id   = this->subsys_vndr = 0x1045;
++    this->device_id   = this->subsys_id   = 0xC861;
++    this->class_rev   = 0x0C031010;
++    this->max_lat     = 4;
++    this->min_gnt     = 2;
++    this->irq_pin     = 1; // INTA#
++
++    this->bars_cfg[0] = 0xFFFFF000u; // 4 KB of 32-bit memory space
++    this->finish_config_bars();
++
++    this->pci_notify_bar_change = [this](int bar_num) { this->notify_bar_change(bar_num); };
++}
++
++OhciCard::~OhciCard() {
++    if (this->frame_timer)
++        TimerManager::get_instance()->cancel_timer(this->frame_timer);
++    if (this->poll_timer)
++        TimerManager::get_instance()->cancel_timer(this->poll_timer);
++}
++
++int OhciCard::device_postinit() {
++    this->plug(0, GET_STR_PROP("usb1"));
++    this->plug(1, GET_STR_PROP("usb2"));
++
++    const char* path = std::getenv("DINGUS_USB_CTL");
++    if (path && *path) {
++        this->ctl_path = path;
++        std::ifstream f(this->ctl_path, std::ios::binary | std::ios::ate);
++        if (f)
++            this->ctl_pos = f.tellg(); // lines already there do not count
++        this->poll_timer = TimerManager::get_instance()->add_cyclic_timer(
++            MSECS_TO_NSECS(100), [this]() { this->poll_control_file(); });
++    }
++    return 0;
++}
++
++void OhciCard::plug(int port, const std::string& spec) {
++    if (spec.empty() || spec == "none") {
++        this->hc.detach(port);
++        return;
++    }
++    std::unique_ptr<usb::Device> dev = usb::make_device(spec);
++    if (!dev) {
++        LOG_F(ERROR, "%s: port %d: cannot make a USB device from \"%s\"",
++              this->name.c_str(), port + 1, spec.c_str());
++        return;
++    }
++    LOG_F(INFO, "%s: port %d: %s", this->name.c_str(), port + 1, spec.c_str());
++    this->hc.attach(port, std::move(dev));
++    this->schedule_frames();
++}
++
++void OhciCard::notify_bar_change(int bar_num) {
++    if (bar_num)
++        return;
++    uint32_t new_base = this->bars[0] & 0xFFFFF000u;
++    if (new_base == this->mmio_base)
++        return;
++    if (this->mmio_base)
++        this->host_instance->pci_unregister_mmio_region(this->mmio_base, 0x1000, this);
++    this->mmio_base = new_base;
++    if (this->mmio_base) {
++        this->host_instance->pci_register_mmio_region(this->mmio_base, 0x1000, this);
++        LOG_F(INFO, "%s: registers at 0x%08X", this->name.c_str(), this->mmio_base);
++    }
++}
++
++// The registers are 32-bit little-endian words; other sizes use the bytes addressed.
++uint32_t OhciCard::read(uint32_t, uint32_t offset, int size) {
++    if (!(this->command & 2))
++        return 0xFFFFFFFFu; // memory space off: nobody answers
++    uint32_t le_val = this->hc.reg_read(offset & 0xFFCu) >> (8 * (offset & 3));
++    if (size < 4)
++        le_val &= (1u << (8 * size)) - 1;
++    return BYTESWAP_SIZED(le_val, size);
++}
++
++void OhciCard::write(uint32_t, uint32_t offset, uint32_t value, int size) {
++    if (!(this->command & 2))
++        return;
++    if (size != 4 || (offset & 3)) {
++        // OHCI 7: only 32-bit writes are defined
++        LOG_F(WARNING, "%s: %d-byte write at 0x%X ignored", this->name.c_str(), size, offset);
++        return;
++    }
++    this->hc.reg_write(offset & 0xFFCu, BYTESWAP_SIZED(value, size));
++    this->schedule_frames();
++}
++
++bool OhciCard::mem_read(uint32_t addr, void* dst, uint32_t len) {
++    MapDmaResult res = mmu_map_dma_mem(addr, len, false, true);
++    if (!res.host_va)
++        return false;
++    std::memcpy(dst, res.host_va, len);
++    return true;
++}
++
++bool OhciCard::mem_write(uint32_t addr, const void* src, uint32_t len) {
++    MapDmaResult res = mmu_map_dma_mem(addr, len, false, true);
++    if (!res.host_va || !res.is_writable)
++        return false;
++    std::memcpy(res.host_va, src, len);
++    return true;
++}
++
++void OhciCard::set_irq(bool level) {
++    this->pci_interrupt(level);
++}
++
++uint64_t OhciCard::time_ns() {
++    return TimerManager::get_instance()->current_time_ns();
++}
++
++// A 1 ms timer only while something depends on it.
++void OhciCard::schedule_frames() {
++    bool wanted = this->hc.needs_frames();
++    if (wanted && !this->frame_timer) {
++        this->frame_timer = TimerManager::get_instance()->add_cyclic_timer(
++            MSECS_TO_NSECS(1), [this]() {
++                this->hc.frame();
++                this->schedule_frames();
++            });
++    } else if (!wanted && this->frame_timer) {
++        TimerManager::get_instance()->cancel_timer(this->frame_timer);
++        this->frame_timer = 0;
++    }
++}
++
++void OhciCard::poll_control_file() {
++    std::ifstream f(this->ctl_path, std::ios::binary | std::ios::ate);
++    if (!f)
++        return;
++    std::streamoff size = f.tellg();
++    if (size < this->ctl_pos)
++        this->ctl_pos = 0; // the file was started again
++    f.seekg(this->ctl_pos);
++
++    std::string line;
++    while (std::getline(f, line)) {
++        if (f.eof())
++            break; // no newline yet: wait for the rest
++        this->ctl_pos = f.tellg();
++
++        usb::ControlLine c = usb::parse_control_line(line);
++        usb::Device* dev = this->hc.device(c.port);
++        auto* kbd = dynamic_cast<usb::Keyboard*>(dev);
++        auto* mouse = dynamic_cast<usb::Mouse*>(dev);
++        auto* printer = dynamic_cast<usb::Printer*>(dev);
++        switch (c.kind) {
++        case usb::ControlLine::PLUG:   this->plug(c.port, c.spec); break;
++        case usb::ControlLine::UNPLUG:
++            this->hc.detach(c.port);
++            this->schedule_frames();
++            break;
++        case usb::ControlLine::KEY:
++            if (kbd) {
++                kbd->key(uint8_t(c.a), true);
++                kbd->key(uint8_t(c.a), false);
++            }
++            break;
++        case usb::ControlLine::KEYDOWN:
++        case usb::ControlLine::KEYUP:
++            if (kbd)
++                kbd->key(uint8_t(c.a), c.kind == usb::ControlLine::KEYDOWN);
++            break;
++        case usb::ControlLine::MOVE:
++            if (mouse)
++                mouse->move(c.a, c.b, c.c);
++            break;
++        case usb::ControlLine::STATUS:
++            if (printer)
++                printer->set_status(uint8_t(c.a));
++            break;
++        case usb::ControlLine::STALL:
++            if (printer)
++                printer->stall();
++            break;
++        default:
++            LOG_F(WARNING, "%s: control line not understood: %s", this->name.c_str(), line.c_str());
++        }
++    }
++}
++
++static const PropMap OhciCard_Properties = {
++    {"usb1", new StrProperty("")},
++    {"usb2", new StrProperty("")},
++};
++
++static const DeviceDescription OhciCard_Descriptor = {
++    OhciCard::create, {}, OhciCard_Properties
++};
++
++REGISTER_DEVICE(OhciCard, OhciCard_Descriptor);
+diff --git a/devices/common/usb/ohci_card.h b/devices/common/usb/ohci_card.h
+new file mode 100644
+index 0000000..9bad7e4
+--- /dev/null
++++ b/devices/common/usb/ohci_card.h
+@@ -0,0 +1,54 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file PCI shell of the OHCI card ("OhciCard"). */
++
++#ifndef OHCI_CARD_H
++#define OHCI_CARD_H
++
++#include <devices/common/pci/pcidevice.h>
++#include <devices/common/usb/ohci_core.h>
++#include <devices/common/usb/usb_devices.h>
++
++#include <memory>
++#include <string>
++
++class OhciCard : public PCIDevice, private ohci::Host {
++public:
++    OhciCard();
++    ~OhciCard() override;
++
++    static std::unique_ptr<HWComponent> create() {
++        return std::unique_ptr<OhciCard>(new OhciCard());
++    }
++
++    int device_postinit() override;
++
++    uint32_t read(uint32_t rgn_start, uint32_t offset, int size) override;
++    void write(uint32_t rgn_start, uint32_t offset, uint32_t value, int size) override;
++
++private:
++    // ohci::Host
++    bool mem_read(uint32_t addr, void* dst, uint32_t len) override;
++    bool mem_write(uint32_t addr, const void* src, uint32_t len) override;
++    bool bus_master() override { return this->command & 4; }
++    void set_irq(bool level) override;
++    uint64_t time_ns() override;
++
++    void notify_bar_change(int bar_num);
++    void plug(int port, const std::string& spec);
++    void schedule_frames();
++    void poll_control_file();
++
++    ohci::Controller hc{*this};
++    uint32_t    mmio_base   = 0;
++    uint32_t    frame_timer = 0;
++    uint32_t    poll_timer  = 0;
++    std::string ctl_path;
++    std::streamoff ctl_pos  = 0;
++};
++
++#endif // OHCI_CARD_H
+diff --git a/devices/common/usb/ohci_core.cpp b/devices/common/usb/ohci_core.cpp
+new file mode 100644
+index 0000000..f6f95c3
+--- /dev/null
++++ b/devices/common/usb/ohci_core.cpp
+@@ -0,0 +1,744 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file OpenHCI 1.0a host controller. Section numbers refer to that specification. */
++
++#include <devices/common/usb/ohci_core.h>
++
++#include <algorithm>
++#include <cstring>
++
++namespace ohci {
++
++static constexpr uint32_t ED_PTR = 0xFFFFFFF0u;
++static constexpr uint32_t ED_SKIP = 1u << 14, ED_SPEED = 1u << 13, ED_ISO = 1u << 15;
++static constexpr uint32_t ED_HALTED = 1u << 0, ED_CARRY = 1u << 1;
++
++static uint32_t le32(const uint8_t* p) {
++    return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24);
++}
++
++static void put_le32(uint8_t* p, uint32_t v) {
++    p[0] = v & 0xFF; p[1] = (v >> 8) & 0xFF; p[2] = (v >> 16) & 0xFF; p[3] = v >> 24;
++}
++
++bool Controller::dma_read(uint32_t addr, void* dst, uint32_t len) {
++    if (!len || this->host.mem_read(addr, dst, len))
++        return true;
++    this->unrecoverable();
++    return false;
++}
++
++bool Controller::dma_write(uint32_t addr, const void* src, uint32_t len) {
++    if (!len || this->host.mem_write(addr, src, len))
++        return true;
++    this->unrecoverable();
++    return false;
++}
++
++bool Controller::rd32(uint32_t addr, uint32_t& v) {
++    uint8_t b[4] = {};
++    bool ok = this->dma_read(addr, b, 4);
++    v = le32(b);
++    return ok;
++}
++
++bool Controller::wr32(uint32_t addr, uint32_t v) {
++    uint8_t b[4];
++    put_le32(b, v);
++    return this->dma_write(addr, b, 4);
++}
++
++void Controller::unrecoverable() {
++    this->raise(INT_UE);
++}
++
++void Controller::update_irq() {
++    bool level = (this->int_enable & INT_MIE) && !(this->control & CTL_IR) &&
++                 (this->int_status & this->int_enable & INT_EVENTS & ~INT_OC);  // OC: SMI only, 6.5.8
++    if (level != this->irq_level) {
++        this->irq_level = level;
++        this->host.set_irq(level);
++    }
++}
++
++void Controller::raise(uint32_t bits) {
++    this->int_status |= bits;
++    this->update_irq();
++}
++
++// ----- reset and registers -------------------------------------------------
++
++void Controller::soft_reset() {
++    this->control         = (this->control & (CTL_IR | CTL_RWC)) | STATE_SUSPEND;
++    this->cmd_status      = 0;
++    this->int_status      = 0;
++    this->int_enable      = 0;
++    this->hcca            = 0;
++    this->period_current  = 0;
++    this->control_head    = 0;
++    this->control_current = 0;
++    this->bulk_head       = 0;
++    this->bulk_current    = 0;
++    this->done_head       = 0;
++    this->fm_interval     = 0x00002EDF;
++    this->fm_number       = 0;
++    this->periodic_start  = 0;
++    this->ls_threshold    = 0x0628;
++    this->frt             = false;
++    this->done_delay      = 7;
++    this->control_served  = 0;
++    this->so_pending      = false;
++    this->fs_bits         = 0;
++    this->frame_start_ns  = 0;
++    this->update_irq();
++}
++
++void Controller::hard_reset() {
++    this->control = 0;
++    this->soft_reset();
++    this->control   = STATE_RESET;
++    // two ports, ganged power switching, no over-current protection, 4 ms power-on delay
++    this->rh_desc_a = (2u << 24) | (1u << 12) | NUM_PORTS;
++    this->rh_desc_b = 0;
++    this->drwe      = false;
++    for (auto& p : this->ports) {
++        p.status = 0;
++        p.reset_ms = p.resume_ms = 0;
++        if (p.dev)
++            p.dev->bus_reset();
++    }
++}
++
++uint32_t Controller::reg_read(uint32_t offset) {
++    switch (offset) {
++    case HcRevision:         return 0x10;
++    case HcControl:          return this->control;
++    case HcCommandStatus:    return this->cmd_status;
++    case HcInterruptStatus:  return this->int_status;
++    case HcInterruptEnable:
++    case HcInterruptDisable: return this->int_enable;
++    case HcHCCA:             return this->hcca;
++    case HcPeriodCurrentED:  return this->period_current;
++    case HcControlHeadED:    return this->control_head;
++    case HcControlCurrentED: return this->control_current;
++    case HcBulkHeadED:       return this->bulk_head;
++    case HcBulkCurrentED:    return this->bulk_current;
++    case HcDoneHead:         return this->done_head;
++    case HcFmInterval:       return this->fm_interval;
++    case HcFmRemaining: {
++        uint32_t fi = this->fm_interval & 0x3FFF, rem = 0;
++        if (this->operational()) {
++            uint64_t bits = (this->host.time_ns() - this->frame_start_ns) * 12 / 1000;
++            rem = bits >= fi ? 0 : fi - uint32_t(bits);
++        }
++        return rem | (this->frt ? 0x80000000u : 0);
++    }
++    case HcFmNumber:         return this->fm_number;
++    case HcPeriodicStart:    return this->periodic_start;
++    case HcLSThreshold:      return this->ls_threshold;
++    case HcRhDescriptorA:    return this->rh_desc_a;
++    case HcRhDescriptorB:    return this->rh_desc_b;
++    case HcRhStatus:         return this->drwe ? 0x8000u : 0;
++    case HcRhPortStatus1:    return this->ports[0].status;
++    case HcRhPortStatus2:    return this->ports[1].status;
++    }
++    return 0;
++}
++
++void Controller::reg_write(uint32_t offset, uint32_t value) {
++    switch (offset) {
++    case HcControl: {
++        uint32_t old = this->control & CTL_HCFS;
++        if ((this->control & CTL_IR) && !(value & CTL_IR))
++            this->cmd_status &= ~CMD_OCR;            // the changeover is over (7.1.3)
++        this->control = value & 0x7FF;
++        uint32_t now = this->control & CTL_HCFS;
++        if (now != old) {
++            if (now == STATE_OPERATIONAL) {
++                this->frame_start_ns = this->host.time_ns();
++                this->done_delay     = 7;            // 6.4.5.1
++                this->control_served = 0;            // control first, 6.4.1.1.2
++            } else if (now == STATE_RESUME) {
++                this->end_port_suspend();
++            } else if (now == STATE_RESET) {
++                // reset signalling on the bus: every device goes back to default
++                for (auto& p : this->ports) {
++                    p.status &= ~(PORT_PES | PORT_PSS | PORT_PRS);
++                    p.reset_ms = p.resume_ms = 0;
++                    if (p.dev)
++                        p.dev->bus_reset();
++                }
++            }
++        }
++        this->update_irq();
++        break;
++    }
++    case HcCommandStatus:
++        if (value & CMD_HCR) {
++            this->soft_reset();
++            break;
++        }
++        this->cmd_status |= value & (CMD_CLF | CMD_BLF | CMD_OCR);
++        if (value & CMD_OCR)
++            this->raise(INT_OC);
++        break;
++    case HcInterruptStatus:
++        this->int_status &= ~value;
++        this->update_irq();
++        break;
++    case HcInterruptEnable:
++        this->int_enable |= value & (INT_EVENTS | INT_MIE);
++        this->update_irq();
++        break;
++    case HcInterruptDisable:
++        this->int_enable &= ~value;
++        this->update_irq();
++        break;
++    case HcHCCA:             this->hcca = value & 0xFFFFFF00u; break;
++    case HcControlHeadED:    this->control_head = value & ED_PTR; break;
++    case HcControlCurrentED: this->control_current = value & ED_PTR; break;
++    case HcBulkHeadED:       this->bulk_head = value & ED_PTR; break;
++    case HcBulkCurrentED:    this->bulk_current = value & ED_PTR; break;
++    case HcFmInterval:       this->fm_interval = value & 0xFFFF3FFFu; break;
++    case HcPeriodicStart:    this->periodic_start = value & 0x3FFF; break;
++    case HcLSThreshold:      this->ls_threshold = value & 0x0FFF; break;
++    case HcRhDescriptorB:    this->rh_desc_b = value; break;
++    case HcRhDescriptorA:
++    case HcRhStatus:
++    case HcRhPortStatus1:
++    case HcRhPortStatus2:    this->write_root_hub(offset, value); break;
++    }
++}
++
++// ----- root hub --------------------------------------------------------------
++
++// 6.5.7: RootHubStatusChange on any change of a status bit, or a change bit newly set
++void Controller::write_root_hub(uint32_t offset, uint32_t value) {
++    uint32_t before[NUM_PORTS];
++    for (int i = 0; i < NUM_PORTS; i++)
++        before[i] = this->ports[i].status;
++    bool wake = this->drwe;
++
++    switch (offset) {
++    case HcRhDescriptorA:
++        this->rh_desc_a = (value & 0xFF001B00u) | NUM_PORTS;
++        if (value & (1u << 9))
++            for (int i = 0; i < NUM_PORTS; i++)
++                this->set_port_power(i, true);
++        break;
++    case HcRhStatus:      this->write_rh_status(value); break;
++    case HcRhPortStatus1: this->write_port(0, value); break;
++    case HcRhPortStatus2: this->write_port(1, value); break;
++    }
++
++    for (int i = 0; i < NUM_PORTS; i++) {
++        uint32_t now = this->ports[i].status;
++        if (((before[i] ^ now) & 0xFFFFu) || (now & ~before[i] & PORT_CHANGES))
++            this->raise(INT_RHSC);
++    }
++    if (wake != this->drwe)
++        this->raise(INT_RHSC);
++}
++
++void Controller::end_port_suspend() {
++    for (auto& p : this->ports) {
++        p.status &= ~PORT_PSS;                      // 7.4.4 PortSuspendStatus
++        p.resume_ms = 0;
++    }
++}
++
++void Controller::port_change(int port, uint32_t change_bit) {
++    this->ports[port].status |= change_bit;
++    this->raise(INT_RHSC);
++}
++
++void Controller::connect_status(int port) {
++    Port& p = this->ports[port];
++    if (!(p.status & PORT_PPS) || !p.dev)
++        return;
++    p.status |= PORT_CCS;
++    if (p.dev->low_speed())
++        p.status |= PORT_LSDA;
++    this->port_change(port, PORT_CSC);
++}
++
++void Controller::set_port_power(int port, bool on) {
++    Port& p = this->ports[port];
++    if (!on && (this->rh_desc_a & (1u << 9)))
++        return;                                  // NoPowerSwitching: always powered
++    if (on == bool(p.status & PORT_PPS))
++        return;
++    if (on) {
++        p.status |= PORT_PPS;
++        this->connect_status(port);
++    } else {
++        p.status &= PORT_CHANGES;
++        p.reset_ms = p.resume_ms = 0;
++        if (p.dev)
++            p.dev->bus_reset();
++    }
++}
++
++// True when the port has its own power switch: PowerSwitchingMode and its PortPowerControlMask bit.
++bool Controller::own_power_switch(int port) const {
++    return (this->rh_desc_a & (1u << 8)) && (this->rh_desc_b & (1u << (17 + port)));
++}
++
++// Set/ClearPortPower reach only a port with its own switch; a ganged port listens to
++// Set/ClearGlobalPower alone (7.4.4, PortPowerStatus).
++void Controller::port_power_command(int port, bool on) {
++    if (this->own_power_switch(port))
++        this->set_port_power(port, on);
++}
++
++void Controller::write_rh_status(uint32_t value) {
++    for (int i = 0; i < NUM_PORTS; i++) {
++        if (this->own_power_switch(i))
++            continue;                               // this port listens to its own commands only
++        if (value & 0x00000001u)
++            this->set_port_power(i, false);         // ClearGlobalPower
++        if (value & 0x00010000u)
++            this->set_port_power(i, true);          // SetGlobalPower
++    }
++    if (value & 0x00008000u)
++        this->drwe = true;
++    if (value & 0x80000000u)
++        this->drwe = false;
++}
++
++void Controller::write_port(int port, uint32_t value) {
++    Port& p = this->ports[port];
++    p.status &= ~(value & PORT_CHANGES);
++
++    if (value & (1u << 0))                          // ClearPortEnable
++        p.status &= ~PORT_PES;
++    if (value & (1u << 1)) {                        // SetPortEnable
++        if (p.status & PORT_CCS)
++            p.status |= PORT_PES;
++        else
++            this->port_change(port, PORT_CSC);
++    }
++    if (value & (1u << 2)) {                        // SetPortSuspend
++        if (p.status & PORT_CCS)
++            p.status |= PORT_PSS;
++        else
++            this->port_change(port, PORT_CSC);
++    }
++    if ((value & (1u << 3)) && (p.status & PORT_PSS) && !p.resume_ms)
++        p.resume_ms = PORT_RESUME_MS;               // ClearSuspendStatus
++    if (value & (1u << 4)) {                        // SetPortReset
++        if (p.status & PORT_CCS) {
++            p.status |= PORT_PRS;
++            p.reset_ms = PORT_RESET_MS;
++            p.resume_ms = 0;
++            if (p.dev)
++                p.dev->bus_reset();
++        } else
++            this->port_change(port, PORT_CSC);
++    }
++    if (value & (1u << 8))                          // SetPortPower
++        this->port_power_command(port, true);
++    if (value & (1u << 9))                          // ClearPortPower
++        this->port_power_command(port, false);
++}
++
++void Controller::attach(int port, std::unique_ptr<usb::Device> dev) {
++    this->detach(port);
++    this->ports[port].dev = std::move(dev);
++    if (!this->ports[port].dev)
++        return;
++    this->ports[port].dev->bus_reset();
++    this->connect_status(port);
++    if ((this->control & CTL_HCFS) == STATE_SUSPEND && this->drwe &&
++        (this->ports[port].status & PORT_CCS)) {
++        this->control = (this->control & ~CTL_HCFS) | STATE_RESUME;
++        this->end_port_suspend();
++        this->raise(INT_RD);
++    }
++}
++
++void Controller::detach(int port) {
++    Port& p = this->ports[port];
++    if (!p.dev)
++        return;
++    p.dev.reset();
++    p.reset_ms = p.resume_ms = 0;
++    if (!(p.status & PORT_CCS))
++        return;
++    bool was_enabled = p.status & PORT_PES;
++    p.status &= ~(PORT_CCS | PORT_PES | PORT_PSS | PORT_PRS | PORT_LSDA);
++    if (was_enabled)
++        p.status |= PORT_PESC;
++    this->port_change(port, PORT_CSC);
++    if ((this->control & CTL_HCFS) == STATE_SUSPEND && this->drwe) {
++        this->control = (this->control & ~CTL_HCFS) | STATE_RESUME;
++        this->end_port_suspend();
++        this->raise(INT_RD);
++    }
++}
++
++usb::Device* Controller::find_device(int address) {
++    for (auto& p : this->ports)
++        if (p.dev && (p.status & (PORT_PES | PORT_PSS | PORT_PRS)) == PORT_PES &&
++            p.dev->address() == address)
++            return p.dev.get();
++    return nullptr;
++}
++
++// ----- frame ---------------------------------------------------------------
++
++bool Controller::needs_frames() const {
++    if (this->operational())
++        return true;
++    for (const auto& p : this->ports)
++        if (p.reset_ms || p.resume_ms)
++            return true;
++    return false;
++}
++
++void Controller::frame() {
++    for (int i = 0; i < NUM_PORTS; i++) {
++        Port& p = this->ports[i];
++        if (p.reset_ms && !--p.reset_ms) {
++            p.status = (p.status & ~(PORT_PRS | PORT_PSS | PORT_PSSC)) | PORT_PES;
++            this->port_change(i, PORT_PRSC);
++        }
++        if (p.resume_ms && !--p.resume_ms) {
++            p.status = (p.status & ~PORT_PSS) | PORT_PES;
++            this->port_change(i, PORT_PSSC);
++        }
++        if (p.dev)
++            p.dev->tick_ms();
++    }
++
++    if (!this->operational())
++        return;
++
++    uint32_t old = this->fm_number;
++    this->fm_number = (this->fm_number + 1) & 0xFFFF;
++    this->frt = this->fm_interval >> 31;
++    this->frame_start_ns = this->host.time_ns();
++    if ((old ^ this->fm_number) & 0x8000)
++        this->raise(INT_FNO);
++
++    bool dma = this->host.bus_master() && !(this->int_status & INT_UE);
++    if (dma && this->hcca) {
++        uint8_t b[4] = {uint8_t(this->fm_number), uint8_t(this->fm_number >> 8), 0, 0};
++        this->dma_write(this->hcca + 0x80, b, 4);
++    }
++    this->raise(INT_SF);
++    if (this->so_pending) {                          // 6.5.1: after the frame number update
++        this->so_pending = false;
++        this->raise(INT_SO);
++    }
++    if (!dma)
++        return;
++
++    // the done queue of the frames before, immediately after the boundary (6.4.5)
++    this->done_queue();
++
++    this->fs_bits = (this->fm_interval >> 16) & 0x7FFF;          // 6.4.4.4
++    int budget = FRAME_BYTES * int(this->fm_interval & 0x3FFF) / 0x2EDF;
++    if (!(this->control & CTL_PLE)) {
++        this->nonperiodic_lists(budget);
++        return;
++    }
++    // 6.4.1: control and bulk first, the periodic lists from PeriodicStart, then the rest
++    int share = std::min(budget, FRAME_BYTES * int(this->periodic_start) / 0x2EDF);
++    int rest  = budget - share;
++    this->nonperiodic_lists(rest);
++    this->periodic_list(share);
++    rest += share;
++    this->nonperiodic_lists(rest);
++}
++
++void Controller::periodic_list(int& budget) {
++    if (!this->hcca)
++        return;
++    uint32_t addr = 0;
++    if (!this->rd32(this->hcca + 4 * (this->fm_number & 31), addr))
++        return;
++    addr &= ED_PTR;
++    for (int n = 0; addr && n < 256; n++) {
++        uint32_t ed[4];
++        this->period_current = addr;
++        for (int i = 0; i < 4; i++)
++            if (!this->rd32(addr + 4 * i, ed[i]))
++                return;
++        if (ed[0] & ED_ISO) {
++            // isochronous EDs close the periodic list
++            if (!(this->control & CTL_IE))
++                break;
++            this->iso_td(addr, ed);
++        } else if (this->service_ed(addr, ed, budget).no_room) {
++            // the periodic list did not get through this frame
++            this->cmd_status = (this->cmd_status & ~0x30000u) |
++                               ((this->cmd_status + 0x10000u) & 0x30000u);
++            this->so_pending = true;
++            break;
++        }
++        if (this->int_status & INT_UE)
++            return;
++        addr = ed[3] & ED_PTR;
++    }
++    this->period_current = 0;
++}
++
++// One ED of the control or bulk list. False when the list has nothing to look at.
++bool Controller::list_step(uint32_t& current, uint32_t head, uint32_t filled_bit, int& budget,
++                           Result& r) {
++    r = {false, false, false};
++    if (!current) {
++        if (!(this->cmd_status & filled_bit))
++            return false;
++        current = head;
++        this->cmd_status &= ~filled_bit;
++        if (!current)
++            return false;
++    }
++    uint32_t ed[4];
++    for (int i = 0; i < 4; i++)
++        if (!this->rd32(current + 4 * i, ed[i]))
++            return false;
++    r = this->service_ed(current, ed, budget);
++    if (r.visited_td)
++        this->cmd_status |= filled_bit;
++    if (!r.no_room)                  // no room left: the same ED is next time's first
++        current = ed[3] & ED_PTR;
++    return true;
++}
++
++void Controller::nonperiodic_lists(int& budget) {
++    const int ratio = (this->control & 3) + 1;
++    int idle = 0;
++    for (int visits = 0; visits < 2048 && budget > 0 && idle < 64; visits++) {
++        bool want_control = this->control & CTL_CLE &&
++                            (this->control_current || (this->cmd_status & CMD_CLF));
++        bool want_bulk = this->control & CTL_BLE &&
++                         (this->bulk_current || (this->cmd_status & CMD_BLF));
++        if (!want_control && !want_bulk)
++            break;
++        Result r = {false, false, false};
++        // only an ED for which a transaction was started counts in the ratio (6.4.1.1.2)
++        if (want_control && (this->control_served < ratio || !want_bulk)) {
++            this->list_step(this->control_current, this->control_head, CMD_CLF, budget, r);
++            if (r.visited_td && !r.no_room)
++                this->control_served = std::min(this->control_served + 1, ratio);
++        } else {
++            this->list_step(this->bulk_current, this->bulk_head, CMD_BLF, budget, r);
++            if (r.visited_td && !r.no_room)
++                this->control_served = 0;
++        }
++        idle = r.moved ? 0 : idle + 1;
++        if (r.no_room || (this->int_status & INT_UE))
++            break;
++    }
++}
++
++// ----- descriptors -------------------------------------------------------------
++
++bool Controller::retire(uint32_t ed_addr, uint32_t ed[4], uint32_t td_addr, uint32_t td[4],
++                        uint32_t cc, int toggle, bool halt) {
++    td[0] = (td[0] & 0x0FFFFFFFu) | (cc << 28);
++    ed[2] = (td[2] & ED_PTR) | (toggle ? ED_CARRY : 0) | (halt ? ED_HALTED : 0);
++    td[2] = this->done_head;
++    this->done_head = td_addr;
++
++    int delay = (td[0] >> 21) & 7;
++    if (cc != CC_NOERROR)
++        delay = 0;
++    this->done_delay = std::min(this->done_delay, delay);
++
++    return this->wr32(td_addr, td[0]) && this->wr32(td_addr + 4, td[1]) &&
++           this->wr32(td_addr + 8, td[2]) && this->wr32(ed_addr + 8, ed[2]);
++}
++
++// Isochronous data transfer is NOT implemented: a TD whose frames have passed is retired as
++// if it had worked, without moving data.
++bool Controller::iso_td(uint32_t ed_addr, uint32_t ed[4]) {
++    uint32_t td_addr = ed[2] & ED_PTR;
++    if ((ed[0] & ED_SKIP) || (ed[2] & ED_HALTED) || td_addr == (ed[1] & ED_PTR))
++        return false;
++    uint32_t td[4];
++    for (int i = 0; i < 4; i++)
++        if (!this->rd32(td_addr + 4 * i, td[i]))
++            return false;
++    int frames = ((td[0] >> 24) & 7) + 1;
++    int since = int16_t(uint16_t(this->fm_number - (td[0] & 0xFFFF)));
++    if (since < frames - 1)
++        return false;
++    for (int i = 0; i < 4; i++)                      // PacketStatusWords: NoError, size 0
++        if (!this->wr32(td_addr + 16 + 4 * i, 0))
++            return false;
++    return this->retire(ed_addr, ed, td_addr, td, CC_NOERROR, (ed[2] & ED_CARRY) != 0, false);
++}
++
++// At most one packet of the TD at the head of this ED.
++Controller::Result Controller::service_ed(uint32_t ed_addr, uint32_t ed[4], int& budget) {
++    Result res = {false, false, false};
++    uint32_t td_addr = ed[2] & ED_PTR;
++    if ((ed[0] & ED_SKIP) || (ed[2] & ED_HALTED) || (ed[0] & ED_ISO) || td_addr == (ed[1] & ED_PTR))
++        return res;
++
++    uint32_t td[4];
++    for (int i = 0; i < 4; i++)
++        if (!this->rd32(td_addr + 4 * i, td[i]))
++            return res;
++    res.visited_td = true;
++
++    const int      address = ed[0] & 0x7F;
++    const int      ep      = (ed[0] >> 7) & 0xF;
++    const uint32_t mps     = (ed[0] >> 16) & 0x7FF;
++    const bool     low     = ed[0] & ED_SPEED;
++    const int      scale   = low ? 8 : 1;          // low speed bytes take eight times as long
++
++    enum { SETUP, OUT, IN } pid;
++    switch ((ed[0] >> 11) & 3) {
++    case 1:  pid = OUT; break;
++    case 2:  pid = IN;  break;
++    default:
++        switch ((td[0] >> 19) & 3) {
++        case 0:  pid = SETUP; break;
++        case 1:  pid = OUT;   break;
++        default: pid = IN;    break;
++        }
++    }
++
++    int toggle = (td[0] & (1u << 25)) ? (td[0] >> 24) & 1 : (ed[2] & ED_CARRY) != 0;
++
++    // the buffer: CBP up to BE, over at most one page boundary
++    uint32_t cbp = td[1], be = td[3], remaining = 0, first = 0;
++    if (cbp) {
++        if ((cbp & ~0xFFFu) == (be & ~0xFFFu)) {
++            remaining = be >= cbp ? be - cbp + 1 : 0;
++            first = remaining;
++        } else {
++            first = 0x1000 - (cbp & 0xFFF);
++            remaining = first + (be & 0xFFF) + 1;
++        }
++    }
++
++    uint32_t want = std::min(remaining, mps);
++    uint32_t cost = (pid == IN ? mps : want) * scale + PACKET_OVERHEAD * scale;
++    // time left in the frame, and for full speed the largest data packet counter (6.4.4.4)
++    if (int(cost) > budget || (!low && (pid == IN ? mps : want) * 8 > this->fs_bits)) {
++        res.no_room = true;
++        return res;
++    }
++
++    usb::Device* dev = this->find_device(address);
++    if (dev && dev->low_speed() != low)
++        dev = nullptr;
++
++    uint8_t data[2048];
++    uint32_t len = 0;
++    int dev_toggle = toggle;
++    usb::Handshake hs = usb::Handshake::NONE;
++
++    if (pid != IN) {
++        uint32_t n1 = std::min(want, first);
++        if (!this->dma_read(cbp, data, n1) ||
++            !this->dma_read(be & ~0xFFFu, data + n1, want - n1))
++            return res;
++        len = want;
++        if (dev)
++            hs = pid == SETUP ? dev->setup(ep, data, len) : dev->out(ep, data, len, toggle);
++    } else if (dev) {
++        size_t got = 0;
++        hs = dev->in(ep, data, sizeof(data), got, dev_toggle);
++        len = uint32_t(got);
++    }
++
++    if (hs == usb::Handshake::NAK) {
++        budget -= PACKET_OVERHEAD * scale;
++        return res;
++    }
++    uint32_t used = (hs == usb::Handshake::ACK ? len : 0) * scale + PACKET_OVERHEAD * scale;
++    budget -= int(used);
++    this->fs_bits -= std::min(this->fs_bits, used * 8 * 6 / 7);
++    res.moved = true;
++
++    if (hs == usb::Handshake::STALL) {
++        this->retire(ed_addr, ed, td_addr, td, CC_STALL, toggle, true);
++        return res;
++    }
++
++    uint32_t error = 0;
++    if (hs == usb::Handshake::NONE)
++        error = CC_DEVICENOTRESPONDING;
++    else if (pid == IN && dev_toggle != toggle)
++        error = CC_DATATOGGLEMISMATCH;
++
++    if (error) {
++        uint32_t ec = (td[0] >> 26) & 3;
++        if (ec >= 2) {                               // the third error
++            this->retire(ed_addr, ed, td_addr, td, error, toggle, true);
++        } else {
++            td[0] = (td[0] & 0x03FFFFFFu) | ((ec + 1) << 26) | (error << 28);
++            this->wr32(td_addr, td[0]);
++        }
++        return res;
++    }
++
++    // a good packet
++    uint32_t cc = CC_NOERROR, moved = len;
++    if (pid == IN) {
++        if (len > mps || len > remaining) {
++            cc = CC_DATAOVERRUN;
++            moved = std::min(std::min(len, mps), remaining);
++        }
++        uint32_t n1 = std::min(moved, first);
++        if (!this->dma_write(cbp, data, n1) ||
++            !this->dma_write(be & ~0xFFFu, data + n1, moved - n1))
++            return res;
++    }
++
++    // advance the buffer pointer; after a DataOverrun it stays at the start of that packet (4.3.1.3.6.2)
++    if (cc == CC_DATAOVERRUN)
++        ;
++    else if (moved >= remaining)
++        cbp = 0;
++    else if (moved < first)
++        cbp += moved;
++    else
++        cbp = (be & ~0xFFFu) + (moved - first);
++
++    toggle ^= 1;
++    td[0] = (td[0] & 0x00FFFFFFu) | ((2u | toggle) << 24) | (CC_NOTACCESSED << 28); // EC = 0
++    td[1] = cbp;
++
++    bool short_packet = pid == IN && len < mps && cbp;
++    if (cc == CC_NOERROR && short_packet && !(td[0] & (1u << 18)))
++        cc = CC_DATAUNDERRUN;
++
++    if (cc != CC_NOERROR || !cbp || short_packet) {
++        this->retire(ed_addr, ed, td_addr, td, cc, toggle, cc != CC_NOERROR);
++    } else {
++        td[0] &= 0x0FFFFFFFu;                        // CC: NoError so far
++        this->wr32(td_addr, td[0]);
++        this->wr32(td_addr + 4, td[1]);
++    }
++    return res;
++}
++
++// 6.4.5: at a frame boundary
++void Controller::done_queue() {
++    if (this->done_delay == 0 && this->done_head && !(this->int_status & INT_WDH) && this->hcca) {
++        uint32_t value = this->done_head;
++        if (this->int_status & this->int_enable & INT_EVENTS)
++            value |= 1;
++        if (!this->wr32(this->hcca + 0x84, value))
++            return;
++        this->done_head = 0;
++        this->done_delay = 7;
++        this->raise(INT_WDH);
++    } else if (this->done_delay > 0 && this->done_delay < 7) {
++        this->done_delay--;
++    }
++}
++
++} // namespace ohci
+diff --git a/devices/common/usb/ohci_core.h b/devices/common/usb/ohci_core.h
+new file mode 100644
+index 0000000..afa11fb
+--- /dev/null
++++ b/devices/common/usb/ohci_core.h
+@@ -0,0 +1,141 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file OpenHCI 1.0a host controller, free of the emulator: registers, lists, root hub. */
++
++#ifndef OHCI_CORE_H
++#define OHCI_CORE_H
++
++#include <devices/common/usb/usb_device.h>
++
++#include <cstddef>
++#include <cstdint>
++#include <memory>
++
++namespace ohci {
++
++/** What the controller needs from the machine around it. */
++struct Host {
++    virtual ~Host() = default;
++    // guest memory; false = not reachable
++    virtual bool mem_read(uint32_t addr, void* dst, uint32_t len) = 0;
++    virtual bool mem_write(uint32_t addr, const void* src, uint32_t len) = 0;
++    virtual bool bus_master() { return true; }
++    virtual void set_irq(bool level) = 0;
++    virtual uint64_t time_ns() = 0;
++};
++
++enum Reg : uint32_t {
++    HcRevision = 0x00, HcControl = 0x04, HcCommandStatus = 0x08, HcInterruptStatus = 0x0C,
++    HcInterruptEnable = 0x10, HcInterruptDisable = 0x14, HcHCCA = 0x18, HcPeriodCurrentED = 0x1C,
++    HcControlHeadED = 0x20, HcControlCurrentED = 0x24, HcBulkHeadED = 0x28, HcBulkCurrentED = 0x2C,
++    HcDoneHead = 0x30, HcFmInterval = 0x34, HcFmRemaining = 0x38, HcFmNumber = 0x3C,
++    HcPeriodicStart = 0x40, HcLSThreshold = 0x44, HcRhDescriptorA = 0x48, HcRhDescriptorB = 0x4C,
++    HcRhStatus = 0x50, HcRhPortStatus1 = 0x54, HcRhPortStatus2 = 0x58,
++};
++
++enum : uint32_t {
++    CTL_PLE = 1u << 2, CTL_IE = 1u << 3, CTL_CLE = 1u << 4, CTL_BLE = 1u << 5,
++    CTL_HCFS = 3u << 6, CTL_IR = 1u << 8, CTL_RWC = 1u << 9, CTL_RWE = 1u << 10,
++    STATE_RESET = 0u << 6, STATE_RESUME = 1u << 6, STATE_OPERATIONAL = 2u << 6, STATE_SUSPEND = 3u << 6,
++    CMD_HCR = 1u << 0, CMD_CLF = 1u << 1, CMD_BLF = 1u << 2, CMD_OCR = 1u << 3,
++    INT_SO = 1u << 0, INT_WDH = 1u << 1, INT_SF = 1u << 2, INT_RD = 1u << 3, INT_UE = 1u << 4,
++    INT_FNO = 1u << 5, INT_RHSC = 1u << 6, INT_OC = 1u << 30, INT_MIE = 1u << 31,
++    INT_EVENTS = 0x4000007Fu,
++    PORT_CCS = 1u << 0, PORT_PES = 1u << 1, PORT_PSS = 1u << 2, PORT_POCI = 1u << 3,
++    PORT_PRS = 1u << 4, PORT_PPS = 1u << 8, PORT_LSDA = 1u << 9, PORT_CSC = 1u << 16,
++    PORT_PESC = 1u << 17, PORT_PSSC = 1u << 18, PORT_OCIC = 1u << 19, PORT_PRSC = 1u << 20,
++    PORT_CHANGES = 0x001F0000u,
++};
++
++enum CondCode : uint32_t {
++    CC_NOERROR = 0, CC_CRC = 1, CC_BITSTUFFING = 2, CC_DATATOGGLEMISMATCH = 3, CC_STALL = 4,
++    CC_DEVICENOTRESPONDING = 5, CC_PIDCHECKFAILURE = 6, CC_UNEXPECTEDPID = 7, CC_DATAOVERRUN = 8,
++    CC_DATAUNDERRUN = 9, CC_NOTACCESSED = 15,
++};
++
++class Controller {
++public:
++    static constexpr int NUM_PORTS = 2;
++    static constexpr int PORT_RESET_MS = 10;
++    static constexpr int PORT_RESUME_MS = 20;
++    static constexpr int FRAME_BYTES = 1400; // bus bytes per frame: 18 bulk packets of 64 and their overhead
++    static constexpr int PACKET_OVERHEAD = 13;
++
++    explicit Controller(Host& host) : host(host) { this->hard_reset(); }
++
++    void hard_reset();
++    uint32_t reg_read(uint32_t offset);
++    void reg_write(uint32_t offset, uint32_t value);
++
++    // one millisecond passes
++    void frame();
++    // false while nothing would happen on frame()
++    bool needs_frames() const;
++
++    void attach(int port, std::unique_ptr<usb::Device> dev); // replaces what is there
++    void detach(int port);
++    usb::Device* device(int port) const { return this->ports[port].dev.get(); }
++
++private:
++    struct Port {
++        std::unique_ptr<usb::Device> dev;
++        uint32_t status = 0;
++        int      reset_ms = 0;
++        int      resume_ms = 0;
++    };
++    struct Result { bool visited_td; bool moved; bool no_room; };
++
++    void soft_reset();
++    void update_irq();
++    void raise(uint32_t bits);
++    void port_change(int port, uint32_t change_bit);
++    void set_port_power(int port, bool on);
++    bool own_power_switch(int port) const;
++    void port_power_command(int port, bool on);
++    void connect_status(int port);
++    void write_root_hub(uint32_t offset, uint32_t value);
++    void end_port_suspend();
++    void write_port(int port, uint32_t value);
++    void write_rh_status(uint32_t value);
++    usb::Device* find_device(int address);
++    bool operational() const { return (this->control & CTL_HCFS) == STATE_OPERATIONAL; }
++
++    bool rd32(uint32_t addr, uint32_t& v);
++    bool wr32(uint32_t addr, uint32_t v);
++    bool dma_read(uint32_t addr, void* dst, uint32_t len);
++    bool dma_write(uint32_t addr, const void* src, uint32_t len);
++    void unrecoverable();
++
++    void periodic_list(int& budget);
++    void nonperiodic_lists(int& budget);
++    bool list_step(uint32_t& current, uint32_t head, uint32_t filled_bit, int& budget, Result& r);
++    Result service_ed(uint32_t ed_addr, uint32_t ed[4], int& budget);
++    bool iso_td(uint32_t ed_addr, uint32_t ed[4]);
++    bool retire(uint32_t ed_addr, uint32_t ed[4], uint32_t td_addr, uint32_t td[4], uint32_t cc,
++                int toggle, bool halt);
++    void done_queue();
++
++    Host& host;
++    Port  ports[NUM_PORTS];
++
++    uint32_t control, cmd_status, int_status, int_enable, hcca;
++    uint32_t period_current, control_head, control_current, bulk_head, bulk_current, done_head;
++    uint32_t fm_interval, fm_number, periodic_start, ls_threshold;
++    uint32_t rh_desc_a, rh_desc_b;
++    bool     drwe;
++    bool     frt;
++    int      done_delay;       // frames until the done queue is written; 7 = no interrupt asked
++    int      control_served;   // control transactions since the last bulk one
++    uint32_t fs_bits;          // FSLargestDataPacket counter of this frame
++    bool     so_pending;       // SchedulingOverrun to raise at the next boundary
++    uint64_t frame_start_ns;
++    bool     irq_level = false;
++};
++
++} // namespace ohci
++
++#endif // OHCI_CORE_H
+diff --git a/devices/common/usb/usb_device.cpp b/devices/common/usb/usb_device.cpp
+new file mode 100644
+index 0000000..e6228a6
+--- /dev/null
++++ b/devices/common/usb/usb_device.cpp
+@@ -0,0 +1,258 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file Control endpoint and chapter 9 requests (USB 1.1). */
++
++#include <devices/common/usb/usb_device.h>
++
++#include <algorithm>
++#include <cstring>
++
++namespace usb {
++
++int Device::max_packet0() const {
++    return this->device_descriptor()[7];
++}
++
++void Device::bus_reset() {
++    this->addr = 0;
++    this->new_addr = -1;
++    this->config = 0;
++    this->remote_wakeup = false;
++    this->stage = Stage::IDLE;
++    std::memset(this->halted, 0, sizeof(this->halted));
++    std::memset(this->toggles, 0, sizeof(this->toggles));
++    this->reset_function();
++}
++
++Handshake Device::setup(int ep, const uint8_t* data, size_t len) {
++    if (ep != 0 || len != 8)
++        return Handshake::NONE;
++    this->req.request_type = data[0];
++    this->req.request      = data[1];
++    this->req.value        = data[2] | (data[3] << 8);
++    this->req.index        = data[4] | (data[5] << 8);
++    this->req.length       = data[6] | (data[7] << 8);
++    this->ctrl_data.clear();
++    this->ctrl_pos = 0;
++    this->ctrl_toggle = 1;
++    this->new_addr = -1;
++    if (this->req.request_type & 0x80) {
++        this->finish_setup();
++        this->stage = this->stage == Stage::STALLED ? Stage::STALLED :
++                      this->req.length ? Stage::DATA_IN : Stage::STATUS_IN;
++    } else if (this->req.length) {
++        this->stage = Stage::DATA_OUT;
++    } else {
++        this->stage = Stage::IDLE;
++        this->finish_setup();
++        if (this->stage != Stage::STALLED)
++            this->stage = Stage::STATUS_IN;
++    }
++    return Handshake::ACK;
++}
++
++// Carries out the request; leaves stage = STALLED when it is refused.
++void Device::finish_setup() {
++    if (this->stage != Stage::DATA_OUT)
++        this->stage = Stage::IDLE;
++    if ((this->req.request_type & 0x60) == 0x00) {
++        this->standard_request();
++    } else {
++        std::vector<uint8_t> reply;
++        std::vector<uint8_t> data = this->ctrl_data;
++        bool ok = this->class_request(this->req, data, reply);
++        if (!ok)
++            this->stage = Stage::STALLED;
++        else if (this->req.request_type & 0x80)
++            this->ctrl_data = reply;
++    }
++    if ((this->req.request_type & 0x80) && this->ctrl_data.size() > this->req.length)
++        this->ctrl_data.resize(this->req.length);
++}
++
++void Device::standard_request() {
++    const SetupPacket& r = this->req;
++    const int recipient = r.request_type & 0x1F;
++    const int ep = r.index & 0x8F;
++    const bool ep_ok = (ep & 0x0F) == 0 || (this->config && this->has_endpoint(ep));
++    auto stall = [this] { this->stage = Stage::STALLED; };
++    std::vector<uint8_t>& out = this->ctrl_data;
++
++    switch (r.request) {
++    case 0: // GET_STATUS
++        if (recipient == 2 && !ep_ok)
++            return stall();
++        if (recipient == 1 && !this->config)
++            return stall();
++        out = {0, 0};
++        if (recipient == 0)
++            out[0] = this->remote_wakeup ? 2 : 0;
++        else if (recipient == 2)
++            out[0] = this->halted[slot(ep)] ? 1 : 0;
++        return;
++    case 1: // CLEAR_FEATURE
++    case 3: // SET_FEATURE
++        if (recipient == 2 && r.value == 0) {
++            if (!ep_ok)
++                return stall();
++            if (r.request == 3) {
++                if (ep & 0x0F)
++                    this->halted[slot(ep)] = true;
++            } else if (!this->halt_stays(ep)) {
++                this->halted[slot(ep)] = false;
++                this->toggles[slot(ep)] = 0;
++                this->halt_cleared(ep);
++            }
++            return;
++        }
++        if (recipient == 0 && r.value == 1) {
++            this->remote_wakeup = r.request == 3;
++            return;
++        }
++        return stall();
++    case 5: // SET_ADDRESS
++        if (recipient != 0 || r.value > 127)
++            return stall();
++        this->new_addr = r.value;
++        return;
++    case 6: { // GET_DESCRIPTOR
++        int type = r.value >> 8, index = r.value & 0xFF;
++        if (recipient == 1) {
++            if (!this->descriptor_for_interface(type, index, out))
++                stall();
++            return;
++        }
++        if (type == 1) {
++            out = this->device_descriptor();
++        } else if (type == 2 && index == 0) {
++            out = this->config_descriptor();
++        } else if (type == 3) {
++            if (index == 0) {
++                out = {4, 3, 0x09, 0x04};
++            } else {
++                std::string s = this->string_descriptor(index);
++                if (s.empty())
++                    return stall();
++                out = {uint8_t(2 + 2 * s.size()), 3};
++                for (char c : s) {
++                    out.push_back(uint8_t(c));
++                    out.push_back(0);
++                }
++            }
++        } else
++            stall();
++        return;
++    }
++    case 8: // GET_CONFIGURATION
++        out = {uint8_t(this->config)};
++        return;
++    case 9: // SET_CONFIGURATION
++        if (r.value != 0 && r.value != this->config_descriptor()[5])
++            return stall();
++        this->config = r.value;
++        std::memset(this->halted, 0, sizeof(this->halted));
++        std::memset(this->toggles, 0, sizeof(this->toggles));
++        this->reset_function();
++        return;
++    case 10: // GET_INTERFACE
++        if (!this->config || r.index != 0)
++            return stall();
++        out = {0};
++        return;
++    case 11: // SET_INTERFACE: only alternate setting 0 exists
++        if (!this->config || r.index != 0 || r.value != 0)
++            return stall();
++        std::memset(this->toggles, 0, sizeof(this->toggles));
++        std::memset(this->halted, 0, sizeof(this->halted)); // USB 2.0 9.4.5
++        return;
++    default:
++        stall();
++    }
++}
++
++Handshake Device::out(int ep, const uint8_t* data, size_t len, int toggle) {
++    if (ep == 0) {
++        switch (this->stage) {
++        case Stage::DATA_OUT:
++            if (toggle != this->ctrl_toggle)
++                return Handshake::ACK; // a repeated packet: acknowledged and dropped
++            this->ctrl_data.insert(this->ctrl_data.end(), data, data + len);
++            this->ctrl_toggle ^= 1;
++            if (this->ctrl_data.size() >= this->req.length || len < size_t(this->max_packet0())) {
++                this->finish_setup();
++                if (this->stage != Stage::STALLED)
++                    this->stage = Stage::STATUS_IN;
++            }
++            return Handshake::ACK;
++        case Stage::DATA_IN:  // the host ends the data stage early with its status packet
++        case Stage::STATUS_OUT:
++            this->stage = Stage::IDLE;
++            return Handshake::ACK;
++        default:
++            return Handshake::STALL;
++        }
++    }
++    int ea = ep;
++    if (!this->config || !this->has_endpoint(ea))
++        return Handshake::NONE;
++    if (this->halted[slot(ea)])
++        return Handshake::STALL;
++    if (toggle != this->toggles[slot(ea)])
++        return Handshake::ACK;
++    Handshake hs = this->data_out(ep, data, len);
++    if (hs == Handshake::ACK)
++        this->toggles[slot(ea)] ^= 1;
++    else if (hs == Handshake::STALL)
++        this->halted[slot(ea)] = true;
++    return hs;
++}
++
++Handshake Device::in(int ep, uint8_t* data, size_t max, size_t& len, int& toggle) {
++    len = 0;
++    if (ep == 0) {
++        switch (this->stage) {
++        case Stage::DATA_IN: {
++            size_t n = std::min(this->ctrl_data.size() - this->ctrl_pos, size_t(this->max_packet0()));
++            std::memcpy(data, this->ctrl_data.data() + this->ctrl_pos, n);
++            this->ctrl_pos += n;
++            len = n;
++            toggle = this->ctrl_toggle;
++            this->ctrl_toggle ^= 1;
++            if (n < size_t(this->max_packet0()) || this->ctrl_pos >= this->req.length)
++                this->stage = Stage::STATUS_OUT;
++            return Handshake::ACK;
++        }
++        case Stage::STATUS_IN:
++            toggle = 1;
++            this->stage = Stage::IDLE;
++            if (this->new_addr >= 0) {
++                this->addr = this->new_addr;
++                this->new_addr = -1;
++            }
++            return Handshake::ACK;
++        default:
++            return Handshake::STALL;
++        }
++    }
++    int ea = ep | 0x80;
++    if (!this->config || !this->has_endpoint(ea))
++        return Handshake::NONE;
++    if (this->halted[slot(ea)])
++        return Handshake::STALL;
++    std::vector<uint8_t> packet;
++    Handshake hs = this->data_in(ep, packet);
++    if (hs == Handshake::ACK) {
++        len = std::min(packet.size(), max);
++        std::memcpy(data, packet.data(), len);
++        toggle = this->toggles[slot(ea)];
++        this->toggles[slot(ea)] ^= 1;
++    } else if (hs == Handshake::STALL)
++        this->halted[slot(ea)] = true;
++    return hs;
++}
++
++} // namespace usb
+diff --git a/devices/common/usb/usb_device.h b/devices/common/usb/usb_device.h
+new file mode 100644
+index 0000000..89714de
+--- /dev/null
++++ b/devices/common/usb/usb_device.h
+@@ -0,0 +1,87 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file USB 1.1 device: what the host controller sees, and chapter 9. */
++
++#ifndef USB_DEVICE_H
++#define USB_DEVICE_H
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace usb {
++
++enum class Handshake { ACK, NAK, STALL, NONE };
++
++struct SetupPacket {
++    uint8_t  request_type, request;
++    uint16_t value, index, length;
++};
++
++class Device {
++public:
++    virtual ~Device() = default;
++
++    virtual bool low_speed() const { return false; }
++    int address() const { return this->addr; }
++    int configuration() const { return this->config; }
++
++    void bus_reset();
++    virtual void tick_ms() {}
++
++    // packets. `toggle` is the DATA0/1 of the packet: given by the host for out, by us for in.
++    Handshake setup(int ep, const uint8_t* data, size_t len);
++    Handshake out(int ep, const uint8_t* data, size_t len, int toggle);
++    Handshake in(int ep, uint8_t* data, size_t max, size_t& len, int& toggle);
++
++protected:
++    // what a device is
++    virtual std::vector<uint8_t> device_descriptor() const = 0;
++    virtual std::vector<uint8_t> config_descriptor() const = 0; // with interfaces and endpoints
++    virtual std::string string_descriptor(int index) const = 0; // "" = none
++    virtual bool has_endpoint(int ep_address) const = 0;        // bit 7 = IN
++    virtual bool descriptor_for_interface(int, int, std::vector<uint8_t>&) { return false; }
++    // class requests; false = stall. For device-to-host fill `reply`; `data` holds the OUT stage.
++    virtual bool class_request(const SetupPacket&, const std::vector<uint8_t>& data,
++                               std::vector<uint8_t>& reply) { return false; }
++    virtual void reset_function() {}                  // bus reset or new configuration
++    virtual void halt_cleared(int ep_address) {}
++    virtual bool halt_stays(int ep_address) const { return false; }
++    // data endpoints other than 0 (toggle and halt are handled here)
++    virtual Handshake data_out(int ep, const uint8_t* data, size_t len) { return Handshake::STALL; }
++    virtual Handshake data_in(int ep, std::vector<uint8_t>& data) { return Handshake::STALL; }
++
++    void halt(int ep_address) { this->halted[slot(ep_address)] = true; }
++    bool is_halted(int ep_address) const { return this->halted[slot(ep_address)]; }
++    void reset_toggle(int ep_address) { this->toggles[slot(ep_address)] = 0; }
++
++private:
++    static int slot(int ep_address) { return (ep_address & 0xF) + ((ep_address & 0x80) ? 16 : 0); }
++    void standard_request();
++    void finish_setup();
++
++    int  addr = 0;
++    int  new_addr = -1;
++    int  config = 0;
++    bool halted[32] = {};
++    int  toggles[32] = {};
++    bool remote_wakeup = false;
++
++    // endpoint 0
++    enum class Stage { IDLE, DATA_IN, DATA_OUT, STATUS_IN, STATUS_OUT, STALLED };
++    Stage stage = Stage::IDLE;
++    SetupPacket          req = {};
++    std::vector<uint8_t> ctrl_data;
++    size_t               ctrl_pos = 0;
++    int                  ctrl_toggle = 1;
++    int max_packet0() const;
++};
++
++} // namespace usb
++
++#endif // USB_DEVICE_H
+diff --git a/devices/common/usb/usb_devices.cpp b/devices/common/usb/usb_devices.cpp
+new file mode 100644
+index 0000000..18a771e
+--- /dev/null
++++ b/devices/common/usb/usb_devices.cpp
+@@ -0,0 +1,534 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file Mass storage (Bulk-Only 1.0, SCSI transparent), HID boot keyboard and mouse, printer. */
++
++#include <devices/common/usb/usb_devices.h>
++
++#include <algorithm>
++#include <cstring>
++#include <sstream>
++
++namespace usb {
++
++static std::vector<uint8_t> make_device_descriptor(uint8_t ep0, uint16_t product) {
++    return {18, 1, 0x10, 0x01, 0, 0, 0, ep0, 0x09, 0x12,
++            uint8_t(product), uint8_t(product >> 8), 0x00, 0x01, 1, 2, 3, 1};
++}
++
++// ----- mass storage -----------------------------------------------------------
++
++static constexpr uint32_t BLOCK = 512;
++
++MassStorage::MassStorage(const std::string& path) {
++    this->file.open(path, std::ios::in | std::ios::out | std::ios::binary);
++    if (this->file.is_open()) {
++        this->file.seekg(0, std::ios::end);
++        std::streamoff size = this->file.tellg();
++        if (size > 0)
++            this->blocks = uint32_t(size / BLOCK);
++    }
++}
++
++std::vector<uint8_t> MassStorage::device_descriptor() const {
++    return make_device_descriptor(64, 0x0001);
++}
++
++std::vector<uint8_t> MassStorage::config_descriptor() const {
++    return {9, 2, 32, 0, 1, 1, 0, 0x80, 50,
++            9, 4, 0, 0, 2, 0x08, 0x06, 0x50, 0,
++            7, 5, 0x81, 2, 64, 0, 0,
++            7, 5, 0x02, 2, 64, 0, 0};
++}
++
++std::string MassStorage::string_descriptor(int index) const {
++    switch (index) {
++    case 1: return "Scratch";
++    case 2: return "Emulated USB Disk";
++    case 3: return "000000000001";
++    }
++    return "";
++}
++
++void MassStorage::reset_function() {
++    this->phase = Phase::COMMAND;
++    this->stall_in_after = false;
++    this->buffer.clear();
++}
++
++bool MassStorage::class_request(const SetupPacket& r, const std::vector<uint8_t>&,
++                                std::vector<uint8_t>& reply) {
++    if (r.request_type == 0xA1 && r.request == 0xFE && r.value == 0 && r.index == 0 &&
++        r.length == 1) {
++        reply = {0};
++        return true;
++    }
++    if (r.request_type == 0x21 && r.request == 0xFF && r.value == 0 && r.index == 0 &&
++        r.length == 0) {
++        this->reset_function(); // the halts stay until the host clears them
++        return true;
++    }
++    return false;
++}
++
++void MassStorage::halt_cleared(int) {}
++
++void MassStorage::sense(int key, int a, int q) {
++    this->sense_key = key;
++    this->asc = a;
++    this->ascq = q;
++}
++
++// A command block has arrived: decide what the data phase is and what the status will be.
++void MassStorage::command(const uint8_t* cbw) {
++    const uint8_t* cdb = cbw + 15;
++    const bool host_in = cbw[12] & 0x80;
++    this->tag      = cbw[4] | (cbw[5] << 8) | (cbw[6] << 16) | (uint32_t(cbw[7]) << 24);
++    this->host_len = cbw[8] | (cbw[9] << 8) | (cbw[10] << 16) | (uint32_t(cbw[11]) << 24);
++    this->moved    = 0;
++    this->pos      = 0;
++    this->buffer.clear();
++    this->stall_in_after = false;
++
++    bool failed = false, data_out = false;
++    uint32_t out_len = 0;
++    auto fail = [&](int k, int a, int q) { this->sense(k, a, q); failed = true; };
++    const uint32_t lba = (uint32_t(cdb[2]) << 24) | (cdb[3] << 16) | (cdb[4] << 8) | cdb[5];
++    const uint32_t count = (cdb[7] << 8) | cdb[8];
++    const bool media = cdb[0] == 0x00 || cdb[0] == 0x25 || cdb[0] == 0x28 || cdb[0] == 0x2A ||
++                       cdb[0] == 0x2F;
++
++    if (cdb[0] != 0x03)
++        this->sense(0, 0, 0);
++
++    if (media && this->stopped) {
++        fail(2, 0x04, 0x02);
++        if (cdb[0] == 0x2A)
++            data_out = true, out_len = count * BLOCK;
++    } else {
++        switch (cdb[0]) {
++        case 0x00: // TEST UNIT READY
++            break;
++        case 0x03: // REQUEST SENSE
++            this->buffer = {0x70, 0, uint8_t(this->sense_key), 0, 0, 0, 0, 10, 0, 0, 0, 0,
++                            uint8_t(this->asc), uint8_t(this->ascq), 0, 0, 0, 0};
++            this->buffer.resize(std::min<size_t>(18, cdb[4]));
++            this->sense(0, 0, 0);
++            break;
++        case 0x12: { // INQUIRY
++            if (cdb[1] & 1) {
++                fail(5, 0x24, 0);
++                break;
++            }
++            this->buffer = {0x00, 0x80, 0x02, 0x02, 31, 0, 0, 0};
++            const char* id = "Scratch Emulated USB Dsk0001";
++            this->buffer.insert(this->buffer.end(), id, id + 28);
++            this->buffer.resize(std::min<size_t>(36, (cdb[3] << 8) | cdb[4]));
++            break;
++        }
++        case 0x1A: // MODE SENSE(6): header only, not write protected
++            this->buffer = {3, 0, 0, 0};
++            this->buffer.resize(std::min<size_t>(4, cdb[4]));
++            break;
++        case 0x1B: // START STOP UNIT
++            this->stopped = !(cdb[4] & 1);
++            break;
++        case 0x1E: // PREVENT ALLOW MEDIUM REMOVAL
++            break;
++        case 0x25: { // READ CAPACITY(10)
++            uint32_t last = this->blocks - 1;
++            this->buffer = {uint8_t(last >> 24), uint8_t(last >> 16), uint8_t(last >> 8),
++                            uint8_t(last), 0, 0, uint8_t(BLOCK >> 8), uint8_t(BLOCK)};
++            break;
++        }
++        case 0x28: // READ(10)
++        case 0x2A: // WRITE(10)
++        case 0x2F: // VERIFY(10)
++            if (uint64_t(lba) + count > this->blocks) {
++                fail(5, 0x21, 0);
++                if (cdb[0] == 0x2A)
++                    data_out = true, out_len = count * BLOCK;
++                break;
++            }
++            if (cdb[0] == 0x28) {
++                this->buffer.resize(size_t(count) * BLOCK);
++                this->file.clear();
++                this->file.seekg(std::streamoff(lba) * BLOCK);
++                this->file.read(reinterpret_cast<char*>(this->buffer.data()), this->buffer.size());
++                if (!this->file)
++                    this->buffer.clear(), fail(3, 0x11, 0);
++            } else if (cdb[0] == 0x2A) {
++                data_out = true;
++                out_len = count * BLOCK;
++                this->write_lba = lba;
++            } else if (cdb[1] & 2) {
++                fail(5, 0x24, 0); // byte check is not offered
++            }
++            break;
++        default:
++            fail(5, 0x20, 0);
++        }
++    }
++
++    this->status = failed ? 1 : 0;
++    const uint32_t dev_len = data_out ? out_len : uint32_t(this->buffer.size());
++
++    // the cases of BOT 6.7
++    if (!this->host_len) {
++        if (dev_len && !failed)
++            this->status = 2;                        // Hn < Di, Hn < Do
++        this->to_status(this->status);
++    } else if (host_in) {
++        if (data_out && !failed) {
++            this->status = 2;                        // Hi <> Do
++            this->halt(0x81);
++            this->to_status(this->status);
++        } else if (failed || !dev_len) {
++            this->halt(0x81);                        // no data to give
++            this->to_status(this->status);
++        } else {
++            if (dev_len > this->host_len) {
++                this->buffer.resize(this->host_len); // Hi < Di
++                this->status = 2;
++            }
++            this->stall_in_after = this->buffer.size() < this->host_len && !(this->buffer.size() % 64);
++            this->phase = Phase::DATA_IN;
++        }
++    } else {
++        if (failed) {
++            this->halt(0x02);
++            this->to_status(this->status);
++        } else if (!data_out) {
++            if (dev_len)
++                this->status = 2;                    // Ho <> Di
++            this->halt(0x02);                        // Ho > Dn: take nothing
++            this->to_status(this->status);
++        } else if (out_len > this->host_len) {
++            this->halt(0x02);                        // Ho < Do
++            this->to_status(2);
++        } else {
++            this->buffer.clear();
++            this->buffer.reserve(out_len);
++            this->pos = out_len;                     // bytes to write
++            this->phase = Phase::DATA_OUT;
++        }
++    }
++}
++
++Handshake MassStorage::data_out(int, const uint8_t* data, size_t len) {
++    if (this->phase == Phase::COMMAND) {
++        if (len != 31 || std::memcmp(data, "USBC", 4) || (data[13] & 0xF0) || data[14] < 1 ||
++            data[14] > 16) {
++            this->phase = Phase::BROKEN;
++            this->halt(0x81);
++            return Handshake::STALL;
++        }
++        this->command(data);
++        return Handshake::ACK;
++    }
++    if (this->phase != Phase::DATA_OUT)
++        return Handshake::STALL;
++
++    size_t take = std::min(len, size_t(this->host_len) - this->moved);
++    this->moved += uint32_t(take);
++    size_t keep = std::min(take, this->pos - this->buffer.size());
++    this->buffer.insert(this->buffer.end(), data, data + keep);
++    if (this->moved >= this->host_len || len < 64) {
++        this->file.clear();
++        this->file.seekp(std::streamoff(this->write_lba) * BLOCK);
++        this->file.write(reinterpret_cast<const char*>(this->buffer.data()),
++                         this->buffer.size() / BLOCK * BLOCK);
++        this->file.flush();
++        if (!this->file) {
++            this->sense(3, 0x0C, 0);
++            this->status = 1;
++        }
++        this->moved = uint32_t(this->buffer.size()); // for the residue
++        this->phase = Phase::STATUS;
++    }
++    return Handshake::ACK;
++}
++
++Handshake MassStorage::data_in(int, std::vector<uint8_t>& data) {
++    switch (this->phase) {
++    case Phase::DATA_IN: {
++        size_t n = std::min<size_t>(64, this->buffer.size() - this->pos);
++        data.assign(this->buffer.begin() + this->pos, this->buffer.begin() + this->pos + n);
++        this->pos += n;
++        this->moved += uint32_t(n);
++        if (this->pos >= this->buffer.size()) {
++            this->phase = Phase::STATUS;
++            if (this->stall_in_after)
++                this->halt(0x81);
++        }
++        return Handshake::ACK;
++    }
++    case Phase::STATUS: {
++        uint32_t residue = this->host_len - this->moved;
++        data = {'U', 'S', 'B', 'S'};
++        for (uint32_t v : {this->tag, residue})
++            for (int i = 0; i < 4; i++)
++                data.push_back(uint8_t(v >> (8 * i)));
++        data.push_back(this->status);
++        this->phase = Phase::COMMAND;
++        return Handshake::ACK;
++    }
++    case Phase::BROKEN:
++        return Handshake::STALL;
++    default:
++        return Handshake::NAK;
++    }
++}
++
++// ----- HID --------------------------------------------------------------------
++
++static const std::vector<uint8_t> kbd_report_desc = {
++    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
++    0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x05, 0x75, 0x01,
++    0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02, 0x95, 0x01, 0x75, 0x03, 0x91, 0x01, 0x95, 0x06,
++    0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0};
++
++static const std::vector<uint8_t> mouse_report_desc = {
++    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03,
++    0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
++    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
++    0xC0, 0xC0};
++
++std::vector<uint8_t> Hid::device_descriptor() const {
++    return make_device_descriptor(8, this->keyboard ? 0x0002 : 0x0003);
++}
++
++std::vector<uint8_t> Hid::config_descriptor() const {
++    uint8_t n = uint8_t((this->keyboard ? kbd_report_desc : mouse_report_desc).size());
++    return {9, 2, 34, 0, 1, 1, 0, 0xA0, 50,
++            9, 4, 0, 0, 1, 0x03, 0x01, uint8_t(this->keyboard ? 1 : 2), 0,
++            9, 0x21, 0x10, 0x01, 0, 1, 0x22, n, 0,
++            7, 5, 0x81, 3, uint8_t(this->keyboard ? 8 : 4), 0, 10};
++}
++
++std::string Hid::string_descriptor(int index) const {
++    switch (index) {
++    case 1: return "Scratch";
++    case 2: return this->keyboard ? "Emulated USB Keyboard" : "Emulated USB Mouse";
++    case 3: return "1";
++    }
++    return "";
++}
++
++bool Hid::descriptor_for_interface(int type, int index, std::vector<uint8_t>& out) {
++    if (index != 0)
++        return false;
++    if (type == 0x22) {
++        out = this->keyboard ? kbd_report_desc : mouse_report_desc;
++        return true;
++    }
++    if (type == 0x21) {
++        std::vector<uint8_t> c = this->config_descriptor();
++        out.assign(c.begin() + 18, c.begin() + 27);
++        return true;
++    }
++    return false;
++}
++
++void Hid::reset_function() {
++    this->protocol = 1;
++    this->idle = this->keyboard ? 125 : 0; // the keyboard starts with 500 ms
++    this->since_ms = 0;
++    this->reports.clear();
++    this->leds = 0;
++}
++
++bool Hid::class_request(const SetupPacket& r, const std::vector<uint8_t>& data,
++                        std::vector<uint8_t>& reply) {
++    if ((r.request_type & 0x1F) != 1 || r.index != 0)
++        return false;
++    switch (r.request) {
++    case 0x01: // GET_REPORT
++        if ((r.value >> 8) == 1) {
++            reply = this->last;
++            return true;
++        }
++        if ((r.value >> 8) == 2 && this->keyboard) {
++            reply = {this->leds};
++            return true;
++        }
++        return false;
++    case 0x02: // GET_IDLE
++        reply = {this->idle};
++        return true;
++    case 0x03: // GET_PROTOCOL
++        reply = {this->protocol};
++        return true;
++    case 0x09: // SET_REPORT
++        if ((r.value >> 8) != 2 || !this->keyboard || data.empty())
++            return false;
++        this->leds = data[0];
++        return true;
++    case 0x0A: // SET_IDLE
++        this->idle = uint8_t(r.value >> 8);
++        this->since_ms = 0;
++        return true;
++    case 0x0B: // SET_PROTOCOL
++        this->protocol = uint8_t(r.value & 1);
++        return true;
++    }
++    return false;
++}
++
++void Hid::tick_ms() {
++    this->since_ms++;
++}
++
++void Hid::queue(const std::vector<uint8_t>& report) {
++    if (this->reports.size() < 256)
++        this->reports.push_back(report);
++}
++
++Handshake Hid::data_in(int, std::vector<uint8_t>& data) {
++    if (!this->reports.empty()) {
++        data = this->reports.front();
++        this->reports.pop_front();
++        this->last = data;
++    } else if (this->idle && this->since_ms >= 4u * this->idle) {
++        data = this->last;
++        if (!this->keyboard)
++            data[1] = data[2] = 0; // movement is relative: a repeat does not move
++    } else
++        return Handshake::NAK;
++    this->since_ms = 0;
++    return Handshake::ACK;
++}
++
++void Keyboard::key(uint8_t usage, bool down) {
++    if (usage >= 0xE0 && usage <= 0xE7) {
++        uint8_t bit = 1 << (usage - 0xE0);
++        this->modifiers = down ? this->modifiers | bit : this->modifiers & ~bit;
++    } else if (usage) {
++        uint8_t* slot = std::find(this->keys, this->keys + 6, usage);
++        if (down && slot == this->keys + 6) {
++            slot = std::find(this->keys, this->keys + 6, 0);
++            if (slot != this->keys + 6)
++                *slot = usage;
++        } else if (!down && slot != this->keys + 6)
++            *slot = 0;
++    }
++    std::vector<uint8_t> r = {this->modifiers, 0};
++    r.insert(r.end(), this->keys, this->keys + 6);
++    this->queue(r);
++}
++
++void Mouse::move(int dx, int dy, int buttons) {
++    do {
++        int x = std::max(-127, std::min(127, dx));
++        int y = std::max(-127, std::min(127, dy));
++        this->queue({uint8_t(buttons & 7), uint8_t(int8_t(x)), uint8_t(int8_t(y))});
++        dx -= x;
++        dy -= y;
++    } while (dx || dy);
++}
++
++// ----- printer ------------------------------------------------------------------
++
++std::vector<uint8_t> Printer::device_descriptor() const {
++    return make_device_descriptor(64, 0x0004);
++}
++
++std::vector<uint8_t> Printer::config_descriptor() const {
++    return {9, 2, 32, 0, 1, 1, 0, 0xC0, 1,
++            9, 4, 0, 0, 2, 0x07, 0x01, 0x02, 0,
++            7, 5, 0x01, 2, 64, 0, 0,
++            7, 5, 0x82, 2, 64, 0, 0};
++}
++
++std::string Printer::string_descriptor(int index) const {
++    switch (index) {
++    case 1: return "Scratch";
++    case 2: return "Emulated USB Printer";
++    case 3: return "1";
++    }
++    return "";
++}
++
++bool Printer::class_request(const SetupPacket& r, const std::vector<uint8_t>&,
++                            std::vector<uint8_t>& reply) {
++    if (r.request_type == 0xA1 && r.request == 0 && r.value == 0 && r.index == 0) { // GET_DEVICE_ID
++        const std::string id = "MFG:Scratch;MDL:Emulated USB Printer;CMD:RAW;CLS:PRINTER;";
++        const size_t len = id.size() + 2; // the length counts itself, high byte first
++        reply = {uint8_t(len >> 8), uint8_t(len)};
++        reply.insert(reply.end(), id.begin(), id.end());
++        return true;
++    }
++    if (r.request_type == 0xA1 && r.request == 1 && r.value == 0 && r.index == 0 && r.length == 1) {
++        reply = {this->status};         // GET_PORT_STATUS
++        return true;
++    }
++    // SOFT_RESET; revision 1.0 of the class document sent it to "other", 1.1 to the interface
++    return (r.request_type == 0x21 || r.request_type == 0x23) && r.request == 2 && r.length == 0;
++}
++
++Handshake Printer::data_out(int, const uint8_t* data, size_t len) {
++    if ((this->status & 0x38) != 0x18)
++        return Handshake::NAK;
++    this->file.write(reinterpret_cast<const char*>(data), std::streamsize(len));
++    this->file.flush();
++    return this->file ? Handshake::ACK : Handshake::STALL;
++}
++
++// ----- options ------------------------------------------------------------------
++
++std::unique_ptr<Device> make_device(const std::string& spec) {
++    if (spec.rfind("msc:", 0) == 0) {
++        auto disk = std::make_unique<MassStorage>(spec.substr(4));
++        if (!disk->ok())
++            return nullptr;
++        return disk;
++    }
++    if (spec.rfind("printer:", 0) == 0) {
++        auto printer = std::make_unique<Printer>(spec.substr(8));
++        if (!printer->ok())
++            return nullptr;
++        return printer;
++    }
++    if (spec == "kbd")
++        return std::make_unique<Keyboard>();
++    if (spec == "mouse")
++        return std::make_unique<Mouse>();
++    return nullptr;
++}
++
++ControlLine parse_control_line(const std::string& line) {
++    ControlLine c;
++    std::istringstream in(line);
++    std::string word;
++    int port = 0;
++    if (!(in >> word >> port) || port < 1 || port > 2)
++        return c;
++    c.port = port - 1;
++    if (word == "plug") {
++        std::getline(in >> std::ws, c.spec);
++        while (!c.spec.empty() && (c.spec.back() == '\r' || c.spec.back() == ' '))
++            c.spec.pop_back();
++        if (!c.spec.empty())
++            c.kind = ControlLine::PLUG;
++    } else if (word == "unplug") {
++        c.kind = ControlLine::UNPLUG;
++    } else if (word == "key" || word == "keydown" || word == "keyup") {
++        if (in >> std::hex >> c.a && c.a > 0 && c.a <= 0xFF)
++            c.kind = word == "key" ? ControlLine::KEY :
++                     word == "keydown" ? ControlLine::KEYDOWN : ControlLine::KEYUP;
++    } else if (word == "move") {
++        if (in >> c.a >> c.b >> c.c)
++            c.kind = ControlLine::MOVE;
++    } else if (word == "status") {
++        if (in >> std::hex >> c.a && c.a >= 0 && c.a <= 0xFF)
++            c.kind = ControlLine::STATUS;
++    } else if (word == "stall") {
++        c.kind = ControlLine::STALL;
++    }
++    return c;
++}
++
++} // namespace usb
+diff --git a/devices/common/usb/usb_devices.h b/devices/common/usb/usb_devices.h
+new file mode 100644
+index 0000000..3696df7
+--- /dev/null
++++ b/devices/common/usb/usb_devices.h
+@@ -0,0 +1,140 @@
++/*
++DingusPPC - The Experimental PowerPC Macintosh emulator
++Copyright (C) 2018-26 The DingusPPC Development Team
++GPL-3.0-or-later, see LICENSE. Part of the Copland patchset, not for upstream.
++*/
++
++/** @file Mass storage (Bulk-Only), boot keyboard, boot mouse and printer. */
++
++#ifndef USB_DEVICES_H
++#define USB_DEVICES_H
++
++#include <devices/common/usb/usb_device.h>
++
++#include <deque>
++#include <fstream>
++#include <memory>
++
++namespace usb {
++
++class MassStorage : public Device {
++public:
++    explicit MassStorage(const std::string& path);
++    bool ok() const { return this->blocks != 0; }
++
++protected:
++    std::vector<uint8_t> device_descriptor() const override;
++    std::vector<uint8_t> config_descriptor() const override;
++    std::string string_descriptor(int index) const override;
++    bool has_endpoint(int ea) const override { return ea == 0x81 || ea == 0x02; }
++    bool class_request(const SetupPacket&, const std::vector<uint8_t>&,
++                       std::vector<uint8_t>&) override;
++    void reset_function() override;
++    void halt_cleared(int ea) override;
++    bool halt_stays(int) const override { return this->phase == Phase::BROKEN; }
++    Handshake data_out(int ep, const uint8_t* data, size_t len) override;
++    Handshake data_in(int ep, std::vector<uint8_t>& data) override;
++
++private:
++    enum class Phase { COMMAND, DATA_IN, DATA_OUT, STATUS, BROKEN };
++    void command(const uint8_t* cbw);
++    void sense(int key, int asc, int ascq);
++    void to_status(uint8_t status) { this->status = status; this->phase = Phase::STATUS; }
++
++    std::fstream file;
++    uint32_t     blocks = 0;
++    Phase        phase = Phase::COMMAND;
++    uint32_t     tag = 0, host_len = 0, moved = 0;
++    uint8_t      status = 0;
++    std::vector<uint8_t> buffer;    // data phase
++    size_t       pos = 0;
++    uint32_t     write_lba = 0;
++    bool         stall_in_after = false;
++    bool         stopped = false;
++    int          sense_key = 0, asc = 0, ascq = 0;
++};
++
++class Hid : public Device {
++public:
++    bool low_speed() const override { return true; }
++    void tick_ms() override;
++
++protected:
++    explicit Hid(bool keyboard) : keyboard(keyboard) {}
++    std::vector<uint8_t> device_descriptor() const override;
++    std::vector<uint8_t> config_descriptor() const override;
++    std::string string_descriptor(int index) const override;
++    bool has_endpoint(int ea) const override { return ea == 0x81; }
++    bool descriptor_for_interface(int type, int index, std::vector<uint8_t>& out) override;
++    bool class_request(const SetupPacket&, const std::vector<uint8_t>&,
++                       std::vector<uint8_t>&) override;
++    void reset_function() override;
++    Handshake data_in(int ep, std::vector<uint8_t>& data) override;
++    void queue(const std::vector<uint8_t>& report);
++
++    bool keyboard;
++    std::deque<std::vector<uint8_t>> reports;
++    std::vector<uint8_t> last;
++    uint8_t protocol = 1;
++    uint8_t idle = 0;              // units of 4 ms, 0 = only on change
++    uint32_t since_ms = 0;
++    uint8_t leds = 0;
++};
++
++class Keyboard : public Hid {
++public:
++    Keyboard() : Hid(true) { this->last.assign(8, 0); }
++    void key(uint8_t usage, bool down); // HID usage; 0xE0..0xE7 are the modifiers
++    uint8_t led_state() const { return this->leds; }
++
++private:
++    uint8_t modifiers = 0;
++    uint8_t keys[6] = {};
++};
++
++class Mouse : public Hid {
++public:
++    Mouse() : Hid(false) { this->last.assign(3, 0); }
++    void move(int dx, int dy, int buttons);
++};
++
++// Printer class 1.1, bidirectional (07/01/02). What arrives on the bulk endpoint is appended to the host
++// file named by the option; the guest never chooses a path. Out of paper or off line: NAK, as printers do.
++class Printer : public Device {
++public:
++    explicit Printer(const std::string& path) : file(path, std::ios::binary | std::ios::app) {}
++    bool ok() const { return this->file.is_open(); }
++    void set_status(uint8_t s) { this->status = s; }
++    void stall() { this->halt(0x01); }
++
++protected:
++    std::vector<uint8_t> device_descriptor() const override;
++    std::vector<uint8_t> config_descriptor() const override;
++    std::string string_descriptor(int index) const override;
++    bool has_endpoint(int ea) const override { return ea == 0x01 || ea == 0x82; }
++    bool class_request(const SetupPacket&, const std::vector<uint8_t>&,
++                       std::vector<uint8_t>&) override;
++    Handshake data_out(int ep, const uint8_t* data, size_t len) override;
++    Handshake data_in(int, std::vector<uint8_t>&) override { return Handshake::NAK; }
++
++private:
++    std::ofstream file;
++    uint8_t status = 0x18;         // bit 5 paper empty, bit 4 selected, bit 3 no error
++};
++
++// "msc:FILE", "kbd", "mouse", "printer:FILE"; nullptr for "none", "" or anything it cannot make
++std::unique_ptr<Device> make_device(const std::string& spec);
++
++// one line of the control file: "plug N SPEC", "unplug N", "key N HH", "keydown N HH",
++// "keyup N HH", "move N dx dy buttons", "status N HH" (a printer's port status), "stall N" (its data pipe)
++struct ControlLine {
++    enum Kind { NONE, PLUG, UNPLUG, KEY, KEYDOWN, KEYUP, MOVE, STATUS, STALL } kind = NONE;
++    int port = 0;              // 0 or 1
++    std::string spec;
++    int a = 0, b = 0, c = 0;
++};
++ControlLine parse_control_line(const std::string& line);
++
++} // namespace usb
++
++#endif // USB_DEVICES_H
