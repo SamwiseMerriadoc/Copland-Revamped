@@ -124,6 +124,8 @@ void ch_tllnub_parser_feed(ch_tllnub_parser *p, const uint8_t *data, size_t n)
             data += n - sizeof p->buf;
             n = sizeof p->buf;
         }
+        if (p->len + n > sizeof p->buf)
+            p->len = 0u; /* what was kept does not leave room either: it was no usable frame */
     }
     memcpy(p->buf + p->len, data, n);
     p->len += n;

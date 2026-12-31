@@ -47,19 +47,21 @@ work=build/wss_r/$machine
 mkdir -p build/wss_r
 (
   # the shared build outputs (build/Release, build/wss_r/*.ppc.o, WSRRunner.pef/.bin) are written by
-  # one run at a time; each machine then works from its own copy of the runner
-  exec 9>build/wss_r/.build.lock
-  flock 9
+  # one run at a time; each machine then works from its own copy of the runner.
+  # set -e does not work in here (the subshell is the left side of "||"), so every step says "|| exit":
+  # a failed build must not leave an older runner to be tested
+  exec 9>build/wss_r/.build.lock || exit
+  flock 9 || exit
   if [ "${WSR_SKIP_BUILD:-}" = 1 ]; then
     [ -x "$WSRSRC" ] && [ -f build/wss_r/WSRRunner.bin ] || {
       echo "$0: WSR_SKIP_BUILD=1 but $WSRSRC or build/wss_r/WSRRunner.bin is missing" >&2; exit 2; }
   else
-    cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release >/dev/null
-    cmake --build build/Release --target wssrsrc elf2pef mkcfmapp >/dev/null
-    bash tests/wss/wsr/build_wsr.sh
+    cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release >/dev/null || exit
+    cmake --build build/Release --target wssrsrc elf2pef mkcfmapp >/dev/null || exit
+    bash tests/wss/wsr/build_wsr.sh || exit
   fi
-  rm -rf "$work"
-  mkdir -p "$work/hh"
+  rm -rf "$work" || exit
+  mkdir -p "$work/hh" || exit
   cp -p build/wss_r/WSRRunner.bin "$work/WSRRunner.bin"
 ) || exit 2
 "$WSRSRC" gen "$work/cases" "${excludes[@]}"

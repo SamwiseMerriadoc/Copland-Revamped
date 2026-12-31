@@ -54,6 +54,11 @@ DISPLAY=:0 ./build/tools/host/copland_play --machine pm7500   # or pmg3dt / pm71
   log. NVRAM/PRAM are seeded from the stress env's golden seeds on first use (only when missing
   or zero-length) and then persist as the guest modifies them; `--fresh` removes image, NVRAM and
   PRAM (re-copy + re-seed), `--ram MB` overrides the RAM bank size.
+- **One session at a time:** per data folder and machine. A second `copland_play` for the same machine
+  says which process has the session (`<machine>.lock`) and ends with status 1, before it copies, empties
+  or removes anything there. Other machines can run beside it.
+- **Golden images:** a `<machine>.img` that is the golden image itself (a symbolic or hard link to it) is
+  neither booted nor written (Rule 15).
 - **Disk check (2026-12-21):** Copland never checks a volume after a hard stop, so before every boot
   `copland_play` runs a read-only classic-HFS consistency check (`libcoplandhost` `hfs_check.c`, the
   same engine as the developer tool `hfscheck <image>`: exit 0 clean, 1 problems, 2 unreadable) on the
@@ -61,7 +66,8 @@ DISPLAY=:0 ./build/tools/host/copland_play --machine pm7500   # or pmg3dt / pm71
   the exit status is 1; `--skip-disk-check` boots anyway, `--fresh` starts over from the golden copy
   (discarding the disk changes and NVRAM/PRAM). File records with a nonzero start-block field (what
   `fsck.hfs` used to flag) are only a note.
-- **Stopping:** Ctrl-C or closing the emulator window ends the session cleanly. Exit status is 0
+- **Stopping:** Ctrl-C, closing the terminal or closing the emulator window ends the session cleanly, and
+  a killed `copland_play` takes its emulator with it. Exit status is 0
   for normal endings and 1 for tool-detected failures (Open Firmware prompt timeout, serial
   error), so scripts can tell them apart.
 - **Evidence captures:** desktop screenshots taken from a play session for the logs go under

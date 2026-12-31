@@ -153,6 +153,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [Build Instructions](development/build-instructions.md) | `make check`, `make check-min`, `make debug` and the toolchains | Current |
 | [Python Code Register](development/Python_Code_Register.md) | Every Python file and its C99/POSIX replacement (ADR-0009) | Current |
 | [ADR-0009: the Remaining Python, Sorted](development/ADR-0009_Remaining_Python_Plan_2026-12-19.md) | The 52 files left, in six groups, with the order of work for the B4 exit gate | Proposal 2026-12-19 |
+| [ADR-0009 Phase 5: the driver checks](development/ADR-0009_Phase5_Driver_Checks_Plan_2026-12-23.md) | What becomes of each check of the six integration harnesses | Plan 2026-12-23 |
 | [B4 68K Toolchain Research Brief](development/B4_68K_Toolchain_Research_Brief.md) | Dedicated 68K assembler and C toolchain | Approved 2026-12-07 (with corrections) |
 | [Host platforms](platforms/host-platforms.md) | Fedora, Debian/Ubuntu and Windows 11: what is verified, prerequisites, limits | Current (2026-12-17) |
 

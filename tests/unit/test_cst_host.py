@@ -353,6 +353,26 @@ class HeldButtonTests(unittest.TestCase):
                      lambda: E.CoplandStressSession.drag_menu(s, 10, 10, 10, 480), lambda: E.CoplandStressSession.menu_select(s, 10, 600)):
             with self.assertRaises(ValueError):
                 call()
+class StressPanelTests(unittest.TestCase):
+    """A stress step whose control panel did not open is not SURVIVED."""
+
+    def test_stress_10_fails_when_the_panel_does_not_open(self):
+        from unittest import mock
+
+        sys.path.insert(0, str(REPO / "tests/b2s_stress_env"))
+        import run_b2s_phase2_stress as phase2
+
+        for opened, want in ((False, "PANEL_NOT_OPENED"), (True, "SURVIVED")):
+            session = mock.MagicMock()
+            session.events, session.fb_faults, session.run_dir = [], [], "run"
+            session.verdict.return_value = ("SURVIVED", [])
+            session.open_sounds_monitors.return_value = opened
+            session.save_report.return_value = "report"
+            with mock.patch.object(phase2, "CoplandStressSession", return_value=session), \
+                    mock.patch.object(phase2, "StressEnvConfig"):
+                result = phase2.run_stress_10_ot_control_panels_storm()
+            step = [s for s in result["steps"] if s["step"] == "Concurrent_Monitors_AppleTalk"][0]
+            self.assertEqual((result["verdict"], step["verdict"]), (want, want))
 
 
 class ParallelEmulatorTests(unittest.TestCase):

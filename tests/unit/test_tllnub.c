@@ -381,8 +381,44 @@ static void test_decode_044d_lengths(void)
     CHECK(ch_tllnub_decode_044d(pay, 4u, &hdr, &exc, &sub) == 0);
 }
 
+/* A marker and no other one for far longer than the buffer, in chunks of every size: feed() must stay
+ * inside its buffer, and a whole frame afterwards is still found. */
+static void test_parser_flood(void)
+{
+    enum { N = 65536 };
+    static uint8_t flood[N + 1];
+    static const uint8_t body[2] = { 'h', 'i' };
+    static uint8_t frame[CH_TLLNUB_FRAME_CAP];
+    ch_tllnub_parser *p = (ch_tllnub_parser *)malloc(sizeof *p);
+    ch_tllnub_event ev[CH_TLLNUB_PARSE_SLOTS];
+    size_t chunk, off, flen = 0;
+    int inside = 1, found = 1;
+    CHECK(p != NULL && ch_tllnub_encode(frame, sizeof frame, 7, 0x0451, body, sizeof body, &flen) == 0);
+    memset(flood, 'A', sizeof flood);
+    flood[0] = CH_TLLNUB_MARKER0;
+    for (chunk = 1; chunk <= N + 1 && inside; chunk += chunk < 20000 ? 1 : 997) {
+        ch_tllnub_parser_init(p);
+        for (off = 0; off < sizeof flood && inside; off += chunk) {
+            size_t n = sizeof flood - off < chunk ? sizeof flood - off : chunk;
+            ch_tllnub_parser_feed(p, flood + off, n);
+            inside = p->len <= sizeof p->buf;
+        }
+        if (inside && (chunk % 1000 == 1 || chunk > 16000)) {
+            size_t got;
+            ch_tllnub_parser_parse(p, ev, CH_TLLNUB_PARSE_SLOTS);
+            ch_tllnub_parser_feed(p, frame, flen);
+            got = ch_tllnub_parser_parse(p, ev, CH_TLLNUB_PARSE_SLOTS);
+            found = found && got == 1 && ev[0].seq == 7;
+        }
+    }
+    CHECK(inside);
+    CHECK(found);
+    free(p);
+}
+
 int main(void)
 {
+    test_parser_flood();
     test_cksum();
     test_encode();
     test_parser_real_frame();

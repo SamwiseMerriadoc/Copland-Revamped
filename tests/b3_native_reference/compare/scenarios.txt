@@ -1,0 +1,882 @@
+# scenarios.txt - the B3 comparison scenarios (plan B3-NATIVE-CMP-01 section 5), read by cmprun at start.
+#
+# A recipe is a list of steps run identically on every machine, one step per line:
+#   open A | B | C      open a path by Finder type-select          key cmd+q       text Words to type
+#   click X Y [how]     drag X1 Y1 X2 Y2     wiggle     wait S     settle MAXS POLLS     shot NAME
+#   use NAME            the steps of a 'define NAME ... end' block
+# A text that must keep a space at its end is written in double quotes.
+# Blocks: 'program KEY Title' (then 'path', 'first', optional 'again'); 'scenario ID' with one or more
+# 'boot NAME', each with steps and optional 'install ASSET | :Folder: [| New name]' and 'extract :path'
+# (read back from the disk after shutdown; the folder may be '*'). Lines starting with # are comments.
+#
+# Type-select names are kept short: on the slower emulators a long name times out part-way and the tail
+# selects a different item. Coordinates are guest pixels on the 640x480 screen; the programs place their
+# dialogs identically on all three machines. The first-launch actions are the ones used for the section 3
+# baseline (recovered from that session's commands): dialogs are answered identically ("B3 Reference",
+# registration "Never", "Don't Save").
+
+# personalize -> registration Never -> new WP doc
+define CW_FIRST
+  text B3 Reference
+  click 488 325
+  settle 90 3
+  click 383 331
+  settle 60 2
+  key ret
+  settle 60 2
+end
+
+define MDP_FIRST
+  click 410 192
+  text B3 Reference
+  wait 2
+  click 489 334 arrow
+  wait 20
+  settle 90 3
+end
+
+# A-01 (first launch) and A-02 (second launch: preferences already written) per program, in this order.
+# Dropped by the owner on 2026-12-02: Glider PRO; the classic control panels After Dark and SoundMaster
+# (and A-07).
+
+program cw ClarisWorks 4.0
+path <HD> | ClarisWorks 4 | ClarisWorks
+first
+  shot launch
+  text B3 Reference
+  click 488 325
+  settle 90 3
+  shot registration
+  click 383 331
+  settle 60 2
+  shot newdoc_dialog
+  key ret
+  settle 60 2
+  text Copland B3 68K reference test.
+  settle 10 1
+  shot typed
+  key cmd+q
+  settle 30 2
+  shot quit_prompt
+  click 243 179
+  settle 30 2
+  shot closed
+again
+  shot launch
+  key ret
+  settle 60 2
+  text Second launch.
+  settle 10 1
+  shot typed
+  key cmd+q
+  settle 30 2
+  shot quit_prompt
+  click 243 179
+  settle 30 2
+  shot closed
+
+program hc HyperCard 2.3
+path <HD> | HyperCard 2 | HyperCard
+first
+  shot launch
+  key cmd+3
+  settle 30 2
+  shot nextcard
+  key cmd+q
+  settle 30 2
+  shot closed
+
+program mdp MacDraw Pro 1.5
+path <HD> | MacDraw Pro F | MacDraw Pro
+# 2026-12-03 (owner): click the Name field before typing (Copland's dialog has no initial caret;
+# see the ledger) and let the splash close by itself instead of clicking it.
+first
+  shot launch
+  use MDP_FIRST
+  shot document
+  click 15 103
+  drag 150 150 300 250
+  settle 20 1
+  shot rectangle
+  key cmd+q
+  settle 30 2
+  shot quit_prompt
+  click 219 219
+  settle 30 2
+  shot closed
+again
+  shot launch
+  click 15 103
+  drag 150 150 300 250
+  settle 20 1
+  shot rectangle
+  key cmd+q
+  settle 30 2
+  shot quit_prompt
+  click 219 219
+  settle 30 2
+  shot closed
+
+program disinf Disinfectant 3.7.1
+path <HD> | Test Programs | Disinfectant | Disinfectant
+first
+  shot launch
+  key cmd+q
+  settle 40 2
+  shot closed
+
+program tt TattleTech 2.84
+path <HD> | Test Programs | Tattle | TattleTech 2
+first
+  shot launch
+  key cmd+q
+  settle 40 2
+  shot closed
+
+program re ResEdit 2.1.3
+path <HD> | Test Programs | ResEdit 2 | ResEdit | ResEdit
+first
+  shot launch
+  click 320 240
+  wait 4
+  shot open_dialog
+  key esc
+  wait 2
+  key cmd+q
+  settle 40 2
+  shot closed
+
+program lem Lemmings 1.5.2
+path <HD> | Test Programs | Lemmings 1 | Lemmings
+first
+  shot launch
+  click 140 350 arrow
+  wait 8
+  shot go
+  click 140 350 arrow
+  wait 10
+  shot level
+  key cmd+q
+  wait 5
+  shot quit_prompt
+  key ret
+  settle 40 2
+  shot closed
+
+# ---------------------------------------- A-03 .. A-10
+# Lemmings clicks use "arrow" (B3 closure pass, 2026-12-07): Copland's plain click is blind and misses
+# under its pointer acceleration; the reference tools always seek the arrow cursor, so "arrow" is a
+# plain click there.
+
+scenario A-03
+boot cw
+extract :ClarisWorks 4.0 Folder:CW Roundtrip
+extract :*:CW Roundtrip
+  open <HD> | ClarisWorks 4 | ClarisWorks
+  use CW_FIRST
+  text Copland B3 round trip ClarisWorks.
+  key cmd+s
+  settle 30 2
+  shot cw_save_dialog
+  text CW Roundtrip
+  key ret
+  settle 30 2
+  key cmd+w
+  settle 30 2
+  key cmd+o
+  settle 30 2
+  shot cw_open_dialog
+  text CW Roundtrip
+  key ret
+  settle 60 2
+  shot cw_reopened
+  key cmd+q
+  settle 30 2
+  shot cw_closed
+boot mdp
+extract :MacDraw Pro Folder:MDP Roundtrip
+extract :*:MDP Roundtrip
+  open <HD> | MacDraw Pro F | MacDraw Pro
+  use MDP_FIRST
+  click 15 103
+  drag 150 150 300 250
+  settle 20 1
+  key cmd+s
+  settle 30 2
+  shot mdp_save_dialog
+  text MDP Roundtrip
+  key ret
+  settle 30 2
+  key cmd+w
+  settle 30 2
+  key cmd+o
+  settle 30 2
+  shot mdp_open_dialog
+  text MDP Roundtrip
+  key ret
+  settle 60 2
+  shot mdp_reopened
+  key cmd+q
+  settle 30 2
+  shot mdp_closed
+boot hc
+extract :HyperCard 2.3:HC Roundtrip
+extract :*:HC Roundtrip
+  open <HD> | HyperCard 2 | HyperCard
+  shot hc_home
+  key cmd+m
+  wait 2
+  key cmd+a
+  text set the userLevel to 5
+  key ret
+  settle 30 2
+  key cmd+a
+  text create stack "HC Roundtrip"
+  key ret
+  settle 30 2
+  key cmd+a
+  text doMenu "New Field"
+  key ret
+  settle 30 2
+  key cmd+a
+  text put "Copland B3 round trip HyperCard" into card field 1
+  key ret
+  settle 30 2
+  key cmd+a
+  text go home
+  key ret
+  settle 30 2
+  key cmd+a
+  text go stack "HC Roundtrip"
+  key ret
+  settle 30 2
+  key cmd+a
+  text put card field 1
+  key ret
+  settle 30 2
+  shot hc_reopened_field
+  key cmd+q
+  settle 30 2
+  shot hc_closed
+
+scenario A-04
+boot tt
+  open <HD> | Test Programs | Tattle | TattleTech 2
+  wait 60
+  shot tt_general
+  click 322 97 down
+  wait 2
+  shot tt_sections
+  click 252 144 up
+  settle 30 1
+  shot tt_cpus
+  key cmd+q
+  settle 30 2
+  shot tt_closed
+
+scenario A-05
+boot bep
+install busprobe | :BusErrProbe:
+extract :BusErrProbe:BusErrProbe Log
+  open <HD> | BusErrProbe | BusErrProbe
+  wait 30
+  shot bep_running
+  settle 60 2
+  shot bep_alert
+  key ret
+  settle 30 2
+  shot bep_after_ok
+
+scenario A-06
+boot re
+install system755 | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | System Copy
+  open <HD> | Test Programs | ResEdit 2 | ResEdit | ResEdit
+  click 320 240
+  wait 4
+  shot re_open_dialog
+  text System Copy
+  key ret
+  settle 60 2
+  shot re_system_types
+  text STR#
+  key ret
+  settle 30 2
+  shot re_str_list
+  key cmd+w
+  key cmd+w
+  settle 20 1
+  key cmd+q
+  settle 30 2
+  shot re_closed
+
+scenario A-08
+boot lem
+  open <HD> | Test Programs | Lemmings 1 | Lemmings
+  click 140 350 arrow
+  wait 8
+  click 140 350 arrow
+  wait 10
+  shot lem_t0
+  wait 15
+  shot lem_t15
+  wait 15
+  shot lem_t30
+  wait 30
+  shot lem_t60
+  key cmd+q
+  wait 5
+  key ret
+  settle 40 2
+  shot lem_closed
+
+scenario A-09
+boot disinf
+  open <HD> | Test Programs | Disinfectant | Disinfectant
+  click 354 264
+  wait 20
+  shot disinf_scanning
+  settle 1200 3
+  shot disinf_result
+  key cmd+q
+  settle 30 2
+  shot disinf_closed
+
+scenario A-10
+boot bep_cw
+install busprobe | :BusErrProbe:
+  open <HD> | BusErrProbe | BusErrProbe
+  wait 30
+  settle 60 2
+  shot bep_alert
+  key ret
+  settle 30 2
+  open <HD> | ClarisWorks 4 | ClarisWorks
+  use CW_FIRST
+  text Works after an unexpected quit.
+  settle 10 1
+  shot cw_typed
+  key cmd+q
+  settle 30 2
+  click 243 179
+  settle 30 2
+  shot cw_closed
+
+# ---- dissection probes (not plan scenarios) -------------------------------------------------------
+# X-LP: LaunchProbe (tests/b3_native_reference/launchprobe/) next to Lemmings, HyperCard and ClarisWorks
+# (comparison defects D6, D3, D2); each copy quits by itself after 10 s and leaves "LaunchProbe Log".
+scenario X-LP
+boot lp
+install launchprobe | :Test Programs:Lemmings 1.5.2:
+install launchprobe | :HyperCard 2.3:
+install launchprobe | :ClarisWorks 4.0 Folder:
+extract :Test Programs:Lemmings 1.5.2:LaunchProbe Log
+extract :HyperCard 2.3:LaunchProbe Log
+extract :ClarisWorks 4.0 Folder:LaunchProbe Log
+  open <HD> | Test Programs | Lemmings 1 | Lau
+  wait 8
+  shot lp_lemmings
+  settle 60 3
+  open <HD> | HyperCard 2 | Lau
+  wait 8
+  shot lp_hypercard
+  settle 60 3
+  open <HD> | ClarisWorks 4 | Lau
+  wait 8
+  shot lp_clarisworks
+  settle 60 3
+  shot lp_end
+
+# X-MN: pull-down menu drawing (FBB-5 menuProc question): hold each menu open for a screenshot and release on
+# its title (no item chosen).
+scenario X-MN
+boot mn_cw
+  open <HD> | ClarisWorks 4 | ClarisWorks
+  use CW_FIRST
+  click 52 9 down
+  wait 2
+  shot mn_cw_file
+  click 52 9 up
+  wait 2
+  click 89 9 down
+  wait 2
+  shot mn_cw_edit
+  click 89 9 up
+  wait 2
+  click 184 9 down
+  wait 2
+  shot mn_cw_font
+  click 184 9 up
+  wait 2
+  click 263 9 down
+  wait 2
+  shot mn_cw_style
+  click 263 9 up
+  wait 2
+  key cmd+q
+  settle 30 2
+  click 243 179
+  settle 30 2
+  shot mn_cw_closed
+boot mn_mdp
+  open <HD> | MacDraw Pro F | MacDraw Pro
+  use MDP_FIRST
+  click 52 9 down
+  wait 2
+  shot mn_mdp_file
+  click 52 9 up
+  wait 2
+  click 236 9 down
+  wait 2
+  shot mn_mdp_arrange
+  click 236 9 up
+  wait 2
+  click 284 9 down
+  wait 2
+  shot mn_mdp_pen
+  click 284 9 up
+  wait 2
+  click 323 9 down
+  wait 2
+  shot mn_mdp_font
+  click 323 9 up
+  wait 2
+  key cmd+q
+  settle 30 2
+  click 219 219
+  settle 30 2
+  shot mn_mdp_closed
+
+# X-MENUS and X-MENUCMD (ADR-0009 exit gate, 2026-12-23): the menu checks of the GUI audit (run_b2s_gui_menu_app_audit.py), on the
+# Copland machines. X-MENUS holds each of the eight menu-bar menus open once in one session ("stage" is the
+# menu named for the current stage). X-MENUCMD chooses one command per fresh boot: About, AppleTalk,
+# Chooser, Show Clipboard, Show Balloons, then Get Info (of Copland HD, selected at start) and Find.
+# D11E4 refuses Find with a Stop alert ("Find is disabled ... in DR1"), so that picture must show one
+# (a shot whose name holds "expected_stop").
+# The verdict fails on task halts, unhandled-exception messages and Stop alerts. An assert message alone
+# does not fail it (it is listed under "notable"): read those in result.json. Look at the pictures too:
+# nothing checks that a menu or window really came up.
+scenario X-MENUS
+boot menus
+  click 22 10 down
+  wait 2
+  shot menu_apple
+  click 22 10 up
+  wait 2
+  click 54 10 down
+  wait 2
+  shot menu_file
+  click 54 10 up
+  wait 2
+  click 90 10 down
+  wait 2
+  shot menu_edit
+  click 90 10 up
+  wait 2
+  click 128 10 down
+  wait 2
+  shot menu_view
+  click 128 10 up
+  wait 2
+  click 190 10 down
+  wait 2
+  shot menu_stage
+  click 190 10 up
+  wait 2
+  click 550 10 down
+  wait 2
+  shot menu_keyboard
+  click 550 10 up
+  wait 2
+  click 584 10 down
+  wait 2
+  shot menu_help
+  click 584 10 up
+  wait 2
+  click 618 10 down
+  wait 2
+  shot menu_switcher
+  click 618 10 up
+  wait 2
+
+scenario X-MENUCMD
+boot about
+  drag 22 10 22 30
+  wait 10
+  settle 30 2
+  shot cmd_about
+boot appletalk
+  drag 22 10 22 62
+  wait 10
+  settle 30 2
+  shot cmd_appletalk
+boot chooser
+  drag 22 10 22 82
+  wait 10
+  settle 30 2
+  shot cmd_chooser
+boot clipboard
+  drag 90 10 90 134
+  wait 10
+  settle 30 2
+  shot cmd_clipboard
+boot balloons
+  drag 584 10 584 30
+  wait 10
+  settle 30 2
+  shot cmd_balloons
+boot getinfo
+  key cmd+i
+  wait 10
+  settle 30 2
+  shot cmd_getinfo
+boot find
+  key cmd+f
+  wait 10
+  settle 30 2
+  shot cmd_find_expected_stop
+
+# X-PDD: the PDDMaker GX desktop printer opened from the desktop by type-select, as the GUI audit
+# (run_b2s_gui_menu_app_audit.py) does (the launch probe cannot: a desktop printer is not a program). Look at the picture.
+scenario X-PDD
+boot pdd
+  text pdd
+  key cmd+o
+  wait 14
+  settle 40 2
+  shot pdd_open
+
+# X-GP: GestaltProbe (tests/b3_native_reference/gestaltprobe/) -- every Gestalt selector's value (D12); quits
+# by itself after 10 s and leaves "GestaltProbe Log".
+scenario X-GP
+boot gp
+install gestaltprobe | :BusErrProbe:
+extract :BusErrProbe:GestaltProbe Log
+  open <HD> | BusErrProbe | Gest
+  wait 10
+  shot gp_window
+  settle 60 3
+  shot gp_end
+
+# X-HCQ: what the Finder shows after HyperCard quits (FBB-5 follow-up: blank menu bar, area under HyperCard's
+# window not repainted) -- later, after a desktop click, after a Finder-window click, and with a menu pulled down.
+scenario X-HCQ
+boot hcq
+  open <HD> | HyperCard 2 | HyperCard
+  shot hcq_launch
+  key cmd+3
+  settle 30 2
+  key cmd+q
+  settle 30 2
+  shot hcq_q0
+  wait 30
+  shot hcq_q30
+  click 400 420
+  settle 20 2
+  shot hcq_desk
+  click 200 34
+  settle 20 2
+  shot hcq_win
+  click 52 9 down
+  wait 2
+  shot hcq_menu
+  click 52 9 up
+  settle 20 2
+  shot hcq_end
+
+# X-HCQ2: the same without Cmd-3 (launch, then quit at once), as in run 20261205_022946, where the Finder was
+# fully redrawn after HyperCard quit.
+scenario X-HCQ2
+boot hcq2
+  open <HD> | HyperCard 2 | HyperCard
+  shot hcq2_launch
+  key cmd+q
+  settle 30 2
+  shot hcq2_q0
+  click 400 420
+  settle 20 2
+  shot hcq2_desk
+
+# X-HCQ3: how long the Finder takes to repaint after HyperCard quits (a screenshot every 2 s for 40 s).
+scenario X-HCQ3
+boot hcq3
+  open <HD> | HyperCard 2 | HyperCard
+  key cmd+3
+  settle 30 2
+  key cmd+q
+  wait 2
+  shot hcq3_t02
+  wait 2
+  shot hcq3_t04
+  wait 2
+  shot hcq3_t06
+  wait 2
+  shot hcq3_t08
+  wait 2
+  shot hcq3_t10
+  wait 2
+  shot hcq3_t12
+  wait 2
+  shot hcq3_t14
+  wait 2
+  shot hcq3_t16
+  wait 2
+  shot hcq3_t18
+  wait 2
+  shot hcq3_t20
+  wait 2
+  shot hcq3_t22
+  wait 2
+  shot hcq3_t24
+  wait 2
+  shot hcq3_t26
+  wait 2
+  shot hcq3_t28
+  wait 2
+  shot hcq3_t30
+  wait 2
+  shot hcq3_t32
+  wait 2
+  shot hcq3_t34
+  wait 2
+  shot hcq3_t36
+  wait 2
+  shot hcq3_t38
+  wait 2
+  shot hcq3_t40
+
+# X-KLAT: input latency in HyperCard (the X-HCQ3 trace showed each key reaching WaitNextEvent ~10 s late):
+# Cmd-3 (next card), Cmd-1 (first card), then a click on the Home stack's next-card arrow, each followed by a
+# screenshot every second for 14 s; the first frame that shows the new card dates the event's delivery.
+scenario X-KLAT
+boot klat
+  open <HD> | HyperCard 2 | HyperCard
+  settle 40 3
+  shot klat_base
+  key cmd+3
+  wait 1
+  shot klat_a01
+  wait 1
+  shot klat_a02
+  wait 1
+  shot klat_a03
+  wait 1
+  shot klat_a04
+  wait 1
+  shot klat_a05
+  wait 1
+  shot klat_a06
+  wait 1
+  shot klat_a07
+  wait 1
+  shot klat_a08
+  wait 1
+  shot klat_a09
+  wait 1
+  shot klat_a10
+  wait 1
+  shot klat_a11
+  wait 1
+  shot klat_a12
+  wait 1
+  shot klat_a13
+  wait 1
+  shot klat_a14
+  key cmd+1
+  wait 1
+  shot klat_b01
+  wait 1
+  shot klat_b02
+  wait 1
+  shot klat_b03
+  wait 1
+  shot klat_b04
+  wait 1
+  shot klat_b05
+  wait 1
+  shot klat_b06
+  wait 1
+  shot klat_b07
+  wait 1
+  shot klat_b08
+  wait 1
+  shot klat_b09
+  wait 1
+  shot klat_b10
+  wait 1
+  shot klat_b11
+  wait 1
+  shot klat_b12
+  wait 1
+  shot klat_b13
+  wait 1
+  shot klat_b14
+  click 555 386
+  wait 1
+  shot klat_c01
+  wait 1
+  shot klat_c02
+  wait 1
+  shot klat_c03
+  wait 1
+  shot klat_c04
+  wait 1
+  shot klat_c05
+  wait 1
+  shot klat_c06
+  wait 1
+  shot klat_c07
+  wait 1
+  shot klat_c08
+  wait 1
+  shot klat_c09
+  wait 1
+  shot klat_c10
+  wait 1
+  shot klat_c11
+  wait 1
+  shot klat_c12
+  wait 1
+  shot klat_c13
+  wait 1
+  shot klat_c14
+  key cmd+q
+  settle 40 2
+  shot klat_end
+
+# X-LEMM: Lemmings' title screen with clicks that do not depend on locating the cursor (A-08's closed-loop
+# seek fails on Lemmings' own cursor and clicks wherever the cursor was left) -- does "Let's Go" start Level 1?
+# The first click waits 45 s: on Copland the title screen is up before Lemmings finishes starting, and its
+# start-up FlushEvents(everyEvent) discarded a click sent at 20 s in some runs (2026-12-06, run 20261206_152147).
+# Clicks use the arrow-shape seek ("arrow"): the open-loop "home" click landed anywhere from the screen centre
+# to "New Level" (whose level-code dialog, DITL 2001, was first misread as a copy check).
+scenario X-LEMM
+boot lemm
+  open <HD> | Test Programs | Lemmings 1 | Lemmings
+  wait 45
+  shot lemm_a
+  click 140 350 arrow
+  wait 8
+  shot lemm_b
+  click 140 350 arrow
+  wait 10
+  shot lemm_c
+  click 320 240 arrow
+  wait 15
+  shot lemm_d
+  wait 30
+  shot lemm_e
+  key cmd+q
+  wait 5
+  key ret
+  settle 40 2
+  shot lemm_closed
+
+# X-TP: the truncate-and-rewrite candidate -- GestaltProbe built with _SetEOF(0) before each log rewrite
+# (_Open, _SetEOF(0), _Write from start, _Close, _FlushVol); the log read back after shutdown.
+scenario X-TP
+boot tp
+install truncprobe | :BusErrProbe:
+extract :BusErrProbe:GestaltProbe Log
+  open <HD> | BusErrProbe | Gest
+  wait 10
+  shot tp_window
+  settle 60 3
+  shot tp_end
+
+# X-RSV: a program's re-save of an existing document (truncate-and-rewrite data-loss candidate): ClarisWorks saves
+# a long text as "CW Resave", replaces it with a short one and saves the same document again (Cmd-S, no dialog).
+scenario X-RSV
+boot rsv
+extract :ClarisWorks 4.0 Folder:CW Resave
+extract :*:CW Resave
+  open <HD> | ClarisWorks 4 | ClarisWorks
+  use CW_FIRST
+  text "First save. Copland B3 re-save probe, long version of the text. First save. Copland B3 re-save probe, long version of the text. First save. Copland B3 re-save probe, long version of the text. "
+  key cmd+s
+  settle 30 2
+  shot rsv_save_dialog
+  text CW Resave
+  key ret
+  settle 30 2
+  shot rsv_saved1
+  key cmd+a
+  text Second save, short.
+  key cmd+s
+  settle 30 2
+  shot rsv_saved2
+  key cmd+q
+  settle 30 2
+  shot rsv_closed
+
+# X-RE2: ResEdit opening a resource file WITHOUT fonts (A-06 control). BusErrProbe is installed next to ResEdit
+# as "Probe Copy" (resource types CODE, SIZE, ...; no FOND/NFNT/sfnt). If ResEdit's type window shows its type
+# names here but not for the 7.5.5 "System Copy" (A-06), the missing text comes from the fonts registered when
+# a file with FONDs is opened (FontObjects FORegisterFontsInFile), not from ResEdit's file access.
+scenario X-RE2
+boot re2
+install busprobe | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | Probe Copy
+  open <HD> | Test Programs | ResEdit 2 | ResEdit | ResEdit
+  click 320 240
+  wait 4
+  shot re2_open_dialog
+  text Probe
+  key ret
+  settle 60 2
+  shot re2_types
+  key cmd+w
+  settle 20 1
+  key cmd+q
+  settle 30 2
+  shot re2_closed
+
+# X-TS: the Open dialog's type-select candidate. In ClarisWorks' Open dialog (its folder holds "HTML Primer", the
+# only item starting with H), type "H" three times: at once, after Tab, and after a click in the list's empty
+# area. 7.5.5 selects "HTML Primer" (Open enabled) on the first key; a key that works only after Tab or a click
+# points at keyboard focus, not at the type-select code.
+scenario X-TS
+boot ts
+  open <HD> | ClarisWorks 4 | ClarisWorks
+  use CW_FIRST
+  key cmd+o
+  settle 30 2
+  shot ts_dialog
+  text H
+  wait 3
+  shot ts_h_initial
+  key tab
+  wait 2
+  shot ts_tab
+  text H
+  wait 3
+  shot ts_h_after_tab
+  click 200 310
+  wait 2
+  shot ts_clicked
+  text H
+  wait 3
+  shot ts_h_after_click
+  key esc
+  settle 30 2
+  key cmd+q
+  settle 30 2
+  shot ts_closed
+
+# X-MDPC: MacDraw Pro's personalise dialog answered with Cancel (B3 closure pass, 2026-12-07). On 2026-12-03
+# Cancel pressed through a button focus (Space) crashed 'dPro' (run 20261203_162019); the classic dialog
+# focus fix has since removed button focus, so Cancel is clicked. Then MacDraw is launched again and
+# personalised normally, to show the system is still usable. Cancel uses the arrow-shape seek like MDP_FIRST's OK
+# (2026-12-08): on pmg3dt the frame-difference seek lost the cursor over the dialog's blue Claris panel twice
+# (runs 20261208_111524, 20261208_112619) and the open-loop click brought the Finder forward instead.
+scenario X-MDPC
+boot mdpc
+  open <HD> | MacDraw Pro F | MacDraw Pro
+  shot mdpc_dialog
+  click 323 334 arrow@200,334
+  settle 30 2
+  shot mdpc_cancelled
+  open <HD> | MacDraw Pro F | MacDraw Pro
+  use MDP_FIRST
+  shot mdpc_document
+  key cmd+q
+  settle 30 2
+  shot mdpc_closed

@@ -1,0 +1,134 @@
+/* test_cmpverdict.c — CTest: the comparison harness's scenario parser and verdict rules (cmpscen.c,
+ * cmpverdict.c). Asset-free. */
+#include <coplandhost/cmpscen.h>
+#include <coplandhost/cmpverdict.h>
+
+#include <stdio.h>
+#include <string.h>
+
+static int failures;
+
+static void check(int ok, const char *what, int line)
+{
+    if (!ok) {
+        fprintf(stderr, "FAIL line %d: %s\n", line, what);
+        failures++;
+    }
+}
+#define CHECK(x) check((x) != 0, #x, __LINE__)
+
+/* a shot's answer is written in its name: alert_* has the Stop alert, gone_* is missing, bad_* unreadable */
+static int shot(void *user, const char *file)
+{
+    (void)user;
+    return strncmp(file, "alert", 5) == 0 ? 1 : strncmp(file, "gone", 4) == 0 ? -1
+                                             : strncmp(file, "bad", 3) == 0   ? -2
+                                                                              : 0;
+}
+
+static void verdict(const char *key, const char *machine, const char *entry, ch_cmp_result want,
+                    const char *reasons, int line)
+{
+    char err[128];
+    cj_value *v = cj_parse(entry, strlen(entry), err, sizeof err);
+    ch_cmp_verdict got;
+    ch_buf why;
+    check(v != NULL, "the entry parses", line);
+    ch_buf_init(&why);
+    check(ch_cmp_program_verdict(key, v, machine, shot, NULL, &got) == 0, "no unreadable shot", line);
+    ch_cmp_reasons(&got, &why);
+    ch_buf_u8(&why, 0);
+    check(got.result == want, ch_cmp_result_names[got.result], line);
+    check(strcmp((const char *)why.p, reasons) == 0, (const char *)why.p, line);
+    ch_cmp_verdict_free(&got);
+    ch_buf_free(&why);
+    cj_free(v);
+}
+
+#define BOOT "{\"step\":\"boot\",\"booted\":true}"
+#define ENTRY(steps) "{\"completed\":true,\"steps\":[" steps "]}"
+
+static void test_verdict(void)
+{
+    char err[128];
+    ch_cmp_verdict got;
+    cj_value *v;
+    verdict("cw", "copland_pm7500", ENTRY(BOOT ",{\"step\":\"cw:shot:a\"}"), CH_CMP_PASS, "", __LINE__);
+    verdict("cw", "refppc", ENTRY("{\"step\":\"boot\"}"), CH_CMP_PASS, "", __LINE__);
+    verdict("cw", "copland_pm7500", ENTRY("{\"step\":\"boot\",\"booted\":false}"), CH_CMP_INVALID,
+            "no successful boot recorded", __LINE__);
+    verdict("cw", "ref68k", "{\"completed\":false,\"steps\":[],\"error\":\"x\"}", CH_CMP_INVALID,
+            "did not complete: x", __LINE__);
+    verdict("cw", "ref68k", "{}", CH_CMP_INVALID, "did not complete: no error recorded", __LINE__);
+    verdict("cw", "copland_pm7500",
+            ENTRY(BOOT ",{\"step\":\"cw:key:a\",\"task_halts\":2,\"notable\":[{\"msg\":\"Unhandled x\","
+                       "\"count\":3},{\"msg\":\"Assert\",\"count\":9}]},{\"step\":\"alert:shot:a\"},"
+                       "{\"step\":\"gone:shot:b\"}"),
+            CH_CMP_FAIL,
+            "2 task halts; 3 unhandled-exception nub messages; Stop alert on ['alert_a.png']; "
+            "screenshots missing: ['gone_b.png']",
+            __LINE__);
+    /* BusErrProbe is meant to crash */
+    /* a Stop alert the recipe expects: it passes with the alert and fails without it */
+    verdict("find", "copland_pm7500", ENTRY(BOOT ",{\"step\":\"alert:shot:expected_stop\"}"), CH_CMP_PASS, "", __LINE__);
+    verdict("find", "copland_pm7500", ENTRY(BOOT ",{\"step\":\"ok:shot:expected_stop\"}"), CH_CMP_FAIL,
+            "expected Stop alert missing on ok_expected_stop.png", __LINE__);
+    verdict("bep", "refppc", ENTRY("{\"step\":\"alert:shot:a\",\"task_halts\":1}"), CH_CMP_PASS, "",
+            __LINE__);
+    verdict("bep_cw", "refppc", ENTRY("{\"step\":\"ok:shot:a\"}"), CH_CMP_FAIL,
+            "expected crash alert never appeared", __LINE__);
+    verdict("bep", "refppc", ENTRY("{\"step\":\"gone:shot:a\"}"), CH_CMP_INVALID,
+            "screenshots missing: ['gone_a.png']", __LINE__);
+
+    v = cj_parse(ENTRY("{\"step\":\"bad:shot:a\"}"), strlen(ENTRY("{\"step\":\"bad:shot:a\"}")), err,
+                 sizeof err);
+    CHECK(ch_cmp_program_verdict("cw", v, "refppc", shot, NULL, &got) == -1);
+    ch_cmp_verdict_free(&got);
+    cj_free(v);
+}
+
+static int parse(ch_cmp_scen *s, const char *text)
+{
+    char err[128];
+    return ch_cmp_scen_parse(s, text, strlen(text), err, sizeof err);
+}
+
+static void test_scenarios(void)
+{
+    static const char *const bad[] = {
+        "scenario A\nboot b\n  clik 1 2\n", "scenario A\nboot b\n  click 1\n", "boot b\n",
+        "scenario A\nboot b\n  use NONE\n", "program p T\nfirst\n  wait 1\n", "  wait 1\n",
+    };
+    ch_cmp_scen s;
+    size_t i;
+    CHECK(parse(&s, "# c\r\ndefine D\n  wait 3\nend\nprogram p The Program\npath <HD> | A B | p\nfirst\n"
+                    "  use D\n  text \"x \"\nscenario A-05\nboot b\n  install asset | :F: | N\n"
+                    "  extract :x y\n  click 1 2 arrow@3,4\n  drag 1 2 3 4\n  settle 9 2\n") == 0);
+    CHECK(s.nprog == 1 && s.nboot == 1);
+    if (s.nprog == 1 && s.nboot == 1) {
+        const ch_cmp_program *p = ch_cmp_program_find(&s, "p");
+        const ch_cmp_boot *b = &s.boot[0];
+        CHECK(p && strcmp(p->title, "The Program") == 0 && p->open.nparts == 3);
+        CHECK(p && strcmp(p->open.part[1], "A B") == 0);
+        CHECK(p && p->first.n == 2 && p->again.n == 2 && p->first.s[0].n[0] == 3);
+        CHECK(p && strcmp(p->first.s[1].part[0], "x ") == 0);
+        CHECK(b->ninstall == 1 && strcmp(b->install[0].new_name, "N") == 0 && b->nextract == 1);
+        CHECK(b->steps.n == 3 && strcmp(b->steps.s[0].part[0], "arrow@3,4") == 0 && b->steps.s[1].n[3] == 4);
+    }
+    CHECK(ch_cmp_has_scenario(&s, "A-05"));
+    CHECK(!ch_cmp_has_scenario(&s, "A-04"));
+    CHECK(!ch_cmp_program_find(&s, "q"));
+    ch_cmp_scen_free(&s);
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        check(parse(&s, bad[i]) == -1, bad[i], __LINE__);
+        ch_cmp_scen_free(&s);
+    }
+}
+
+int main(void)
+{
+    test_verdict();
+    test_scenarios();
+    printf("%s\n", failures ? "FAILED" : "OK");
+    return failures != 0;
+}

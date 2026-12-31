@@ -108,10 +108,28 @@ void ch_cst_classify(const ch_cst_event *ev, size_t n, ch_cst_ev_class *out, ch_
 int ch_cst_parse_result(const char *line, int *stage, ch_cst_result *result, const char **detail,
                         size_t *detail_len)
 {
-    static const char kHead[] = "[CST] CST-";
-    if (!starts(line, kHead))
+    char suite[4];
+    if (!starts(line, "[CST] CST-"))
         return 0;
-    const char *p = line + sizeof kHead - 1;
+    return ch_cst_parse_suite_result(line, suite, stage, result, detail, detail_len);
+}
+
+int ch_cst_parse_suite_result(const char *line, char suite[4], int *stage, ch_cst_result *result,
+                              const char **detail, size_t *detail_len)
+{
+    int i;
+    if (!starts(line, "[CST] "))
+        return 0;
+    const char *p = line + 6;
+    for (i = 0; i < 3; i++) {
+        if (!(p[i] >= 'A' && p[i] <= 'Z'))
+            return 0;
+        suite[i] = p[i];
+    }
+    suite[3] = 0;
+    if (p[3] != '-')
+        return 0;
+    p += 4;
     if (!(p[0] >= '0' && p[0] <= '9' && p[1] >= '0' && p[1] <= '9'))
         return 0;
     int n = (p[0] - '0') * 10 + (p[1] - '0');
@@ -150,37 +168,50 @@ int ch_cst_parse_result(const char *line, int *stage, ch_cst_result *result, con
     return 1;
 }
 
+void ch_cst_set_result(ch_cst_results *res, int stage, ch_cst_result result, const char *detail, size_t detail_len)
+{
+    static const char kNotInPlan[] = "not in plan"; /* cst_runtime.c */
+    res->r[stage] = result;
+    res->not_in_plan[stage] = result == CH_CST_SKIP && detail_len >= sizeof kNotInPlan - 1 &&
+                              memcmp(detail, kNotInPlan, sizeof kNotInPlan - 1) == 0;
+}
+
 int ch_cst_record(ch_cst_results *res, const char *line)
 {
     int stage;
     ch_cst_result r;
-    if (!ch_cst_parse_result(line, &stage, &r, NULL, NULL))
+    const char *detail;
+    size_t len;
+    if (!ch_cst_parse_result(line, &stage, &r, &detail, &len))
         return 0;
-    res->r[stage] = r;
+    ch_cst_set_result(res, stage, r, detail, len);
     return 1;
 }
 
 void ch_cst_verdict_compute(ch_cst_results *res, int suite_end, int skip_firmware, const int *plan, size_t plan_len,
                             size_t unexpected, int alert_check_pass, ch_cst_verdict *v)
 {
+    int other = res->suite[0] != 0, executed = 0;
     memset(v, 0, sizeof *v);
     /* revised CST-15 (2026-12-01): part (ii) is completed by the host alert check */
-    if (res->r[15] != CH_CST_NONE && res->r[15] != CH_CST_SKIP && alert_check_pass != 1) {
+    if (!other && res->r[15] != CH_CST_NONE && res->r[15] != CH_CST_SKIP && alert_check_pass != 1) {
         res->r[15] = CH_CST_FAIL;
         v->cst15_alert_failed = 1;
     }
-    for (int k = 1; k <= CH_CST_STAGES; k++) {
+    for (int k = 1; k < CH_CST_NUMBERS; k++) {
         int expected;
-        if (k <= 2) {
+        if (!other && k <= 2) {
             expected = !skip_firmware;
         } else if (!plan || plan_len == 0) {
-            expected = 1; /* `not args.only`: an empty plan means every stage, as in the reference */
+            /* `not args.only`: an empty plan means every stage, as in the reference */
+            expected = k <= (other ? res->declared : CH_CST_STAGES);
         } else {
             expected = 0;
             for (size_t i = 0; i < plan_len; i++)
                 expected |= plan[i] == k;
         }
-        if (expected && res->r[k] == CH_CST_NONE) {
+        executed += expected && (res->r[k] == CH_CST_PASS || res->r[k] == CH_CST_FAIL);
+        if (expected && (res->r[k] == CH_CST_NONE || (res->r[k] == CH_CST_SKIP && res->not_in_plan[k]))) {
             v->missing[k] = 1;
             v->n_missing++;
         }
@@ -191,5 +222,6 @@ void ch_cst_verdict_compute(ch_cst_results *res, int suite_end, int skip_firmwar
             v->n_failed++;
         }
     }
-    v->pass = suite_end && v->n_missing == 0 && v->n_failed == 0 && unexpected == 0;
+    v->pass = suite_end && v->n_missing == 0 && v->n_failed == 0 && unexpected == 0 && executed > 0;
+    v->executed = (size_t)executed;
 }

@@ -12,6 +12,7 @@
  */
 #include "coplandhost/buf.h"
 #include "coplandhost/hfs_check.h"
+#include "coplandhost/volcheck.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -243,6 +244,55 @@ static void expect(const char *name, vol_t *v, const char *code)
     ch_hfs_check_free(&r);
 }
 
+/* a second, different fault on top of the free count: a broken leaf link */
+static void v_second_fault(vol_t *v)
+{
+    ch_wr32(v->img + v->leafB + 4, 0);
+}
+
+/* volcheck.c: the post-run disk against its source image. The planted fault is in the disk only, then in
+ * both (an old problem), then old and grown. */
+static void after_run(void)
+{
+    vol_t src, disk;
+    ch_hfs_check a, b;
+    ch_vol_check c;
+    ch_hfs_msg m = { "bitmap-count", "The volume header says 91 free blocks, but the bitmap shows 90." };
+    ch_hfs_msg later = { "bitmap-count", "The volume header says 41 free blocks, but the bitmap shows 40." };
+    ch_hfs_msg grown = { "bitmap-count", "The volume header says 42 free blocks, but the bitmap shows 40." };
+    char k1[280], k2[280];
+    ch_vol_problem_key(&m, k1, sizeof k1);
+    ch_vol_problem_key(&later, k2, sizeof k2);
+    CHECK(strcmp(k1, k2) == 0);
+    ch_vol_problem_key(&grown, k2, sizeof k2);
+    CHECK(strcmp(k1, k2) != 0);
+
+    build(&src);
+    build(&disk);
+    ch_wr16(disk.img + disk.mdb + 34, 50);
+    CHECK(ch_hfs_check_mem(src.img, IMG, &a) == 0 && ch_hfs_check_mem(disk.img, IMG, &b) == 0);
+    ch_vol_compare(&a, &b, &c);
+    CHECK(!c.ok && c.source_problems == 0 && c.n_new == 1 && c.n_lines == 1 && strstr(c.lines[0], "bitmap-count"));
+    ch_vol_compare(&b, &b, &c);
+    CHECK(c.ok && c.source_problems == 1 && c.disk_problems == 1 && c.n_new == 0);
+    ch_vol_compare(&b, &a, &c); /* a problem that went away is not new damage */
+    CHECK(c.ok);
+    ch_hfs_check_free(&a);
+    CHECK(ch_hfs_check_mem(disk.img, IMG, &a) == 0); /* source: the old fault */
+    ch_hfs_check_free(&b);
+    v_second_fault(&disk);
+    CHECK(ch_hfs_check_mem(disk.img, IMG, &b) == 0);
+    ch_vol_compare(&a, &b, &c);
+    CHECK(!c.ok && c.n_new >= 1);
+    ch_hfs_check_free(&a);
+    ch_hfs_check_free(&b);
+    free(src.img);
+    free(disk.img);
+
+    ch_vol_check_images("no-such-image", "no-such-image", &c);
+    CHECK(!c.ok && strstr(c.error, "source image"));
+}
+
 static void synthetic(void)
 {
     vol_t v;
@@ -387,6 +437,7 @@ int main(int argc, char **argv)
 {
     ch_set_progname("test_hfs_check");
     synthetic();
+    after_run();
     goldens(argc, argv);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

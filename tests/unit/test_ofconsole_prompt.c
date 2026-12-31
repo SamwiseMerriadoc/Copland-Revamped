@@ -48,8 +48,9 @@ static void need(int cond, const char *what)
     }
 }
 
-static void noop_error(const char *msg)
+static void noop_error(void *user, const char *msg)
 {
+    (void)user;
     (void)msg;
 }
 
