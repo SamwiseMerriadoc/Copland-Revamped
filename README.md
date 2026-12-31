@@ -1,4 +1,9 @@
-<h1 align="center">Copland OS — Reverse Engineering, Emulation &amp; Restoration</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="documentation/images/title-dark.svg">
+    <img src="documentation/images/title-light.svg" alt="Copland OS — Reverse Engineering, Emulation &amp; Restoration" width="800">
+  </picture>
+</h1>
 
 <p align="center">
   <img src="documentation/images/smooth-modern-mac.png" alt="The project's icon: a Macintosh drawn in a few colored lines, with an apple and a mouse" width="180">
