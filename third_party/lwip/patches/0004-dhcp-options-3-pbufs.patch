@@ -1,0 +1,42 @@
+lwIP 2.2.1 patch 0004: dhcp_parse_reply reads out of bounds when options span three or more pbufs
+Upstream: bug #68779, commit 73b45e2, 2026-11-04.  Security relevant: yes (remote out-of-bounds read).
+File: src/core/ipv4/dhcp.c, function dhcp_parse_reply().
+Wrong: after an option, the loop moves to the next pbuf only once (offset -= q->len; q = q->next). If the
+  option reached beyond the end of that next pbuf as well (an option whose bytes cover a whole short middle
+  pbuf), offset is still >= q->len in the new pbuf and options[offset] is read outside it.
+Repair: skip pbufs in a loop while offset >= q->len, reducing offset and offset_max for each; when the chain
+  ends (q == NULL) or no bytes are left (offset >= offset_max) return ERR_BUF.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/dhcp.c
++++ b/src/core/ipv4/dhcp.c
+@@ -1694,16 +1694,22 @@
+       }
+     }
+     if (offset >= q->len) {
+-      offset = (u16_t)(offset - q->len);
+-      offset_max = (u16_t)(offset_max - q->len);
+-      if (offset < offset_max) {
++      /* The next option may start beyond more than one following pbuf (3 or more pbufs):
++       * skip every pbuf that lies completely before it. */
++      while ((q != NULL) && (offset >= q->len)) {
++        if (offset_max < q->len) {
++          /* fewer bytes left than this pbuf holds: the option runs past the end of the message */
++          return ERR_BUF;
++        }
++        offset = (u16_t)(offset - q->len);
++        offset_max = (u16_t)(offset_max - q->len);
+         q = q->next;
+-        LWIP_DHCP_INPUT_ERROR("next pbuf was null", q != NULL, return ERR_VAL;);
+-        options = (u8_t *)q->payload;
+-      } else {
++      }
++      if ((q == NULL) || (offset >= offset_max)) {
+         /* We've run out of bytes, probably no end marker. Don't proceed. */
+         return ERR_BUF;
+       }
++      options = (u8_t *)q->payload;
+     }
+   }
+   /* is this an overloaded message? */

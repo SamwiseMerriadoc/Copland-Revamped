@@ -1,0 +1,46 @@
+lwIP 2.2.1 patch 0006: out-of-order segment past the right window edge is queued untrimmed
+Upstream: bugs #68925 and #68900, commit 3b94c1a, 2026-11-16.  Security relevant: yes (assertion /
+  receive-window underflow, remotely triggerable).
+File: src/core/tcp_in.c, function tcp_receive(), the branch "incoming segment is out-of-sequence".
+Wrong: only the "append at the end of the queue" case trimmed a segment to the window. A segment that
+  starts inside the window but ends beyond rcv_nxt + rcv_wnd was queued whole in every other case (empty
+  queue, in front, in the middle). When the gap was filled later, rcv_wnd -= TCP_TCPLEN(cseg) wrapped
+  (or the assertion "ooseq tcplen > rcv_wnd" fired).
+Repair: before queuing, room = rcv_nxt + rcv_wnd - seqno (minus 1 if the segment carries a SYN); if the
+  segment's data is at least that long, a FIN is cleared (it would lie beyond the window); data longer
+  than room is cut (inseg.len = room, pbuf_realloc); tcplen is recomputed.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/tcp_in.c
++++ b/src/core/tcp_in.c
+@@ -1666,6 +1666,29 @@
+         /* We get here if the incoming segment is out-of-sequence. */
+ 
+ #if TCP_QUEUE_OOSEQ
++        {
++          /* The segment starts inside the window (checked above) but may end beyond its right edge:
++           * trim it before it is queued, whatever place in the queue it takes. */
++          u32_t room = pcb->rcv_nxt + pcb->rcv_wnd - seqno;
++          if (TCPH_FLAGS(inseg.tcphdr) & TCP_SYN) {
++            room -= 1; /* the SYN takes the first sequence number */
++          }
++          if (inseg.len >= room) {
++            if (TCPH_FLAGS(inseg.tcphdr) & TCP_FIN) {
++              /* the FIN would lie beyond the window */
++              TCPH_FLAGS_SET(inseg.tcphdr, TCPH_FLAGS(inseg.tcphdr) & ~(unsigned int)TCP_FIN);
++            }
++            if (inseg.len > room) {
++              LWIP_DEBUGF(TCP_INPUT_DEBUG,
++                          ("tcp_receive: out-of-order segment overran receive window "
++                           "seqno %"U32_F" len %"U16_F" right edge %"U32_F"\n",
++                           seqno, inseg.len, pcb->rcv_nxt + pcb->rcv_wnd));
++              inseg.len = (u16_t)room;
++              pbuf_realloc(inseg.p, inseg.len);
++            }
++            tcplen = TCP_TCPLEN(&inseg);
++          }
++        }
+         /* We queue the segment on the ->ooseq queue. */
+         if (pcb->ooseq == NULL) {
+           pcb->ooseq = tcp_seg_copy(&inseg);

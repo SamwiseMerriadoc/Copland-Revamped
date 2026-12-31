@@ -1,0 +1,38 @@
+lwIP 2.2.1 patch 0005: SYN_RCVD completes the handshake with a sequence number outside the window
+Upstream: bug #68927, commit 6a3a944, 2026-11-16.  Security relevant: yes (spoofed handshake completion).
+File: src/core/tcp_in.c, function tcp_process(), case SYN_RCVD, branch "flags & TCP_ACK".
+Wrong: only the acknowledgement number was checked. An ACK whose sequence number lies anywhere (outside
+  [rcv_nxt, rcv_nxt + rcv_wnd)) but whose ackno is right moved the connection to ESTABLISHED.
+Repair (RFC 793 "segment acceptability", checked before the ackno test):
+  rcv_wnd == 0: the segment is dropped (return ERR_OK, nothing is processed);
+  segment not acceptable (its first and last sequence number are both outside the window):
+  tcp_ack_now(pcb) and return ERR_OK.
+  Choice made from the description: with rcv_wnd == 0 everything is dropped, even an empty ACK at rcv_nxt
+  that RFC 793 would accept; rcv_wnd is TCP_WND in SYN_RCVD, so this does not happen in practice.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/tcp_in.c
++++ b/src/core/tcp_in.c
+@@ -937,6 +937,21 @@
+           tcp_rexmit(pcb);
+         }
+       } else if (flags & TCP_ACK) {
++        /* the segment must be acceptable (inside the receive window) before it can complete the handshake */
++        if (pcb->rcv_wnd == 0) {
++          /* no window: nothing can be accepted */
++          return ERR_OK;
++        } else {
++          u32_t wnd_last = pcb->rcv_nxt + pcb->rcv_wnd - 1;
++          int acceptable = TCP_SEQ_BETWEEN(seqno, pcb->rcv_nxt, wnd_last);
++          if ((tcplen != 0) && !acceptable) {
++            acceptable = TCP_SEQ_BETWEEN(seqno + tcplen - 1, pcb->rcv_nxt, wnd_last);
++          }
++          if (!acceptable) {
++            tcp_ack_now(pcb);
++            return ERR_OK;
++          }
++        }
+         /* expected ACK number? */
+         if (TCP_SEQ_BETWEEN(ackno, pcb->lastack + 1, pcb->snd_nxt)) {
+           pcb->state = ESTABLISHED;

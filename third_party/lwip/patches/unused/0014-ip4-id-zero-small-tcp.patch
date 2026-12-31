@@ -1,0 +1,45 @@
+NOT APPLIED (moved to patches/unused/, the build only reads patches/NNNN-*.patch): decision 2026-12-23 after review.
+  Reason: RFC 6864 section 4 allows a constant identification only for ATOMIC datagrams (DF=1, MF=0, offset 0).
+  This patch sends ID 0 without DF. Setting DF would be unsafe here: we have no path-MTU discovery (no ICMP
+  "fragmentation needed" handling to shrink the segment size), so a DF packet that meets a smaller link MTU
+  would be dropped for good. Without DF a router may fragment, and fragments of different datagrams with ID 0
+  could be reassembled into one. What we lose by not applying it: nothing functional, only the value of the
+  IP identification field (the normal counter is used instead); the idle-scan hardening is not wanted at this price.
+  The number 0014 stays unused so numbers of the other patches do not change; its test is in
+  tests/net/lwip_host/patch_tests/unused/ and is not run by patch-check.
+---- original header follows ----
+lwIP 2.2.1 patch 0014: IP identification 0 for small TCP packets (against idle scans)
+Upstream: no bug number; commit 13d7ac3, 2026-05-12.  Security relevant: privacy / scan resistance.
+File: src/core/ipv4/ip4.c, function ip4_output_if_opt_src().
+Wrong: every outgoing packet takes the next value of one global counter (ip_id). A remote host can watch
+  the counter through any reply of ours and use us as the "zombie" of an idle scan.
+Repair (the description says only "IP ID 0 for small TCP packets"; the exact limit and the DF question are my
+  choice, see below): a TCP packet whose whole IP length is at most 576 bytes (the size every host must
+  accept) gets identification 0 and does NOT advance the counter. Larger TCP packets and all other
+  protocols are unchanged. IP_FRAG/IP_REASSEMBLY are off in our configuration, so we never fragment; the
+  DF bit is not set by this patch (it would also need the inline checksum changed): a router that
+  fragments a <= 576 byte packet anyway would produce fragments with ID 0 -- practically never.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/ip4.c
++++ b/src/core/ipv4/ip4.c
+@@ -972,11 +972,16 @@
+     chk_sum += iphdr->_len;
+ #endif /* CHECKSUM_GEN_IP_INLINE */
+     IPH_OFFSET_SET(iphdr, 0);
+-    IPH_ID_SET(iphdr, lwip_htons(ip_id));
++    if ((proto == IP_PROTO_TCP) && (p->tot_len <= 576)) {
++      /* small TCP packet: identification 0, the shared counter stays untouched (idle-scan resistance) */
++      IPH_ID_SET(iphdr, 0);
++    } else {
++      IPH_ID_SET(iphdr, lwip_htons(ip_id));
++      ++ip_id;
++    }
+ #if CHECKSUM_GEN_IP_INLINE
+     chk_sum += iphdr->_id;
+ #endif /* CHECKSUM_GEN_IP_INLINE */
+-    ++ip_id;
+ 
+     if (src == NULL) {
+       ip4_addr_copy(iphdr->src, *IP4_ADDR_ANY4);

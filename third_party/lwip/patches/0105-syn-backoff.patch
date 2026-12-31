@@ -1,0 +1,34 @@
+lwIP 2.2.1 patch 0105: the retransmission timeout of a SYN doubles (RFC 6298 5.5, RFC 1122 4.2.3.1)
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: no (behaviour on lossy or
+  busy networks; 6 SYNs in 18 s are also what a SYN flood from us would look like).
+Basis: RFC 6298 section 5.5: when the retransmission timer expires the host sets RTO <- RTO * 2 ("back off the
+  timer"); lwIP's initial RTO is 3 s (LWIP_TCP_RTO_TIME, RFC 6298 section 2.1/5.7 allow it). RFC 1122 section
+  4.2.3.1 requires exponential back-off, and section 4.2.3.5 that an active open keeps trying for at least
+  3 minutes before giving up.
+Files: src/core/tcp.c, function tcp_slowtmr().
+Measured first (tests/net/lwip_host/patch_tests/t0105_syn_backoff.c, virtual clock, unpatched 2.2.1):
+  SYNs at 0, 2.75, 5.75, 8.75, 11.75, 14.75, 17.75 s, error callback at 18.25 s. So the conformance observation
+  (a SYN every 3 s) is right: tcp_slowtmr() doubles the timeout only "unless we are trying to connect
+  (SYN_SENT)", and TCP_SYNMAXRTX is 6, so the attempt is abandoned after 18 s.
+Repair: the SYN_SENT exemption is removed: the timeout after the n-th retransmission is 3 s * 2^n (the existing
+  tcp_backoff table, 7 doublings at most), the same formula as for data. With TCP_SYNMAXRTX 6 the SYNs go at
+  0, 3, 9, 21, 45, 93, 189 s and the error callback runs at about 189 s, which meets RFC 1122's 3 minutes.
+  A SYN|ACK that finally arrives sets the timeout from the measured round trip as before (tcp_in.c, SYN_SENT).
+Written from RFC 6298 / RFC 1122 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/tcp.c
++++ b/src/core/tcp.c
+@@ -1310,9 +1310,9 @@
+              still execute the backoff calculations below, as this means we somehow
+              failed to send segment. */
+           if ((tcp_rexmit_rto_prepare(pcb) == ERR_OK) || ((pcb->unacked == NULL) && (pcb->unsent != NULL))) {
+-            /* Double retransmission time-out unless we are trying to
+-             * connect to somebody (i.e., we are in SYN_SENT). */
+-            if (pcb->state != SYN_SENT) {
++            /* Double the retransmission time-out (RFC 6298 5.5), also in SYN_SENT: RFC 1122 4.2.3.1
++             * wants the same back-off for the SYN, and 4.2.3.5 at least 3 minutes of trying. */
++            {
+               u8_t backoff_idx = LWIP_MIN(pcb->nrtx, sizeof(tcp_backoff) - 1);
+               int calc_rto = ((pcb->sa >> 3) + pcb->sv) << tcp_backoff[backoff_idx];
+               pcb->rto = (s16_t)LWIP_MIN(calc_rto, 0x7FFF);

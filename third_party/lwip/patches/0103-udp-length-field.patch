@@ -1,0 +1,51 @@
+lwIP 2.2.1 patch 0103: the UDP length field is honoured (RFC 768)
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: yes (parsing differences, data smuggling).
+Basis: RFC 768 (fields): the length field is the length in octets of the datagram including header and data, so
+  its minimum is eight; the checksum is computed over the pseudo header, the UDP header and the data of that
+  datagram. Nothing past the length field belongs to the datagram.
+Files: src/core/udp.c, function udp_input().
+Wrong: lwIP 2.2.1 never reads udphdr->len for plain UDP. The checksum is computed over everything the IP layer
+  delivered (p->tot_len) with that as the pseudo-header length, and the application is handed all of it.
+  So (1) a datagram whose length field is 0..7 or larger than the IP payload is accepted if its checksum
+  happens to cover the whole IP payload, (2) a datagram followed by bytes beyond its length field
+  (Ethernet/IP padding that IP did not trim, a second payload hidden behind the datagram) fails the checksum
+  of a correct sender (the sender summed only UDP-length bytes) or, with checksum 0 (allowed for IPv4),
+  hands the trailing bytes to the program as data.
+Repair: at the top of udp_input, for plain UDP (UDP-Lite, if ever built, uses the field as checksum coverage
+  and is left alone): length field < 8 or > p->tot_len: dropped (udp.lenerr, udp.drop); length field <
+  p->tot_len: pbuf_realloc() cuts the chain to the length field, so checksum, pseudo header and the data
+  handed to the program all use the UDP length only.
+Written from RFC 768 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/udp.c
++++ b/src/core/udp.c
+@@ -246,6 +246,28 @@
+ 
+   udphdr = (struct udp_hdr *)p->payload;
+ 
++#if LWIP_UDPLITE
++  if (ip_current_header_proto() != IP_PROTO_UDPLITE)
++#endif /* LWIP_UDPLITE */
++  {
++    /* RFC 768: the length field counts header + data. Smaller than the header, or larger than what the
++       IP layer delivered: drop. Smaller than what was delivered: the rest is not part of the datagram
++       (padding, trailer): cut it, so neither the checksum nor the application sees it. */
++    u16_t udplen = lwip_ntohs(udphdr->len);
++    if ((udplen < UDP_HLEN) || (udplen > p->tot_len)) {
++      LWIP_DEBUGF(UDP_DEBUG,
++                  ("udp_input: bad UDP length field %"U16_F" (IP payload %"U16_F") discarded\n", udplen, p->tot_len));
++      UDP_STATS_INC(udp.lenerr);
++      UDP_STATS_INC(udp.drop);
++      MIB2_STATS_INC(mib2.udpinerrors);
++      pbuf_free(p);
++      goto end;
++    }
++    if (udplen < p->tot_len) {
++      pbuf_realloc(p, udplen);
++    }
++  }
++
+   /* is broadcast packet ? */
+   broadcast = ip_addr_isbroadcast(ip_current_dest_addr(), ip_current_netif());
+ 

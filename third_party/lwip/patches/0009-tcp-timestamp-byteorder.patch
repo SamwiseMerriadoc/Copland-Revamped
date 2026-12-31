@@ -1,0 +1,39 @@
+lwIP 2.2.1 patch 0009: TCP timestamp option read byte-reversed on big-endian machines
+Upstream: no bug number; commit 41a3609, 2025-08-03.  Security relevant: no (wrong echo value).
+File: src/core/tcp_in.c, function tcp_parseopt(), case LWIP_TCP_OPT_TS (compiled only with
+  LWIP_TCP_TIMESTAMPS=1; our lwipopts.h has 0, so this patch has no effect in the current configuration).
+Wrong: tsval was built with the first byte as the LEAST significant byte and then converted with
+  lwip_ntohl(). That is right on little-endian hosts only; on big-endian machines (our PowerPC) ntohl()
+  does nothing and ts_recent holds the bytes reversed, so the echoed timestamp is wrong.
+Repair: build tsval with the first byte most significant (it is already host order) and store it without
+  lwip_ntohl(), in both places (SYN and later segments).
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/tcp_in.c
++++ b/src/core/tcp_in.c
+@@ -2036,17 +2036,18 @@
+             return;
+           }
+           /* TCP timestamp option with valid length */
+-          tsval = tcp_get_next_optbyte();
+-          tsval |= (tcp_get_next_optbyte() << 8);
+-          tsval |= (tcp_get_next_optbyte() << 16);
+-          tsval |= (tcp_get_next_optbyte() << 24);
++          /* network byte order on the wire: first byte is the most significant one */
++          tsval = ((u32_t)tcp_get_next_optbyte() << 24);
++          tsval |= ((u32_t)tcp_get_next_optbyte() << 16);
++          tsval |= ((u32_t)tcp_get_next_optbyte() << 8);
++          tsval |= (u32_t)tcp_get_next_optbyte();
+           if (flags & TCP_SYN) {
+-            pcb->ts_recent = lwip_ntohl(tsval);
++            pcb->ts_recent = tsval;
+             /* Enable sending timestamps in every segment now that we know
+                the remote host supports it. */
+             tcp_set_flags(pcb, TF_TIMESTAMP);
+           } else if (TCP_SEQ_BETWEEN(pcb->ts_lastacksent, seqno, seqno + tcplen)) {
+-            pcb->ts_recent = lwip_ntohl(tsval);
++            pcb->ts_recent = tsval;
+           }
+           /* Advance to next option (6 bytes already read) */
+           tcp_optidx += LWIP_TCP_OPT_LEN_TS - 6;

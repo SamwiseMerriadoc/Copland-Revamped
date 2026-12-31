@@ -1,0 +1,92 @@
+lwIP 2.2.1 patch 0106: with IP_OPTIONS_ALLOWED=1, source-routed packets (LSRR/SSRR) are dropped
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: yes (source routing is a spoofing
+  and filter-bypass tool).
+Basis: RFC 7126 (BCP 186, "Recommendations on Filtering of IPv4 Packets Containing IPv4 Options") recommends
+  dropping packets with the Loose Source Route (type 131 = 0x83) and Strict Source Route (type 137 = 0x89)
+  options (see also RFC 6274 on their security problems). RFC 791 section 3.1 defines the option format
+  (end of list 0, no-operation 1, other options type/length/data). DEVIATION, stated on purpose: RFC 1122
+  section 3.2.1.8 asks a host to be able to act as the final destination of a source-routed datagram; the
+  owner's decision for Copland is to refuse it.
+Files: src/core/ipv4/ip4.c (new static ip4_options_refused(), one call in ip4_input()).
+What lwIP 2.2.1 does: IP_OPTIONS_ALLOWED=0 drops every packet whose header is longer than 20 bytes.
+  IP_OPTIONS_ALLOWED=1 (upstream default) does not parse the options at all: they are skipped by using the
+  header length, a source-routed packet addressed to us is delivered like any other, and no option
+  is ever looked at. The project wants: harmless options are skipped, source routing is refused.
+Repair: with IP_OPTIONS_ALLOWED != 0, a packet with a header longer than 20 bytes has its option list walked
+  after the "for us" decision; it is dropped (ip.opterr, ip.drop, mib2 ipInHdrErrors, no ICMP) if it carries
+  option 0x83 or 0x89, or if the list is malformed (length byte missing, length < 2, length past the end of
+  the header). EOL ends the walk, NOP is skipped, Record Route / Timestamp / Router Alert / security etc. pass.
+  With IP_OPTIONS_ALLOWED=0 the code is not compiled. The lwipopts.h of the project sets it to 1 with this patch.
+Written from RFC 791 / RFC 7126 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/ipv4/ip4.c
++++ b/src/core/ipv4/ip4.c
+@@ -442,6 +442,48 @@
+   return 0;
+ }
+ 
++#if IP_OPTIONS_ALLOWED
++/**
++ * Walk the options of an IP header (RFC 791 section 3.1: end of list 0, no-operation 1, others type/length/data).
++ * @return 1 if the packet must be dropped: it carries loose (0x83) or strict (0x89) source routing
++ *         (RFC 7126 recommends dropping them; a deliberate deviation from RFC 1122 section 3.2.1.8, which
++ *         asks a host to accept them as final destination - owner decision),
++ *         or the list is malformed (length byte missing, below 2 or past the header), so that nothing after
++ *         that point can be trusted not to be a source route. 0 if the options are harmless.
++ */
++static int
++ip4_options_refused(const struct ip_hdr *iphdr, u16_t iphdr_hlen)
++{
++  const u8_t *opt = (const u8_t *)iphdr + IP_HLEN;
++  u16_t end = (u16_t)(iphdr_hlen - IP_HLEN);
++  u16_t i = 0;
++
++  while (i < end) {
++    u8_t type = opt[i];
++    u8_t olen;
++    if (type == 0) {        /* end of option list: the rest is padding */
++      return 0;
++    }
++    if (type == 1) {        /* no-operation */
++      i++;
++      continue;
++    }
++    if ((u16_t)(i + 1) >= end) {
++      return 1;             /* no length byte */
++    }
++    olen = opt[i + 1];
++    if ((olen < 2) || ((u16_t)(i + olen) > end)) {
++      return 1;             /* impossible length */
++    }
++    if ((type == 0x83) || (type == 0x89)) {
++      return 1;             /* LSRR / SSRR */
++    }
++    i = (u16_t)(i + olen);
++  }
++  return 0;
++}
++#endif /* IP_OPTIONS_ALLOWED */
++
+ /**
+  * This function is called by the network interface device driver when
+  * an IP packet is received. The function does the basic checks of the
+@@ -720,6 +762,18 @@
+   }
+ #endif /* IP_OPTIONS_ALLOWED == 0 */
+ 
++#if IP_OPTIONS_ALLOWED
++  /* options are skipped, but source routing is never honoured and a malformed option list is not guessed at */
++  if ((iphdr_hlen > IP_HLEN) && ip4_options_refused(iphdr, iphdr_hlen)) {
++    LWIP_DEBUGF(IP_DEBUG | LWIP_DBG_LEVEL_SERIOUS, ("IP packet dropped: source route or malformed IP options.\n"));
++    pbuf_free(p);
++    IP_STATS_INC(ip.opterr);
++    IP_STATS_INC(ip.drop);
++    MIB2_STATS_INC(mib2.ipinhdrerrors);
++    return ERR_OK;
++  }
++#endif /* IP_OPTIONS_ALLOWED */
++
+   /* send to upper layers */
+   LWIP_DEBUGF(IP_DEBUG, ("ip4_input: \n"));
+   ip4_debug_print(p);

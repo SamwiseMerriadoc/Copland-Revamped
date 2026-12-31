@@ -1,0 +1,90 @@
+lwIP 2.2.1 patch 0107: reset for an unacceptable ACK in SYN-SENT / SYN-RECEIVED is <SEQ=SEG.ACK><CTL=RST> (no ACK flag)
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: no (conformance, interoperability
+  with scanners and middleboxes that read the reset's flags). Pcb-state counterpart of 0104.
+Basis: RFC 9293 section 3.10.7.3 (RFC 793 pages 36 and 66). SYN-SENT: "If the ACK bit is set ... If SEG.ACK =< ISS, or
+  SEG.ACK > SND.NXT, send a reset <SEQ=SEG.ACK><CTL=RST>". SYN-RECEIVED (first check of the ACK field): "If the segment
+  acknowledgment is not acceptable, form a reset segment, <SEQ=SEG.ACK><CTL=RST>". Neither carries an ACK flag.
+Files: src/core/tcp_in.c (tcp_process: SYN_SENT and SYN_RCVD), src/core/tcp_out.c (new tcp_rst_badack),
+  src/include/lwip/priv/tcp_priv.h. Needs 0104 (uses its tcp_rst_common with the flags argument).
+Wrong: lwIP 2.2.1 answers with tcp_rst(pcb, SEG.ACK, SEG.SEQ+SEG.LEN): RST|ACK, and an ACK number the peer never asked for.
+Repair: new tcp_rst_badack(pcb, seg_ackno, ...) sends RST alone, SEQ = SEG.ACK, ack field 0. Used for exactly these two
+  sends; tcp_rst() keeps its signature and its RST|ACK.
+Not changed, on purpose (they stay tcp_rst, RST|ACK): tcp_abort / tcp_close with unread data (our own reset of a
+  synchronized connection: RFC 9293 3.10.7.1 says <SEQ=SND.NXT> and RFC 793 allows the ACK), and TIME-WAIT with a SYN in the
+  window (tcp_timewait_input; RFC 9293 3.10.7.4 / RFC 5961 4.2 want a reset or challenge ACK for an in-window SYN, not the
+  bad-ACK rule; RFC 1337 keeps TIME-WAIT quiet otherwise). The SYN_RCVD out-of-window ACK stays a plain ACK (0005, RFC 793 p.69).
+Doubt: in SYN-SENT lwIP sends the reset for ANY ACK that is not a SYN|ACK with the right number, also for an ACK whose number is
+  acceptable but that has no SYN (RFC: drop it). Only the flags are changed here; the retransmit-SYN behaviour that follows is untouched.
+Written from RFC 793 / RFC 9293 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/tcp_in.c
++++ b/src/core/tcp_in.c
+@@ -918,9 +918,10 @@
+       }
+       /* received ACK? possibly a half-open connection */
+       else if (flags & TCP_ACK) {
+-        /* send a RST to bring the other side in a non-synchronized state. */
+-        tcp_rst(pcb, ackno, seqno + tcplen, ip_current_dest_addr(),
+-                ip_current_src_addr(), tcphdr->dest, tcphdr->src);
++        /* send a RST to bring the other side in a non-synchronized state.
++           RFC 9293 3.10.7.3 (SYN-SENT): <SEQ=SEG.ACK><CTL=RST>, no ACK flag. */
++        tcp_rst_badack(pcb, ackno, ip_current_dest_addr(),
++                       ip_current_src_addr(), tcphdr->dest, tcphdr->src);
+         /* Resend SYN immediately (don't wait for rto timeout) to establish
+           connection faster, but do not send more SYNs than we otherwise would
+           have, or we might get caught in a loop on loopback interfaces. */
+@@ -998,9 +999,9 @@
+             pcb->state = CLOSE_WAIT;
+           }
+         } else {
+-          /* incorrect ACK number, send RST */
+-          tcp_rst(pcb, ackno, seqno + tcplen, ip_current_dest_addr(),
+-                  ip_current_src_addr(), tcphdr->dest, tcphdr->src);
++          /* incorrect ACK number, send RST: RFC 9293 3.10.7.3 (SYN-RECEIVED): <SEQ=SEG.ACK><CTL=RST>, no ACK flag */
++          tcp_rst_badack(pcb, ackno, ip_current_dest_addr(),
++                         ip_current_src_addr(), tcphdr->dest, tcphdr->src);
+         }
+       }
+       break;
+--- a/src/core/tcp_out.c
++++ b/src/core/tcp_out.c
+@@ -2113,6 +2113,26 @@
+ }
+ 
+ /**
++ * Reset for a segment that arrived on an existing, not yet synchronized connection (SYN-SENT, SYN-RECEIVED) with an
++ * unacceptable acknowledgment number. RFC 9293 section 3.10.7.3 (RFC 793 pages 66 and 36): <SEQ=SEG.ACK><CTL=RST>,
++ * i.e. no ACK flag and acknowledgment field 0 (tcp_rst() would send RST|ACK).
++ *
++ * @param pcb TCP pcb of the connection
++ * @param seg_ackno SEG.ACK of the received segment (host order)
++ * @param local_ip, remote_ip, local_port, remote_port as for tcp_rst()
++ */
++void
++tcp_rst_badack(const struct tcp_pcb *pcb, u32_t seg_ackno,
++               const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
++               u16_t local_port, u16_t remote_port)
++{
++  struct pbuf *p = tcp_rst_common(pcb, seg_ackno, 0, local_ip, remote_ip, local_port, remote_port, TCP_RST);
++  if (p != NULL) {
++    tcp_output_control_segment(pcb, p, local_ip, remote_ip);
++  }
++}
++
++/**
+  * Send an ACK without data.
+  *
+  * @param pcb Protocol control block for the TCP connection to send the ACK
+--- a/src/include/lwip/priv/tcp_priv.h
++++ b/src/include/lwip/priv/tcp_priv.h
+@@ -470,6 +470,9 @@
+ void tcp_rst_reply_netif(struct netif *netif, u8_t seg_has_ack, u32_t seg_ackno, u32_t seg_end,
+                          const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
+                          u16_t local_port, u16_t remote_port);
++void tcp_rst_badack(const struct tcp_pcb *pcb, u32_t seg_ackno,
++                    const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
++                    u16_t local_port, u16_t remote_port);
+ 
+ u32_t tcp_next_iss(struct tcp_pcb *pcb);
+ 

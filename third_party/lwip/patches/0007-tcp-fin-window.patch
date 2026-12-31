@@ -1,0 +1,28 @@
+lwIP 2.2.1 patch 0007: FIN taken from the out-of-order queue overflows a full receive window
+Upstream: bug #68416 (labelled denial of service upstream), commit 777e6d4, 2026-11-17.
+  Security relevant: yes.
+File: src/core/tcp_in.c, function tcp_receive(), in-sequence branch, loop that removes ooseq segments
+  covered by the incoming segment.
+Wrong: the FIN of a covered ooseq segment was copied onto the incoming segment (tcplen + 1) even when the
+  incoming segment already filled the whole receive window (tcplen == rcv_wnd). Then rcv_wnd -= tcplen
+  wrapped around (assertion "tcplen > rcv_wnd", or a huge window).
+Repair: the FIN is only copied when tcplen < rcv_wnd. Upstream's text is "if (tcplen >= pcb->rcv_wnd) break"
+  before the FIN copy; a break there would leave the covered segment queued and then trim the incoming
+  data, so this patch puts the same test into the FIN condition instead: the covered segment is still freed
+  (its data is in the incoming segment), only its FIN, which lies beyond the window, is not taken; the
+  peer sends it again when the window opens. Chosen as the smaller change in behaviour.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/tcp_in.c
++++ b/src/core/tcp_in.c
+@@ -1530,7 +1530,8 @@
+               struct tcp_seg *tmp;
+               /* inseg cannot have FIN here (already processed above) */
+               if ((TCPH_FLAGS(next->tcphdr) & TCP_FIN) != 0 &&
+-                  (TCPH_FLAGS(inseg.tcphdr) & TCP_SYN) == 0) {
++                  (TCPH_FLAGS(inseg.tcphdr) & TCP_SYN) == 0 &&
++                  tcplen < pcb->rcv_wnd) { /* the FIN needs one more sequence number inside the window */
+                 TCPH_SET_FLAG(inseg.tcphdr, TCP_FIN);
+                 tcplen = TCP_TCPLEN(&inseg);
+               }

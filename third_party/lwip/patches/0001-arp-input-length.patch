@@ -1,0 +1,31 @@
+lwIP 2.2.1 patch 0001: etharp_input reads the ARP header without a length check
+Upstream: no bug number; commit dc08cf7, 2026-11-26.  Security relevant: yes (remote out-of-bounds read).
+File: src/core/ipv4/etharp.c, function etharp_input().
+Wrong: ethernet_input() hands every frame with ethertype ARP to etharp_input() as long as the
+  Ethernet header fits. etharp_input() then reads hwtype, hwlen, protolen, proto and (later) the
+  addresses of struct etharp_hdr (28 bytes) from p->payload. A 15-byte frame (14 Ethernet + 1) makes
+  it read up to 27 bytes beyond the buffer.
+Repair: first thing after the netif check: if p->len < SIZEOF_ETHARP_HDR, count it (etharp.lenerr and
+  etharp.drop), free the pbuf and return.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/etharp.c
++++ b/src/core/ipv4/etharp.c
+@@ -650,6 +650,16 @@
+ 
+   LWIP_ERROR("netif != NULL", (netif != NULL), return;);
+ 
++  /* the whole ARP header must be in the first pbuf before any field of it is read */
++  if (p->len < SIZEOF_ETHARP_HDR) {
++    LWIP_DEBUGF(ETHARP_DEBUG | LWIP_DBG_TRACE | LWIP_DBG_LEVEL_WARNING,
++                ("etharp_input: packet dropped, too short (%"U16_F"/%"U16_F")\n", p->len, (u16_t)SIZEOF_ETHARP_HDR));
++    ETHARP_STATS_INC(etharp.lenerr);
++    ETHARP_STATS_INC(etharp.drop);
++    pbuf_free(p);
++    return;
++  }
++
+   hdr = (struct etharp_hdr *)p->payload;
+ 
+   /* RFC 826 "Packet Reception": */

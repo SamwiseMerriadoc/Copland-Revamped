@@ -1,0 +1,22 @@
+lwIP 2.2.1 patch 0011: dhcp_start leaves dhcp->flags uninitialised after mem_malloc
+Upstream: no bug number; commit 4599f55, 2025-08-03.  Security relevant: no.
+File: src/core/ipv4/dhcp.c, function dhcp_start().
+Wrong: memory from mem_malloc() is not cleared; flags holds whatever was in the heap. In 2.2.1 the memset
+  that follows hides this, but patch 0012 keeps the flags across that memset and would then read garbage.
+Repair: dhcp->flags = 0 right after a successful mem_malloc().
+Order: this patch comes BEFORE 0012 on purpose (upstream's dates are the other way round); applying 0012 alone
+  would be wrong.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/dhcp.c
++++ b/src/core/ipv4/dhcp.c
+@@ -832,6 +832,8 @@
+       LWIP_DEBUGF(DHCP_DEBUG | LWIP_DBG_TRACE, ("dhcp_start(): could not allocate dhcp\n"));
+       return ERR_MEM;
+     }
++    /* mem_malloc() does not clear the memory: no flag may be set by accident */
++    dhcp->flags = 0;
+ 
+     /* store this dhcp client in the netif */
+     netif_set_client_data(netif, LWIP_NETIF_CLIENT_DATA_INDEX_DHCP, dhcp);

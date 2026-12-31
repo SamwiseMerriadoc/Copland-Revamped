@@ -1,0 +1,30 @@
+lwIP 2.2.1 patch 0003: ip4_input reads IP header fields of a packet shorter than an IP header
+Upstream: no bug number; commit d5523bb, 2026-11-26.  Security relevant: yes (remote out-of-bounds read).
+File: src/core/ipv4/ip4.c, function ip4_input().
+Wrong: IPH_V() is read first, and IPH_LEN() (bytes 2-3) right after, before anything checks that the
+  first pbuf holds IP_HLEN bytes. A 1 or 2 byte "packet" reads past its buffer.
+Repair: at the very start, if p->len < IP_HLEN: free the pbuf, count ip.lenerr and ip.drop, return ERR_OK.
+  (Upstream's commit used IP6_STATS_INC in this place, a typo; this patch uses IP_STATS_INC, as asked.)
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/ip4.c
++++ b/src/core/ipv4/ip4.c
+@@ -475,6 +475,17 @@
+   IP_STATS_INC(ip.recv);
+   MIB2_STATS_INC(mib2.ipinreceives);
+ 
++  /* the first pbuf must hold a whole IP header before any field of it is read */
++  if (p->len < IP_HLEN) {
++    LWIP_DEBUGF(IP_DEBUG | LWIP_DBG_LEVEL_SERIOUS,
++                ("ip4_input: first pbuf (len %"U16_F") is shorter than an IP header, IP packet dropped.\n", p->len));
++    pbuf_free(p);
++    IP_STATS_INC(ip.lenerr);
++    IP_STATS_INC(ip.drop);
++    MIB2_STATS_INC(mib2.ipindiscards);
++    return ERR_OK;
++  }
++
+   /* identify the IP header */
+   iphdr = (struct ip_hdr *)p->payload;
+   if (IPH_V(iphdr) != 4) {

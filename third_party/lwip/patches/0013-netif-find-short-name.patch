@@ -1,0 +1,23 @@
+lwIP 2.2.1 patch 0013: netif_find reads past the end of a short name
+Upstream: bug #68661, commit e83337d, 2026-11-01.  Security relevant: no (needs a caller-supplied short name).
+File: src/core/netif.c, function netif_find().
+Wrong: the name is "xxN" (two letters and the number); name[2] is read with atoi() without knowing that the
+  string has at least 3 characters. A 0 or 1 character string is read past its terminating NUL.
+Repair: return NULL if any of name[0], name[1], name[2] is NUL (names under 3 characters cannot match).
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/netif.c
++++ b/src/core/netif.c
+@@ -1763,6 +1763,11 @@
+     return NULL;
+   }
+ 
++  /* a name is two characters and a number: shorter strings must not be read beyond their NUL */
++  if ((name[0] == '\0') || (name[1] == '\0') || (name[2] == '\0')) {
++    return NULL;
++  }
++
+   num = (u8_t)atoi(&name[2]);
+   if (!num && (name[2] != '0')) {
+     /* this means atoi has failed */

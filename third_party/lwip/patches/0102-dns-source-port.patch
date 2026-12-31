@@ -1,0 +1,43 @@
+lwIP 2.2.1 patch 0102: DNS answer must come from the server's port 53 and arrive on the question's own source port
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: yes (off-path answer forgery).
+Basis: RFC 5452 section 9.1 / 9.2: a resolver accepts an answer only if its source address AND source port are
+  the destination address and port of the question, its destination address and port are the source
+  address and port of the question, and the query ID and question section match; the random source port
+  and the random ID are what make blind forgery hard (RFC 5452 sections 4 and 7).
+Files: src/core/dns.c, function dns_recv().
+What lwIP 2.2.1 already does with LWIP_DNS_SECURE=7 (our lwipopts.h): random query ID per query, unique among
+  outstanding queries (dns_create_txid), the ID compared on receipt; one random source port 1024..65535 per
+  request (dns_alloc_random_port, the pcb is freed when the request ends); one outstanding request per name;
+  the server ADDRESS of the answer compared with the server asked (dns_recv, "RFC 5452" comment); the question
+  name, type and class compared. These options do their job and are enabled; nothing was added for them.
+Wrong (two gaps left): (1) the source PORT of the answer is never looked at (LWIP_UNUSED_ARG(port)): an
+  answer from port 1234 of the right server is accepted. (2) The pcb argument is never looked at either: every
+  request has its own source port and pcb, but dns_recv() matches an answer to a request by query ID alone,
+  so an answer sent to the source port of request A with the query ID of request B is accepted for B. The
+  attacker then has to guess only the 16-bit ID, not ID plus port.
+Repair: for ordinary DNS (not mDNS, which answers from port 5353 to the group) the answer is ignored unless
+  its source port is DNS_SERVER_PORT, and (with LWIP_DNS_SECURE_RAND_SRC_PORT) unless it arrived on the pcb
+  of its own request (dns_pcbs[entry->pcb_idx]).
+Written from RFC 5452 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/dns.c
++++ b/src/core/dns.c
+@@ -1240,6 +1240,17 @@
+           if (!ip_addr_eq(addr, &dns_servers[entry->server_idx])) {
+             goto ignore_packet; /* ignore this packet */
+           }
++          /* ... and from the port the question was sent to (RFC 5452 section 9.1). */
++          if (port != DNS_SERVER_PORT) {
++            goto ignore_packet; /* ignore this packet */
++          }
++#if ((LWIP_DNS_SECURE & LWIP_DNS_SECURE_RAND_SRC_PORT) != 0)
++          /* ... and to the local port the question was sent from: each request owns one source port, an
++             answer that arrives on another request's port cannot be an answer to this one. */
++          if ((entry->pcb_idx >= DNS_MAX_SOURCE_PORTS) || (pcb != dns_pcbs[entry->pcb_idx])) {
++            goto ignore_packet; /* ignore this packet */
++          }
++#endif
+         }
+ 
+         /* Check if the name in the "question" part match with the name in the entry and

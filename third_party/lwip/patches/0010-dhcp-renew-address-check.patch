@@ -1,0 +1,33 @@
+lwIP 2.2.1 patch 0010: DHCP renew/rebind ACK binds a changed address without the address conflict check
+Upstream: bug #68960, commit 01e9026, 2026-11-24.  Security relevant: no.
+File: src/core/ipv4/dhcp.c, function dhcp_recv(), branch ACK in state RENEWING/REBINDING.
+Wrong: dhcp_bind() was called at once. If the server answers a renew with a different address, it is bound
+  without the ACD (RFC 5227) probe, and the ACD client keeps guarding the old address.
+Repair: with LWIP_DHCP_DOES_ACD_CHECK on an ETHARP netif: if the offered address differs from the netif
+  address or from the address the ACD client was started with (dhcp->acd.ipaddr), stop the ACD client and
+  run dhcp_check() (state CHECKING, probes, then dhcp_bind() through the ACD callback); otherwise dhcp_bind().
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/dhcp.c
++++ b/src/core/ipv4/dhcp.c
+@@ -1857,7 +1857,19 @@
+     else if ((dhcp->state == DHCP_STATE_REBINDING) ||
+              (dhcp->state == DHCP_STATE_RENEWING)) {
+       dhcp_handle_ack(netif, msg_in);
++#if LWIP_DHCP_DOES_ACD_CHECK
++      if (((netif->flags & NETIF_FLAG_ETHARP) != 0) &&
++          (!ip4_addr_eq(&dhcp->offered_ip_addr, netif_ip4_addr(netif)) ||
++           !ip4_addr_eq(&dhcp->acd.ipaddr, &dhcp->offered_ip_addr))) {
++        /* the lease changed the address: stop guarding the old one and check the new one first */
++        acd_stop(&dhcp->acd);
++        dhcp_check(netif);
++      } else {
++        dhcp_bind(netif);
++      }
++#else
+       dhcp_bind(netif);
++#endif
+     }
+   }
+   /* received a DHCP_NAK in appropriate state? */

@@ -1,0 +1,132 @@
+lwIP 2.2.1 patch 0104: reset replies to segments of no connection follow RFC 793 / RFC 9293 (ACK flag only when due)
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: no (conformance, interoperability
+  with scanners and middleboxes that read the reset's flags).
+Basis: RFC 9293 section 3.10.7.1 (RFC 793 page 65), state CLOSED: if the incoming segment has the ACK bit on, the
+  reset is <SEQ=SEG.ACK><CTL=RST>; if the ACK bit is off, it is <SEQ=0><ACK=SEG.SEQ+SEG.LEN><CTL=RST,ACK>.
+  The same rule is used for LISTEN (an ACK there is bad: <SEQ=SEG.ACK><CTL=RST>).
+Files: src/core/tcp_in.c (tcp_input no-pcb branch, tcp_listen_input), src/core/tcp_out.c (new tcp_rst_reply_netif,
+  tcp_rst_common takes the flags), src/include/lwip/priv/tcp_priv.h.
+Wrong: lwIP 2.2.1 answers every such segment with <SEQ=SEG.ACK, ACK=SEG.SEQ+SEG.LEN><RST,ACK>, i.e. (1) a reset to an
+  ACK segment carries an ACK flag the RFC says it must not, and an acknowledgment number the sender never asked
+  for; (2) a reset to a segment WITHOUT the ACK flag takes its sequence number from the (meaningless, possibly
+  nonzero) acknowledgment field instead of 0.
+Repair: new tcp_rst_reply_netif() builds the two RFC formats; the two callers (no matching pcb, ACK in LISTEN)
+  use it. Not changed, on purpose: the RST validation of segments for existing connections (in-window check), the
+  resets sent from an existing pcb (tcp_rst(): abort, SYN_RCVD/SYN_SENT/TIME_WAIT replies; they keep RST|ACK,
+  which RFC 9293 allows for a synchronized or half-open connection), and tcp_rst_netif() itself (kept, now unused here).
+Written from RFC 793 / RFC 9293 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/tcp_in.c
++++ b/src/core/tcp_in.c
+@@ -576,8 +576,8 @@
+     if (!(TCPH_FLAGS(tcphdr) & TCP_RST)) {
+       TCP_STATS_INC(tcp.proterr);
+       TCP_STATS_INC(tcp.drop);
+-      tcp_rst_netif(ip_data.current_input_netif, ackno, seqno + tcplen, ip_current_dest_addr(),
+-              ip_current_src_addr(), tcphdr->dest, tcphdr->src);
++      tcp_rst_reply_netif(ip_data.current_input_netif, (flags & TCP_ACK) != 0, ackno, seqno + tcplen,
++              ip_current_dest_addr(), ip_current_src_addr(), tcphdr->dest, tcphdr->src);
+     }
+     pbuf_free(p);
+   }
+@@ -646,8 +646,8 @@
+     /* For incoming segments with the ACK flag set, respond with a
+        RST. */
+     LWIP_DEBUGF(TCP_RST_DEBUG, ("tcp_listen_input: ACK in LISTEN, sending reset\n"));
+-    tcp_rst_netif(ip_data.current_input_netif, ackno, seqno + tcplen, ip_current_dest_addr(),
+-            ip_current_src_addr(), tcphdr->dest, tcphdr->src);
++    tcp_rst_reply_netif(ip_data.current_input_netif, 1, ackno, seqno + tcplen,
++            ip_current_dest_addr(), ip_current_src_addr(), tcphdr->dest, tcphdr->src);
+   } else if (flags & TCP_SYN) {
+     LWIP_DEBUGF(TCP_DEBUG, ("TCP connection request %"U16_F" -> %"U16_F".\n", tcphdr->src, tcphdr->dest));
+ #if TCP_LISTEN_BACKLOG
+--- a/src/core/tcp_out.c
++++ b/src/core/tcp_out.c
+@@ -1979,7 +1979,7 @@
+ static struct pbuf *
+ tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
+                const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
+-               u16_t local_port, u16_t remote_port)
++               u16_t local_port, u16_t remote_port, u8_t rstflags)
+ {
+   struct pbuf *p;
+   u16_t wnd;
+@@ -2000,7 +2000,7 @@
+ #endif
+ 
+   p = tcp_output_alloc_header_common(ackno, optlen, 0, lwip_htonl(seqno), local_port,
+-    remote_port, TCP_RST | TCP_ACK, wnd);
++    remote_port, rstflags, wnd);
+   if (p == NULL) {
+     LWIP_DEBUGF(TCP_DEBUG, ("tcp_rst: could not allocate memory for pbuf\n"));
+     return NULL;
+@@ -2040,7 +2040,7 @@
+ {
+   struct pbuf *p;
+   
+-  p = tcp_rst_common(pcb, seqno, ackno, local_ip, remote_ip, local_port, remote_port);
++  p = tcp_rst_common(pcb, seqno, ackno, local_ip, remote_ip, local_port, remote_port, TCP_RST | TCP_ACK);
+   if (p != NULL) {
+     tcp_output_control_segment(pcb, p, local_ip, remote_ip);
+   }
+@@ -2071,7 +2071,7 @@
+               u16_t local_port, u16_t remote_port)
+ {
+   if (netif) {
+-    struct pbuf *p = tcp_rst_common(NULL, seqno, ackno, local_ip, remote_ip, local_port, remote_port);
++    struct pbuf *p = tcp_rst_common(NULL, seqno, ackno, local_ip, remote_ip, local_port, remote_port, TCP_RST | TCP_ACK);
+     if (p != NULL) {
+       tcp_output_control_segment_netif(NULL, p, local_ip, remote_ip, netif);
+     }
+@@ -2080,6 +2080,38 @@
+   }
+ }
+ 
++/**
++ * Reply to a segment that belongs to no connection (port closed, or a listening pcb that cannot use it)
++ * with the reset RFC 9293 section 3.10.7.1 (RFC 793 page 65) prescribes:
++ *  - the segment carried an ACK: <SEQ=SEG.ACK><CTL=RST>, no ACK flag, acknowledgment field 0;
++ *  - it carried none:            <SEQ=0><ACK=SEG.SEQ+SEG.LEN><CTL=RST,ACK>.
++ *
++ * @param netif the netif on which to send the RST (since we have no pcb)
++ * @param seg_has_ack nonzero if the received segment had the ACK flag
++ * @param seg_ackno SEG.ACK of the received segment (host order; only used if seg_has_ack)
++ * @param seg_end SEG.SEQ + SEG.LEN of the received segment (host order; only used if !seg_has_ack)
++ * @param local_ip, remote_ip, local_port, remote_port as for tcp_rst_netif()
++ */
++void
++tcp_rst_reply_netif(struct netif *netif, u8_t seg_has_ack, u32_t seg_ackno, u32_t seg_end,
++                    const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
++                    u16_t local_port, u16_t remote_port)
++{
++  if (netif) {
++    struct pbuf *p;
++    if (seg_has_ack) {
++      p = tcp_rst_common(NULL, seg_ackno, 0, local_ip, remote_ip, local_port, remote_port, TCP_RST);
++    } else {
++      p = tcp_rst_common(NULL, 0, seg_end, local_ip, remote_ip, local_port, remote_port, TCP_RST | TCP_ACK);
++    }
++    if (p != NULL) {
++      tcp_output_control_segment_netif(NULL, p, local_ip, remote_ip, netif);
++    }
++  } else {
++    LWIP_DEBUGF(TCP_OUTPUT_DEBUG, ("tcp_rst_reply_netif: no netif given\n"));
++  }
++}
++
+ /**
+  * Send an ACK without data.
+  *
+--- a/src/include/lwip/priv/tcp_priv.h
++++ b/src/include/lwip/priv/tcp_priv.h
+@@ -467,6 +467,9 @@
+ void tcp_rst_netif(struct netif *netif, u32_t seqno, u32_t ackno,
+                    const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
+                    u16_t local_port, u16_t remote_port);
++void tcp_rst_reply_netif(struct netif *netif, u8_t seg_has_ack, u32_t seg_ackno, u32_t seg_end,
++                         const ip_addr_t *local_ip, const ip_addr_t *remote_ip,
++                         u16_t local_port, u16_t remote_port);
+ 
+ u32_t tcp_next_iss(struct tcp_pcb *pcb);
+ 

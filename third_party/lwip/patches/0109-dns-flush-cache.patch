@@ -1,0 +1,62 @@
+lwIP 2.2.1 patch 0109: dns_flush_cache(): the DNS answer cache is emptied and pending lookups are ended
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: yes, a little (a cached answer from one
+  network is used on the next one for up to DNS_MAX_TTL = 7 days: a name resolved on network A is answered from the cache
+  after the interface was switched off and on, got another address or another DNS server, without any query on the wire).
+Basis: none from an RFC (RFC 1035 only says how long a server lets an answer be kept, not what a changed resolver configuration does);
+  a design rule of this project: dns_table[] and dns_requests[] are static in dns.c and nothing empties them; dns_setserver()
+  and a netif going down leave the entries alone, so answers must be dropped by the caller (the NetStack) at those moments.
+Files: src/core/dns.c (new function dns_flush_cache()), src/include/lwip/dns.h (its declaration and the macro
+  LWIP_DNS_FLUSH_CACHE, so that code can be built against the pristine tree as well and then skips the call).
+Wrong: no way to empty the cache; lookups in state NEW/ASKING could only run out by their own timer.
+Repair: dns_flush_cache() makes every DONE entry UNUSED; an entry in NEW or ASKING first goes through dns_call_found(idx, NULL):
+  its callback and those of the duplicate requests of the same name are called ONCE with a NULL address, the request
+  slots are freed (found = NULL) and the source port pcb is closed; then the entry is UNUSED. Nothing is freed twice,
+  nothing is used after it was freed: the same function that dns_check_entry() uses when a lookup times out.
+Written from the lwIP code (dns_check_entry, dns_call_found, dns_enqueue), not copied from any other source.
+
+---
+--- a/src/core/dns.c
++++ b/src/core/dns.c
+@@ -1150,6 +1150,31 @@
+ }
+ 
+ /**
++ * dns_flush_cache() - patch 0109 (ours): forget every answer and end every lookup.
++ *
++ * The table is static, so answers (up to their TTL, 7 days at most) outlive the interface, a new address and
++ * new DNS servers. Every DONE entry is made UNUSED. An entry still being asked (NEW or ASKING) gets
++ * dns_call_found(idx, NULL) first: its callback, and the callbacks of the duplicate requests of the same
++ * name, are each called ONCE with a NULL address, the request slots are released and the source port pcb is
++ * closed (dns_call_found does all three); then the entry is UNUSED. Call it from the tcpip thread / the
++ * lwIP core lock, like the other dns_ functions. A callback should not start a new lookup from inside the
++ * flush (dns_check_entry() calls the callbacks the same way and has the same restriction).
++ */
++void
++dns_flush_cache(void)
++{
++  u8_t i;
++
++  for (i = 0; i < DNS_TABLE_SIZE; i++) {
++    struct dns_table_entry *entry = &dns_table[i];
++    if ((entry->state == DNS_STATE_NEW) || (entry->state == DNS_STATE_ASKING)) {
++      dns_call_found(i, NULL);
++    }
++    entry->state = DNS_STATE_UNUSED;
++  }
++}
++
++/**
+  * Save TTL and call dns_call_found for correct response.
+  */
+ static void
+--- a/src/include/lwip/dns.h
++++ b/src/include/lwip/dns.h
+@@ -104,6 +104,8 @@
+ 
+ void             dns_init(void);
+ void             dns_tmr(void);
++void             dns_flush_cache(void);   /* patch 0109 (ours) */
++#define LWIP_DNS_FLUSH_CACHE 1   /* the patched tree has dns_flush_cache(); lets the NetStack build against both */
+ void             dns_setserver(u8_t numdns, const ip_addr_t *dnsserver);
+ const ip_addr_t* dns_getserver(u8_t numdns);
+ err_t            dns_gethostbyname(const char *hostname, ip_addr_t *addr,

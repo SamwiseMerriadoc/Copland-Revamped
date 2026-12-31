@@ -1,0 +1,24 @@
+lwIP 2.2.1 patch 0008: TCP option parser reads past the end of the options
+Upstream: no bug number; commit 3d896ba, 2026-06-16.  Security relevant: yes (remote out-of-bounds read).
+File: src/core/tcp_in.c, function tcp_get_next_optbyte().
+Wrong: the helper returns the byte at tcp_optidx without checking tcphdr_optlen. An option kind (e.g. MSS)
+  in the very last option byte makes the parser read its length byte (and for "other" options the length
+  byte) behind the TCP header, i.e. behind the end of the packet when it carries no data.
+Repair: optidx >= tcphdr_optlen returns LWIP_TCP_OPT_EOL (the index still advances). Every caller then sees
+  "end of options" / a length that does not match and stops.
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/tcp_in.c
++++ b/src/core/tcp_in.c
+@@ -1943,6 +1943,10 @@
+ tcp_get_next_optbyte(void)
+ {
+   u16_t optidx = tcp_optidx++;
++  if (optidx >= tcphdr_optlen) {
++    /* never read behind the options */
++    return LWIP_TCP_OPT_EOL;
++  }
+   if ((tcphdr_opt2 == NULL) || (optidx < tcphdr_opt1len)) {
+     u8_t *opts = (u8_t *)tcphdr + TCP_HLEN;
+     return opts[optidx];

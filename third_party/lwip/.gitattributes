@@ -1,0 +1,5 @@
+# Upstream lwIP files are stored byte for byte (the release archive uses CRLF line ends;
+# MANIFEST.sha256 is the hash of those bytes). The repository default (text=auto eol=lf) must not touch them.
+/2.2.1/** -text
+# The patches are made against those CRLF files and contain CRLF lines themselves: no conversion either.
+/patches/*.patch -text

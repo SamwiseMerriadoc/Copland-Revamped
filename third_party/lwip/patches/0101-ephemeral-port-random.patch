@@ -1,0 +1,83 @@
+lwIP 2.2.1 patch 0101: ephemeral ports are chosen at random for every allocation (TCP and UDP)
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: yes (off-path blind injection).
+Basis: RFC 6056 (BCP 156) section 3.3.1, algorithm 1 "simple port randomization": pick the ephemeral port at
+  random from the whole range for each connection, and pick again if it is in use. The RFC recommends
+  against predictable (sequential) selection because an off-path attacker then only has to guess the
+  remote part of the 4-tuple. Range: RFC 6335 section 6, dynamic ports 49152-65535.
+Files: src/core/tcp.c (tcp_new_port), src/core/udp.c (udp_new_port).
+Wrong: lwIP 2.2.1 takes a random START port in tcp_init()/udp_init() and then hands out START+1, START+2, ...
+  Once the attacker has seen one local port of ours (any connection, any reply), every later one is known.
+Repair: when LWIP_RAND is defined (our lwipopts.h defines it as net_port_rand32()), every call draws a new
+  random port in 49152..65535 (the existing TCP_/UDP_ENSURE_LOCAL_PORT_RANGE macros map the value into the
+  range) and draws again if a pcb already uses it (up to 8 draws; the TCP check covers all pcb lists, the UDP
+  check the udp pcb list). If all 8 draws hit used ports (range nearly full) the old sequential search runs, so
+  a free port is still found whenever one exists and 0 is returned only when the range is full.
+  Without LWIP_RAND nothing changes. The DNS client is not affected (it binds ports it draws itself, see 0102).
+Note: the quality is the quality of LWIP_RAND (see source/copland/net/port/net_port_rand.c).
+Written from RFC 6056 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/tcp.c
++++ b/src/core/tcp.c
+@@ -1018,6 +1018,31 @@
+   u16_t n = 0;
+   struct tcp_pcb *pcb;
+ 
++#ifdef LWIP_RAND
++  /* RFC 6056 algorithm 3 (simple randomization): every allocation draws a new random port from the
++     dynamic range; a port in use is skipped by drawing again. After a few misses (the range is nearly
++     full) fall through to the sequential search below, which always finds a free port if one exists. */
++  {
++    u8_t tries;
++    for (tries = 0; tries < 8; tries++) {
++      u16_t cand = TCP_ENSURE_LOCAL_PORT_RANGE(LWIP_RAND());
++      u8_t used = 0;
++      for (i = 0; (i < NUM_TCP_PCB_LISTS) && !used; i++) {
++        for (pcb = *tcp_pcb_lists[i]; pcb != NULL; pcb = pcb->next) {
++          if (pcb->local_port == cand) {
++            used = 1;
++            break;
++          }
++        }
++      }
++      if (!used) {
++        tcp_port = cand;
++        return cand;
++      }
++    }
++  }
++#endif /* LWIP_RAND */
++
+ again:
+   tcp_port++;
+   if (tcp_port == TCP_LOCAL_PORT_RANGE_END) {
+--- a/src/core/udp.c
++++ b/src/core/udp.c
+@@ -102,6 +102,27 @@
+   u16_t n = 0;
+   struct udp_pcb *pcb;
+ 
++#ifdef LWIP_RAND
++  /* RFC 6056 algorithm 3 (simple randomization): every allocation draws a new random port from the
++     dynamic range; a port in use is skipped by drawing again. After a few misses (the range is nearly
++     full) fall through to the sequential search below, which always finds a free port if one exists. */
++  {
++    u8_t tries;
++    for (tries = 0; tries < 8; tries++) {
++      u16_t cand = UDP_ENSURE_LOCAL_PORT_RANGE(LWIP_RAND());
++      for (pcb = udp_pcbs; pcb != NULL; pcb = pcb->next) {
++        if (pcb->local_port == cand) {
++          break;
++        }
++      }
++      if (pcb == NULL) {
++        udp_port = cand;
++        return cand;
++      }
++    }
++  }
++#endif /* LWIP_RAND */
++
+ again:
+   if (udp_port++ == UDP_LOCAL_PORT_RANGE_END) {
+     udp_port = UDP_LOCAL_PORT_RANGE_START;

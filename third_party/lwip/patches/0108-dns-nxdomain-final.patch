@@ -1,0 +1,33 @@
+lwIP 2.2.1 patch 0108: "name does not exist" (RCODE 3) from a DNS server is final and is not tried at the next server
+Upstream: none. OURS (a project patch, not an upstream fix). Security relevant: no (behaviour and delay: with two servers
+  in the DHCP offer, a NXDOMAIN went on to the backup server and the lookup then waited for the retry timer and the
+  second server instead of returning the answer at once).
+Basis: RFC 1035 section 4.1.1: RCODE 3 "Name Error": the domain name referenced in the query does not exist (meaningful from
+  an authoritative server); RFC 2308 section 2.1: NXDOMAIN is an answer, not a failure of the server. A resolver that got it has
+  the answer. The other error codes (SERVFAIL 2, NOTIMP 4, REFUSED 5) say the server could not or would not answer, so
+  the next server may.
+Files: src/core/dns.c, function dns_recv().
+Wrong: dns_recv() went to the backup server on ANY error code (hdr.flags2 & DNS_FLAG2_ERR_MASK): the query was sent to the
+  other server, the answer of the first one thrown away (goto ignore_packet).
+Repair: with RCODE 3 the backup branch is skipped; the code below it calls the callback with "not found" and frees the
+  entry, the same path as when no backup server exists. The original stays in ../2.2.1/src/core/dns.c (unchanged).
+Written from RFC 1035 / RFC 2308 and the lwIP code, not copied from any other source.
+
+---
+--- a/src/core/dns.c
++++ b/src/core/dns.c
+@@ -1271,9 +1271,11 @@
+           LWIP_DEBUGF(DNS_DEBUG, ("dns_recv: \"%s\": error in flags\n", entry->name));
+ 
+           /* if there is another backup DNS server to try
+-           * then don't stop the DNS request
+-           */
+-          if (dns_backupserver_available(entry)) {
++           * then don't stop the DNS request. RCODE 3 (name does not exist) is the
++           * authoritative answer and final (RFC 1035 4.1.1, RFC 2308 2.1): it is
++           * not retried at the next server. Other codes (SERVFAIL, REFUSED, ...)
++           * may be server-specific and go on to the backup server. */
++          if (((hdr.flags2 & DNS_FLAG2_ERR_MASK) != 3 /* NXDOMAIN */) && dns_backupserver_available(entry)) {
+             /* avoid retrying the same server */
+             entry->retries = DNS_MAX_RETRIES-1;
+             entry->tmr     = 1;

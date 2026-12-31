@@ -1,0 +1,23 @@
+lwIP 2.2.1 patch 0002: ip4_input reads the UDP destination port of a too-short packet
+Upstream: no bug number; commit 102f8ff, 2026-11-26.  Security relevant: yes (remote out-of-bounds read).
+File: src/core/ipv4/ip4.c, function ip4_input() (block "IP_ACCEPT_LINK_LAYER_ADDRESSING", only compiled
+  with LWIP_DHCP, which we have).
+Wrong: when no netif accepts the packet, a UDP packet is checked for the DHCP client port. The UDP header
+  is read at iphdr + iphdr_hlen without checking that it lies inside the first pbuf: an IP packet of
+  20 bytes with protocol UDP reads 2 bytes past the buffer.
+Repair: the port is only looked at if p->len >= iphdr_hlen + UDP_HLEN; otherwise the packet is treated
+  as "not for the DHCP client" (netif stays NULL, the packet is dropped as not for us).
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/ip4.c
++++ b/src/core/ipv4/ip4.c
+@@ -612,7 +612,7 @@
+    */
+   if (netif == NULL) {
+     /* remote port is DHCP server? */
+-    if (IPH_PROTO(iphdr) == IP_PROTO_UDP) {
++    if ((IPH_PROTO(iphdr) == IP_PROTO_UDP) && (p->len >= (u16_t)(iphdr_hlen + UDP_HLEN))) {
+       const struct udp_hdr *udphdr = (const struct udp_hdr *)((const u8_t *)iphdr + iphdr_hlen);
+       LWIP_DEBUGF(IP_DEBUG | LWIP_DBG_TRACE, ("ip4_input: UDP packet to DHCP client port %"U16_F"\n",
+                                               lwip_ntohs(udphdr->dest)));

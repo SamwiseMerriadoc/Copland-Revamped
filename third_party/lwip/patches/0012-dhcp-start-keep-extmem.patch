@@ -1,0 +1,28 @@
+lwIP 2.2.1 patch 0012: dhcp_start loses DHCP_FLAG_EXTERNAL_MEM
+Upstream: no bug number; commit 31d8988, 2025-03-21.  Security relevant: no (but frees caller memory).
+File: src/core/ipv4/dhcp.c, function dhcp_start().
+Wrong: dhcp_set_struct() marks a caller-owned struct dhcp with DHCP_FLAG_EXTERNAL_MEM. dhcp_start() then
+  clears the whole struct with memset(), the flag is gone, and dhcp_cleanup() later calls mem_free() on
+  memory that never came from the lwIP heap.
+Repair: remember the flag before the memset and set it again afterwards. Needs patch 0011 (flags of a fresh
+  mem_malloc block are 0).
+Written from the description in LWIP_FIXES_AFTER_2.2.1.md, not copied from upstream.
+
+---
+--- a/src/core/ipv4/dhcp.c
++++ b/src/core/ipv4/dhcp.c
+@@ -848,8 +848,12 @@
+     /* dhcp is cleared below, no need to reset flag*/
+   }
+ 
+-  /* clear data structure */
+-  memset(dhcp, 0, sizeof(struct dhcp));
++  /* clear data structure, but keep the "externally allocated" mark set by dhcp_set_struct() */
++  {
++    u8_t keep_flags = (u8_t)(dhcp->flags & DHCP_FLAG_EXTERNAL_MEM);
++    memset(dhcp, 0, sizeof(struct dhcp));
++    dhcp->flags = keep_flags;
++  }
+   /* dhcp_set_state(&dhcp, DHCP_STATE_OFF); */
+ 
+ 
