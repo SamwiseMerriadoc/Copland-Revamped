@@ -5,6 +5,7 @@
 #define USB_TEST_BARE_MAIN
 #include "usb_test_bare.h"
 #include "usb_printer.h"
+#include "usb_msg.h"
 
 static int checks, failures;
 
@@ -244,6 +245,7 @@ static void test_write(void)
 
 int main(void)
 {
+    CHECK(sizeof(usb_msg) + USB_PROGRAM_DATA == 4096u);    /* the largest message the kernel answers */
     test_find_and_open();
     test_answers();
     test_write();
