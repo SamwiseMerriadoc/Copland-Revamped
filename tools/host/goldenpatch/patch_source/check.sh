@@ -29,7 +29,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 usage() {
-    echo "usage: check.sh [--file X.S | --dump NAME FUNC FILE BASE CPU [VAR=VALUE...]]" >&2
+    printf '%s\n' "usage: check.sh [--file X.S | --dump NAME FUNC FILE BASE CPU [VAR=VALUE...]]" >&2
     exit 2
 }
 
@@ -174,28 +174,28 @@ bytes_key() {
 
 # emit_rows KEY NAME TYPE: the C function body that writes the rows of a patch table to $T/bytes_KEY.
 emit_rows() {
-    echo "    FILE *h = fopen(\"$T/bytes_$1\", \"w\");"
-    echo '    size_t i, k;'
-    echo '    (void)k;'
-    echo '    if (!h)'
-    echo '        return 1;'
-    echo "    for (i = 0; i < sizeof $2 / sizeof $2[0]; i++)"
+    printf '%s\n' "    FILE *h = fopen(\"$T/bytes_$1\", \"w\");"
+    printf '%s\n' '    size_t i, k;'
+    printf '%s\n' '    (void)k;'
+    printf '%s\n' '    if (!h)'
+    printf '%s\n' '        return 1;'
+    printf '%s\n' "    for (i = 0; i < sizeof $2 / sizeof $2[0]; i++)"
     case $3 in
         ch_word_patch)
-            echo "        fprintf(h, \"%u %x %08x %08x\\n\", (unsigned)i, (unsigned)$2[i].off, (unsigned)$2[i].old_w,"
-            echo "                (unsigned)$2[i].new_w);"
+            printf '%s\n' "        fprintf(h, \"%u %x %08x %08x\\n\", (unsigned)i, (unsigned)$2[i].off, (unsigned)$2[i].old_w,"
+            printf '%s\n' "                (unsigned)$2[i].new_w);"
             ;;
         ch_golden_b2s_patch)
-            echo "        for (k = 0; k + 4 <= $2[i].len; k += 4)"
-            echo "            fprintf(h, \"%u %x %08x %08x\\n\", (unsigned)i, (unsigned)k, be($2[i].before + k), be($2[i].after + k));"
+            printf '%s\n' "        for (k = 0; k + 4 <= $2[i].len; k += 4)"
+            printf '%s\n' "            fprintf(h, \"%u %x %08x %08x\\n\", (unsigned)i, (unsigned)k, be($2[i].before + k), be($2[i].after + k));"
             ;;
         *)
-            echo "        for (k = 0; k + 4 <= $2[i].replacement_len; k += 4)"
-            echo "            fprintf(h, \"%u %x %08x %08x\\n\", (unsigned)i, (unsigned)($2[i].offset + k), be($2[i].expected + k),"
-            echo "                    be($2[i].replacement + k));"
+            printf '%s\n' "        for (k = 0; k + 4 <= $2[i].replacement_len; k += 4)"
+            printf '%s\n' "            fprintf(h, \"%u %x %08x %08x\\n\", (unsigned)i, (unsigned)($2[i].offset + k), be($2[i].expected + k),"
+            printf '%s\n' "                    be($2[i].replacement + k));"
             ;;
     esac
-    echo '    return fclose(h) != 0;'
+    printf '%s\n' '    return fclose(h) != 0;'
 }
 
 # extract FILE REQUESTS: REQUESTS has lines "<key> <name> <function> <occurrence> <letfile>", all for source FILE.
@@ -207,12 +207,12 @@ extract() {
     find_arrays "$2"
     : > "$T/calls"
     {
-        echo '#include <stddef.h>'
-        echo '#include <stdint.h>'
-        echo '#include <stdio.h>'
+        printf '%s\n' '#include <stddef.h>'
+        printf '%s\n' '#include <stdint.h>'
+        printf '%s\n' '#include <stdio.h>'
         case $1 in
-            golden_b2s.c) echo "#include \"$GP/golden_b2s.h\"" ;;
-            golden_prepatches.c) echo "#include \"$GP/golden_prepatches.h\"" ;;
+            golden_b2s.c) printf '%s\n' "#include \"$GP/golden_b2s.h\"" ;;
+            golden_prepatches.c) printf '%s\n' "#include \"$GP/golden_prepatches.h\"" ;;
         esac
         cat "$DEF"
         cat <<'C'
@@ -246,26 +246,26 @@ C
             [ -f "$T/found.$key" ] || continue
             type=$(sed -n '1s/^TYPE //p' "$T/found.$key")
             cat "$let"
-            echo "static int ps_get_$key(void)"
-            echo '{'
+            printf '%s\n' "static int ps_get_$key(void)"
+            printf '%s\n' '{'
             sed 1d "$T/found.$key"
             case $type in
                 ch_*) emit_rows "$key" "$name" "$type" ;;
                 *)
-            echo "    return put(\"$T/bytes_$key\", \"$T/bytes_$key.bin\", $name,"
-            echo "               sizeof $name / sizeof($type), sizeof($type));"
+            printf '%s\n' "    return put(\"$T/bytes_$key\", \"$T/bytes_$key.bin\", $name,"
+            printf '%s\n' "               sizeof $name / sizeof($type), sizeof($type));"
                     ;;
             esac
-            echo '}'
+            printf '%s\n' '}'
             awk '$1 == "#define" { sub(/\(.*/, "", $2); print "#undef " $2 }' "$let"
-            echo "    r |= ps_get_$key();" >> "$T/calls"
+            printf '%s\n' "    r |= ps_get_$key();" >> "$T/calls"
         done < "$2"
-        echo 'int main(void)'
-        echo '{'
-        echo '    int r = 0;'
+        printf '%s\n' 'int main(void)'
+        printf '%s\n' '{'
+        printf '%s\n' '    int r = 0;'
         cat "$T/calls"
-        echo '    return r;'
-        echo '}'
+        printf '%s\n' '    return r;'
+        printf '%s\n' '}'
     } > "$T/get.c"
     "$CC" -std=c99 -w -o "$T/get" "$T/get.c" 2> "$T/cc.err" || return 1
     "$T/get"
@@ -283,7 +283,7 @@ get_bytes() {
     prepare "$3" || { WHY="no source file $3"; return 1; }
     BYTES=$T/bytes_$(bytes_key "$1" "$2" "$3" "$4")
     key=${BYTES##*/bytes_}
-    echo "$key $g_name $2 $g_nth $4" > "$T/req1"
+    printf '%s\n' "$key $g_name $2 $g_nth $4" > "$T/req1"
     extract "$3" "$T/req1"
     status=$?
     if [ -f "$T/found.$key.err" ]; then
@@ -313,7 +313,7 @@ prefetch() {
         let=${h%.head}.let
         nth=1
         case $name in *@*) nth=${name##*@} ;; esac
-        echo "$cfile $(bytes_key "$name" "$func" "$cfile" "$let") ${name%@*} $func $nth $let" >> "$T/all"
+        printf '%s\n' "$cfile $(bytes_key "$name" "$func" "$cfile" "$let") ${name%@*} $func $nth $let" >> "$T/all"
     done
     for cfile in $(cut -d' ' -f1 "$T/all" | sort -u); do
         awk -v f="$cfile" '$1 == f && !seen[$2]++ { print $2, $3, $4, $5, $6 }' "$T/all" > "$T/req"
@@ -336,10 +336,10 @@ tool_missing() { # CPU
 }
 
 skip() {
-    echo "************************************************************" >&2
-    echo "*** SKIP: patch_source was NOT checked: $MISSING not found" >&2
-    echo "*** (install the cross binutils, or set PPC_PREFIX / M68K_PREFIX)" >&2
-    echo "************************************************************" >&2
+    printf '%s\n' "************************************************************" >&2
+    printf '%s\n' "*** SKIP: patch_source was NOT checked: $MISSING not found" >&2
+    printf '%s\n' "*** (install the cross binutils, or set PPC_PREFIX / M68K_PREFIX)" >&2
+    printf '%s\n' "************************************************************" >&2
     exit 77
 }
 
@@ -374,7 +374,7 @@ n_fail=0
 
 fail() {
     n_fail=$((n_fail + 1))
-    echo "FAIL $*"
+    printf '%s\n' "FAIL $*"
 }
 
 # assemble_block LABEL NAME: assembles block $b (CPU $cpu at BASE $base) into $T/out.bin; on failure says so.
@@ -416,7 +416,7 @@ check_built() {
         n_ok=$((n_ok + 1))
         note=
         [ "$left" -eq 0 ] || note="; $left words left out, hashed as zero"
-        echo "ok $1 $name $size bytes (built, hash$note)"
+        printf '%s\n' "ok $1 $name $size bytes (built, hash$note)"
     else
         fail "$1 $name: the $size assembled bytes have SHA256 $got, the marker says $want"
     fi
@@ -453,7 +453,7 @@ check_table() {
         function die(m) { print m; bad = 1; exit 1 }
         FILENAME == ARGV[1] {
             if (count >= 0 && ($1 < first || $1 >= first + count)) next
-            a = hex($2); old[a] = $3; new[a] = $4; have[a] = 1; entries[$1] = 1; next
+            a = hex($2); old[a] = $3 ""; new[a] = $4 ""; have[a] = 1; entries[$1] = 1; next
         }
         FILENAME == ARGV[2] { g[++ng] = $0; next }
         { split($2, p, "_"); a = hex($1); for (j = 0; j < p[4]; j++) { kind[a + 4 * j] = p[5]; if (p[6] != "x") from[a + 4 * j] = hex(p[6]) + 4 * j } }
@@ -487,11 +487,11 @@ check_table() {
             printf "%d %d", ng, rows
         }' "$BYTES" "$T/got" "$T/gaps"); then
         n_ok=$((n_ok + 1))
-        echo "ok $1 $name ${res% *} bytes (table, ${res#* } words compared)"
+        printf '%s\n' "ok $1 $name ${res% *} bytes (table, ${res#* } words compared)"
         if [ "$count" -lt 0 ]; then
             # remember what is covered, for the check at the end of the file
             cat "$T/cov" >> "$2/cov.${BYTES##*/}"
-            echo "$name" > "$2/name.${BYTES##*/}"
+            printf '%s\n' "$name" > "$2/name.${BYTES##*/}"
         fi
     else
         fail "$1 $name: $res"
@@ -510,7 +510,7 @@ check_coverage() { # LABEL DIR
                 return v
             }
             FILENAME == ARGV[1] { cov[$1] = 1; next }
-            $3 != $4 && !(hex($2) in cov) { printf " 0x%X", hex($2) }' "$2/cov.$k" "$T/$k")
+            ($3 "") != ($4 "") && !(hex($2) in cov) { printf " 0x%X", hex($2) }' "$2/cov.$k" "$T/$k")
         [ -z "$left" ] || fail "$1 $(cat "$n"): table rows in no block:$left"
     done
 }
@@ -575,7 +575,7 @@ check_block() {
             print nw
         }' "$T/want" "$T/got"); then
         n_ok=$((n_ok + 1))
-        echo "ok $label $name $res bytes"
+        printf '%s\n' "ok $label $name $res bytes"
     else
         fail "$label $name: $res"
     fi
@@ -637,22 +637,22 @@ case ${1:-} in
         : > "$T/nolet"
         a_name=$2 a_func=$3 a_file=$4 a_base=$5 a_cpu=$6
         shift 6
-        for v in "$@"; do echo "#define ${v%%=*} ${v#*=}" >> "$T/nolet"; done
+        for v in "$@"; do printf '%s\n' "#define ${v%%=*} ${v#*=}" >> "$T/nolet"; done
         set -- --dump "$a_name" "$a_func" "$a_file" "$a_base" "$a_cpu"
-        get_bytes "$2" "$3" "$4" "$T/nolet" || { echo "FAIL $2: $WHY" >&2; exit 1; }
+        get_bytes "$2" "$3" "$4" "$T/nolet" || { printf '%s\n' "FAIL $2: $WHY" >&2; exit 1; }
         if [ "$6" = ppc ]; then p=$PPC; else p=$M68K; fi
-        echo "# ARRAY $2 IN $3 FILE $4 BASE $5 CPU $6   ($(($(wc -l < "$BYTES"))) bytes)"
+        printf '%s\n' "# ARRAY $2 IN $3 FILE $4 BASE $5 CPU $6   ($(($(wc -l < "$BYTES"))) bytes)"
         "${p}objdump" -D -z -b binary -m "$march" -EB --adjust-vma="$5" "$BYTES.bin" | sed '1,/^0*[0-9a-f]* </d'
         exit 0
         ;;
     --file)
         [ $# -eq 2 ] || usage
-        [ -f "$2" ] || { echo "FAIL no such file: $2"; exit 1; }
+        [ -f "$2" ] || { printf '%s\n' "FAIL no such file: $2"; exit 1; }
         set -- "$2"
         ;;
     "")
         set -- "$HERE"/*.S
-        [ -f "$1" ] || { echo "FAIL no .S files in $HERE"; exit 1; }
+        [ -f "$1" ] || { printf '%s\n' "FAIL no .S files in $HERE"; exit 1; }
         ;;
     *) usage ;;
 esac
@@ -662,7 +662,7 @@ for f in "$@"; do
         if tool_missing "$c"; then skip; fi
     done
 done
-command -v "$CC" > /dev/null 2>&1 || { echo "FAIL no host C compiler ($CC)"; exit 1; }
+command -v "$CC" > /dev/null 2>&1 || { printf '%s\n' "FAIL no host C compiler ($CC)"; exit 1; }
 
 j=0
 for f in "$@"; do
@@ -675,5 +675,5 @@ for f in "$@"; do
     j=$((j + 1))
     check_file "$f" "$T/f$j"
 done
-echo "patch_source: $n_ok ok, $n_fail failed, $# file(s)"
+printf '%s\n' "patch_source: $n_ok ok, $n_fail failed, $# file(s)"
 [ "$n_fail" -eq 0 ]
