@@ -4,12 +4,15 @@ Read-only. Prints volume geometry, catalog slack, multi-extent file candidates,
 and the first files in catalog order. Scratch driver for the ADR-0009 Phase 3
 differential test; lives in /tmp only (b2s_golden_patcher.py stays frozen).
 """
+import os
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/tools/image-analysis")
+ROOT = Path(os.path.abspath(__file__)).parents[2]  # build/logs/<script> -> repo root
+sys.path.insert(0, str(ROOT / "tools/image-analysis"))
 import b2s_golden_patcher as gp  # noqa: E402
 
-ASSETS = "/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/assets/disk-images"
+ASSETS = ROOT / "assets/disk-images"
 IMAGES = [
     ("pm7500", f"{ASSETS}/copland_b3_piedmont_256mb_pm7500.img"),
     ("gossamer", f"{ASSETS}/copland_b3_piedmont_256mb_gossamer.img"),

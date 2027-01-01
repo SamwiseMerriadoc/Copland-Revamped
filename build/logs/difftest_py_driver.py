@@ -23,10 +23,13 @@ Ops (identical spec on both sides):
 Usage: python3 difftest_py.py IMAGE OP OUT   (OP in 1..4)
 """
 import hashlib
+import os
 import struct
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "/home/sashacox/Documents/Copland_Reconstruction_Project/copland-os/tools/image-analysis")
+ROOT = Path(os.path.abspath(__file__)).parents[2]  # build/logs/<script> -> repo root
+sys.path.insert(0, str(ROOT / "tools/image-analysis"))
 import b2s_golden_patcher as gp  # noqa: E402
 
 PAYLOAD_LEN = 40960

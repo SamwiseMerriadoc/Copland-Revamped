@@ -599,6 +599,13 @@ if(COPLAND_BUILD_TESTS)
     # About This Macintosh layout (B4 batch 21): pure layout rules + stage constants, asset-free
     add_executable(test_goldenpatch_about_layout tests/unit/test_goldenpatch_about_layout.c)
     add_test(NAME unit_goldenpatch_about_layout COMMAND test_goldenpatch_about_layout)
+    # goldenpatch's patched machine code: the readable assembly in patch_source/ must give the bytes of the C
+    # arrays. Needs the PowerPC and 68K cross binutils; without them it is skipped.
+    if(UNIX)
+        add_test(NAME unit_patch_source
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/host/goldenpatch/patch_source/check.sh)
+        set_tests_properties(unit_patch_source PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     add_executable(test_mkicon_png tests/unit/test_mkicon_png.c tools/host/mkicon/png_read.c)
     target_include_directories(test_mkicon_png PRIVATE tools/host/mkicon)
     target_link_libraries(test_mkicon_png PRIVATE coplandhost)
