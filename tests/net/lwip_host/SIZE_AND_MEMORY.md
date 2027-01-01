@@ -6,7 +6,8 @@ design decisions of that day (see tests/netconf/GIVE_UP_TIMES.md)** (`TCP_MAXRTX
 (old options, 0001-0014 + 0101-0106, so some differences also come from the changed patch set) are not kept except where a comparison says so. Everything below is
 **measured** (object files, `size`, `nm`, a program run under `qemu-ppc-static`) unless it says "estimate".
 
-Reproduce: `python3 size_report.py -O1 -Os [-O2] [-DNET_NO_ASSERT] ['-DNET_LWIPOPTS_PROFILE="lwipopts_lowmem.h"']` (sizes) and
+Reproduce: sizes are read with `size -A` and `nm -S --size-sort` from the objects of `make ppc-check` (built at `-O2`; the `-O1`, `-Os` and profile figures
+were recorded with the same flags and another level or define, by a helper script that is not kept), and
 `make PATCHED=1 mem-be [MEM_DEFS=... MEM_TAG=...]` (memory in use, `memtest.c`); both in `tests/net/lwip_host/`. Option tests (keep-alive defaults, listen backlog): `make opt-check`.
 
 ## 1. Method and limits
@@ -136,7 +137,7 @@ Totals:
 
 ## 3. Static RAM (default profile), exact
 
-Taken from the `.bss` objects of the PowerPC build (`size_report.py` lists them; sizes include 3 bytes of alignment slack per pool):
+Taken from the `.bss` objects of the PowerPC build (`nm -S` lists them; sizes include 3 bytes of alignment slack per pool):
 
 | object | bytes | = |
 |---|---:|---|
@@ -211,7 +212,7 @@ how much RAM Copland itself needs was **not measured here** and is not claimed.
 
 `source/copland/net/port/lwipopts_lowmem.h`, selected with `-DNET_LWIPOPTS_PROFILE='"lwipopts_lowmem.h"'` (the default table in `lwipopts.h` is
 unchanged and every value there is now `#ifndef`-guarded so a profile can predefine it). Built and measured the same way as the default
-(`size_report.py`, `make mem-be MEM_DEFS=...`); **not run on a Mac**.
+(`size -A` on the objects, `make mem-be MEM_DEFS=...`); **not run on a Mac**.
 
 | value | default | low-memory | what the low value costs |
 |---|---:|---:|---|

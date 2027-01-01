@@ -3,6 +3,8 @@
 One row for each operation, in the order the patcher runs them (an operation that only adds a plain data file may
 be left out). The files changed and the kind were read from a run of the patcher (the release options, with
 `--gossamer`) that compared every file before and after each operation, and from each operation's function.
+The network group (`network_install_preflight` to `tcpip_panel_install`) does not run with `--gossamer`; its rows
+are from the operations' functions.
 
 Kinds:
 - **code**: instructions are changed or added in a file that was already there.
@@ -118,6 +120,7 @@ Kinds:
 | sound_component_volume | `:Mac OS Folder:System Libraries:SoundBundle` | code | `sound_component_volume.S`; `SMALL_PATCHES.md` (5 rows) |
 | kernelcore_evnt_max | `:Mac OS Folder:System Libraries:KernelCore` | code | `SMALL_PATCHES.md` (1 row) |
 | kernelcore_msg_timer_cancel | `:Mac OS Folder:System Libraries:KernelCore` | code | `kernelcore_msg_timer_cancel.S` |
+| kernelcore_stack_pop_atomic | `:Mac OS Folder:System Libraries:KernelCore` | code | `kernelcore_stack_pop_atomic.S` |
 | early_pool_for_ceiling | `:Mac OS Folder:System Libraries:MemAllocatorGlobals`, `:Mac OS Folder:System Libraries:MemAllocators` | code | `SMALL_PATCHES.md` (2 rows) |
 | gestalt_hardware_hook | `:Mac OS Folder:System Libraries:Gestalt` | code | `SMALL_PATCHES.md` (1 row); beside the words in `../stage4b.c`: apply_gestalt_hardware_hook() |
 | block_storage_server | `:Mac OS Folder:Hardware Support:BlockStorageServer` | our program installed | `BlockStorageServer`: `source/copland/drivers/block_storage_server_d11e4.c` |
@@ -165,7 +168,7 @@ Kinds:
 | hfsfs_exchange_moves_extents | `:Mac OS Folder:System Libraries:HFSFileSystem` | code | `../ppc/hfs_exchange_extents.c` and `../ppc/veneers.S` (the appended code); `SMALL_PATCHES.md` (1 row) |
 | themes_default_menu_scroll_arrows | `:Mac OS Folder:Themes:Default Theme` | data or resources | no code; done by `apply_themes_default_menu_scroll_arrows()` in `../stage4b.c` |
 | old_monitors_panel_remove | `:Mac OS 8 Applications:MonitorsCP.ppc` | data or resources | no code; done by `apply_old_monitors_panel_remove()` in `../stage4b.c` |
-| usb_family_install | `:Mac OS Folder:System Libraries:USBLib`, `:Mac OS Folder:Hardware Support:USBOHCIPlugIn`, `:Mac OS Folder:Hardware Support:USBServer`, `:Mac OS Folder:Hardware Support:USBStorage`, `:Mac OS Folder:Hardware Support:USBKeyboard`, `:Mac OS Folder:Hardware Support:USBMouse` | our programs installed | `USBLib`: `source/copland/drivers/usb/usb_lib.c`, `source/copland/drivers/usb/usb_lib_d11e4.c`; `USBOHCIPlugIn`: `source/copland/drivers/usb/usb_ohci_d11e4.c`, `source/copland/drivers/usb/ohci_core.c`, `source/copland/drivers/usb/usb_ohci_table.c`; `USBServer`: `source/copland/drivers/usb/usb_server_d11e4.c`, `source/copland/drivers/usb/usb_server.c`, `source/copland/drivers/usb/usb_core.c`, `source/copland/drivers/usb/usb_proxy.c`; `USBStorage`: `source/copland/drivers/usb/usb_msc_d11e4.c`, `source/copland/drivers/usb/usb_msc.c`; `USBKeyboard`: `source/copland/drivers/usb/usb_hid_d11e4.c`, `source/copland/drivers/usb/usb_hid.c`; `USBMouse`: `source/copland/drivers/usb/usb_hid_d11e4.c`, `source/copland/drivers/usb/usb_hid.c` |
+| usb_family_install | `:Mac OS Folder:System Libraries:USBLib`, `:Mac OS Folder:Hardware Support:USBOHCIPlugIn`, `:Mac OS Folder:Hardware Support:USBServer`, `:Mac OS Folder:Hardware Support:USBStorage`, `:Mac OS Folder:Hardware Support:USBKeyboard`, `:Mac OS Folder:Hardware Support:USBMouse`, `:Mac OS Folder:System Libraries:USBPrinterLib` | our programs installed | `USBLib`: `source/copland/drivers/usb/usb_lib.c`, `source/copland/drivers/usb/usb_lib_d11e4.c`; `USBOHCIPlugIn`: `source/copland/drivers/usb/usb_ohci_d11e4.c`, `source/copland/drivers/usb/ohci_core.c`, `source/copland/drivers/usb/usb_ohci_table.c`; `USBServer`: `source/copland/drivers/usb/usb_server_d11e4.c`, `source/copland/drivers/usb/usb_server.c`, `source/copland/drivers/usb/usb_core.c`, `source/copland/drivers/usb/usb_proxy.c`; `USBStorage`: `source/copland/drivers/usb/usb_msc_d11e4.c`, `source/copland/drivers/usb/usb_msc.c`; `USBKeyboard`: `source/copland/drivers/usb/usb_hid_d11e4.c`, `source/copland/drivers/usb/usb_hid.c`; `USBMouse`: `source/copland/drivers/usb/usb_hid_d11e4.c`, `source/copland/drivers/usb/usb_hid.c`; `USBPrinterLib`: `source/copland/drivers/usb/usb_printer.c` |
 | palettes_unlock_ctable | `:Mac OS Folder:System Libraries:Palettes` | code | `SMALL_PATCHES.md` (1 row) |
 | start_library_install | `:Mac OS Folder:System Libraries:Start` | our program installed | `Start`: `source/copland/system/start_library.c` |
 | shutdown_warning_install | `:Mac OS Folder:Shut Down Warning` | our program installed | `ShutdownWarning`: `source/copland/system/shutdown_warning.c` |
@@ -211,6 +214,15 @@ Kinds:
 | revamped_copper_install | `:Mac OS Folder:Themes:Revamped Copper` | data or resources | no code; done by `apply_revamped_copper_install()` in `../stage4b.c` |
 | panel_icons_install | `:Mac OS Folder:Control Panels:` Appearance, Apple Menu Options, Speech, TCP/IP, Extensions Manager, File Exchange, Control Strip, Date & Time, Keyboard, Keychain Access, DialAssist, File Sharing, File Synchronization | data or resources | no code; done by `apply_panel_icons_install()` in `../stage4b.c` |
 | finder_about_layout | `:Mac OS Folder:Finder` | data or resources | no code; done by `apply_finder_about_layout()` in `../stage4b.c` |
+| page_allocator_rebuild | `:Mac OS Folder:System Libraries:PageAllocator` | our program installed | `PageAllocator`: `source/copland/kernel/page_allocator.c` |
+| network_install_preflight | none (it checks and writes nothing) | data or resources | no code; done by `apply_network_install_preflight()` in `../stage4b.c` |
+| network_libraries_install | `:Mac OS Folder:System Libraries:` OTNetConfiguratorLib, OTNetStackLib, OTInetClientLib, OTModl$tcp, OTModl$udp, OTModl$rawip, OTModl$dnr; `:Mac OS Folder:TCP/IP Holder` | our programs installed | in `source/copland/net/`: `OTNetConfiguratorLib`: `otmod/net_configurator.c`; `OTNetStackLib`: `otmod/otmod_core.c`, `otmod/otmod_os_ot.c`, `otmod/otmod_libc.c`, `stack/*.c`, `tpi/*.c`, `dlpi/*.c`, `port/*.c`, and `third_party/lwip/` with its patches; `OTModl$...`: `otmod/otmod_mod.c`; `OTInetClientLib`: `otmod/inetclient.c`, `otmod/otinetclient.c`; `TCPIPHolder`: `otmod/tcpip_holder.c` |
+| opentransport_configurator_name | `:Mac OS Folder:System Libraries:OpenTransportLib` | data or resources | no code; one library name in the data fork, done by `apply_opentransport_configurator_name()` in `../stage4b.c` |
+| inputdevices_timing_hook_install | `:Mac OS Folder:System Libraries:InputDevices` | our program installed | `InputDevices`: `source/copland/system/input_devices_library.c` |
+| control_panels_startup_network_install | `:Mac OS Folder:Extensions:Control Panels Startup` | our program installed | `ControlPanelsStartup`: `source/copland/system/control_panels_startup.c` |
+| third_party_notices_install | `:Mac OS Folder:Third-Party Notices` | data or resources | no code; the text is `config/notices/third_party_notices.txt` |
+| ethernet_pci_reopen | `:Mac OS Folder:Hardware Support:EthernetPCIBuiltIn` | code | `ethernet_pci_reopen.S` |
+| tcpip_panel_install | `:Mac OS Folder:Control Panels:TCP/IP` | our program installed | `TCPIPPanel`: `source/copland/system/tcpip_panel.c` |
 | catalog_clear_start_blocks | the catalog of the volume | data or resources | no code; done by `../goldenpatch.c` and the libraries it calls (`tools/host/libcoplandhost`) |
 
 ## Not run by the patcher

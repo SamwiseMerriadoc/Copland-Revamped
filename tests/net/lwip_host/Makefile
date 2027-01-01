@@ -5,7 +5,7 @@
 #   make check           plain and sanitized, both run
 #   make libc-list       generate libc_needed.txt (undefined symbols of the -fno-builtin objects)
 #   make mem-be          memtest.c (memory in use: at rest, 1 and N TCP connections) as a PowerPC program under qemu
-#   python3 size_report.py   code and static data sizes of the PowerPC objects (see SIZE_AND_MEMORY.md)
+#   (code and static data sizes: SIZE_AND_MEMORY.md)
 #   make check-ppc       ppc-check + be-check (needs powerpc64-linux-gnu-gcc, qemu-ppc-static)
 #   make be-check        build the byte-order check for PowerPC and run it under qemu-ppc-static
 #   make ppc-check       compile the shared port files + lwIP for PowerPC (-ffreestanding), list libgcc/libc needs
