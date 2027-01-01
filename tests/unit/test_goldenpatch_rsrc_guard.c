@@ -2818,7 +2818,9 @@ static void case_kct_real_twice(void) { kt_real(2); }
  * by the small interpreter below on a made-up stack list. Before every instruction at which the machine would
  * take an interrupt (MSR EE set) one of three things another task can do happens once: the stack at the head is
  * taken and its page given back (what the reclamation daemon does), two stacks are taken and the first is put
- * back (the head looks unchanged but its link is stale), or one more stack is put on the list. */
+ * back (the head looks unchanged but its link is stale), or one more stack is put on the list. The second of
+ * these cannot fail here, because the interpreter drops the reservation at every interrupt: that the routine
+ * cures this form is supported by the live runs, not by this test. */
 #define KP_SITE 0x16560u
 #define KP_WORDS 30u
 #define KP_LIST 0x1000u     /* +0 head, +4 count */
@@ -2828,7 +2830,7 @@ static void case_kct_real_twice(void) { kt_real(2); }
 
 typedef struct {
     uint32_t r[32], msr, lr, head, count, link[KP_NODES], reserved;
-    int mapped[KP_NODES], eq, unmapped_read, lost;
+    int mapped[KP_NODES], eq, unmapped_read, lost; /* lost: bit n = the n-th stwcx. from now fails */
 } kp_cpu;
 
 static uint32_t *kp_word(kp_cpu *c, uint32_t a)
@@ -2933,9 +2935,8 @@ static unsigned kp_run(kp_cpu *c, const uint32_t *w, unsigned when, int what)
             c->reserved = 1;
         } else if ((i >> 26) == 31u && (i & 0x7FFu) == 301u) {          /* stwcx. */
             m = kp_word(c, (a ? c->r[a] : 0u) + c->r[b]);
-            c->eq = c->reserved && !c->lost;
-            if (c->lost)
-                c->lost--;
+            c->eq = c->reserved && !(c->lost & 1);
+            c->lost >>= 1;
             if (c->eq && m)
                 *m = c->r[d];
             c->reserved = 0;
@@ -3015,7 +3016,7 @@ static void case_kcp_patch_ok(void)
     g_hook_returned = 1;
 }
 
-/* every list length, interrupts on or off at entry, a lost reservation, every interrupt at every instruction */
+/* every list length, interrupts on or off at entry, lost reservations of head and count, every interrupt at every instruction */
 static void case_kcp_behaviour(void)
 {
     ch_buf b;
@@ -3027,7 +3028,7 @@ static void case_kcp_behaviour(void)
         return;
     for (nodes = 0; nodes < KP_NODES; nodes++)
         for (k = 0; k < 2; k++)
-            for (lost = 0; lost < 3; lost++)
+            for (lost = 0; lost < 8; lost++)
                 for (what = 0; what < 4; what++)
                     for (when = 1; when < 40; when++) {
                         const uint32_t msr = k ? 0xB030u : 0x3030u;
@@ -3050,7 +3051,8 @@ static void case_kcp_behaviour(void)
     g_hook_returned = 1;
 }
 
-/* the check can fail: the same words without the "interrupts off" read the page the daemon gave back */
+/* the checks can fail: the same words without the "interrupts off" read the page the daemon gave back, and
+ * without the count's retry a lost second stwcx. leaves the count wrong */
 static void case_kcp_detects(void)
 {
     ch_buf b;
@@ -3069,6 +3071,17 @@ static void case_kcp_detects(void)
     if (hits != 3) { /* before cmplwi, beq and lwz */
         fprintf(stderr, "kcp_detects: %u of 39 points read an unmapped page, expected 3\n", hits);
         return;
+    }
+    {
+        kp_cpu c;
+        w[2] = 0x7CC00124u;
+        w[14] = 0x60000000u; /* bne 2b */
+        kp_reset(&c, 3, 0xB030u);
+        c.lost = 2;
+        if (!kp_run(&c, w, 0, 0) || kp_sound(&c)) {
+            fprintf(stderr, "kcp_detects: a count without its retry was not seen\n");
+            return;
+        }
     }
     g_hook_returned = 1;
 }

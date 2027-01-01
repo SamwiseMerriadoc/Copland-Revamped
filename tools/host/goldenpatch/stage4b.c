@@ -6939,12 +6939,14 @@ static void apply_kernelcore_msg_timer_cancel(ch_buf *work, ch_hfs *v, const ch_
 /* op kernelcore_stack_pop_atomic: the C routine that takes a stack off the kernel's free lists
  * (GetStackFromFreeList, code+0x16560, 120 bytes) read the head and then the head's own link word with
  * interrupts on. When the reclamation daemon ran between the two reads it could take that stack and give its
- * pages back; the second read then hit an unmapped page in the kernel: a fatal system error. (A stack taken,
- * used and put back between the read and the swap would have left a stale head.) The routine is replaced in
- * its own 120 bytes by our own: interrupts off (MSR EE, as the kernel's other takers of these lists run), take
- * the head and count it down with lwarx/stwcx., give the caller's MSR back. The link word is in a page that
- * stays resident while the stack is on the list, so the read cannot need paging with interrupts off. Same
- * registers in and out (r3 = list, result in r3, 0 = empty; r4-r8 used), no stack frame, no call.
+ * pages back; the second read then hit an unmapped page in the kernel: a fatal system error. A second form was
+ * recorded live as well: stacks taken and a stack made again at the same address between the read and the swap
+ * leave the head unchanged but the link already read stale, so the swap succeeds and puts a deleted stack back
+ * on the list. The routine is replaced in its own 120 bytes by our own: interrupts off (MSR EE, as the kernel's
+ * other takers of these lists run), take the head and count it down with lwarx/stwcx., give the caller's MSR
+ * back. A stack on the list is resident, so the link read should not need paging with interrupts off (strongly
+ * supported by the kernel's code and two instrumented runs, not proven). Same registers in and out (r3 = list,
+ * result in r3, 0 = empty; r4-r8 used), no stack frame, no call.
  * Runs after kernelcore_msg_timer_cancel. Same size, no catalog edit. DEVIATION from D11E4. */
 #define KC_POP_SITE 0x16560u
 #define KC_POP_WORDS 30u
