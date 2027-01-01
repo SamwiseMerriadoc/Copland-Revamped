@@ -206,7 +206,7 @@ static void press_keys(copland *m, const char *text)
         else if (n > 1 || !isalnum((unsigned char)ch[0]))
             snprintf(ch, sizeof ch, "U%04X", code_point((const unsigned char *)text, n));
         xdo2("key", ch);
-        pause_for(m, 0.14);
+        drain(m, 0.14); /* answers the debugger: a program that reports per key would stall and lose keys */
         text += n;
     }
 }

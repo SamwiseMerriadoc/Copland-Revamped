@@ -402,7 +402,8 @@ install system755 | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | System Copy
   key ret
   settle 30 2
   shot re_str_list
-  # which list opens is not checked, only that the typed type opened one
+  # which list opens is not checked, only that one did: with the debugger the typed type does not reach the
+  # list (it shows 'accl', probably because each key is reported first); without the debugger it shows 'STR#'
   copland shows re_str_list restypes_copland.png
   ref shows re_str_list restypes_ref.png
   key cmd+w
@@ -946,7 +947,7 @@ boot lemm
   click 140 350 arrow
   wait 10
   shot lemm_c
-  click 320 240 arrow
+  # no further click: in the level the pointer is Lemmings' own cross, which "arrow" does not find
   wait 15
   shot lemm_d
   wait 30
