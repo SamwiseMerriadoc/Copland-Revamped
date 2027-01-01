@@ -923,7 +923,8 @@ static void usage(FILE *out)
 "it passes, and so does a program still running behind the Finder. Not checked at all: which resource\n"
 "list A-06 opens, the reopened HyperCard field on screen (its file is searched), which menu or window\n"
 "X-MENUS, X-MN and X-MENUCMD bring up, Show Balloons, that the H after Tab does anything in X-TS (the\n"
-"file is already selected), and on 7.5.5 X-TS's dialog and selection, A-03's reopened rectangle and\n"
+"file is already selected), and on 7.5.5 X-TS's dialog and selection, A-03's reopened rectangle,\n"
+"X-RE2's type names and "
 "MacDraw's rectangle beyond 'something changed'. A probe log is checked for its first words only, not\n"
 "for what follows. Look at the pictures.\n");
 }

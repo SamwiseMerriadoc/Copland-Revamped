@@ -254,6 +254,7 @@ extract :*:CW Roundtrip
   key ret
   settle 60 2
   shot cw_reopened
+  changed cw_open_dialog cw_reopened 100000
   copland shows cw_reopened cw_title_copland.png
   ref shows cw_reopened cw_title_ref.png
   key cmd+q
@@ -289,6 +290,8 @@ extract :*:MDP Roundtrip
   key ret
   settle 60 2
   shot mdp_reopened
+  # the saved window looks the same: only the Open dialog between them proves the close and the reopen
+  changed mdp_open_dialog mdp_reopened 100000
   copland shows mdp_reopened mdp_title_copland.png
   # a corner of the drawn rectangle: the title and the menu come back even when the drawing does not
   copland shows mdp_reopened mdp_rect_copland.png
@@ -740,6 +743,9 @@ boot hcq
   ref shows hcq_launch hc_menu_ref.png
   key cmd+3
   settle 30 2
+  shot hcq_card
+  # Command-3 reached the program: the next card
+  shows hcq_card hc_stackkit.png
   key cmd+q
   settle 30 2
   shot hcq_q0
@@ -754,6 +760,7 @@ boot hcq
   click 52 9 down
   wait 2
   shot hcq_menu
+  changed hcq_win hcq_menu 3000
   click 52 9 up
   settle 20 2
   shot hcq_end
@@ -786,6 +793,9 @@ boot hcq3
   ref shows hcq3_launch hc_menu_ref.png
   key cmd+3
   settle 30 2
+  shot hcq3_card
+  # Command-3 reached the program: the next card
+  shows hcq3_card hc_stackkit.png
   key cmd+q
   wait 2
   shot hcq3_t02
@@ -1032,6 +1042,8 @@ install busprobe | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | Probe Copy
   settle 60 2
   shot re2_types
   changed re2_open_dialog re2_types 5000
+  # the type window with its entries CODE and SIZE (no picture of 7.5.5 yet)
+  copland shows re2_types re2_types_copland.png
   key cmd+w
   settle 20 1
   key cmd+q
@@ -1041,8 +1053,9 @@ install busprobe | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | Probe Copy
   ref shows re2_closed finder_ref.png
 
 # X-TS: the Open dialog's type-select candidate. In ClarisWorks' Open dialog (its folder holds "HTML Primer", the
-# only item starting with H), type "H" three times: at once, after Tab, and after a click in the list's empty
-# area. 7.5.5 selects "HTML Primer" (Open enabled) on the first key; a key that works only after Tab or a click
+# only item starting with H), type "H" three times: at once, after Tab, and after a click low in the list (on
+# the disks of 2027-01 it selects the row "Read Me - CW File Converter", so H has to move the selection back).
+# 7.5.5 selects "HTML Primer" (Open enabled) on the first key; a key that works only after Tab or a click
 # points at keyboard focus, not at the type-select code.
 scenario X-TS
 boot ts

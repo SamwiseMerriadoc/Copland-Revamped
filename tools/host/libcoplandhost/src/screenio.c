@@ -289,6 +289,15 @@ static int frame_from_emulator(const ch_screenio *s, const char *png)
     return rc;
 }
 
+static int all_black(const ch_image *img)
+{
+    size_t i, n = (size_t)img->w * (size_t)img->h * 3;
+    for (i = 0; i < n; i++)
+        if (img->rgb[i])
+            return 0;
+    return 1;
+}
+
 const ch_shot *ch_scr_snapshot(ch_screenio *s, const char *name, int expect_change)
 {
     char dir[PATHLEN], png[PATHLEN];
@@ -308,6 +317,17 @@ const ch_shot *ch_scr_snapshot(ch_screenio *s, const char *name, int expect_chan
     if (load(png, &img) != 0) {
         s->say("cannot read %s", png);
         return NULL;
+    }
+    /* The window grab can be all black while the guest shows its picture (seen on the Beige G3 after a
+     * program launch): then the emulator's own frame is the picture. */
+    if (captured && all_black(&img)) {
+        ch_image_free(&img);
+        if (frame_from_emulator(s, png) == 0)
+            s->say("snapshot %s: the window grab is black, took the emulator's frame", name);
+        if (load(png, &img) != 0) {
+            s->say("cannot read %s", png);
+            return NULL;
+        }
     }
     s->shots = (ch_shot *)ch_xrealloc(s->shots, (s->nshots + 1) * sizeof *s->shots);
     shot = &s->shots[s->nshots++];
