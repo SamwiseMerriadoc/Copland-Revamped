@@ -35,14 +35,14 @@ if grep -n 'rm -rf /tmp/[A-Za-z0-9]' "$root"/tests/net/*/Makefile; then bad "a f
 wf=$root/.github/workflows/build-linux.yml
 needs() { # job, its packages
     job=$1; shift
-    line=$(sed -n "/^  $job:/,/^  [a-z-]*:\$/p" "$wf" | grep -E '(dnf|apt-get) install -y')
+    line=$(sed -n "/^  $job:/,/^  [A-Za-z0-9_-]*:\$/p" "$wf" | grep -E '(dnf|apt-get) install -y')
     for p; do case " $line " in *" $p "*) ;; *) bad "the $job job does not install $p" ;; esac; done
 }
 # diffutils is part of every Ubuntu system (Essential), patch is not
 needs ubuntu-build cmake gcc g++ make python3 patch gcc-powerpc-linux-gnu binutils-m68k-linux-gnu
 needs fedora-container-build cmake gcc gcc-c++ make python3 diffutils patch libasan libubsan
 needs fedora-toolchain-eq cmake gcc gcc-c++ make python3 diffutils patch gcc-powerpc64-linux-gnu binutils-m68k-linux-gnu
-for job in $(sed -n '/^jobs:/,$s/^  \([a-z0-9-]*\):$/\1/p' "$wf"); do
+for job in $(sed -n '/^jobs:/,$s/^  \([A-Za-z0-9_-]*\):$/\1/p' "$wf"); do
     case $job in ubuntu-build|fedora-container-build|fedora-toolchain-eq) ;; *) bad "the programs of the $job job are not checked" ;; esac
 done
 
