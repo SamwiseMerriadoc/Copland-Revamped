@@ -4,7 +4,8 @@
  * allocation.
  *
  * INVALID = the test did not happen as scripted (not completed, no boot, a screenshot missing). FAIL = task
- * halts or "Unhandled" nub messages (Copland), or a Stop alert on any screenshot, for a program that is not
+ * halts or "Unhandled" nub messages (Copland), no extracted file holding the recipe's 'contains' text, or a
+ * Stop alert on a screenshot not named "expected_stop", for a program that is not
  * meant to crash; BusErrProbe (bep, bep_cw) is meant to crash and fails if its alert never shows.
  */
 #ifndef COPLANDHOST_CMPVERDICT_H
@@ -35,10 +36,10 @@ typedef struct {
     int crash_expected;
 } ch_cmp_verdict;
 
-/* entry is one value of result.json's "programs". Returns 0, or -1 when a screenshot cannot be read.
- * Free v with ch_cmp_verdict_free() either way. */
-int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *machine, ch_cmp_shot_fn shot,
-                           void *user, ch_cmp_verdict *v);
+/* entry is one value of result.json's "programs"; contains is its recipe's 'contains' text, or NULL. Returns
+ * 0, or -1 when a screenshot cannot be read. Free v with ch_cmp_verdict_free() either way. */
+int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *contains, const char *machine,
+                           ch_cmp_shot_fn shot, void *user, ch_cmp_verdict *v);
 void ch_cmp_verdict_free(ch_cmp_verdict *v);
 
 /* The "verdict" object of a program entry, at the writer's place. */

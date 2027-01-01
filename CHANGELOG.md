@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## January 2027
 
+- **2027-01-01** — **Comparison recipes ask to see the program and its work** (host only): `cmprun` FAILs a document read back without the recipe's `contains` text, every program's menu, dialog or saved work and the Finder after Command-Q are looked for as pictures, TattleTech's start picture is clicked away before Command-Q, PDDMaker's own Stop-icon dialog is allowed and no other, "Show Clipboard" is chosen on its item, and `--programs` without a name is a usage error · `tests/unit/test_cmprun.sh`, `tests/unit/test_cmpverdict.c`
 - **2027-01-01** — **`cmprun` and `cstd` pass only what they did and saw** (host only): missing read-back files, a missing post-run disk, an unknown `--programs` name or click word, a missed pointer on the System 7.5.5 machines and (in `cstd`) an unread results file no longer pass; the recipes without a pointer step compare pictures, and A-04 has one release point per system and checks that the CPUs page is shown · `tests/unit/test_cmprun.sh`, `tests/unit/test_cstd.sh`, `tests/unit/test_cmpref.sh`
 
 ## December 2026

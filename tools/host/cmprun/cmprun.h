@@ -44,9 +44,9 @@ char *cmp_asset(const char *repo, const char *name, char *err, size_t errlen);
 int cmp_install_into(const char *repo, const char *image, const cmp_install *in, size_t n, char *err,
                      size_t errlen);
 /* Reads the paths back from a copy of the image into dest, appending one record per file to files and one
- * log line each. 0, or -1 with err. */
-int cmp_extract(const char *image, const char *const *paths, size_t n, const char *dest, cmp_list *files,
-                char *err, size_t errlen);
+ * log line each; a record says whether its file holds text (may be NULL) among the markers. 0, or -1 with err. */
+int cmp_extract(const char *image, const char *const *paths, size_t n, const char *text, const char *dest,
+                cmp_list *files, char *err, size_t errlen);
 
 /* ------------------------------------------------------------- the machines */
 

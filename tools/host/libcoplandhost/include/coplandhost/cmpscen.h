@@ -54,6 +54,7 @@ typedef struct { /* one fresh boot of A-03 .. */
     size_t ninstall;
     const char *extract[CH_CMP_EXTRAS];
     size_t nextract;
+    const char *contains; /* text one of the extracted files must hold, or NULL */
     ch_cmp_steps steps;
 } ch_cmp_boot;
 

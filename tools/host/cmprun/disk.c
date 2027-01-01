@@ -266,8 +266,11 @@ static int has_bytes(const uint8_t *p, size_t n, const char *s)
 }
 
 /* The record of one file, read back as MacBinary. */
-static int read_one(const hfs *h, const char *mac, const char *dest, cmp_list *files, char *err, size_t errlen)
+static int read_one(const hfs *h, const char *mac, const char *text, const char *dest, cmp_list *files,
+                    char *err, size_t errlen)
 {
+    const char *marks[sizeof MARKERS / sizeof MARKERS[0] + 1];
+    size_t nmarks = sizeof MARKERS / sizeof MARKERS[0];
     ch_buf info, mb, json;
     ch_jsonw w;
     char type[64] = "?", fn[CMP_PATH], sha[65], found[200] = "";
@@ -275,6 +278,11 @@ static int read_one(const hfs *h, const char *mac, const char *dest, cmp_list *f
     const char *p, *last;
     size_t dl, rl, rs, i, k;
     int rc = 0;
+    memcpy(marks, MARKERS, sizeof MARKERS);
+    for (i = 0; text && i < nmarks && strcmp(marks[i], text) != 0; i++) {
+    }
+    if (text && i == nmarks)
+        marks[nmarks++] = text;
     ch_buf_init(&info);
     ch_buf_init(&mb);
     ch_buf_init(&json);
@@ -327,14 +335,14 @@ static int read_one(const hfs *h, const char *mac, const char *dest, cmp_list *f
         ch_jw_str(&w, sha);
         ch_jw_key(&w, "markers");
         ch_jw_obj(&w);
-        for (i = 0; i < sizeof MARKERS / sizeof MARKERS[0]; i++) {
-            int in = has_bytes(mb.p + 128, k, MARKERS[i]) ||
-                     (rs < mb.len && has_bytes(mb.p + rs, rl > mb.len - rs ? mb.len - rs : rl, MARKERS[i]));
-            ch_jw_key(&w, MARKERS[i]);
+        for (i = 0; i < nmarks; i++) {
+            int in = has_bytes(mb.p + 128, k, marks[i]) ||
+                     (rs < mb.len && has_bytes(mb.p + rs, rl > mb.len - rs ? mb.len - rs : rl, marks[i]));
+            ch_jw_key(&w, marks[i]);
             ch_jw_bool(&w, in);
             if (in) {
                 size_t at = strlen(found);
-                snprintf(found + at, sizeof found - at, "%s'%s'", at ? ", " : "", MARKERS[i]);
+                snprintf(found + at, sizeof found - at, "%s'%s'", at ? ", " : "", marks[i]);
             }
         }
         ch_jw_end_obj(&w);
@@ -353,8 +361,8 @@ done:
     return rc;
 }
 
-int cmp_extract(const char *image, const char *const *paths, size_t n, const char *dest, cmp_list *files,
-                char *err, size_t errlen)
+int cmp_extract(const char *image, const char *const *paths, size_t n, const char *text, const char *dest,
+                cmp_list *files, char *err, size_t errlen)
 {
     char copy[CMP_PATH];
     const char *cp[] = { "cp", "--reflink=auto", image, copy, NULL };
@@ -385,7 +393,7 @@ int cmp_extract(const char *image, const char *const *paths, size_t n, const cha
         {
             const char *c = (const char *)hits.p, *end = c + hits.len;
             for (; rc == 0 && c < end; c += strlen(c) + 1)
-                rc = read_one(&h, c, dest, files, err, errlen);
+                rc = read_one(&h, c, text, dest, files, err, errlen);
         }
     }
     unmount(&h);

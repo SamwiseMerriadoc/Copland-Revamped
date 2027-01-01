@@ -45,7 +45,7 @@ static const char *g_repo; /* for the pictures of "shows" */
 static int g_family;       /* CH_CMP_COPLAND or CH_CMP_REF: which steps run */
 
 typedef struct {
-    const char *key, *title;
+    const char *key, *title, *contains;
     cmp_list steps, files, disks;
     int completed, has_files, has_verdict, has_disks;
     char error[1024], extract_error[1024], stress_run[CMP_PATH];
@@ -332,7 +332,7 @@ static void run_verdict(result *r, const char *repo)
         snprintf(r->verdict_error, sizeof r->verdict_error, "ValueError: %s", err);
     for (i = 0; !r->verdict_error[0] && i < r->n; i++) {
         entry *e = r->prog[i];
-        if (ch_cmp_program_verdict(e->key, &progs->items[i], r->machine, look, &l, &e->v) != 0) {
+        if (ch_cmp_program_verdict(e->key, &progs->items[i], e->contains, r->machine, look, &l, &e->v) != 0) {
             ch_cmp_verdict_free(&e->v);
             snprintf(r->verdict_error, sizeof r->verdict_error, "OSError: cannot read %.400s", l.bad);
             break;
@@ -347,6 +347,18 @@ static void run_verdict(result *r, const char *repo)
     ch_buf_free(&text);
 }
 
+static int read_scenarios(const char *repo, ch_cmp_scen *s);
+
+/* the 'contains' text of the recipe entry a stored run's program came from, by today's scenario file */
+static const char *recipe_text(const ch_cmp_scen *s, const char *scenario, const char *name)
+{
+    size_t i;
+    for (i = 0; scenario && i < s->nboot; i++)
+        if (strcmp(s->boot[i].scenario, scenario) == 0 && strcmp(s->boot[i].name, name) == 0)
+            return s->boot[i].contains;
+    return NULL;
+}
+
 static int verdict_only(const char *repo, const char *run_dir)
 {
     char *path = ch_path_join(run_dir, "result.json"), err[128];
@@ -354,6 +366,7 @@ static int verdict_only(const char *repo, const char *run_dir)
     cj_value *v = NULL;
     const cj_value *progs;
     const char *machine;
+    ch_cmp_scen scen;
     looker l;
     size_t i;
     ch_cmp_result worst;
@@ -369,10 +382,14 @@ static int verdict_only(const char *repo, const char *run_dir)
         fprintf(stderr, "cmprun: %s: not a run record, or the stop icon is missing\n", path);
         return 1;
     }
+    if (read_scenarios(repo, &scen) != 0)
+        return 1;
     worst = progs->count ? CH_CMP_PASS : CH_CMP_INVALID;
     for (i = 0; i < progs->count; i++) {
         ch_cmp_verdict pv;
-        if (ch_cmp_program_verdict(progs->keys[i], &progs->items[i], machine, look, &l, &pv) != 0) {
+        if (ch_cmp_program_verdict(progs->keys[i], &progs->items[i],
+                                   recipe_text(&scen, cj_str(cj_get(v, "scenario")), progs->keys[i]), machine,
+                                   look, &l, &pv) != 0) {
             fprintf(stderr, "cmprun: cannot read %s\n", l.bad);
             return 1;
         }
@@ -390,6 +407,7 @@ static int verdict_only(const char *repo, const char *run_dir)
     }
     printf("VERDICT %s\n", ch_cmp_result_names[worst]);
     ch_image_free(&l.icon);
+    ch_cmp_scen_free(&scen);
     cj_free(v);
     ch_buf_free(&b);
     ch_buf_free(&reasons);
@@ -701,6 +719,7 @@ static void run_generic(cmp_machine *m, const char *kind, const ch_cmp_scen *s, 
         if (nonly && k == nonly)
             continue;
         e = new_entry(r, b->name, b->name);
+        e->contains = b->contains;
         if (cmp_stop) {
             not_run(e);
             continue;
@@ -725,13 +744,20 @@ static void run_generic(cmp_machine *m, const char *kind, const ch_cmp_scen *s, 
         } else if (b->nextract) {
             char dest[CMP_PATH], err[1024];
             snprintf(dest, sizeof dest, "%s/extracted", r->run_dir);
-            if (cmp_extract(m->ops->disk_image(m), b->extract, b->nextract, dest, &e->files, err, sizeof err) != 0) {
+            if (cmp_extract(m->ops->disk_image(m), b->extract, b->nextract, b->contains, dest, &e->files, err,
+                            sizeof err) != 0) {
                 snprintf(e->extract_error, sizeof e->extract_error, "%s", err);
                 cmp_say("  extract ERROR %s", err);
             } else {
+                size_t any = 0; /* ':*:' lines are other places for the same file */
+                for (k = 0; k < b->nextract; k++)
+                    any += strncmp(b->extract[k], ":*:", 3) == 0;
                 e->has_files = 1;
                 if (!e->files.n)
                     cmp_say("  file: none found");
+                else if (!any && e->files.n < b->nextract)
+                    snprintf(e->extract_error, sizeof e->extract_error, "only %lu of %lu files are on the disk",
+                             (unsigned long)e->files.n, (unsigned long)b->nextract);
             }
         }
         cmp_say("%s: %s %s: done", kind, sid, b->name);
@@ -875,8 +901,13 @@ static void usage(FILE *out)
 "  --verdict-only <dir> print the verdict of a finished run\n"
 "  --dump-scenarios     print the expanded step lists\n"
 "Exit status: 0 PASS, 1 FAIL, 2 INVALID or a wrong command line.\n"
-"Limit: a picture is compared only where the recipe has a 'changed' or 'shows' step. A guest that hangs\n"
-"after the last such step or pointer step of a recipe still passes; look at the pictures.\n");
+"Limits: a picture is compared only where the recipe has a 'changed' or 'shows' step; a pointer step\n"
+"proves only the mouse, and a guest that hangs after the last compared picture still passes. 'shows'\n"
+"asks for menu titles, a dialog or the Finder's icon, not for the whole window: a wrong drawing beside\n"
+"it passes, and so does a program still running behind the Finder. Not checked at all: which resource\n"
+"list A-06 opens, the reopened HyperCard field on screen (its file is searched), which menu or window\n"
+"X-MENUS, X-MN and X-MENUCMD bring up, Show Balloons, and on 7.5.5 MacDraw's rectangle beyond\n"
+"'something changed'. Look at the pictures.\n");
 }
 
 static void bad_usage(const char *fmt, ...)
@@ -1033,6 +1064,8 @@ int main(int argc, char **argv)
             keys = (char **)ch_xrealloc(keys, (nkeys + 1) * sizeof *keys);
             keys[nkeys++] = p;
         }
+        if (!nkeys)
+            bad_usage("--programs holds no name");
     } else if (a01) {
         for (k = 0; k < scen.nprog; k++) {
             keys = (char **)ch_xrealloc(keys, (nkeys + 1) * sizeof *keys);

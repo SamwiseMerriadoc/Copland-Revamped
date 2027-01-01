@@ -221,6 +221,8 @@ int ch_cmp_scen_parse(ch_cmp_scen *s, const char *data, size_t len, char *err, s
             b->install[b->ninstall++].new_name = part[2];
         } else if (strcmp(word, "extract") == 0 && b && *arg && b->nextract < CH_CMP_EXTRAS) {
             b->extract[b->nextract++] = arg;
+        } else if (strcmp(word, "contains") == 0 && b && *arg) {
+            b->contains = arg;
         } else if (strcmp(word, "use") == 0 && list) {
             for (i = 0; i < s->ndef && strcmp(s->def[i].name, arg) != 0; i++) {
             }

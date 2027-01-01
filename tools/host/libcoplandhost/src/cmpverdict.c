@@ -48,8 +48,21 @@ static long long number(const cj_value *v)
     return v && v->type == CJ_NUMBER ? (long long)v->number : 0;
 }
 
-int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *machine, ch_cmp_shot_fn shot,
-                           void *user, ch_cmp_verdict *v)
+/* 1 when a file record says its file holds text, 0 when none does, -1 when no record was searched for it */
+static int holds(const cj_value *files, const char *text_)
+{
+    int found = -1;
+    size_t i;
+    for (i = 0; files && files->type == CJ_ARRAY && i < files->count; i++) {
+        const cj_value *m = cj_get(cj_get(&files->items[i], "markers"), text_);
+        if (m && found < 1)
+            found = truth(m);
+    }
+    return found;
+}
+
+int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *contains, const char *machine,
+                           ch_cmp_shot_fn shot, void *user, ch_cmp_verdict *v)
 {
     const cj_value *steps = cj_get(entry, "steps"), *error = cj_get(entry, "error"), *volume;
     ch_buf missing, invalid, file;
@@ -116,6 +129,20 @@ int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *m
             snprintf(line, sizeof line, "volume check: %lld new problem(s): %.300s", number(cj_get(volume, "new")),
                      first ? first : "");
         reason(v, line);
+    }
+    /* a document that was read back without its text: the program did not do its work */
+    if (contains && truth(cj_get(entry, "completed")) && !cj_get(entry, "extract_error") &&
+        truth(cj_get(entry, "files"))) {
+        int found = holds(cj_get(entry, "files"), contains);
+        char line[200];
+        snprintf(line, sizeof line, "%s '%.120s'",
+                 found ? "the files were not searched for" : "no extracted file holds", contains);
+        if (found == 0) {
+            reason(v, line);
+        } else if (found < 0) {
+            ninvalid++;
+            ch_buf_put(&invalid, line, strlen(line) + 1);
+        }
     }
     /* the reasons: failures first, then why the run does not count */
     if (!truth(cj_get(entry, "completed"))) {
@@ -214,8 +241,8 @@ void ch_cmp_reasons(const ch_cmp_verdict *v, ch_buf *out)
 
 /* what the pictures prove, and what they do not */
 #define CHECKS                                                                                              \
-    "the files and the 'changed' and 'shows' steps the recipe asks for; a guest that hangs after the last " \
-    "such step or pointer step is not noticed"
+    "the files, their 'contains' text and the 'changed' and 'shows' steps the recipe asks for; a pointer " \
+    "step proves only the mouse; a guest that hangs after the last compared picture is not noticed"
 
 const char *ch_cmp_basis(const char *machine)
 {

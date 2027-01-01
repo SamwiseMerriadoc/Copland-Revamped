@@ -26,6 +26,8 @@ static int shot(void *user, const char *file)
                                                                               : 0;
 }
 
+static const char *contains_text; /* the recipe's, for the entries below */
+
 static void verdict(const char *key, const char *machine, const char *entry, ch_cmp_result want,
                     const char *reasons, int line)
 {
@@ -35,7 +37,7 @@ static void verdict(const char *key, const char *machine, const char *entry, ch_
     ch_buf why;
     check(v != NULL, "the entry parses", line);
     ch_buf_init(&why);
-    check(ch_cmp_program_verdict(key, v, machine, shot, NULL, &got) == 0, "no unreadable shot", line);
+    check(ch_cmp_program_verdict(key, v, contains_text, machine, shot, NULL, &got) == 0, "no unreadable shot", line);
     ch_cmp_reasons(&got, &why);
     ch_buf_u8(&why, 0);
     check(got.result == want, ch_cmp_result_names[got.result], line);
@@ -74,6 +76,16 @@ static void test_verdict(void)
     verdict("cw", "ref68k", "{\"completed\":true,\"steps\":[],\"files\":[]}", CH_CMP_INVALID,
             "none of the files asked for is on the disk", __LINE__);
     verdict("cw", "ref68k", "{\"completed\":true,\"steps\":[],\"files\":[{}]}", CH_CMP_PASS, "", __LINE__);
+    /* a 'contains' text: a file that lacks it fails, and records that never looked for it do not count */
+    contains_text = "round trip";
+#define FILES(marks) "{\"completed\":true,\"steps\":[],\"files\":[{\"markers\":{}}," marks "]}"
+    verdict("hc", "ref68k", FILES("{\"markers\":{\"round trip\":false}}"), CH_CMP_FAIL,
+            "no extracted file holds 'round trip'", __LINE__);
+    verdict("hc", "ref68k", FILES("{\"markers\":{\"round trip\":true}}"), CH_CMP_PASS, "", __LINE__);
+    verdict("hc", "ref68k", FILES("{}"), CH_CMP_INVALID, "the files were not searched for 'round trip'", __LINE__);
+    verdict("hc", "ref68k", "{\"completed\":true,\"steps\":[],\"files\":[]}", CH_CMP_INVALID,
+            "none of the files asked for is on the disk", __LINE__);
+    contains_text = NULL;
     /* BusErrProbe is meant to crash */
     /* a Stop alert the recipe expects: it passes with the alert and fails without it */
     verdict("find", "copland_pm7500", ENTRY(BOOT ",{\"step\":\"alert:shot:expected_stop\"}"), CH_CMP_PASS, "", __LINE__);
@@ -88,7 +100,7 @@ static void test_verdict(void)
 
     v = cj_parse(ENTRY("{\"step\":\"bad:shot:a\"}"), strlen(ENTRY("{\"step\":\"bad:shot:a\"}")), err,
                  sizeof err);
-    CHECK(ch_cmp_program_verdict("cw", v, "refppc", shot, NULL, &got) == -1);
+    CHECK(ch_cmp_program_verdict("cw", v, NULL, "refppc", shot, NULL, &got) == -1);
     ch_cmp_verdict_free(&got);
     cj_free(v);
 }
@@ -112,7 +124,7 @@ static void test_scenarios(void)
     size_t i;
     CHECK(parse(&s, "# c\r\ndefine D\n  wait 3\nend\nprogram p The Program\npath <HD> | A B | p\nfirst\n"
                     "  use D\n  text \"x \"\nscenario A-05\nboot b\n  install asset | :F: | N\n"
-                    "  extract :x y\n  click 1 2 arrow@3,4\n  drag 1 2 3 4\n  settle 9 2\n  changed one two 7\n") == 0);
+                    "  extract :x y\n  contains two words\n  click 1 2 arrow@3,4\n  drag 1 2 3 4\n  settle 9 2\n  changed one two 7\n") == 0);
     CHECK(s.nprog == 1 && s.nboot == 1);
     if (s.nprog == 1 && s.nboot == 1) {
         const ch_cmp_program *p = ch_cmp_program_find(&s, "p");
@@ -122,6 +134,7 @@ static void test_scenarios(void)
         CHECK(p && p->first.n == 2 && p->again.n == 2 && p->first.s[0].n[0] == 3);
         CHECK(p && strcmp(p->first.s[1].part[0], "x ") == 0);
         CHECK(b->ninstall == 1 && strcmp(b->install[0].new_name, "N") == 0 && b->nextract == 1);
+        CHECK(b->contains && strcmp(b->contains, "two words") == 0);
         CHECK(b->steps.n == 4 && b->steps.s[3].op == CH_CMP_CHANGED && b->steps.s[3].n[0] == 7 &&
               strcmp(b->steps.s[3].part[0], "one") == 0 && strcmp(b->steps.s[3].part[1], "two") == 0);
         CHECK(b->steps.n > 2 && strcmp(b->steps.s[0].part[0], "arrow@3,4") == 0 && b->steps.s[1].n[3] == 4);

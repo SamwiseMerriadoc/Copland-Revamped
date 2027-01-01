@@ -39,12 +39,13 @@ if [ "$case" = usage ]; then
     has "$work/out" 'X-MENUS.menus	shot	menu_switcher'
     has "$work/out" 'X-MENUCMD.about	drag	22	10	22	30'
     has "$work/out" 'X-MENUCMD.find	key	cmd+f'
-    [ "$(grep -c '^X-MENUS[.]menus	shot' "$work/out")" = 8 ] || fail "not eight menus"
+    [ "$(grep '^X-MENUS[.]menus	shot' "$work/out" | grep -vc menu_none)" = 8 ] || fail "not eight menus"
     [ "$(grep '^X-MENUCMD[.][a-z]*	shot' "$work/out" | grep -vc cmd_start)" = 7 ] || fail "not seven menu commands"
     for bad in "--scenario A-01" "--machine copland_pm9999 --scenario A-01" "--machine ref99 --scenario A-01" \
         "--machine copland_pm7500 --scenario A-07" "--machine copland_pm7500 --scenario A-01 --programs nope" \
         "--machine copland_pm7500 --scenario A-01 --keep-disks maybe" \
-        "--machine copland_pm7500 --scenario A-05 --programs bep,nosuch" "--nonsense 1" "--model 9999/1 --scenario A-01"; do
+        "--machine copland_pm7500 --scenario A-05 --programs bep,nosuch" "--nonsense 1" \
+        "--machine copland_pm7500 --scenario A-05 --programs ," "--machine copland_pm7500 --scenario A-01 --programs ," "--model 9999/1 --scenario A-01"; do
         rc=0
         "$cmprun" $bad >"$work/out" 2>&1 || rc=$?
         [ $rc = 2 ] || fail "'$bad' gave status $rc"
@@ -61,7 +62,7 @@ if [ "$case" = usage ]; then
     has "$work/out" 'line 3: cannot read'
     # a guest that hangs is noticed by a pointer step or a compared picture: every recipe has one
     "$cmprun" --help >"$work/out" 2>&1 || fail "--help"
-    has "$work/out" 'after the last such step or pointer step'
+    has "$work/out" 'after the last compared picture still passes'
     cp "$src/tests/b3_native_reference/compare/scenarios.txt" "$list"
     "$cmprun" --dump-scenarios >"$work/out" 2>&1 || fail "scenarios.txt"
     has "$work/out" 'A-04.tt	ref click	252	144	up'
@@ -96,6 +97,16 @@ boot bep
   extract :*:CST Results
   open <HD> | BusErrProbe
   shot alert
+scenario X-TEXT
+boot lacks
+  extract :Mac OS Folder:Startup Items:CST Results
+  contains Copland B3 round trip HyperCard
+boot holds
+  extract :Mac OS Folder:Startup Items:CST Results
+  contains results from the disk
+boot part
+  extract :Mac OS Folder:Startup Items:CST Results
+  extract :Mac OS Folder:Startup Items:Not There
 scenario X-CLICK
 boot click
   click 100 100
@@ -156,6 +167,7 @@ case $case in
     damage) extra='--programs two --keep-disks none' want=1 ;;
     olddamage) extra='--programs two' ;;
     noalert) scenario=A-05 want=1 ;;
+    text) scenario=X-TEXT want=1 ;;
     thousands) extra='--programs two' want=2 ;;
     nopanel) extra='--programs two' want=2 ;;
     noprompt) mode=noprompt machine=pm7500 extra='--programs two' want=2 ;;
@@ -363,6 +375,12 @@ case $case in
         has "$work/out" 'two: PASS $'
         has "$result" '"source_problems": 1,'
         has "$result" '"new": 0,'
+        ;;
+    text)
+        has "$work/out" "lacks: FAIL no extracted file holds 'Copland B3 round trip HyperCard'\$"
+        has "$work/out" 'holds: PASS $'
+        has "$work/out" 'part: INVALID files not read back: only 1 of 2 files are on the disk'
+        has "$work/verdict" '^lacks    FAIL '
         ;;
     noalert)
         has "$work/out" 'bep: FAIL expected crash alert never appeared$'

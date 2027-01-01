@@ -6,13 +6,16 @@
 #   changed SHOT SHOT N   (the two earlier shots differ in at least N pixels, or the run is INVALID)
 #   shows SHOT FILE       (the picture compare/reference/FILE is on the shot, or the run is INVALID)
 #   copland STEP / ref STEP   the step runs only on the Copland or only on the System 7.5.5 machines
-# Every recipe without a click or drag has a 'changed' step: without one a guest that hangs after the boot
-# would pass. A hang after the last such step or pointer step is still not noticed.
+# A pointer step proves only that the mouse moves, not that a program opened. So each recipe asks for pictures:
+# 'shows' the program's own menu titles or dialog, what its work leaves behind, and after Command-Q the
+# Finder (finder_*.png: its menu-bar icon); 'changed' where no picture is at hand. cmprun --help names the limits.
 #   use NAME            the steps of a 'define NAME ... end' block
 # A text that must keep a space at its end is written in double quotes.
 # Blocks: 'program KEY Title' (then 'path', 'first', optional 'again'); 'scenario ID' with one or more
-# 'boot NAME', each with steps and optional 'install ASSET | :Folder: [| New name]' and 'extract :path'
-# (read back from the disk after shutdown; the folder may be '*'). Lines starting with # are comments.
+# 'boot NAME', each with steps and optional 'install ASSET | :Folder: [| New name]', 'extract :path'
+# (read back from the disk after shutdown; the folder may be '*'; without a '*' line every file listed must
+# be there) and 'contains TEXT' (one of the extracted files holds TEXT, or the run FAILs).
+# Lines starting with # are comments.
 #
 # Type-select names are kept short: on the slower emulators a long name times out part-way and the tail
 # selects a different item. Coordinates are guest pixels on the 640x480 screen; the programs place their
@@ -60,12 +63,18 @@ first
   text Copland B3 68K reference test.
   settle 10 1
   shot typed
+  copland shows typed cw_menu_copland.png
+  ref shows typed cw_menu_ref.png
   key cmd+q
   settle 30 2
   shot quit_prompt
+  copland shows quit_prompt cw_prompt_copland.png
+  ref shows quit_prompt cw_prompt_ref.png
   click 243 179
   settle 30 2
   shot closed
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 again
   shot launch
   key ret
@@ -73,24 +82,34 @@ again
   text Second launch.
   settle 10 1
   shot typed
+  copland shows typed cw_menu_copland.png
+  ref shows typed cw_menu_ref.png
   key cmd+q
   settle 30 2
   shot quit_prompt
+  copland shows quit_prompt cw_prompt_copland.png
+  ref shows quit_prompt cw_prompt_ref.png
   click 243 179
   settle 30 2
   shot closed
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 
 program hc HyperCard 2.3
 path <HD> | HyperCard 2 | HyperCard
 first
   shot launch
+  copland shows launch hc_menu_copland.png
+  ref shows launch hc_menu_ref.png
   key cmd+3
   settle 30 2
   shot nextcard
+  shows nextcard hc_stackkit.png
   key cmd+q
   settle 30 2
   shot closed
-  changed launch closed 5000
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 
 program mdp MacDraw Pro 1.5
 path <HD> | MacDraw Pro F | MacDraw Pro
@@ -100,76 +119,111 @@ first
   shot launch
   use MDP_FIRST
   shot document
+  copland shows document mdp_menu_copland.png
+  ref shows document mdp_menu_ref.png
   click 15 103
   drag 150 150 300 250
   settle 20 1
   shot rectangle
+  copland shows rectangle mdp_menu_copland.png
+  ref shows rectangle mdp_menu_ref.png
+  changed document rectangle 450
   key cmd+q
   settle 30 2
   shot quit_prompt
+  copland shows quit_prompt mdp_prompt_copland.png
   click 219 219
   settle 30 2
   shot closed
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 again
   shot launch
   click 15 103
   drag 150 150 300 250
   settle 20 1
   shot rectangle
+  copland shows rectangle mdp_menu_copland.png
+  ref shows rectangle mdp_menu_ref.png
+  changed launch rectangle 450
   key cmd+q
   settle 30 2
   shot quit_prompt
+  copland shows quit_prompt mdp_prompt_copland.png
   click 219 219
   settle 30 2
   shot closed
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 
 program disinf Disinfectant 3.7.1
 path <HD> | Test Programs | Disinfectant | Disinfectant
 first
   shot launch
+  copland shows launch disinf_menu_copland.png
+  ref shows launch disinf_menu_ref.png
   key cmd+q
   settle 40 2
   shot closed
-  changed launch closed 5000
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 
 program tt TattleTech 2.84
 path <HD> | Test Programs | Tattle | TattleTech 2
+# The start picture stays for a time or until a click and would swallow Command-Q: as in A-04, wait, then
+# click on plain text of the dialog.
 first
+  wait 60
+  click 322 220
+  settle 30 2
   shot launch
+  copland shows launch tt_dialog_copland.png
+  ref shows launch tt_dialog_ref.png
   key cmd+q
   settle 40 2
   shot closed
-  changed launch closed 5000
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 
 program re ResEdit 2.1.3
 path <HD> | Test Programs | ResEdit 2 | ResEdit | ResEdit
+# 'launch' is not checked: on the Beige G3 it is sometimes a black frame although ResEdit then works.
 first
   shot launch
   click 320 240
   wait 4
   shot open_dialog
+  copland shows open_dialog re_dialog_copland.png
+  ref shows open_dialog re_dialog_ref.png
   key esc
   wait 2
   key cmd+q
   settle 40 2
   shot closed
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 
 program lem Lemmings 1.5.2
 path <HD> | Test Programs | Lemmings 1 | Lemmings
 first
   shot launch
+  copland shows launch lem_menu_copland.png
+  ref shows launch lem_menu_ref.png
   click 140 350 arrow
   wait 8
   shot go
   click 140 350 arrow
   wait 10
   shot level
+  shows level lem_panel.png
   key cmd+q
   wait 5
   shot quit_prompt
   key ret
   settle 40 2
   shot closed
+  copland shows closed finder_copland.png
+  ref shows closed finder_ref.png
 
 # ---------------------------------------- A-03 .. A-10
 # Lemmings clicks use "arrow" (B3 closure pass, 2026-12-07): Copland's plain click is blind and misses
@@ -178,6 +232,7 @@ first
 
 scenario A-03
 boot cw
+contains Copland B3 round trip ClarisWorks
 extract :ClarisWorks 4.0 Folder:CW Roundtrip
 extract :*:CW Roundtrip
   open <HD> | ClarisWorks 4 | ClarisWorks
@@ -198,17 +253,26 @@ extract :*:CW Roundtrip
   key ret
   settle 60 2
   shot cw_reopened
+  copland shows cw_reopened cw_title_copland.png
+  ref shows cw_reopened cw_title_ref.png
   key cmd+q
   settle 30 2
   shot cw_closed
+  copland shows cw_closed finder_copland.png
+  ref shows cw_closed finder_ref.png
 boot mdp
 extract :MacDraw Pro Folder:MDP Roundtrip
 extract :*:MDP Roundtrip
   open <HD> | MacDraw Pro F | MacDraw Pro
   use MDP_FIRST
+  shot mdp_blank
   click 15 103
   drag 150 150 300 250
   settle 20 1
+  shot mdp_drawn
+  copland shows mdp_drawn mdp_menu_copland.png
+  ref shows mdp_drawn mdp_menu_ref.png
+  changed mdp_blank mdp_drawn 450
   key cmd+s
   settle 30 2
   shot mdp_save_dialog
@@ -224,14 +288,21 @@ extract :*:MDP Roundtrip
   key ret
   settle 60 2
   shot mdp_reopened
+  copland shows mdp_reopened mdp_title_copland.png
+  ref shows mdp_reopened mdp_menu_ref.png
   key cmd+q
   settle 30 2
   shot mdp_closed
+  copland shows mdp_closed finder_copland.png
+  ref shows mdp_closed finder_ref.png
 boot hc
+contains Copland B3 round trip HyperCard
 extract :HyperCard 2.3:HC Roundtrip
 extract :*:HC Roundtrip
   open <HD> | HyperCard 2 | HyperCard
   shot hc_home
+  copland shows hc_home hc_menu_copland.png
+  ref shows hc_home hc_menu_ref.png
   key cmd+m
   wait 2
   key cmd+a
@@ -263,11 +334,14 @@ extract :*:HC Roundtrip
   key ret
   settle 30 2
   shot hc_reopened_field
+  copland shows hc_reopened_field hc_title_copland.png
+  ref shows hc_reopened_field hc_title_ref.png
   changed hc_home hc_reopened_field 5000
   key cmd+q
   settle 30 2
   shot hc_closed
-  changed hc_reopened_field hc_closed 5000
+  copland shows hc_closed finder_copland.png
+  ref shows hc_closed finder_ref.png
 
 scenario A-04
 boot tt
@@ -294,6 +368,8 @@ boot tt
   key cmd+q
   settle 30 2
   shot tt_closed
+  copland shows tt_closed finder_copland.png
+  ref shows tt_closed finder_ref.png
 
 scenario A-05
 boot bep
@@ -316,6 +392,8 @@ install system755 | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | System Copy
   click 320 240
   wait 4
   shot re_open_dialog
+  copland shows re_open_dialog re_dialog_copland.png
+  ref shows re_open_dialog re_dialog_ref.png
   text System Copy
   key ret
   settle 60 2
@@ -324,12 +402,17 @@ install system755 | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | System Copy
   key ret
   settle 30 2
   shot re_str_list
+  # which list opens is not checked, only that the typed type opened one
+  copland shows re_str_list restypes_copland.png
+  ref shows re_str_list restypes_ref.png
   key cmd+w
   key cmd+w
   settle 20 1
   key cmd+q
   settle 30 2
   shot re_closed
+  copland shows re_closed finder_copland.png
+  ref shows re_closed finder_ref.png
 
 scenario A-08
 boot lem
@@ -339,17 +422,22 @@ boot lem
   click 140 350 arrow
   wait 10
   shot lem_t0
+  shows lem_t0 lem_panel.png
   wait 15
   shot lem_t15
   wait 15
   shot lem_t30
   wait 30
   shot lem_t60
+  shows lem_t60 lem_panel.png
+  changed lem_t0 lem_t60 500
   key cmd+q
   wait 5
   key ret
   settle 40 2
   shot lem_closed
+  copland shows lem_closed finder_copland.png
+  ref shows lem_closed finder_ref.png
 
 scenario A-09
 boot disinf
@@ -359,9 +447,13 @@ boot disinf
   shot disinf_scanning
   settle 1200 3
   shot disinf_result
+  copland shows disinf_result disinf_done_copland.png
+  ref shows disinf_result disinf_done_ref.png
   key cmd+q
   settle 30 2
   shot disinf_closed
+  copland shows disinf_closed finder_copland.png
+  ref shows disinf_closed finder_ref.png
 
 scenario A-10
 boot bep_cw
@@ -377,11 +469,18 @@ install busprobe | :BusErrProbe:
   text Works after an unexpected quit.
   settle 10 1
   shot cw_typed
+  copland shows cw_typed cw_menu_copland.png
+  ref shows cw_typed cw_menu_ref.png
   key cmd+q
   settle 30 2
+  shot cw_prompt
+  copland shows cw_prompt cw_prompt_copland.png
+  ref shows cw_prompt cw_prompt_ref.png
   click 243 179
   settle 30 2
   shot cw_closed
+  copland shows cw_closed finder_copland.png
+  ref shows cw_closed finder_ref.png
 
 # ---- dissection probes (not plan scenarios) -------------------------------------------------------
 # X-LP: LaunchProbe (tests/b3_native_reference/launchprobe/) next to Lemmings, HyperCard and ClarisWorks
@@ -418,24 +517,29 @@ scenario X-MN
 boot mn_cw
   open <HD> | ClarisWorks 4 | ClarisWorks
   use CW_FIRST
+  shot mn_cw_none
   click 52 9 down
   wait 2
   shot mn_cw_file
+  changed mn_cw_none mn_cw_file 3000
   click 52 9 up
   wait 2
   click 89 9 down
   wait 2
   shot mn_cw_edit
+  changed mn_cw_none mn_cw_edit 3000
   click 89 9 up
   wait 2
   click 184 9 down
   wait 2
   shot mn_cw_font
+  changed mn_cw_none mn_cw_font 3000
   click 184 9 up
   wait 2
   click 263 9 down
   wait 2
   shot mn_cw_style
+  changed mn_cw_none mn_cw_style 3000
   click 263 9 up
   wait 2
   key cmd+q
@@ -443,27 +547,33 @@ boot mn_cw
   click 243 179
   settle 30 2
   shot mn_cw_closed
+  copland shows mn_cw_closed finder_copland.png
 boot mn_mdp
   open <HD> | MacDraw Pro F | MacDraw Pro
   use MDP_FIRST
+  shot mn_mdp_none
   click 52 9 down
   wait 2
   shot mn_mdp_file
+  changed mn_mdp_none mn_mdp_file 3000
   click 52 9 up
   wait 2
   click 236 9 down
   wait 2
   shot mn_mdp_arrange
+  changed mn_mdp_none mn_mdp_arrange 3000
   click 236 9 up
   wait 2
   click 284 9 down
   wait 2
   shot mn_mdp_pen
+  changed mn_mdp_none mn_mdp_pen 3000
   click 284 9 up
   wait 2
   click 323 9 down
   wait 2
   shot mn_mdp_font
+  changed mn_mdp_none mn_mdp_font 3000
   click 323 9 up
   wait 2
   key cmd+q
@@ -471,6 +581,7 @@ boot mn_mdp
   click 219 219
   settle 30 2
   shot mn_mdp_closed
+  copland shows mn_mdp_closed finder_copland.png
 
 # X-MENUS and X-MENUCMD (ADR-0009 exit gate, 2026-12-23): the menu checks of the GUI audit (run_b2s_gui_menu_app_audit.py), on the
 # Copland machines. X-MENUS holds each of the eight menu-bar menus open once in one session ("stage" is the
@@ -480,71 +591,89 @@ boot mn_mdp
 # (a shot whose name holds "expected_stop").
 # The verdict fails on task halts, unhandled-exception messages and Stop alerts. An assert message alone
 # does not fail it (it is listed under "notable"): read those in result.json. Look at the pictures too:
-# nothing checks that a menu or window really came up.
+# 'changed' says that something came up, not that it is the right menu or window.
 scenario X-MENUS
 boot menus
+  shot menu_none
   click 22 10 down
   wait 2
   shot menu_apple
+  changed menu_none menu_apple 3000
   click 22 10 up
   wait 2
   click 54 10 down
   wait 2
   shot menu_file
+  changed menu_none menu_file 3000
   click 54 10 up
   wait 2
   click 90 10 down
   wait 2
   shot menu_edit
+  changed menu_none menu_edit 3000
   click 90 10 up
   wait 2
   click 128 10 down
   wait 2
   shot menu_view
+  changed menu_none menu_view 3000
   click 128 10 up
   wait 2
   click 190 10 down
   wait 2
   shot menu_stage
+  changed menu_none menu_stage 3000
   click 190 10 up
   wait 2
   click 550 10 down
   wait 2
   shot menu_keyboard
+  changed menu_none menu_keyboard 3000
   click 550 10 up
   wait 2
   click 584 10 down
   wait 2
   shot menu_help
+  changed menu_none menu_help 3000
   click 584 10 up
   wait 2
   click 618 10 down
   wait 2
   shot menu_switcher
+  changed menu_none menu_switcher 3000
   click 618 10 up
   wait 2
 
 scenario X-MENUCMD
 boot about
+  shot cmd_start
   drag 22 10 22 30
   wait 10
   settle 30 2
   shot cmd_about
+  changed cmd_start cmd_about 10000
 boot appletalk
+  shot cmd_start
   drag 22 10 22 62
   wait 10
   settle 30 2
   shot cmd_appletalk
+  changed cmd_start cmd_appletalk 10000
 boot chooser
+  shot cmd_start
   drag 22 10 22 82
   wait 10
   settle 30 2
   shot cmd_chooser
+  changed cmd_start cmd_chooser 10000
 boot clipboard
-  drag 90 10 90 134
+  shot cmd_start
+  drag 90 10 90 148
   wait 10
   settle 30 2
   shot cmd_clipboard
+  changed cmd_start cmd_clipboard 10000
+# no check: D11E4 draws "Show Balloons" greyed, so choosing it does nothing to see
 boot balloons
   drag 584 10 584 30
   wait 10
@@ -574,8 +703,11 @@ boot pdd
   key cmd+o
   wait 14
   settle 40 2
-  shot pdd_open
-  changed pdd_start pdd_open 5000
+  # PDDMaker's own explanation dialog carries the Stop icon: "expected_stop" allows it on this picture only,
+  # and 'shows' asks for that dialog, so another Stop alert does not pass for it
+  shot pdd_open_expected_stop
+  copland shows pdd_open_expected_stop pdd_dialog_copland.png
+  changed pdd_start pdd_open_expected_stop 5000
 
 # X-GP: GestaltProbe (tests/b3_native_reference/gestaltprobe/) -- every Gestalt selector's value (D12); quits
 # by itself after 10 s and leaves "GestaltProbe Log".
@@ -597,6 +729,8 @@ scenario X-HCQ
 boot hcq
   open <HD> | HyperCard 2 | HyperCard
   shot hcq_launch
+  copland shows hcq_launch hc_menu_copland.png
+  ref shows hcq_launch hc_menu_ref.png
   key cmd+3
   settle 30 2
   key cmd+q
@@ -616,6 +750,8 @@ boot hcq
   click 52 9 up
   settle 20 2
   shot hcq_end
+  copland shows hcq_end finder_copland.png
+  ref shows hcq_end finder_ref.png
 
 # X-HCQ2: the same without Cmd-3 (launch, then quit at once), as in run 20261205_022946, where the Finder was
 # fully redrawn after HyperCard quit.
@@ -623,18 +759,24 @@ scenario X-HCQ2
 boot hcq2
   open <HD> | HyperCard 2 | HyperCard
   shot hcq2_launch
+  copland shows hcq2_launch hc_menu_copland.png
+  ref shows hcq2_launch hc_menu_ref.png
   key cmd+q
   settle 30 2
   shot hcq2_q0
   click 400 420
   settle 20 2
   shot hcq2_desk
+  copland shows hcq2_desk finder_copland.png
+  ref shows hcq2_desk finder_ref.png
 
 # X-HCQ3: how long the Finder takes to repaint after HyperCard quits (a screenshot every 2 s for 40 s).
 scenario X-HCQ3
 boot hcq3
   open <HD> | HyperCard 2 | HyperCard
   shot hcq3_launch
+  copland shows hcq3_launch hc_menu_copland.png
+  ref shows hcq3_launch hc_menu_ref.png
   key cmd+3
   settle 30 2
   key cmd+q
@@ -678,7 +820,8 @@ boot hcq3
   shot hcq3_t38
   wait 2
   shot hcq3_t40
-  changed hcq3_launch hcq3_t40 5000
+  copland shows hcq3_t40 finder_copland.png
+  ref shows hcq3_t40 finder_ref.png
 
 # X-KLAT: input latency in HyperCard (the X-HCQ3 trace showed each key reaching WaitNextEvent ~10 s late):
 # Cmd-3 (next card), Cmd-1 (first card), then a click on the Home stack's next-card arrow, each followed by a
@@ -688,6 +831,8 @@ boot klat
   open <HD> | HyperCard 2 | HyperCard
   settle 40 3
   shot klat_base
+  copland shows klat_base hc_menu_copland.png
+  ref shows klat_base hc_menu_ref.png
   key cmd+3
   wait 1
   shot klat_a01
@@ -717,6 +862,7 @@ boot klat
   shot klat_a13
   wait 1
   shot klat_a14
+  shows klat_a14 hc_stackkit.png
   key cmd+1
   wait 1
   shot klat_b01
@@ -778,6 +924,8 @@ boot klat
   key cmd+q
   settle 40 2
   shot klat_end
+  copland shows klat_end finder_copland.png
+  ref shows klat_end finder_ref.png
 
 # X-LEMM: Lemmings' title screen with clicks that do not depend on locating the cursor (A-08's closed-loop
 # seek fails on Lemmings' own cursor and clicks wherever the cursor was left) -- does "Let's Go" start Level 1?
@@ -790,6 +938,8 @@ boot lemm
   open <HD> | Test Programs | Lemmings 1 | Lemmings
   wait 45
   shot lemm_a
+  copland shows lemm_a lem_menu_copland.png
+  ref shows lemm_a lem_menu_ref.png
   click 140 350 arrow
   wait 8
   shot lemm_b
@@ -801,11 +951,14 @@ boot lemm
   shot lemm_d
   wait 30
   shot lemm_e
+  shows lemm_e lem_panel.png
   key cmd+q
   wait 5
   key ret
   settle 40 2
   shot lemm_closed
+  copland shows lemm_closed finder_copland.png
+  ref shows lemm_closed finder_ref.png
 
 # X-TP: the truncate-and-rewrite candidate -- GestaltProbe built with _SetEOF(0) before each log rewrite
 # (_Open, _SetEOF(0), _Write from start, _Close, _FlushVol); the log read back after shutdown.
@@ -825,6 +978,7 @@ extract :BusErrProbe:GestaltProbe Log
 # a long text as "CW Resave", replaces it with a short one and saves the same document again (Cmd-S, no dialog).
 scenario X-RSV
 boot rsv
+contains Second save, short.
 extract :ClarisWorks 4.0 Folder:CW Resave
 extract :*:CW Resave
   open <HD> | ClarisWorks 4 | ClarisWorks
@@ -837,6 +991,8 @@ extract :*:CW Resave
   key ret
   settle 30 2
   shot rsv_saved1
+  copland shows rsv_saved1 cw_menu_copland.png
+  ref shows rsv_saved1 cw_menu_ref.png
   key cmd+a
   text Second save, short.
   key cmd+s
@@ -845,6 +1001,8 @@ extract :*:CW Resave
   key cmd+q
   settle 30 2
   shot rsv_closed
+  copland shows rsv_closed finder_copland.png
+  ref shows rsv_closed finder_ref.png
 
 # X-RE2: ResEdit opening a resource file WITHOUT fonts (A-06 control). BusErrProbe is installed next to ResEdit
 # as "Probe Copy" (resource types CODE, SIZE, ...; no FOND/NFNT/sfnt). If ResEdit's type window shows its type
@@ -857,15 +1015,20 @@ install busprobe | :Test Programs:ResEdit 2.1.3:ResEdit 2.1.3 ƒ: | Probe Copy
   click 320 240
   wait 4
   shot re2_open_dialog
+  copland shows re2_open_dialog re_dialog_copland.png
+  ref shows re2_open_dialog re_dialog_ref.png
   text Probe
   key ret
   settle 60 2
   shot re2_types
+  changed re2_open_dialog re2_types 5000
   key cmd+w
   settle 20 1
   key cmd+q
   settle 30 2
   shot re2_closed
+  copland shows re2_closed finder_copland.png
+  ref shows re2_closed finder_ref.png
 
 # X-TS: the Open dialog's type-select candidate. In ClarisWorks' Open dialog (its folder holds "HTML Primer", the
 # only item starting with H), type "H" three times: at once, after Tab, and after a click in the list's empty
@@ -898,6 +1061,8 @@ boot ts
   key cmd+q
   settle 30 2
   shot ts_closed
+  copland shows ts_closed finder_copland.png
+  ref shows ts_closed finder_ref.png
 
 # X-MDPC: MacDraw Pro's personalise dialog answered with Cancel (B3 closure pass, 2026-12-07). On 2026-12-03
 # Cancel pressed through a button focus (Space) crashed 'dPro' (run 20261203_162019); the classic dialog
@@ -912,9 +1077,15 @@ boot mdpc
   click 323 334 arrow@200,334
   settle 30 2
   shot mdpc_cancelled
+  copland shows mdpc_cancelled finder_copland.png
+  ref shows mdpc_cancelled finder_ref.png
   open <HD> | MacDraw Pro F | MacDraw Pro
   use MDP_FIRST
   shot mdpc_document
+  copland shows mdpc_document mdp_menu_copland.png
+  ref shows mdpc_document mdp_menu_ref.png
   key cmd+q
   settle 30 2
   shot mdpc_closed
+  copland shows mdpc_closed finder_copland.png
+  ref shows mdpc_closed finder_ref.png
