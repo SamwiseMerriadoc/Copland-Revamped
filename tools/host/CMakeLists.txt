@@ -13,12 +13,26 @@ set(COPLANDHOST_SOURCES
     libcoplandhost/src/hfs_write.c
     libcoplandhost/src/hfs_expand.c
     libcoplandhost/src/hfs_check.c
+    libcoplandhost/src/volcheck.c
     libcoplandhost/src/sha256.c
     # TLLNub wire protocol (ADR-0009 Phase 3, B4 step 3 interim play mode):
     # port of copland_stress_env's llnub_frame/parse/responder. Pure protocol logic — portable.
     libcoplandhost/src/tllnub.c
     # CST run classification and verdict (ADR-0009 Phase 4, first `cstd` slice, 2026-12-19): pure logic.
     libcoplandhost/src/cstverdict.c
+    # `cstd` slices 3 and 4 (2026-12-23), all pure: the DingusPPC machine table and argv (shared with
+    # copland_play), a JSON writer matching Python's json.dumps, and the CST's text handling and reports.
+    libcoplandhost/src/emumachine.c
+    libcoplandhost/src/jsonw.c
+    libcoplandhost/src/csttext.c
+    libcoplandhost/src/cstreport.c
+    # slice 5, pure too: PNG/BMP, what the CST reads from the screen, and the nub's inspection requests.
+    libcoplandhost/src/image.c
+    libcoplandhost/src/screen.c
+    # The comparison harness (ADR-0009 group E): its scenario file and its verdict. Pure.
+    libcoplandhost/src/cmpscen.c
+    libcoplandhost/src/cmpverdict.c
+    libcoplandhost/src/nubinspect.c
 )
 # OF console paced send (same port) is POSIX-only (poll.h, BSD sockets, signals) and
 # belongs to Linux-only play mode (owner requirement). It must not be compiled on
@@ -27,11 +41,19 @@ if(NOT WIN32)
     list(APPEND COPLANDHOST_SOURCES libcoplandhost/src/ofconsole.c)
     # Screenshot archive (ADR-0009 Phase 4, second `cstd` slice, 2026-12-19): flock, realpath.
     list(APPEND COPLANDHOST_SOURCES libcoplandhost/src/shotarchive.c)
+    # The emulator session shared by copland_play and cstd (spawn, socket, console, boot words), and the
+    # CST run's files (run directory, results read-back, disk retention). bootwords.c stays where its
+    # generator writes it.
+    list(APPEND COPLANDHOST_SOURCES libcoplandhost/src/emusession.c copland_play/bootwords.c
+         libcoplandhost/src/cstfiles.c libcoplandhost/src/emuboot.c
+         # screenshots and the pointer (xdotool, ImageMagick import), shared by cstd and cmprun
+         libcoplandhost/src/screenio.c)
 endif()
 add_library(coplandhost STATIC ${COPLANDHOST_SOURCES})
 target_include_directories(coplandhost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/libcoplandhost/include)
 # hfs_name_order.h: the catalog order of HFS names, shared with the PC disk core (source/copland/pcdisk).
 target_include_directories(coplandhost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include/copland)
+target_include_directories(coplandhost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}) # copland_play/bootwords.h
 if(MSVC)
     target_compile_definitions(coplandhost PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
@@ -146,9 +168,15 @@ target_link_libraries(pm7100disk PRIVATE coplandhost)
 # harness (ruling (c)); re-run the extractor, never hand-edit.
 # Linux only (POSIX sockets); not built on Windows (Claude, 2026-12-13 20:07).
 if(NOT WIN32)
-    add_executable(copland_play copland_play/copland_play.c copland_play/bootwords.c)
+    add_executable(copland_play copland_play/copland_play.c)
     target_link_libraries(copland_play PRIVATE coplandhost)
-    target_include_directories(copland_play PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    # cstd (ADR-0009 Phase 4): the C99 Copland Stress Suite host, in place of run_cst.py once its
+    # emulator gate passes.
+    add_executable(cstd cstd/cstd.c cstd/alert.c)
+    target_link_libraries(cstd PRIVATE coplandhost)
+    # cmprun (ADR-0009 group E): the B3 comparison harness, in place of run_compare.py once its gate passes.
+    add_executable(cmprun cmprun/cmprun.c cmprun/copland.c cmprun/disk.c cmprun/montage.c cmprun/ref.c)
+    target_link_libraries(cmprun PRIVATE coplandhost)
 endif()
 
 # sdkindex: the export index of the developer kit and the call lists made from it. Read-only on images.

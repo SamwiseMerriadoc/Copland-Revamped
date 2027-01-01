@@ -155,7 +155,7 @@ Ready-to-run items were copied **byte-for-byte**, with both forks, either from t
 
 When HyperCard installed, its Easy Install text read "HyperCard 2.3 for your Macintosh with 680x0". That is the per-architecture choice the 68K reference exists to capture.
 
-Disk First Aid then found two "missing file record for file thread" entries. A small host checker (`hfs_thread_check.py`) showed:
+Disk First Aid then found two "missing file record for file thread" entries. A small host checker (`hfs_thread_check.py`, since replaced by `hfscheck`) showed:
 - they first appear in the pristine 7.5.5 image, so the **7.5.5 Update Installer** created them;
 - they point to the deleted " Installer Temp";
 - nothing done by the project added them.

@@ -833,8 +833,8 @@ class Copland(Machine):
 # Programs image per Copland machine. The other Open Firmware 1.0.5 boards boot the pm7500 image; the PDM boards
 # (pm6100/pm8100) the pm7100 image, as in run_cst.py (B4 machine-model work). Default location (B4, 2026-12-11;
 # the B3 default build/compare/copland_b3_programs_<m>.img dated from 2026-12-02 and predated the B3 fixes):
-#   make_copland_programs_image.py --machine pm7500 --out build/compare/b4/copland_b4_programs_pm7500.img
-#   make_copland_programs_image.py --machine pmg3dt --out build/compare/b4/copland_b4_programs_pmg3dt.img
+#   tools/scripts/hfs_sets.sh programs --machine pm7500 --out build/compare/b4/copland_b4_programs_pm7500.img
+#   tools/scripts/hfs_sets.sh programs --machine pmg3dt --out build/compare/b4/copland_b4_programs_pmg3dt.img
 #   tools/scripts/build_pm7100.sh build/compare/b4/copland_b4_programs_pm7500.img <7.5.5 disk image> \
 #       build/compare/b4/copland_b4_programs_pm7100.img
 PROGRAMS_IMAGE_FOR = {"pm7500": "pm7500", "pm7200": "pm7500", "pm8500": "pm7500", "pm9500": "pm7500",

@@ -86,9 +86,10 @@ typedef struct {
                                      set by ch_console_begin_phase(), moved down by
                                      ch_console_drain() when a full ring discards */
     const volatile sig_atomic_t *stop;     /* non-zero = stop requested */
-    int (*on_llnub)(const uint8_t *data, size_t n); /* TLLNub feed when
-                                     want_llnub; 0 = ok, negative = fatal */
-    void (*on_error)(const char *msg);     /* diagnostic hook, may be NULL */
+    int (*on_llnub)(void *user, const uint8_t *data, size_t n); /* TLLNub feed
+                                     when want_llnub; 0 = ok, negative = fatal */
+    void (*on_error)(void *user, const char *msg); /* diagnostic hook, may be NULL */
+    void *llnub_user, *error_user;          /* handed to the two hooks */
 } ch_console_ctx;
 
 /* Start a new phase: sets ctx->phase_start to the ring's current length, so

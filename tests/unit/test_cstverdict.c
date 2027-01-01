@@ -164,6 +164,40 @@ int main(void)
         CHECK(v.pass && !v.cst15_alert_failed && r.r[15] == CH_CST_SKIP);
     }
 
+    g_case = "F an expected test must have run (stricter than run_cst.py)";
+    {
+        ch_cst_results r;
+        ch_cst_verdict v;
+        char line[64];
+        int k, plan1_2[2] = {1, 2}, plan16[1] = {16}, plan5[1] = {5}, plan3[1] = {3};
+
+        memset(&r, 0, sizeof r); /* the runner could not read its plan, or found an old one */
+        for (k = 3; k <= 15; k++) {
+            snprintf(line, sizeof line, "[CST] CST-%02d RESULT SKIP not in plan", k);
+            CHECK(ch_cst_record(&r, line) == 1);
+        }
+        ch_cst_verdict_compute(&r, 1, 1, NULL, 0, 0, -1, &v);
+        CHECK(!v.pass && v.n_missing == 13 && v.missing[3] && v.missing[15]);
+
+        all_pass(&r, 1); /* one asked-for test skipped as "not in plan" */
+        CHECK(ch_cst_record(&r, "[CST] CST-03 RESULT SKIP not in plan") == 1);
+        ch_cst_verdict_compute(&r, 1, 0, plan3, 1, 0, 1, &v);
+        CHECK(!v.pass && v.n_missing == 1 && v.missing[3]);
+
+        all_pass(&r, 0); /* a deliberate SKIP with its reason stays accepted */
+        CHECK(ch_cst_record(&r, "[CST] CST-05 RESULT SKIP no floating point unit") == 1);
+        ch_cst_verdict_compute(&r, 1, 1, NULL, 0, 0, 1, &v);
+        CHECK(v.pass && v.n_missing == 0);
+        ch_cst_verdict_compute(&r, 1, 1, plan5, 1, 0, 1, &v); /* but it is all that was asked for */
+        CHECK(!v.pass && v.n_missing == 0 && v.n_failed == 0 && v.executed == 0);
+
+        memset(&r, 0, sizeof r); /* --only 1,2 without a firmware stage: nothing to run */
+        ch_cst_verdict_compute(&r, 1, 1, plan1_2, 2, 0, -1, &v);
+        CHECK(!v.pass);
+        ch_cst_verdict_compute(&r, 1, 1, plan16, 1, 0, -1, &v); /* no such test */
+        CHECK(!v.pass && v.n_missing == 1 && v.missing[16]);
+    }
+
     if (failures) {
         fprintf(stderr, "test_cstverdict: %d failure(s)\n", failures);
         return 1;

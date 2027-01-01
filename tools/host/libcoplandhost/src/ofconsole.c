@@ -144,7 +144,7 @@ enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
                 continue;
             if (ctx->on_error) {
                 snprintf(msg, sizeof msg, "select error: %s", strerror(errno));
-                ctx->on_error(msg);
+                ctx->on_error(ctx->error_user, msg);
             }
             return CH_DRAIN_ERR;
         }
@@ -158,7 +158,7 @@ enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
                 continue;
             if (ctx->on_error) {
                 snprintf(msg, sizeof msg, "recv error: %s", strerror(errno));
-                ctx->on_error(msg);
+                ctx->on_error(ctx->error_user, msg);
             }
             return CH_DRAIN_ERR;
         }
@@ -170,7 +170,7 @@ enum ch_drain_result ch_console_drain(ch_console_ctx *ctx, double sec,
         }
         ch_console_ring_push(ctx->ring, tmp, (size_t)n);
         if (want_llnub && ctx->on_llnub != NULL) {
-            if (ctx->on_llnub(tmp, (size_t)n) < 0)
+            if (ctx->on_llnub(ctx->llnub_user, tmp, (size_t)n) < 0)
                 return CH_DRAIN_ERR; /* fatal serial state (g_eof parity) */
         }
         if (stop_pat &&

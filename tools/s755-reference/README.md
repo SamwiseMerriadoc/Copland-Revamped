@@ -31,9 +31,17 @@ The full rationale is in `documentation/research/B3_68K_Side_By_Side_Reference_R
 | `macpoint.py` | Closed-loop pointer through the host pointer: arrow template with a white outline; when several matches appear, the one that moves wins |
 | `menu.py` | Choose a menu item (Special ▸ Shut Down = `menu.py 232 139`) |
 | `launchppc.sh` | Open a disk/folder/application path by type-select |
-| `import_programs.py` | Host-side copy of the test programs into `:Test Programs:` (`TARGET_IMG=` selects the disk) |
-| `make_floppy_set.py` | One SCSI disk with one HFS partition per floppy, for old installers |
-| `copy_hfs_tree.py` | Copy an HFS folder between images, with both forks |
+
+### Disk image file sets (`tools/scripts/hfs_sets.sh`, both references)
+
+| Subcommand | Purpose |
+| --- | --- |
+| `import` | Host-side copy of the test programs into `:Test Programs:` (`TARGET_IMG=` selects the disk) |
+| `floppy-set` | One SCSI disk with one HFS partition per floppy, for old installers |
+| `copy-tree` | Copy an HFS folder between images, with both forks |
+| `update-volume` | One volume in Apple's CD/network install layout (`VOLNAME=`, `SIZE_MB=`). Needed because the 7.5.5 Update installer quits silently when its floppies are separate SCSI partitions |
+
+`hfscheck` (`tools/host/hfscheck`) is the read-only disk check; it also reports orphan catalog thread records (what Disk First Aid calls "Missing file record for file thread").
 
 ### `m68k/` (QEMU Quadra 800)
 
@@ -65,8 +73,6 @@ Environment variables for `boot.sh`:
 | `launch68.sh` | Open a path by type-select |
 | `lq68.sh` | Launch, quit and montage |
 | `tt_cpu.sh` | TattleTech CPU page |
-| `make_update_folder_vol.py` | One volume in Apple's CD/network install layout (`VOLNAME=`, `SIZE_MB=`). Needed because the 7.5.5 Update installer quits silently when its floppies are separate SCSI partitions |
-| `hfs_thread_check.py` | Read-only check for orphan catalog thread records (what Disk First Aid reports as "Missing file record for file thread") |
 
 ## Speed of the 68K reference
 

@@ -19,7 +19,7 @@ Step 0 and step 1 (WS-R) are built. **WS-R does not pass on any build yet:** it 
 
 | Group | Programs | Source |
 | --- | --- | --- |
-| The 7.5.5 comparison set (B3 CMP A-01 … A-10) | 7 | The PowerPC 7.5.5 reference's pre-first-launch image, as `make_copland_programs_image.py` copies them (ClarisWorks with its Claris folder, tools, fonts and preferences) |
+| The 7.5.5 comparison set (B3 CMP A-01 … A-10) | 7 | The PowerPC 7.5.5 reference's pre-first-launch image, as `tools/scripts/hfs_sets.sh programs` copies them (ClarisWorks with its Claris folder, tools, fonts and preferences) |
 | PPC Testers §1, native programs | 13 | Mac OS 9.2.1 CD, Apple's 1993 RISC SDK, the owner's archive |
 | PPC Testers §4, installers | 6 | The owner's archive (as built into the 12-18 installer images) |
 | PPC Testers §5, Internet Archive | 7 | The owner-approved Internet Archive downloads (as built into the 12-18 images) |

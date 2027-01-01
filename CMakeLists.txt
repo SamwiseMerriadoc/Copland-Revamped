@@ -419,6 +419,12 @@ if(COPLAND_BUILD_TESTS)
     target_link_libraries(test_cstverdict PRIVATE coplandhost)
     add_test(NAME unit_cstverdict COMMAND test_cstverdict)
 
+    # cmpverdict (ADR-0009 group E, 2026-12-23): asset-free; the comparison harness's scenario parser and
+    # verdict rules.
+    add_executable(test_cmpverdict tests/unit/test_cmpverdict.c)
+    target_link_libraries(test_cmpverdict PRIVATE coplandhost)
+    add_test(NAME unit_cmpverdict COMMAND test_cmpverdict)
+
     # wsscorpus (WSS step 0b, ADR-0012, 2026-12-20): asset-free; synthetic MacBinary II copies and
     # manifests (OK / SKIP / MISMATCH / BAD and every lint refusal) plus the resource-fork reader. The
     # second test lints the tracked manifest, so a malformed row fails `make check` and CI.
@@ -1616,6 +1622,16 @@ foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length th
         set_tests_properties(unit_discord_picks PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
+    # Disk image file sets (tools/scripts/hfs_sets.sh, ADR-0009 group F) on synthetic volumes; the
+    # results are checked with hfscheck. POSIX sh and hfsutils: not on Windows, skips (77) without them.
+    if(NOT WIN32)
+        add_test(NAME unit_hfs_sets
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_hfs_sets.sh $<TARGET_FILE:hfscheck>)
+        set_tests_properties(unit_hfs_sets PROPERTIES SKIP_RETURN_CODE 77)
+        add_test(NAME unit_tool_guards
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_tool_guards.sh ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
+
     # .partial-survival CTest (Claude 2026-12-15 08:50 item 4): goldenpatch stages its geometry
     # copy as <dst>.partial next to the output image and must remove it on every exit path. Two
     # cases since every op is ported (2026-12-15): (1) success on the real B2 asset (pm mode):
@@ -1660,6 +1676,25 @@ foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length th
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b2_outer_banks.img)
     endif()
 
+    # The launch probe's program paths exist, with the expected types, on each golden image.
+    add_executable(test_launch_probe_paths tests/unit/test_launch_probe_paths.c)
+    target_link_libraries(test_launch_probe_paths PRIVATE coplandhost)
+    foreach(probe_machine pm7500 gossamer pm7100)
+        set(probe_image ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_${probe_machine}.img)
+        # always registered: without its image the test reports Skipped (77)
+        add_test(NAME unit_launch_probe_paths_${probe_machine}
+                 COMMAND test_launch_probe_paths ${CMAKE_CURRENT_SOURCE_DIR}/tests/launch_probe/launch_probe.c
+                         ${probe_image})
+        set_tests_properties(unit_launch_probe_paths_${probe_machine} PROPERTIES SKIP_RETURN_CODE 77)
+        if(NOT EXISTS ${probe_image})
+            list(APPEND COPLAND_GOLDEN_SKIPPED unit_launch_probe_paths_${probe_machine})
+        endif()
+    endforeach()
+    if(COPLAND_GOLDEN_SKIPPED)
+        list(JOIN COPLAND_GOLDEN_SKIPPED ", " _copland_golden_skipped)
+        message(STATUS "Tests that will report Skipped (their golden images are missing): ${_copland_golden_skipped}")
+    endif()
+
     # Say which tests the checks above left out, so a smaller test count on a checkout without the
     # local images is not a silent surprise (code review RV-10; Claude, 2026-12-19). Keep this list in
     # step with the asset-gated blocks above.
@@ -1683,7 +1718,7 @@ foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length th
     if(COPLAND_ASSET_GATED_SKIPPED)
         list(JOIN COPLAND_ASSET_GATED_SKIPPED ", " _copland_skipped)
         message(STATUS "Tests not registered (their local images in assets/disk-images/ are missing): ${_copland_skipped}")
-    elseif(GP_QUICKTIME_LIB)
+    elseif(GP_QUICKTIME_LIB AND NOT COPLAND_GOLDEN_SKIPPED)
         message(STATUS "All asset-gated tests registered (local images present)")
     endif()
 
@@ -1802,6 +1837,19 @@ foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length th
     target_include_directories(test_sound_family_interface PRIVATE include/copland)
     add_test(NAME unit_sound_family_interface COMMAND test_sound_family_interface)
 
+    # cstd (ADR-0009 Phase 4, slices 3 and 4, 2026-12-23): the machine table and DingusPPC argv shared
+    # with copland_play, and the CST report writers. Asset-free.
+    add_executable(test_emumachine tests/unit/test_emumachine.c)
+    target_link_libraries(test_emumachine PRIVATE coplandhost)
+    add_test(NAME unit_emumachine COMMAND test_emumachine)
+    add_executable(test_cstreport tests/unit/test_cstreport.c)
+    target_link_libraries(test_cstreport PRIVATE coplandhost)
+    add_test(NAME unit_cstreport COMMAND test_cstreport)
+
+    add_executable(test_screen tests/unit/test_screen.c)
+    target_link_libraries(test_screen PRIVATE coplandhost)
+    add_test(NAME unit_screen COMMAND test_screen)
+
     # OF prompt-wait contract (2026-12-13 review of b9a4989): socketpair stubs
     # for the drain/prompt logic now in libcoplandhost — pattern after a delay,
     # pattern never sent, stop flag, peer EOF. No emulator needed.
@@ -1814,5 +1862,84 @@ foreach(gp_ok fres_real_ok fsub_real_ok tharrow_patch_ok tharrow_exact_length th
         add_executable(test_shotarchive tests/unit/test_shotarchive.c)
         target_link_libraries(test_shotarchive PRIVATE coplandhost)
         add_test(NAME unit_shotarchive COMMAND test_shotarchive)
+        # The two checks emuboot makes before it starts a run: the exact Xvfb match and the frame variable.
+        add_executable(test_emuboot_seams tests/unit/test_emuboot_seams.c)
+        target_link_libraries(test_emuboot_seams PRIVATE coplandhost)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # it reads /proc
+            add_test(NAME unit_emuboot_seams COMMAND test_emuboot_seams ${CMAKE_CURRENT_BINARY_DIR}/emuboot_seams)
+            # the session code against stand-ins for the emulator and Xvfb (also /proc)
+            add_executable(test_session_code tests/unit/test_session_code.c)
+            target_link_libraries(test_session_code PRIVATE coplandhost)
+            add_test(NAME unit_session_code COMMAND test_session_code ${CMAKE_CURRENT_BINARY_DIR}/session_code)
+            set_tests_properties(unit_session_code PROPERTIES TIMEOUT 120)
+        endif()
+        # cstd's files (run directory, disk retention) and whole runs of cstd against a fake emulator.
+        add_executable(test_cstfiles tests/unit/test_cstfiles.c)
+        target_link_libraries(test_cstfiles PRIVATE coplandhost)
+        add_test(NAME unit_cstfiles COMMAND test_cstfiles ${CMAKE_CURRENT_BINARY_DIR}/cstfiles)
+        add_executable(fake_dingus tests/unit/fake_dingus.c)
+        target_link_libraries(fake_dingus PRIVATE coplandhost)
+        find_program(COPLAND_HFORMAT hformat)
+        # the CST-15 screen check against a window that draws the alert (its own Xvfb on :97)
+        find_package(X11 QUIET)
+        set(CSTD_FAKE_SCREEN "")
+        if(X11_FOUND)
+            add_executable(fake_screen tests/unit/fake_screen.c)
+            target_include_directories(fake_screen PRIVATE ${X11_INCLUDE_DIR})
+            target_link_libraries(fake_screen PRIVATE coplandhost ${X11_LIBRARIES})
+            set(CSTD_FAKE_SCREEN $<TARGET_FILE:fake_screen>)
+        endif()
+        # Always registered: a case that lacks a tool (hfsutils, Xvfb, xdotool, ImageMagick) reports
+        # Skipped (77), so it never just vanishes from the count.
+        if(NOT COPLAND_HFORMAT)
+            message(STATUS "Tests that will report Skipped (hformat of hfsutils is missing): cstd_*, cmprun_*")
+        endif()
+        foreach(cstd_case pass fail cst15 pdm retrans decline gossamer runner hang die noprompt signal usage alert alert_miss alert_far
+                          capture
+                          damage olddamage assertctx
+                          wrongonly nodisk noresults)
+            add_test(NAME cstd_${cstd_case}
+                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_cstd.sh ${cstd_case}
+                             $<TARGET_FILE:cstd> $<TARGET_FILE:fake_dingus>
+                             ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/cstd_test
+                             ${CSTD_FAKE_SCREEN})
+            set_tests_properties(cstd_${cstd_case} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+        endforeach()
+        # the three alert cases share the display :97
+        set_tests_properties(cstd_alert cstd_alert_miss cstd_alert_far PROPERTIES RESOURCE_LOCK cstd_x97)
+        # whole runs of cmprun (the comparison harness) against the same fake emulator and window
+        foreach(cmp_case usage pass keepall keepnone of105 halts noalert noprompt signal screen screen_bep screen_arrow
+                         screen_drag screen_held screen_noseek damage olddamage noarchive thousands nopanel signal_late signal_last
+                         baddisk gone unchanged notshown nodisk text)
+            add_test(NAME cmprun_${cmp_case}
+                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_cmprun.sh ${cmp_case}
+                             $<TARGET_FILE:cmprun> $<TARGET_FILE:fake_dingus>
+                             ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/cmprun_test
+                             ${CSTD_FAKE_SCREEN})
+            set_tests_properties(cmprun_${cmp_case} PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77
+                                 RESOURCE_LOCK cmprun_x98)
+        endforeach()
+        # copland_play's sessions against the same fake emulator
+        foreach(play_case signals killed second close noisy stopwait linked unreadable)
+            add_test(NAME play_${play_case}
+                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_copland_play.sh ${play_case}
+                             $<TARGET_FILE:copland_play> $<TARGET_FILE:fake_dingus>
+                             ${CMAKE_CURRENT_BINARY_DIR}/play_test)
+            set_tests_properties(play_${play_case} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+        endforeach()
+        # cmprun's System 7.5.5 machines against made-up scripts, a made-up monitor socket and the window
+        add_executable(fake_qmon tests/unit/fake_qmon.c)
+        foreach(ref_case usage running bootfail bootchild68 bootchildppc signal ref68k refppc timeout ref68k_frozen refppc_frozen)
+            add_test(NAME cmpref_${ref_case}
+                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_cmpref.sh ${ref_case}
+                             $<TARGET_FILE:cmprun> $<TARGET_FILE:fake_qmon>
+                             ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/cmpref_test
+                             ${CSTD_FAKE_SCREEN})
+            set_tests_properties(cmpref_${ref_case} PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77
+                                 RESOURCE_LOCK cmprun_x98)
+        endforeach()
+    else()
+        message(STATUS "Not built or registered on Windows: unit_ofconsole_prompt, unit_shotarchive, "
+                       "unit_emuboot_seams, unit_cstfiles, cstd_*, cmprun_*, cmpref_*, play_*")
     endif()
 endif()

@@ -31,8 +31,8 @@ usage: $PROG --out <package folder> --enduser <folder> [--alias <path>] [--label
              Today's, from the repository folder: build/ppc_testers_20261218/ppc_pm7500.img
   --ia-image <image>   disk image holding the folder "IA Testers"
              Today's, from the repository folder: build/b4b11_all_staged/ia_staged_pm7500.img
-             The 68K (System 7.5.5) set is fixed by tests/b3_native_reference/compare/
-             make_copland_programs_image.py: $P68K_REL and
+             The 68K (System 7.5.5) set is fixed by "tools/scripts/hfs_sets.sh
+             programs": $P68K_REL and
              $BUSPROBE_REL, both in the repository folder.
   --enduser-skip-ppc <name>:<name>:...  folders of "PPC Testers" left off the END-USER disks (the
              developer disks get all of them). Today's, the seven that do not load on Copland yet:
@@ -49,7 +49,7 @@ With --testers a disk must end with this much free space (test knobs):
 EOF
 }
 
-# the sources make_copland_programs_image.py reads (fixed in that script), from the repository folder
+# the sources "hfs_sets.sh programs" reads (fixed in that script), from the repository folder
 P68K_REL=build/s755_reference/s755_reference_programs_v1.img
 BUSPROBE_REL=build/busprobe/BusErrProbe.bin
 PLAY_DIRS='tools/host/copland_play tools/host/libcoplandhost'
@@ -121,7 +121,7 @@ for c in git cmake tar sha256sum od readlink flock date; do
     command -v "$c" >/dev/null 2>&1 || die "$c not found"
 done
 if [ "$TESTERS" = 1 ]; then
-    for c in python3 hmount hls hcopy hmkdir hvol humount cmp grep sed stat iconv; do
+    for c in hmount hls hcopy hmkdir hvol humount cmp grep sed stat iconv; do
         command -v "$c" >/dev/null 2>&1 || die "$c not found (needed for --testers)"
     done
 fi
@@ -239,8 +239,7 @@ starts_itself() {
 
 # ------------------------------------------------------------------ tester programs
 
-T68K=$REPO/tests/b3_native_reference/compare/make_copland_programs_image.py
-TTREE=$REPO/tools/s755-reference/ppc/copy_hfs_tree.py
+HFS_SETS=$SCRIPTS/hfs_sets.sh
 
 # mac COMMAND... - an hfsutils command with its state ($HOME/.hcwd) in a private folder, so that
 # other sessions on this machine are never disturbed. LC_ALL=C: Mac names are not UTF-8.
@@ -289,7 +288,7 @@ outside_unchanged() {
     cmp -s -i "$tail_at" -- "$1" "$2"
 }
 
-# to_mac TEXT - a name as hfsutils wants it (MacRoman); the Python tools and the options use UTF-8
+# to_mac TEXT - a name as hfsutils wants it (MacRoman); hfs_sets.sh and the options use UTF-8
 to_mac() { printf '%s' "$1" | iconv -f UTF-8 -t MACINTOSH; }
 
 # skipped NAME - NAME is one of the --enduser-skip-ppc folders
@@ -379,7 +378,7 @@ add_testers() {
     unmount_hfs
 
     printf '%s: %s: 68K set\n' "$PROG" "$what"
-    HOME=$d/home TMPDIR=$d/tmp python3 -B "$T68K" --machine "$kind" --golden "$d/golden.img" \
+    HOME=$d/home TMPDIR=$d/tmp sh "$HFS_SETS" programs --machine "$kind" --golden "$d/golden.img" \
         --out "$d/work.img" >"$d/68k.log" 2>&1 || { tail -n 15 "$d/68k.log" >&2; die "$what: the 68K set failed"; }
     n68k=$(sed -n 's/^.*: \([0-9][0-9]*\) files from .*/\1/p' "$d/68k.log")
     [ -n "$n68k" ] || die "$what: the 68K script did not say how many files it copied"
@@ -388,7 +387,7 @@ add_testers() {
     private_copy "$SCRATCH/src/ppc.img" "$d/ppc.img"
     if [ -z "$skip" ]; then
         ppc_files=$PPC_FILES
-        HOME=$d/home TMPDIR=$d/tmp python3 -B "$TTREE" "$d/ppc.img" ':PPC Testers:' "$d/work.img" : \
+        HOME=$d/home TMPDIR=$d/tmp sh "$HFS_SETS" copy-tree "$d/ppc.img" ':PPC Testers:' "$d/work.img" : \
             >"$d/ppc.log" 2>&1 || { tail -n 15 "$d/ppc.log" >&2; die "$what: copying PPC Testers failed"; }
     else
         # the tool copies one whole folder: make "PPC Testers" here, then copy each kept folder into it
@@ -398,14 +397,14 @@ add_testers() {
         unmount_hfs
         while IFS='|' read -r n ppc_name; do
             ! skipped "$ppc_name" || continue
-            HOME=$d/home TMPDIR=$d/tmp python3 -B "$TTREE" "$d/ppc.img" ":PPC Testers:$ppc_name:" "$d/work.img" \
+            HOME=$d/home TMPDIR=$d/tmp sh "$HFS_SETS" copy-tree "$d/ppc.img" ":PPC Testers:$ppc_name:" "$d/work.img" \
                 ':PPC Testers:' </dev/null >"$d/ppc.log" 2>&1 ||
                 { tail -n 15 "$d/ppc.log" >&2; die "$what: copying \"$ppc_name\" failed"; }
         done <"$SCRATCH/ppc.folders"
     fi
     printf '%s: %s: IA Testers\n' "$PROG" "$what"
     private_copy "$SCRATCH/src/ia.img" "$d/ia.img"
-    HOME=$d/home TMPDIR=$d/tmp python3 -B "$TTREE" "$d/ia.img" ':IA Testers:' "$d/work.img" : \
+    HOME=$d/home TMPDIR=$d/tmp sh "$HFS_SETS" copy-tree "$d/ia.img" ':IA Testers:' "$d/work.img" : \
         >"$d/ia.log" 2>&1 || { tail -n 15 "$d/ia.log" >&2; die "$what: copying IA Testers failed"; }
 
     printf '%s: %s: catalog clean-up and disk check\n' "$PROG" "$what"
@@ -518,8 +517,7 @@ if [ "$TESTERS" = 1 ]; then
     need "$IA_IMAGE"
     need "$REPO/$P68K_REL"
     need "$REPO/$BUSPROBE_REL"
-    need "$T68K"
-    need "$TTREE"
+    need "$HFS_SETS"
     PPC_IMAGE=$(readlink -f -- "$PPC_IMAGE")
     IA_IMAGE=$(readlink -f -- "$IA_IMAGE")
 fi
