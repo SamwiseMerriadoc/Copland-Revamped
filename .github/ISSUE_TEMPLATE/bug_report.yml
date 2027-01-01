@@ -1,0 +1,240 @@
+name: Report a problem
+description: Something in Copland or the Power Patcher crashed, froze, looks wrong or doesn't work.
+title: "[Problem]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time! Fields marked with * are required. Fill in the rest as far as you can; "I don't know" is a fine answer.
+
+        - **One problem per report**, please. Have a look at the [existing reports](https://github.com/SamwiseMerriadoc/Copland-Revamped/issues?q=is%3Aissue) first.
+        - **Everything here is public.** Leave out your real name, email address, serial numbers and passwords, also in pictures.
+        - **Please don't attach ROMs, disk images or Apple software.**
+        - Just have a question? Ask on [our Discord server](https://discord.gg/3VWcNn7eNe).
+
+        ## The problem
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does the problem happen?
+      options:
+        - While the Mac starts up or shuts down
+        - In the Finder or on the desktop
+        - In a control panel
+        - In a program
+        - With a disk, CD or file
+        - With sound, pictures or movies
+        - With the network
+        - With printing
+        - In the Power Patcher (on Windows, Mac OS X or Linux)
+        - Somewhere else, or I'm not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - It doesn't start up
+        - The whole system freezes
+        - The whole system crashes or restarts
+        - One program quits or freezes, the rest keeps working
+        - Files are lost or damaged
+        - Something looks wrong on the screen
+        - Something doesn't do what it should
+        - It is very slow
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe what you saw. If there was a message, copy its exact words and numbers.
+      placeholder: "Example: I chose Shut Down. The screen went gray, and the message \"...\" appeared."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: List every step, beginning with turning on the Mac. This helps us more than anything else.
+      placeholder: |
+        1. Start the Mac and wait for the desktop.
+        2. Open ...
+        3. Click ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Often, but not every time
+        - It happened once
+        - I haven't tried again
+    validations:
+      required: true
+
+  - type: dropdown
+    id: restart
+    attributes:
+      label: Does it still happen after a restart?
+      options:
+        - "Yes"
+        - "No"
+        - I haven't tried
+        - The Mac doesn't start any more
+
+  - type: textarea
+    id: before
+    attributes:
+      label: Did it work before? Did anything change?
+      description: For example, a newer disk, a program you installed, or a setting you changed.
+
+  - type: markdown
+    attributes:
+      value: |
+        ## Your Mac and your disk
+
+        For a problem in the Power Patcher, choose the Mac you wanted to build the disk for.
+
+  - type: dropdown
+    id: machine
+    attributes:
+      label: Which Macintosh?
+      description: The real one, or the one your emulator imitates.
+      options:
+        - Power Macintosh 7500
+        - Power Macintosh G3 (beige)
+        - Power Macintosh 7100
+        - Power Macintosh 7200
+        - Power Macintosh 8500
+        - Power Macintosh 9500
+        - Power Macintosh 6100 or Performa 6110CD-6118CD
+        - Power Macintosh 8100
+        - Another one (please name it under "Anything else")
+    validations:
+      required: true
+
+  - type: dropdown
+    id: real
+    attributes:
+      label: Is it a real Mac or an emulator?
+      options:
+        - Emulator (DingusPPC with this project's patch)
+        - Another emulator (please name it under "Anything else")
+        - Real Mac with a BlueSCSI adapter
+        - Real Mac with another kind of disk
+    validations:
+      required: true
+
+  - type: input
+    id: memory
+    attributes:
+      label: How much memory does it have?
+      description: '"About This Macintosh" in the Apple menu shows it.'
+      placeholder: "Example: 128 MB"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: disk
+    attributes:
+      label: Where does your Copland disk come from?
+      options:
+        - I built it with the Power Patcher
+        - I built it from the source code
+        - I got it from someone else
+        - I couldn't build one (Power Patcher problem)
+        - I don't know
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Which version?
+      description: |
+        The Power Patcher's version, and the batch number if "About This Macintosh" shows one. The file "Copland_B4_EndUser_build.txt" beside your disk names the version too.
+      placeholder: "Example: Power Patcher 0.4"
+    validations:
+      required: true
+
+  - type: input
+    id: host
+    attributes:
+      label: Which computer does the emulator or the Power Patcher run on?
+      description: Leave this empty for a real Mac.
+      placeholder: "Example: Windows 11, Mac OS X 15 on Apple silicon, Fedora 45"
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Is anything special connected or installed?
+      description: For example, a second monitor, a different processor, extra cards, SCSI devices, or extensions you added.
+
+  - type: textarea
+    id: program
+    attributes:
+      label: Which program is it?
+      description: If the problem is in a program, give its name and version, and say where others can get it. Please don't attach the program itself.
+      placeholder: "Example: ClarisWorks 4.0, from my own CD"
+
+  - type: markdown
+    attributes:
+      value: |
+        ## Files that help us
+
+  - type: textarea
+    id: crashlog
+    attributes:
+      label: Crash Log
+      description: |
+        If a program or the system crashed, open your Copland disk, then "Mac OS Folder", then "Preferences", and open the file "Crash Log". Copy the last few lines here. If there is no such file, leave this empty.
+      render: text
+
+  - type: textarea
+    id: buildreport
+    attributes:
+      label: Power Patcher report
+      description: |
+        Paste the text of "Copland_B4_EndUser_build.txt" here. If the disk couldn't be built, paste the last lines from the Power Patcher's window instead.
+      render: text
+
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Pictures
+      description: Drag screenshots or photos of the screen into this box. A picture of "About This Macintosh" helps too.
+
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I've looked for an existing report of the same problem.
+          required: true
+        - label: My report contains no ROMs, disk images or Apple software.
+          required: true
+        - label: My text, files and pictures show no passwords, serial numbers or personal details.
+          required: true
