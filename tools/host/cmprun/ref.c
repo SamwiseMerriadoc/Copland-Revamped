@@ -9,7 +9,7 @@
  * One difference: stop.sh is run only after a start of this process, because it would end another run's
  * emulator. boot.sh has a process group of its own, so what a failed one leaves behind can be ended.
  *
- * Environment: S755_68K_WORK, S755_PPC_WORK. For tests only: CMPRUN_PACE=<f> scales every pause,
+ * Environment: S755_68K_WORK, S755_PPC_WORK, COPLAND_SEEK_POLICY. For tests only: CMPRUN_PACE=<f> scales every pause,
  * CMPRUN_REF_DISPLAY replaces :45, CMPRUN_NO_XVFB=1.
  */
 #define _DEFAULT_SOURCE 1 /* usleep */
@@ -54,6 +54,7 @@ typedef struct {
     cmp_machine base;
     cmp_config cfg;
     int ppc, started; /* started: boot.sh ran */
+    int warn_only;    /* COPLAND_SEEK_POLICY=warn */
     const char *display;
     char work[CMP_PATH], error[1024];
     char disk[CMP_PATH + 32];
@@ -652,7 +653,8 @@ static void button(const pointer *p, const char *what, double after)
     pause_for(p->m, after);
 }
 
-/* macpoint.py X Y act [VIAX VIAY] (via may be NULL). 0, or -1 when it gave up without a button. */
+/* macpoint.py X Y act [VIAX VIAY] (via may be NULL). 0 arrived, 1 not (the button is used all the same),
+ * -1 when it gave up without a button. */
 static int point_ppc(ref *m, int tx, int ty, const char *act, const int *via)
 {
     pointer p;
@@ -690,7 +692,7 @@ static int point_ppc(ref *m, int tx, int ty, const char *act, const int *via)
     else
         printf("%s %d %d at None\n", ok ? "ok" : "MISSED", tx, ty);
     fflush(stdout);
-    return 0;
+    return ok ? 0 : 1;
 }
 
 /* menu.py: press on the title, walk down to the item while holding, release. */
@@ -956,20 +958,26 @@ static void type_text(ref *m, const char *text)
         type68(m, text);
 }
 
-static void click(ref *m, int x, int y, const char *how_at)
+/* As on the Copland machines: a pointer that did not arrive fails the step, except for "home" (open loop,
+ * for programs that draw their own cursor) and under COPLAND_SEEK_POLICY=warn. */
+static int click(ref *m, int x, int y, const char *how_at)
 {
     char how[16];
     const char *at = strchr(how_at, '@');
-    int via[2], have_via = 0;
+    int via[2], have_via = 0, home, rc;
+    char t[128];
     snprintf(how, sizeof how, "%.*s", (int)strcspn(how_at, "@"), how_at);
     if (at && sscanf(at + 1, "%d,%d", &via[0], &via[1]) == 2)
         have_via = 1; /* a waypoint for the PPC seek */
-    if (strcmp(how, "arrow") == 0)
+    home = strcmp(how, "home") == 0;
+    if (strcmp(how, "arrow") == 0 || home)
         snprintf(how, sizeof how, "click"); /* both pointers seek the arrow anyway */
-    if (m->ppc)
-        point_ppc(m, x, y, how, have_via ? via : NULL);
-    else
-        point68(m, x, y, how);
+    rc = m->ppc ? point_ppc(m, x, y, how, have_via ? via : NULL) : point68(m, x, y, how);
+    /* a signal or a script past its limit is reported by the caller */
+    if (rc == 0 || cmp_stop || g_expired[0] || (rc > 0 && (home || m->warn_only)))
+        return 0;
+    snprintf(t, sizeof t, "cursor not found at (%d,%d) before %s", x, y, how);
+    return fail(m, "SeekMissed", t);
 }
 
 /* Closes what is open (68K: Option-Command-W), then type-select and Cmd-O for each part. */
@@ -1011,10 +1019,10 @@ static int op_step(cmp_machine *b, const ch_cmp_step *st, const char *prefix)
     case CH_CMP_OPEN: open_path(m, st); break;
     case CH_CMP_KEY: key(m, st->part[0]); break;
     case CH_CMP_TEXT: type_text(m, st->part[0]); break;
-    case CH_CMP_CLICK: click(m, st->n[0], st->n[1], st->nparts ? st->part[0] : "click"); break;
+    case CH_CMP_CLICK: rc = click(m, st->n[0], st->n[1], st->nparts ? st->part[0] : "click"); break;
     case CH_CMP_DRAG:
-        click(m, st->n[0], st->n[1], "down");
-        click(m, st->n[2], st->n[3], "up");
+        if ((rc = click(m, st->n[0], st->n[1], "down")) == 0)
+            rc = click(m, st->n[2], st->n[3], "up");
         break;
     case CH_CMP_WIGGLE:
         if (m->ppc) {
@@ -1159,11 +1167,13 @@ static ref *ref_new(const cmp_config *cfg)
 {
     ref *m = (ref *)ch_xmalloc(sizeof *m);
     const char *pace = getenv("CMPRUN_PACE"), *display = getenv("CMPRUN_REF_DISPLAY"), *work;
+    const char *policy = getenv("COPLAND_SEEK_POLICY");
     memset(m, 0, sizeof *m);
     m->base.ops = &OPS;
     m->cfg = *cfg;
     m->ppc = strcmp(cfg->machine, "refppc") == 0;
     m->pace = pace ? strtod(pace, NULL) : 1.0;
+    m->warn_only = policy && strcmp(policy, "warn") == 0;
     m->display = display ? display : ":45";
     work = getenv(m->ppc ? "S755_PPC_WORK" : "S755_68K_WORK");
     if (work)
@@ -1211,7 +1221,7 @@ int cmp_point(const char *repo, int argc, char **argv, int menu)
     if (menu)
         rc = menu_ppc(m, v[0], v[1]) != 0;
     else if (m->ppc)
-        rc = point_ppc(m, v[0], v[1], act, argc == 6 ? v + 2 : NULL) != 0;
+        rc = point_ppc(m, v[0], v[1], act, argc == 6 ? v + 2 : NULL) < 0; /* MISSED: 0, as macpoint.py */
     else
         rc = point68(m, v[0], v[1], act) != 0;
     free(m);

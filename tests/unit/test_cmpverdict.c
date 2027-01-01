@@ -68,6 +68,12 @@ static void test_verdict(void)
             "2 task halts; 3 unhandled-exception nub messages; Stop alert on ['alert_a.png']; "
             "screenshots missing: ['gone_b.png']",
             __LINE__);
+    /* files a recipe asks for: an error, or none found, and the test did not happen */
+    verdict("cw", "ref68k", "{\"completed\":true,\"steps\":[],\"extract_error\":\"x\"}", CH_CMP_INVALID,
+            "files not read back: x", __LINE__);
+    verdict("cw", "ref68k", "{\"completed\":true,\"steps\":[],\"files\":[]}", CH_CMP_INVALID,
+            "none of the files asked for is on the disk", __LINE__);
+    verdict("cw", "ref68k", "{\"completed\":true,\"steps\":[],\"files\":[{}]}", CH_CMP_PASS, "", __LINE__);
     /* BusErrProbe is meant to crash */
     /* a Stop alert the recipe expects: it passes with the alert and fails without it */
     verdict("find", "copland_pm7500", ENTRY(BOOT ",{\"step\":\"alert:shot:expected_stop\"}"), CH_CMP_PASS, "", __LINE__);

@@ -2,9 +2,13 @@
 
 One line per change, newest first; each line links where the detail is. The full entries up to 2026-12-17 are kept word for word in the [archived changelog](documentation/archive/history/CHANGELOG_to_2026-12-17.md) ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md), phase P4). All entries are unreleased unless marked.
 
+## January 2027
+
+- **2027-01-01** — **`cmprun` and `cstd` pass only what they did and saw** (host only): missing read-back files, a missing post-run disk, an unknown `--programs` name or click word, a missed pointer on the System 7.5.5 machines and (in `cstd`) an unread results file no longer pass; the recipes without a pointer step compare pictures, and A-04 has one release point per system and checks that the CPUs page is shown · `tests/unit/test_cmprun.sh`, `tests/unit/test_cstd.sh`, `tests/unit/test_cmpref.sh`
+
 ## December 2026
 
-- **2026-12-31** — **A missing source folder stops `hfs_sets.sh import`, and comparison scenario A-04 really chooses its menu item** (host only): the recipe released the button beside the item and could not see it; it now waits longer and a new `changed` step makes an unchanged page INVALID · `tests/unit/test_hfs_sets.sh`, `tests/unit/test_cmprun.sh`
+- **2026-12-31** — **A missing source folder stops `hfs_sets.sh import`, and comparison scenario A-04 really chooses its menu item** (host only): the recipe released the button beside the item and could not see it; the recipe now clicks the start picture away, settles, releases on the item, and a new `changed` step makes an unchanged page INVALID · `tests/unit/test_hfs_sets.sh`, `tests/unit/test_cmprun.sh`
 - **2026-12-31** — **`cstd` and `cmprun` recover a lost pointer** (host only): a cursor that is not found near the host pointer is searched on the whole screen after a wait and walked in again, and the CST-15 alert's OK is clicked up to three times (`dismiss_tries`) · `tests/unit/test_cstd.sh`
 - **2026-12-31** — **`cmprun` follows the Python harness of batches 16 to 21** (host only): the mouse button may stay held over several recipe steps, targets off the screen are refused, Apple's Monitors panel is no longer a fallback, punctuation is typed correctly, Xvfb does not blank
 - **2026-12-31** — The About This Macintosh window no longer has a credits line (contributor's wish); host-tested, and seen on the emulated `pm7500` and Beige G3 (on no published disk yet) · [development log](documentation/history/development-log/2026-12.md)

@@ -395,6 +395,11 @@ static void test_other_suites(void)
     run.suite_end = 1;
     run.plan = plan;
     run.plan_n = 3;
+    ch_cst_evaluate(&run, &log, &e); /* SUITE END, but no results file was read back: not a pass */
+    CHECK(e.v.pass && e.no_results_file && !e.pass);
+    ch_cst_eval_free(&e);
+    run.results_file = "x";
+    run.results_file_len = 1;
     ch_cst_evaluate(&run, &log, &e);
     CHECK(e.pass && e.v.n_missing == 0 && strcmp(e.res.suite, "ISO") == 0 && e.res.declared == 6);
     ch_buf_init(&out);

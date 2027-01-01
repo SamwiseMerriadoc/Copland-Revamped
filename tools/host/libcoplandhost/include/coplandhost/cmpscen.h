@@ -14,18 +14,22 @@ extern "C" {
 
 typedef enum {
     CH_CMP_OPEN, CH_CMP_KEY, CH_CMP_TEXT, CH_CMP_CLICK, CH_CMP_DRAG, CH_CMP_WIGGLE, CH_CMP_WAIT,
-    CH_CMP_SETTLE, CH_CMP_SHOT, CH_CMP_CHANGED, CH_CMP_NOPS
+    CH_CMP_SETTLE, CH_CMP_SHOT, CH_CMP_CHANGED, CH_CMP_SHOWS, CH_CMP_NOPS
 } ch_cmp_opcode;
 
 extern const char *const ch_cmp_op_names[CH_CMP_NOPS];
 
 #define CH_CMP_PARTS 8
+#define CH_CMP_COPLAND 1
+#define CH_CMP_REF 2
 
 typedef struct {
     ch_cmp_opcode op;
+    int on;                           /* 0: every machine; CH_CMP_COPLAND or CH_CMP_REF: only those */
     int n[4];                         /* click x y; drag x1 y1 x2 y2; wait s; settle max polls; changed px */
     const char *part[CH_CMP_PARTS];   /* open: the path; key, text, shot: part[0]; click: how,
-                                         if given; changed: the two shot names */
+                                         if given; changed: the two shot names;
+                                         shows: a shot name and a picture file */
     size_t nparts;
 } ch_cmp_step;
 

@@ -4,6 +4,10 @@
 #   open A | B | C      open a path by Finder type-select          key cmd+q       text Words to type
 #   click X Y [how]     drag X1 Y1 X2 Y2     wiggle     wait S     settle MAXS POLLS     shot NAME
 #   changed SHOT SHOT N   (the two earlier shots differ in at least N pixels, or the run is INVALID)
+#   shows SHOT FILE       (the picture compare/reference/FILE is on the shot, or the run is INVALID)
+#   copland STEP / ref STEP   the step runs only on the Copland or only on the System 7.5.5 machines
+# Every recipe without a click or drag has a 'changed' step: without one a guest that hangs after the boot
+# would pass. A hang after the last such step or pointer step is still not noticed.
 #   use NAME            the steps of a 'define NAME ... end' block
 # A text that must keep a space at its end is written in double quotes.
 # Blocks: 'program KEY Title' (then 'path', 'first', optional 'again'); 'scenario ID' with one or more
@@ -86,6 +90,7 @@ first
   key cmd+q
   settle 30 2
   shot closed
+  changed launch closed 5000
 
 program mdp MacDraw Pro 1.5
 path <HD> | MacDraw Pro F | MacDraw Pro
@@ -125,6 +130,7 @@ first
   key cmd+q
   settle 40 2
   shot closed
+  changed launch closed 5000
 
 program tt TattleTech 2.84
 path <HD> | Test Programs | Tattle | TattleTech 2
@@ -133,6 +139,7 @@ first
   key cmd+q
   settle 40 2
   shot closed
+  changed launch closed 5000
 
 program re ResEdit 2.1.3
 path <HD> | Test Programs | ResEdit 2 | ResEdit | ResEdit
@@ -256,9 +263,11 @@ extract :*:HC Roundtrip
   key ret
   settle 30 2
   shot hc_reopened_field
+  changed hc_home hc_reopened_field 5000
   key cmd+q
   settle 30 2
   shot hc_closed
+  changed hc_reopened_field hc_closed 5000
 
 scenario A-04
 boot tt
@@ -271,9 +280,15 @@ boot tt
   click 322 97 down
   wait 2
   shot tt_sections
-  click 252 169 up
+  # the menu rows differ: 'CPUs' is at y=169 on Copland and at y=144 on System 7.5.5 (PowerPC: seen in a
+  # stored run of 2026-12-01; 68K: not known, TattleTech did not open in the one stored run, so the same
+  # point is assumed there and 'shows' fails the run if it is wrong)
+  copland click 252 169 up
+  ref click 252 144 up
   settle 30 1
   shot tt_cpus
+  copland shows tt_cpus a04_cpus_copland.png
+  ref shows tt_cpus a04_cpus_ref.png
   changed tt_sections tt_cpus 1000
   changed tt_general tt_cpus 1000
   key cmd+q
@@ -292,6 +307,7 @@ extract :BusErrProbe:BusErrProbe Log
   key ret
   settle 30 2
   shot bep_after_ok
+  changed bep_alert bep_after_ok 3000
 
 scenario A-06
 boot re
@@ -378,6 +394,7 @@ install launchprobe | :ClarisWorks 4.0 Folder:
 extract :Test Programs:Lemmings 1.5.2:LaunchProbe Log
 extract :HyperCard 2.3:LaunchProbe Log
 extract :ClarisWorks 4.0 Folder:LaunchProbe Log
+  shot lp_start
   open <HD> | Test Programs | Lemmings 1 | Lau
   wait 8
   shot lp_lemmings
@@ -391,6 +408,9 @@ extract :ClarisWorks 4.0 Folder:LaunchProbe Log
   shot lp_clarisworks
   settle 60 3
   shot lp_end
+  changed lp_start lp_lemmings 5000
+  changed lp_lemmings lp_hypercard 5000
+  changed lp_hypercard lp_clarisworks 5000
 
 # X-MN: pull-down menu drawing (FBB-5 menuProc question): hold each menu open for a screenshot and release on
 # its title (no item chosen).
@@ -531,25 +551,31 @@ boot balloons
   settle 30 2
   shot cmd_balloons
 boot getinfo
+  shot cmd_start
   key cmd+i
   wait 10
   settle 30 2
   shot cmd_getinfo
+  changed cmd_start cmd_getinfo 5000
 boot find
+  shot cmd_start
   key cmd+f
   wait 10
   settle 30 2
   shot cmd_find_expected_stop
+  changed cmd_start cmd_find_expected_stop 5000
 
 # X-PDD: the PDDMaker GX desktop printer opened from the desktop by type-select, as the GUI audit
 # (run_b2s_gui_menu_app_audit.py) does (the launch probe cannot: a desktop printer is not a program). Look at the picture.
 scenario X-PDD
 boot pdd
+  shot pdd_start
   text pdd
   key cmd+o
   wait 14
   settle 40 2
   shot pdd_open
+  changed pdd_start pdd_open 5000
 
 # X-GP: GestaltProbe (tests/b3_native_reference/gestaltprobe/) -- every Gestalt selector's value (D12); quits
 # by itself after 10 s and leaves "GestaltProbe Log".
@@ -557,11 +583,13 @@ scenario X-GP
 boot gp
 install gestaltprobe | :BusErrProbe:
 extract :BusErrProbe:GestaltProbe Log
+  shot gp_start
   open <HD> | BusErrProbe | Gest
   wait 10
   shot gp_window
   settle 60 3
   shot gp_end
+  changed gp_start gp_window 5000
 
 # X-HCQ: what the Finder shows after HyperCard quits (FBB-5 follow-up: blank menu bar, area under HyperCard's
 # window not repainted) -- later, after a desktop click, after a Finder-window click, and with a menu pulled down.
@@ -606,6 +634,7 @@ boot hcq2
 scenario X-HCQ3
 boot hcq3
   open <HD> | HyperCard 2 | HyperCard
+  shot hcq3_launch
   key cmd+3
   settle 30 2
   key cmd+q
@@ -649,6 +678,7 @@ boot hcq3
   shot hcq3_t38
   wait 2
   shot hcq3_t40
+  changed hcq3_launch hcq3_t40 5000
 
 # X-KLAT: input latency in HyperCard (the X-HCQ3 trace showed each key reaching WaitNextEvent ~10 s late):
 # Cmd-3 (next card), Cmd-1 (first card), then a click on the Home stack's next-card arrow, each followed by a
@@ -783,11 +813,13 @@ scenario X-TP
 boot tp
 install truncprobe | :BusErrProbe:
 extract :BusErrProbe:GestaltProbe Log
+  shot tp_start
   open <HD> | BusErrProbe | Gest
   wait 10
   shot tp_window
   settle 60 3
   shot tp_end
+  changed tp_start tp_window 5000
 
 # X-RSV: a program's re-save of an existing document (truncate-and-rewrite data-loss candidate): ClarisWorks saves
 # a long text as "CW Resave", replaces it with a short one and saves the same document again (Cmd-S, no dialog).

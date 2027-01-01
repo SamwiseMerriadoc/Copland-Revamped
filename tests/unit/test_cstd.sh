@@ -33,6 +33,7 @@ case $case in
     gossamer) machine=pmg3dt ;;
     hang) mode=hang machine=pm7100 timeout=3 want=1 ;;
     die) mode=die machine=pm7100 want=1 ;;
+    nodisk | noresults) machine=pm7100 want=1 ;;
     noprompt) mode=noprompt want=1 ;;
     signal) mode=hang machine=pm7100 timeout=40 want=1 ;;
     alert) mode=alert machine=pm7100 only='' ;;
@@ -90,11 +91,21 @@ if [ "$case" = usage ]; then
     run_cstd --help >"$work/out" 2>&1 || fail "--help"
     has "$work/out" "Usage: cstd"
     [ ! -d "$repo/build/b2s_stress_env/runs" ] || fail "a refused command line made a run directory"
+    # the three alert cases share an X display: run side by side they skip each other or time out
+    grep -q 'cstd_alert cstd_alert_miss cstd_alert_far PROPERTIES RESOURCE_LOCK' "$src/CMakeLists.txt" ||
+        fail "the alert cases are not locked"
     exit 0
 fi
 
 case $case in
     damage) FAKE_DINGUS_DAMAGE=1 && export FAKE_DINGUS_DAMAGE ;;
+    nodisk) FAKE_DINGUS_LOSE_DISK=1 && export FAKE_DINGUS_LOSE_DISK ;;
+    noresults) # a suite that reaches SUITE END and leaves no results file to read
+        hmount "$image" >/dev/null
+        hdel ":Mac OS Folder:Startup Items:CST Results"
+        humount >/dev/null
+        before=$(cksum <"$image")
+        ;;
     olddamage)
         plant_old_fault
         before=$(cksum <"$image")
@@ -160,6 +171,7 @@ case $case in
         has "$report" '"disk_problems": 1,'
         has "$report" '"new": 0,'
         ;;
+    nodisk) has "$work/out" 'volume check: FAIL, the post-run disk is missing' ;;
     *) has "$report" '"new": 0,' ;;
 esac
 if [ "$case" = wrongonly ]; then
@@ -174,7 +186,7 @@ if [ $want = 0 ]; then
     [ ! -e "$run/scratch.img" ] && [ ! -e "$run/scratch.img.zst" ] || fail "a passing run kept its disk"
 else
     has "$report" '"verdict": "FAIL"'
-    [ -e "$run/scratch.img.zst" ] || [ -e "$run/scratch.img" ] || [ "$case" = noprompt ] ||
+    [ -e "$run/scratch.img.zst" ] || [ -e "$run/scratch.img" ] || [ "$case" = noprompt ] || [ "$case" = nodisk ] ||
         fail "a failing run lost its disk"
 fi
 
@@ -277,6 +289,10 @@ case $case in
         has "$run/fake_replies.txt" ' 2 -1$'
         awk '$2 == 201 { read = NR } $2 == 105 { last = NR } END { exit !(read && last > read) }' \
             "$run/fake_replies.txt" || fail "the message was continued before the reads"
+        ;;
+    noresults)
+        has "$report" '"results_file": null'
+        has "$work/out" 'VERDICT FAIL (the results file was not read back)'
         ;;
     die)
         has "$report" '"host_error": "the emulator exited (status 9'

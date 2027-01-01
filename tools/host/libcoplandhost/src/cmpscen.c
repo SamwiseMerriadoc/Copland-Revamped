@@ -7,7 +7,7 @@
 #include <string.h>
 
 const char *const ch_cmp_op_names[CH_CMP_NOPS] = { "open", "key", "text", "click", "drag", "wiggle", "wait",
-                                                   "settle", "shot", "changed" };
+                                                   "settle", "shot", "changed", "shows" };
 
 static void push(ch_cmp_steps *l, const ch_cmp_step *st)
 {
@@ -57,6 +57,21 @@ static int on_screen(const int *xy)
     return xy[0] >= 0 && xy[0] < 640 && xy[1] >= 0 && xy[1] < 480;
 }
 
+/* "click", "arrow@200,334", ...: any other word would move the pointer and press nothing */
+static int click_word(const char *how)
+{
+    static const char *const words[] = { "click", "home", "arrow", "double", "down", "up" };
+    size_t n = strcspn(how, "@"), i;
+    int x, y;
+    char rest;
+    if (how[n] == '@' && sscanf(how + n + 1, "%d,%d%c", &x, &y, &rest) != 2)
+        return 0;
+    for (i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (strlen(words[i]) == n && memcmp(how, words[i], n) == 0)
+            return 1;
+    return 0;
+}
+
 static int step_line(ch_cmp_step *st, char *word, char *arg)
 {
     size_t len = strlen(arg);
@@ -83,6 +98,7 @@ static int step_line(ch_cmp_step *st, char *word, char *arg)
         st->nparts = 1;
         return *arg ? 0 : -1;
     case CH_CMP_CHANGED:
+    case CH_CMP_SHOWS:
         st->nparts = 2;
         for (got = 0; got < 2; got++) {
             st->part[got] = arg;
@@ -91,6 +107,8 @@ static int step_line(ch_cmp_step *st, char *word, char *arg)
                 *arg++ = 0;
             arg += strspn(arg, " \t");
         }
+        if (op == CH_CMP_SHOWS)
+            return *st->part[1] && !*arg ? 0 : -1;
         return *st->part[1] && numbers(&arg, st->n, 1) == 1 && !*arg && st->n[0] > 0 ? 0 : -1;
     case CH_CMP_CLICK:
         if (numbers(&arg, st->n, 2) != 2 || !on_screen(st->n))
@@ -99,7 +117,7 @@ static int step_line(ch_cmp_step *st, char *word, char *arg)
             st->part[0] = arg;
             st->nparts = 1;
         }
-        return 0;
+        return !*arg || click_word(arg) ? 0 : -1;
     default:
         got = numbers(&arg, st->n, 4);
         if (*arg)
@@ -211,8 +229,16 @@ int ch_cmp_scen_parse(ch_cmp_scen *s, const char *data, size_t len, char *err, s
             for (n = 0; n < s->def[i].steps.n; n++)
                 push(list, &s->def[i].steps.s[n]);
         } else {
+            int on = strcmp(word, "copland") == 0 ? CH_CMP_COPLAND : strcmp(word, "ref") == 0 ? CH_CMP_REF : 0;
+            if (on) {
+                word = arg;
+                arg = word + strcspn(word, " ");
+                if (*arg)
+                    *arg++ = 0;
+            }
             if (!list || step_line(&st, word, arg) != 0)
                 goto bad;
+            st.on = on;
             push(list, &st);
         }
     }

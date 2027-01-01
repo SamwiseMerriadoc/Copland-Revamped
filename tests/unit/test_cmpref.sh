@@ -126,10 +126,15 @@ if [ "$case" = usage ]; then
     exit 0
 fi
 
-machine=ref68k scenario=X-REF want=0
+machine=ref68k scenario=X-REF want=0 mode=''
 case $case in
     ref68k) have magick || have convert || exit 77 ;;
     running | bootfail | bootchild68) want=2 ;;
+    ref68k_frozen) # the pointer never moves: a click that did not arrive must not pass
+        have magick || have convert || exit 77
+        want=2
+        FAKE_QMON_FROZEN=1 && export FAKE_QMON_FROZEN
+        ;;
     bootchildppc) machine=refppc scenario=X-PPC want=2 ;;
     signal) want=2 ;;
     timeout) # each of the PPC scripts runs past its limit once: the program that ran it is INVALID
@@ -140,8 +145,9 @@ case $case in
         echo '[ "$1" != Escape ] || exec sleep 4' | script ppc/key.sh
         echo 'case $1 in *slow) exec sleep 4 ;; esac' | script ppc/shot.sh
         ;;
-    refppc)
-        machine=refppc scenario=X-PPC want=1 # the window shows the Stop alert at first
+    refppc | refppc_frozen)
+        machine=refppc scenario=X-PPC want=1 mode=arrow # the window shows the Stop alert at first
+        [ "$case" = refppc ] || mode=nocursor # no pointer to find
         screen=${6:-}
         [ -n "$screen" ] && have Xvfb xdotool import || exit 77
         [ ! -e /tmp/.X98-lock ] && [ ! -e /tmp/.X11-unix/X98 ] || exit 77 # someone else's display
@@ -155,7 +161,7 @@ case $case in
             [ $i -lt 50 ] || exit 77
             sleep 0.1
         done
-        "$screen" "$repo/tests/b3_stress_suite/reference" "$work/screen.txt" arrow &
+        "$screen" "$repo/tests/b3_stress_suite/reference" "$work/screen.txt" $mode &
         spid=$!
         i=0
         until bin/xdotool search >/dev/null 2>&1; do
@@ -188,7 +194,7 @@ fi
 run=$(echo "$runs"/*)
 result=$run/result.json
 [ -f "$result" ] || fail "no result.json in $run"
-has "$result" '"verdict_basis": "completion, boot, screenshots present, Stop-alert template on every screenshot"'
+has "$result" '"verdict_basis": "completion, boot, screenshots present, Stop-alert template on every screenshot, and '
 rc2=0
 "$cmprun" --verdict-only "$run" >verdict 2>&1 || rc2=$?
 [ $rc2 = $want ] || fail "--verdict-only gave status $rc2"
@@ -197,6 +203,9 @@ if [ -s w/fake.pid ] && kill -0 "$(cat w/fake.pid)" 2>/dev/null; then
 fi
 
 case $case in
+    ref68k_frozen | refppc_frozen)
+        has out 'did not complete: SeekMissed: cursor not found at (.*) before click$'
+        ;;
     timeout)
         for p in settled:settleppc typed:type keyed:key shown:shot; do
             has out "${p%:*}: INVALID did not complete: TimeoutExpired: ${p#*:}.sh did not end within 2 s$"

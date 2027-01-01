@@ -41,6 +41,8 @@ static const char *const NOTABLE[] = { "fatal", "SysError", "Unhandled", "Assert
 
 volatile sig_atomic_t cmp_stop;
 static cmp_machine *g_machine;
+static const char *g_repo; /* for the pictures of "shows" */
+static int g_family;       /* CH_CMP_COPLAND or CH_CMP_REF: which steps run */
 
 typedef struct {
     const char *key, *title;
@@ -454,6 +456,28 @@ static int changed(const char *run_dir, const ch_cmp_step *st, const char *prefi
     return g_unchanged[0] ? -1 : 0;
 }
 
+/* "shows SHOT FILE": 0 when the picture of compare/reference/FILE is on the shot, dark and light matching
+ * exactly; else -1 with the reason in g_unchanged. "changed" alone accepts any other page or window. */
+static int shows(const char *run_dir, const ch_cmp_step *st, const char *prefix)
+{
+    ch_image img, want;
+    char path[CMP_PATH + 160];
+    int x, y, ok;
+    g_unchanged[0] = 0;
+    snprintf(path, sizeof path, "%s/screenshots/%s_%s.png", run_dir, prefix, st->part[0]);
+    ok = load(path, &img) == 0;
+    snprintf(path, sizeof path, "%s/tests/b3_native_reference/compare/reference/%s", g_repo, st->part[1]);
+    ok += load(path, &want) == 0;
+    if (ok != 2)
+        snprintf(g_unchanged, sizeof g_unchanged, "NotShown: cannot compare %.60s with %.60s", st->part[0],
+                 st->part[1]);
+    else if (!ch_screen_find(&img, &want, &x, &y))
+        snprintf(g_unchanged, sizeof g_unchanged, "NotShown: %.60s does not show %.60s", st->part[0], st->part[1]);
+    ch_image_free(&img);
+    ch_image_free(&want);
+    return g_unchanged[0] ? -1 : 0;
+}
+
 /* Runs one step and appends its record. 0, or -1 with the reason in cmp_error(). */
 static int run_step(cmp_machine *m, const char *run_dir, const ch_cmp_step *st, const char *prefix,
                     cmp_list *record)
@@ -469,7 +493,9 @@ static int run_step(cmp_machine *m, const char *run_dir, const ch_cmp_step *st, 
     char dt[40];
 
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    if (st->op == CH_CMP_CHANGED ? changed(run_dir, st, prefix) != 0 : m->ops->step(m, st, prefix) != 0)
+    if (st->op == CH_CMP_CHANGED ? changed(run_dir, st, prefix) != 0
+        : st->op == CH_CMP_SHOWS ? shows(run_dir, st, prefix) != 0
+                                 : m->ops->step(m, st, prefix) != 0)
         return -1;
     while (m->ops->event(m, &msg, &halt)) {
         messages++;
@@ -548,7 +574,7 @@ static int run_steps(cmp_machine *m, const char *run_dir, const ch_cmp_steps *s,
 {
     size_t i;
     for (i = 0; i < s->n; i++)
-        if (run_step(m, run_dir, &s->s[i], prefix, record) != 0)
+        if ((!s->s[i].on || s->s[i].on == g_family) && run_step(m, run_dir, &s->s[i], prefix, record) != 0)
             return -1;
     return 0;
 }
@@ -600,8 +626,14 @@ static void check_volume(const result *r, entry *e)
     if (!e->stress_run[0]) /* no booted Copland session: no disk of ours to delete either */
         return;
     snprintf(path, sizeof path, "%s/scratch.img", e->stress_run);
-    if (!ch_path_exists(path))
+    if (!ch_path_exists(path)) {
+        if (e->completed) { /* nothing says the disk came through: the program does not count */
+            e->completed = 0;
+            snprintf(e->error, sizeof e->error, "the disk is gone after the run: no volume check");
+            cmp_say("  ERROR %s", e->error);
+        }
         return;
+    }
     ch_vol_check_images(r->source_image, path, &e->volume);
     e->has_volume = 1;
     if (e->volume.ok)
@@ -782,7 +814,8 @@ static void dump_step(const char *ctx, const char *sub, const ch_cmp_step *st)
     int nn = st->op == CH_CMP_DRAG ? 4 : st->op == CH_CMP_CLICK || st->op == CH_CMP_SETTLE ? 2
              : st->op == CH_CMP_WAIT || st->op == CH_CMP_CHANGED                           ? 1
                                                                                            : 0;
-    printf("%s%s%s\t%s", ctx, *sub ? "." : "", sub, ch_cmp_op_names[st->op]);
+    printf("%s%s%s\t%s%s", ctx, *sub ? "." : "", sub,
+           st->on == CH_CMP_COPLAND ? "copland " : st->on == CH_CMP_REF ? "ref " : "", ch_cmp_op_names[st->op]);
     for (i = 0; i < (size_t)nn; i++)
         printf("\t%d", st->n[i]);
     for (i = 0; i < st->nparts; i++)
@@ -841,7 +874,9 @@ static void usage(FILE *out)
 "  --keep-disks <p>     post-run disks to keep: failed (default), all or none\n"
 "  --verdict-only <dir> print the verdict of a finished run\n"
 "  --dump-scenarios     print the expanded step lists\n"
-"Exit status: 0 PASS, 1 FAIL, 2 INVALID or a wrong command line.\n");
+"Exit status: 0 PASS, 1 FAIL, 2 INVALID or a wrong command line.\n"
+"Limit: a picture is compared only where the recipe has a 'changed' or 'shows' step. A guest that hangs\n"
+"after the last such step or pointer step of a recipe still passes; look at the pictures.\n");
 }
 
 static void bad_usage(const char *fmt, ...)
@@ -1007,6 +1042,13 @@ int main(int argc, char **argv)
     for (k = 0; a01 && k < nkeys; k++)
         if (!ch_cmp_program_find(&scen, keys[k]))
             bad_usage("unknown program '%s'", keys[k]);
+    for (k = 0; !a01 && k < nkeys; k++) {
+        size_t b;
+        for (b = 0; b < scen.nboot && (strcmp(scen.boot[b].scenario, sid) || strcmp(scen.boot[b].name, keys[k])); b++) {
+        }
+        if (b == scen.nboot)
+            bad_usage("unknown program '%s'", keys[k]);
+    }
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_signal; /* no SA_RESTART: waits must notice the flag */
@@ -1054,6 +1096,8 @@ int main(int argc, char **argv)
         }
     }
 
+    g_repo = repo;
+    g_family = em ? CH_CMP_COPLAND : CH_CMP_REF;
     memset(&cfg, 0, sizeof cfg);
     cfg.machine = em ? em->name : machine;
     cfg.repo = repo;

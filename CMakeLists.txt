@@ -1771,7 +1771,7 @@ if(COPLAND_BUILD_TESTS)
         foreach(cstd_case pass fail cst15 pdm retrans decline gossamer runner hang die noprompt signal usage alert alert_miss alert_far
                           capture
                           damage olddamage assertctx
-                          wrongonly)
+                          wrongonly nodisk noresults)
             add_test(NAME cstd_${cstd_case}
                      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_cstd.sh ${cstd_case}
                              $<TARGET_FILE:cstd> $<TARGET_FILE:fake_dingus>
@@ -1779,10 +1779,12 @@ if(COPLAND_BUILD_TESTS)
                              ${CSTD_FAKE_SCREEN})
             set_tests_properties(cstd_${cstd_case} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
         endforeach()
+        # the three alert cases share the display :97
+        set_tests_properties(cstd_alert cstd_alert_miss cstd_alert_far PROPERTIES RESOURCE_LOCK cstd_x97)
         # whole runs of cmprun (the comparison harness) against the same fake emulator and window
         foreach(cmp_case usage pass keepall keepnone of105 halts noalert noprompt signal screen screen_bep screen_arrow
                          screen_drag screen_held screen_noseek damage olddamage noarchive thousands nopanel signal_late signal_last
-                         baddisk gone unchanged)
+                         baddisk gone unchanged notshown nodisk)
             add_test(NAME cmprun_${cmp_case}
                      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_cmprun.sh ${cmp_case}
                              $<TARGET_FILE:cmprun> $<TARGET_FILE:fake_dingus>
@@ -1801,7 +1803,7 @@ if(COPLAND_BUILD_TESTS)
         endforeach()
         # cmprun's System 7.5.5 machines against made-up scripts, a made-up monitor socket and the window
         add_executable(fake_qmon tests/unit/fake_qmon.c)
-        foreach(ref_case usage running bootfail bootchild68 bootchildppc signal ref68k refppc timeout)
+        foreach(ref_case usage running bootfail bootchild68 bootchildppc signal ref68k refppc timeout ref68k_frozen refppc_frozen)
             add_test(NAME cmpref_${ref_case}
                      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_cmpref.sh ${ref_case}
                              $<TARGET_FILE:cmprun> $<TARGET_FILE:fake_qmon>

@@ -1241,6 +1241,10 @@ int main(int argc, char **argv)
     if (ch_path_exists(scratch)) {
         ch_vol_check_images(golden, scratch, &volume);
         run.volume = &volume;
+    } else { /* the run's disk is gone: nothing says it was not damaged */
+        memset(&volume, 0, sizeof volume);
+        snprintf(volume.error, sizeof volume.error, "the post-run disk is missing");
+        run.volume = &volume;
     }
     ch_cst_evaluate(&run, &c.log, &eval);
     /* a failing run keeps its disk, compressed; a passing one deletes it */
@@ -1265,7 +1269,8 @@ int main(int argc, char **argv)
     }
     summary(&run, &c.log, &eval);
     snprintf(out_path, sizeof out_path, "%s/cst_report.json", c.run_dir);
-    say("VERDICT %s  report: %s", eval.pass ? "PASS" : "FAIL", out_path);
+    say("VERDICT %s%s  report: %s", eval.pass ? "PASS" : "FAIL",
+        eval.no_results_file ? " (the results file was not read back)" : "", out_path);
     if (fflush(stdout) != 0)
         write_failed = 1;
     keep = eval.pass && !write_failed; /* the exit status */

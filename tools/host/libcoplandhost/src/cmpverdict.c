@@ -125,6 +125,17 @@ int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *m
         text(&invalid, s ? s : error ? "None" : "no error recorded");
         ch_buf_u8(&invalid, 0);
     }
+    else { /* the files a recipe asks for: not read, or none there, is not a finished test */
+        const cj_value *files = cj_get(entry, "files"), *why = cj_get(entry, "extract_error");
+        if (why || (files && files->type == CJ_ARRAY && !files->count)) {
+            const char *s = cj_str(why);
+            ninvalid++;
+            text(&invalid, why ? "files not read back: " : "none of the files asked for is on the disk");
+            if (why)
+                text(&invalid, s ? s : "no reason recorded");
+            ch_buf_u8(&invalid, 0);
+        }
+    }
     if (strncmp(machine, "copland_", 8) == 0 && !booted) {
         ninvalid++;
         ch_buf_put(&invalid, "no successful boot recorded", 28);
@@ -201,10 +212,16 @@ void ch_cmp_reasons(const ch_cmp_verdict *v, ch_buf *out)
     }
 }
 
+/* what the pictures prove, and what they do not */
+#define CHECKS                                                                                              \
+    "the files and the 'changed' and 'shows' steps the recipe asks for; a guest that hangs after the last " \
+    "such step or pointer step is not noticed"
+
 const char *ch_cmp_basis(const char *machine)
 {
     return strncmp(machine, "copland_", 8) == 0
                ? "completion, boot, screenshots present, Stop-alert template on every screenshot, LLNub task "
-                 "halts and unhandled-exception messages, and new HFS volume problems on the post-run disk"
-               : "completion, boot, screenshots present, Stop-alert template on every screenshot";
+                 "halts and unhandled-exception messages, new HFS volume problems on the post-run disk, and "
+                 CHECKS
+               : "completion, boot, screenshots present, Stop-alert template on every screenshot, and " CHECKS;
 }

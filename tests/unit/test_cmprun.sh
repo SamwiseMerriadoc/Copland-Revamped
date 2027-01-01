@@ -40,10 +40,11 @@ if [ "$case" = usage ]; then
     has "$work/out" 'X-MENUCMD.about	drag	22	10	22	30'
     has "$work/out" 'X-MENUCMD.find	key	cmd+f'
     [ "$(grep -c '^X-MENUS[.]menus	shot' "$work/out")" = 8 ] || fail "not eight menus"
-    [ "$(grep -c '^X-MENUCMD[.][a-z]*	shot' "$work/out")" = 7 ] || fail "not seven menu commands"
+    [ "$(grep '^X-MENUCMD[.][a-z]*	shot' "$work/out" | grep -vc cmd_start)" = 7 ] || fail "not seven menu commands"
     for bad in "--scenario A-01" "--machine copland_pm9999 --scenario A-01" "--machine ref99 --scenario A-01" \
         "--machine copland_pm7500 --scenario A-07" "--machine copland_pm7500 --scenario A-01 --programs nope" \
-        "--machine copland_pm7500 --scenario A-01 --keep-disks maybe" "--nonsense 1" "--model 9999/1 --scenario A-01"; do
+        "--machine copland_pm7500 --scenario A-01 --keep-disks maybe" \
+        "--machine copland_pm7500 --scenario A-05 --programs bep,nosuch" "--nonsense 1" "--model 9999/1 --scenario A-01"; do
         rc=0
         "$cmprun" $bad >"$work/out" 2>&1 || rc=$?
         [ $rc = 2 ] || fail "'$bad' gave status $rc"
@@ -53,6 +54,23 @@ if [ "$case" = usage ]; then
     "$cmprun" --dump-scenarios >"$work/out" 2>&1 || rc=$?
     [ $rc = 1 ] || fail "a bad scenario file gave status $rc"
     has "$work/out" 'line 3'
+    printf 'scenario A-03\nboot a\n  click 1 2 dubble\n' >"$list"
+    rc=0
+    "$cmprun" --dump-scenarios >"$work/out" 2>&1 || rc=$?
+    [ $rc = 1 ] || fail "an unknown click word gave status $rc"
+    has "$work/out" 'line 3: cannot read'
+    # a guest that hangs is noticed by a pointer step or a compared picture: every recipe has one
+    "$cmprun" --help >"$work/out" 2>&1 || fail "--help"
+    has "$work/out" 'after the last such step or pointer step'
+    cp "$src/tests/b3_native_reference/compare/scenarios.txt" "$list"
+    "$cmprun" --dump-scenarios >"$work/out" 2>&1 || fail "scenarios.txt"
+    has "$work/out" 'A-04.tt	ref click	252	144	up'
+    has "$work/out" 'A-04.tt	copland shows	tt_cpus|a04_cpus_copland.png'
+    blind=$(awk -F'\t' '$1 == "program" { all[$2] = 1; next } $1 == "boot" { all[$2] = 1; next } $1 == "order" { next }
+        { split($1, p, "."); key = ($1 in all) ? $1 : p[1]; sub(/^(copland|ref) /, "", $2) }
+        $2 ~ /^(click|drag|changed|shows)$/ { seen[key] = 1 }
+        END { for (k in all) if (!(k in seen)) print k }' "$work/out")
+    [ -z "$blind" ] || fail "no pointer step and no compared picture: $blind"
     [ ! -d "$runs" ] || fail "a refused command line made a run directory"
     exit 0
 fi
@@ -108,6 +126,15 @@ boot s
   shot after
   changed before after 1
   shot never
+scenario X-SHOWS
+boot s
+  shot before
+  ref shows before none.png
+  shows before absent.png
+  shot never
+scenario X-LOST
+boot s
+  shot before
 scenario X-HELD
 boot s
   click 100 100 down
@@ -139,6 +166,8 @@ case $case in
     baddisk) want=2 ;;
     gone) mode=gone want=2 ;; # the emulator ends while the first program runs
     unchanged) scenario=X-SAME want=2 ;;
+    notshown) scenario=X-SHOWS want=2 ;;
+    nodisk) scenario=X-LOST want=2 ;;
     screen) scenario=X-SCREEN want=1 ;;
     screen_bep) scenario=A-05 ;;
     screen_arrow) scenario=X-ARROW cursor=arrow ;;
@@ -150,6 +179,12 @@ FAKE_DINGUS_MODE=$mode
 export FAKE_DINGUS_MODE
 case $case in
     damage) FAKE_DINGUS_DAMAGE=1 && export FAKE_DINGUS_DAMAGE ;;
+    nodisk) FAKE_DINGUS_LOSE_DISK=1 && export FAKE_DINGUS_LOSE_DISK ;;
+    notshown) # any picture that the made-up guest does not draw
+        mkdir -p "$repo/tests/b3_native_reference/compare/reference"
+        cp "$src/tests/b3_stress_suite/reference/cst15_alert_stop_icon.png" \
+            "$repo/tests/b3_native_reference/compare/reference/absent.png"
+        ;;
     thousands) FAKE_DINGUS_LEVELS=32 && export FAKE_DINGUS_LEVELS ;;
     nopanel) # a disk from before "Sounds & Monitors"
         hmount "$image" >/dev/null
@@ -243,6 +278,13 @@ case $case in
     unchanged)
         has "$work/out" 's: INVALID did not complete: Unchanged: before and after differ in 0 pixels, not 1'
         lacks "$result" 's:shot:never'
+        ;;
+    notshown)
+        has "$work/out" 's: INVALID did not complete: NotShown: before does not show absent.png'
+        lacks "$result" 's:shot:never'
+        ;;
+    nodisk)
+        has "$work/out" 's: INVALID did not complete: the disk is gone after the run: no volume check'
         ;;
     signal_late)
         has "$result" '"interrupted": true'

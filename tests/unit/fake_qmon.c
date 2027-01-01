@@ -45,7 +45,7 @@ static void command(const char *line, FILE *log)
     int dx, dy;
     fprintf(log, "%s\n", line);
     fflush(log);
-    if (sscanf(line, "mouse_move %d %d", &dx, &dy) == 2) {
+    if (sscanf(line, "mouse_move %d %d", &dx, &dy) == 2 && !getenv("FAKE_QMON_FROZEN")) {
         g_x += dx;
         g_y += dy;
         g_x = g_x < 0 ? 0 : g_x > W - 1 ? W - 1 : g_x;

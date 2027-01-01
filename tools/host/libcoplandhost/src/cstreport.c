@@ -316,7 +316,10 @@ void ch_cst_evaluate(const ch_cst_run *run, const ch_cst_log *log, ch_cst_eval *
             add_result(e, log->ev[i].msg);
     ch_cst_verdict_compute(&e->res, run->suite_end, run->skip_firmware, run->plan, run->plan_n,
                            e->counts.unexpected, alert_state(run->alert_check), &e->v);
-    e->pass = e->v.pass && !e->n_fw_fail && !run->host_error && (!run->volume || run->volume->ok);
+    /* the guest writes "CST Results" as it goes: after SUITE END it must be there to read */
+    e->no_results_file = run->suite_end && !(run->results_file && run->results_file_len);
+    e->pass = e->v.pass && !e->n_fw_fail && !run->host_error && (!run->volume || run->volume->ok) &&
+              !e->no_results_file;
 }
 
 void ch_cst_eval_free(ch_cst_eval *e)

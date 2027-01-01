@@ -130,7 +130,8 @@ typedef struct {
         size_t len;
     } fw_fail[CH_CST_STAGES + 1];
     size_t n_fw_fail;
-    int pass;             /* v.pass, no firmware failure, no host error, and no new damage on the disk */
+    int no_results_file;  /* SUITE END seen, but "CST Results" was not read back */
+    int pass;             /* v.pass, no firmware failure, no host error, results file, no new disk damage */
 } ch_cst_eval;
 
 /* Classifies the events and computes the verdict. e points into run and log: keep both. */

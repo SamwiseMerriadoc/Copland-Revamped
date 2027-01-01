@@ -292,6 +292,8 @@ static void play_guest(void)
     g_booted = 1;
     if (getenv("FAKE_DINGUS_DAMAGE"))
         damage_disk();
+    if (getenv("FAKE_DINGUS_LOSE_DISK"))
+        unlink("scratch.img");
     usleep(200000);
     if (strcmp(g_mode, "compare") == 0 || strcmp(g_mode, "gone") == 0) {
         printf_msg("Assert Failed, File \":IconPanel.c\"; Line 328 #");
