@@ -9,6 +9,9 @@
 
 static int checks, failures;
 
+/* the largest message the kernel answers */
+typedef char usb_program_data_check[(sizeof(usb_msg) + USB_PROGRAM_DATA == 4096u) ? 1 : -1];
+
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
 /* ---- the printer, and USBLib in front of it ------------------------------------------------------- */
@@ -245,7 +248,6 @@ static void test_write(void)
 
 int main(void)
 {
-    CHECK(sizeof(usb_msg) + USB_PROGRAM_DATA == 4096u);    /* the largest message the kernel answers */
     test_find_and_open();
     test_answers();
     test_write();
