@@ -14,7 +14,7 @@
 
 Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and reproducible DingusPPC emulation for **Apple Mac OS Copland (D11E4, June 1996)**.
 
-**[Want to contribute? Join our server! Have your own project you'd like to share? We'd love to see it!](https://discord.gg/TYXFrHwbk)**
+**[Want to contribute? Join our server! Have your own project you'd like to share? We'd love to see it!](https://discord.gg/3VWcNn7eNe)**
 
 > Apple ROMs, Copland disk images and other Apple binaries are **not** part of this repository. You need your own copies to run anything in the emulator.
 
