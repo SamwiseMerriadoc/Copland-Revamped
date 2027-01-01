@@ -228,10 +228,14 @@
  * --file-exchange-icon (the committed drawing for File Exchange) on 2026-12-26; was 25b9469e... without them.
  * Then finder_dead_port_restore (failure F-83; one more op, 185 OP lines): 12c26ea5..., the golden of B4 batch 21.
  * 2026-12-31: finder_about_layout without a credits line (contributor's wish; the credits table has
- * no entry, so the top part of the window grows by 29 dots, not 30; no more ops, 185 OP lines): the value below, the
- * FINAL hash of the full run; not promoted. */
-#define PM7500_GOLDEN_SHA256 "ea4e6a116dc2d97921bde4a8c78ffff49524c6ca42064983813689cb63a51c34"
-#define PM7500_OPS 185
+ * no entry, so the top part of the window grows by 29 dots, not 30; no more ops, 185 OP lines): ea4e6a11..., not promoted.
+ * 2026-12-31, B4 batch 22: the network group after finder_about_layout (network_install_preflight,
+ * network_libraries_install, opentransport_configurator_name, inputdevices_timing_hook_install,
+ * control_panels_startup_network_install, third_party_notices_install, ethernet_pci_reopen (F-80), tcpip_panel_install;
+ * eight more ops) and kernelcore_stack_pop_atomic (one more op), 194 OP lines: the value below, the FINAL hash of a run of
+ * this test on the merged tree; not promoted. */
+#define PM7500_GOLDEN_SHA256 "f90657ac0a86f9876ec4afbab82728d5533d077882abd48765d7352d13f8c9a6"
+#define PM7500_OPS 194
 
 static int file_exists(const char *path)
 {

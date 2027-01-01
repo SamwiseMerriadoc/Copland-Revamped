@@ -15,7 +15,7 @@ stage="$root/tools/host/goldenpatch/stage4b.c"
 # the test programs that may include netresult.h (test builds only, never installed by a goldenpatch operation)
 allowed_src="source/copland/net/otmod/netresult.h source/copland/net/otmod/netecho.c source/copland/net/otmod/nettr.c source/copland/net/otmod/netnames.c source/copland/net/otmod/otmod.mk source/copland/net/otmod/nr_imports.sh"
 pins="OTNetStackLib 362195d188d60eb83d0d3b712333e17d0e51257977666e23550c55d43768363a
-TCPIPHolder 7454e2b8769bfe11108f9757700ae3845bca368c5f1ecd04605326a2766734a9
+TCPIPHolder 9f8643d21fb3541abd7ec0349711f6cc9e12d8cb9028f50a8cd463d70c2fb28a
 TCPIPPanel e1afbc213714a33a3ed6ffc4c647e37407eef5ce5b68fa5050cbb4ece7946b40
 ControlPanelsStartupNet 106ecd216c444ecce2d77218245cf2e0ce86f28795d2de8c51e30de5473d9d3c
 OTNetConfiguratorLib 2b37b6759f83b08634dbb94614047afe24460eb73ddf47cead65564b3423c7f3

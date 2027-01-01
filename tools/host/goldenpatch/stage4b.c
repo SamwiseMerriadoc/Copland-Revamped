@@ -11504,7 +11504,7 @@ static void apply_energy_install(ch_buf *work, ch_hfs *v, const ch_stage4b_input
  * which was chosen). The second makes the Finder's 'shut'/'rest' case start it instead of ShutDownApplication; the
  * helper asks the programs and answers with an 'ansr' event, which D11E4's Finder already handles. */
 #define SHUTDOWN_HELPER_PEF "ShutdownHelper.pef"
-#define SHUTDOWN_HELPER_PEF_SHA256 "9af7c4f912223717347179acf0a2d260ccc65af8ff216f189af2967806390893"
+#define SHUTDOWN_HELPER_PEF_SHA256 "598777e5c284db517a40eb4acab87b88f9b89bb44c9fddb354173d1a92ebef49"
 #define SHUTDOWN_HELPER_NAME "Shut Down Helper"
 #define RESTART_HELPER_NAME "Restart Helper"
 
@@ -21501,7 +21501,7 @@ static const net_file net_files[] = {
     /* the file is "TCP/IP Holder", its 'cfrg' member "TCPIPHolder" (otmod.mk: mkcfmapp --name TCPIPHolder --creator
      * TCPh --size-kb 96 --size-flags 0x14C0, HOLDER_KB / HOLDER_FLAGS; background only, so the shut down helper leaves it to quit_holder, asked last) */
     { NET_FOLDER_SYSTEM, "TCP/IP Holder", "TCPIPHolder", "TCPIPHolder.pef",
-      "7454e2b8769bfe11108f9757700ae3845bca368c5f1ecd04605326a2766734a9", 0, "APPL", "TCPh", 96, 0x14C0u },
+      "9f8643d21fb3541abd7ec0349711f6cc9e12d8cb9028f50a8cd463d70c2fb28a", 0, "APPL", "TCPh", 96, 0x14C0u },
 };
 #define NET_FILES_N (sizeof net_files / sizeof net_files[0])
 
