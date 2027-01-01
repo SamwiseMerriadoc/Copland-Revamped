@@ -89,6 +89,9 @@ static OSStatus CreateAreaLocal(const PageAllocatorRef *ref, KernelProcessID own
     }
     if (attributes & kPageAttr_Sparse) {
         err = PageInRange(ref, *outBase, size, 202);
+        if (err != noErr) {
+            (void)DeleteArea(*outArea);     /* DEVIATION: D11E4 leaves the area when paging in fails */
+        }
     }
     return err;
 }

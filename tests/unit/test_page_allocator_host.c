@@ -31,6 +31,7 @@ static int gAreasDeleted = 0;
 static int gParentLive = 0;          /* MemNewFixed minus MemDisposeFixed */
 static int gParentFailAt = 0;        /* fail the Nth MemNewFixed call (1-based); 0 = never */
 static int gParentCalls = 0;
+static OSStatus gPagingResult = noErr;
 
 AddressSpaceID  CurrentAddressSpaceID(void) { return 1u; }
 KernelProcessID CurrentKernelProcessID(void) { return 1u; }
@@ -38,7 +39,7 @@ uint32_t        CurrentExecutionLevel(void) { return 0u; }
 OSStatus ControlPagingForRange(AddressSpaceID s, LogicalAddress a, ByteCount l, OptionBits op)
 {
     (void)s; (void)a; (void)l; (void)op;
-    return noErr;
+    return gPagingResult;
 }
 OSStatus CreateArea(KernelProcessID owner, uint32_t a1, uint32_t a2, ByteCount size, uint32_t ua,
                     uint32_t pa, ByteCount alignment, OptionBits options, LogicalAddress *outBase,
@@ -173,6 +174,26 @@ int main(void)
                                    &ref) == kMemFullErr);
         CHECK(gParentLive == 0 && gAreasDeleted == areasBefore + 2);
         gParentFailAt = 0;
+    }
+
+    /* ---- a failed page-in of a sparse area deletes the area (Create and AttachSparseArea) ----- */
+    {
+        PageAllocatorRef *ref = 0;
+        PageAllocatorStaticStorage st;
+        int live = gAreasMade - gAreasDeleted;
+        gPagingResult = kMemFullErr;
+        CHECK(PageAllocator_Create(0, kPageAttr_Sparse, 0, 2u * kPageSize, 8u * kPageSize, kPageSize, 0, &ref) ==
+              kMemFullErr);
+        CHECK(gAreasMade - gAreasDeleted == live);
+        st.staticStorage = map32(kPageSize);
+        st.staticStorageSize = kPageSize;
+        CHECK(st.staticStorage != NULL);
+        CHECK(PageAllocator_Create(0, kPageAttr_Sparse, 0, 0, 4u * kPageSize, kPageSize, &st, &ref) == noErr);
+        CHECK(PageAllocator_AttachSparseArea(ref) == kMemFullErr);
+        CHECK(gAreasMade - gAreasDeleted == live);
+        CHECK((ref->header->flags & kFlag_SparseAreaAttached) == 0);
+        gPagingResult = noErr;
+        CHECK(PageAllocator_Destroy(ref) == noErr);
     }
 
     /* ---- Finding 3: sparseUsed/sparseSize keep Grow inside the sparse area --------------------- */

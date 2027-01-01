@@ -144,9 +144,10 @@ static inline int map_row(int32_t latitude)
 }
 
 /* ---- the state ---- */
+/* A place is stored. The third word alone is no place: "Date & Time" writes only that one. */
 static inline int map_is_stored(const MapLocation *l)
 {
-    return l->latitude != 0 || l->longitude != 0 || l->delta != 0;
+    return l->latitude != 0 || l->longitude != 0;
 }
 
 /* What was read from the system; 1 if it differs from what was held. An unchosen marker goes with it. */
@@ -177,6 +178,11 @@ static inline int map_choose(MapState *s, int h, int v)
 static inline int map_has_value(const MapState *s)
 {
     return s->chosen || map_is_stored(&s->stored);
+}
+
+static inline int map_has_zone(const MapState *s)
+{
+    return map_has_value(s) || s->stored.delta != 0;
 }
 
 static inline int32_t map_zone_seconds(const MapState *s)
@@ -343,7 +349,7 @@ static void map_draw_fields(const MapState *s)
     map_format_angle(words, s->longitude, 0);
     sp_text(kMapValueLeft, kMapLongBase, known ? words : MAP_NO_VALUE, 0);
     map_format_zone(words, map_zone_seconds(s));
-    sp_text(kMapValueLeft, kMapZoneBase, known ? words : MAP_NO_VALUE, 0);
+    sp_text(kMapValueLeft, kMapZoneBase, map_has_zone(s) ? words : MAP_NO_VALUE, 0);
     map_draw_set(map_can_set(s), 0);
 }
 

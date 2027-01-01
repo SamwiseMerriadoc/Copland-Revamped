@@ -154,6 +154,12 @@ static void test_set(void)
     wrote = map_to_write(&s);
     other = s.stored; /* the system kept the old one */
     CHECK(!map_written(&s, &wrote, &other) && s.longitude == other.longitude && !map_can_set(&s));
+    /* only a time zone set ("Date & Time"): no place, so no marker and no angles, but the zone */
+    other.latitude = other.longitude = 0;
+    other.delta = 0x00004D58u;
+    memset(&s, 0, sizeof s);
+    CHECK(map_loaded(&s, &other) && !map_has_value(&s) && map_has_zone(&s) && !map_can_set(&s));
+    CHECK(map_zone_seconds(&s) == 19800);
     CHECK(map_on_set(kMapSetLeft, kMapSetTop) && map_on_set(kMapSetRight - 1, kMapSetBottom - 1));
     CHECK(!map_on_set(kMapSetRight, kMapSetTop) && !map_on_set(kMapSetLeft, kMapSetBottom));
 }
@@ -189,6 +195,12 @@ static void test_window(void)
                          MAP_DISCLAIMER_LINE3 "\n") == 0);
     CHECK(gFaceBoxes == 2 && gGreyBoxes == 0); /* the values and "Set" are cleared to the face */
     CHECK(strstr(gFaceWords, "Map\nLatitude\nLongitude\nTime Zone\n\xD1\n\xD1\n\xD1\n") == gFaceWords);
+    s.stored.delta = 0x00004D58u; /* only a time zone */
+    reset_drawn(kMapHeight);
+    gMarker = 0;
+    map_draw_window(&s);
+    CHECK(gMarker == 0 && strstr(gWords, "Time Zone\n\xD1\n\xD1\n+5:30\nSet\n") != NULL);
+    s.stored.delta = 0;
     CHECK(map_choose(&s, kMapLeft, kMapTop)); /* the marker in a corner stays in the map */
     reset_drawn(kMapHeight);
     map_draw_window(&s);
