@@ -243,7 +243,7 @@ static void fill(uint8_t *p, size_t n, unsigned seed)
 static void make_disk(int what)
 {
     uint32_t mac, libs, ext, hw, cp;
-    uint8_t other[300];
+    uint8_t other[sizeof g_startup]; /* at least as long as every input it stands in for */
 
     fill(g_otlib, sizeof g_otlib, 1);
     fill(g_input, sizeof g_input, 2);
