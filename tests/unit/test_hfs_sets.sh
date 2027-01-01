@@ -207,4 +207,9 @@ has ':Test Programs:ResEdit:In Image:File' ':In Image:File'
 has ':Test Programs:Lemmings 1.5.2:In Image:File' ':In Image:File'
 humount
 clean "$PPC/s755_reference.img"
+# a missing program folder: the import stops, no empty folder stands in for it
+mv "$P/After Dark 3.0d" "$t/away"
+if S755_TEST_PROGRAMS=$P sh "$S" import >"$t/log" 2>&1; then fail "import without a source folder"; fi
+grep -q 'missing: .*After Dark 3.0d' "$t/log" || fail "no message for the missing folder"
+mv "$t/away" "$P/After Dark 3.0d"
 echo "hfs_sets: all checks passed"

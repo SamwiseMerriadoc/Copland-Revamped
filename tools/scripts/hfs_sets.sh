@@ -251,6 +251,7 @@ log() { printf '%s\n' "$*" >>"$W/log"; }
 
 # host_tree HOSTDIR DEST - AppleDouble pairs, MacBinary and plain files into folder DEST
 host_tree() {
+    [ -d "$1" ] && [ -r "$1" ] || die "missing: $1" # ls fails unseen in the pipe below
     mkdir_soft "$2"
     ls -A -- "$1" | while IFS= read -r e; do
         p=$1/$e
