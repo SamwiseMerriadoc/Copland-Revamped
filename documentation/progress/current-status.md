@@ -20,9 +20,9 @@ Promoted 2026-12-29 (B4 batch 21): lock waiter repair (F-82), Finder closed-wind
 | --- | --- | --- |
 | Power Mac 7500 (`pm7500`) | `copland_b3_piedmont_256mb_pm7500.img` | `12c26ea5…` |
 | Beige Power Mac G3 (`pmg3dt`) | `copland_b3_piedmont_256mb_gossamer.img` | `3576298b…` |
-| Power Mac 7100/80 (`pm7100`) | `copland_b3_piedmont_256mb_pm7100.img`, built from the `pm7500` image by the local 7100 builder | `20b608bc…` |
+| Power Mac 7100/80 (`pm7100`) | `copland_b3_piedmont_256mb_pm7100.img`, built from the `pm7500` image by the 7100 builder (`tools/scripts/build_pm7100.sh`) | `20b608bc…` |
 
-- **Reproducible:** the C99 `goldenpatch` rebuilds the `pm7500` and Gossamer images byte for byte from the tracked [canonical PEFs](../../config/pef/canonical/README.md), and `make check` checks the `pm7500` result on every run. The 7100 builder is not bit-reproducible: it writes the date (4 to 6 bytes differ), so the tested 7100 image is promoted.
+- **Reproducible:** the C99 `goldenpatch` rebuilds the `pm7500` and Gossamer images byte for byte from the tracked [canonical PEFs](../../config/pef/canonical/README.md), and `make check` checks the `pm7500` result on every run. The [7100 builder](../../tools/host/pm7100disk/README.md) keeps the files' dates, so the same inputs give the same `pm7100` image (checked against the promoted one on 2027-01-01); `make check` does not run it.
 - **Latest gate** (batch 21, 2026-12-26/27; [development log](../history/development-log/2026-12.md#2026-12-29--b4-batch-21-promoted)): 448/448 jobs accounted for across `out`, `out_rest`, and `out_retry`; stage menu `"Appalachia"` visually confirmed on all three builds (Rule 23); `alloc pm7500` confirmed `ALLOC bad=0`; the sporadic `cmp-A-01 pm7500` ResEdit 2nd-launch crash (`0xC0018594` `GetStackFromFreeList`, pre-existing KernelCore race) was assigned `D-91` and did not reproduce in 0/15 repeats (`b21`: 10/10, `b20`: 5/5; retry PASS). Host CTest: 1080/1080 runnable PASS (1 skipped: `unit_goldenpatch_rsrc_synlock_real_ok`), including `unit_sha256_golden_match` after promotion. Emulator only.
 - **Not run:** real hardware; a USB card; PC disks on USB sticks; TCP/IP on promoted images (verified separately in local `build/net8_wt`).
 - **Disk check:** `fsck.hfs` finds the `pm7500` and Gossamer goldens' volumes OK since the catalog clean-up step (2026-12-20).

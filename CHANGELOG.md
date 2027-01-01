@@ -2,6 +2,10 @@
 
 One line per change, newest first; each line links where the detail is. The full entries up to 2026-12-17 are kept word for word in the [archived changelog](documentation/archive/history/CHANGELOG_to_2026-12-17.md) ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md), phase P4). All entries are unreleased unless marked.
 
+## January 2027
+
+- **2027-01-01** — **The Power Macintosh 7100 disk builder is in the repository**: `tools/scripts/build_pm7100.sh` with the C99 tool `pm7100disk` replaces the private Python scripts, needs no `hfsutils`, and its image is byte-identical to the promoted `pm7100` one; goldenpatch's `hfs_hcopy.c` gains a delete that merges catalog leaves, used only by this tool · [about the tool](tools/host/pm7100disk/README.md)
+
 ## December 2026
 
 - **2026-12-31** — The About This Macintosh window no longer has a credits line (contributor's wish); host-tested, and seen on the emulated `pm7500` and Beige G3 (on no published disk yet) · [development log](documentation/history/development-log/2026-12.md)

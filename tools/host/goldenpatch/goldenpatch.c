@@ -25,7 +25,7 @@
  *            filRStBlk in every catalog file record, the last step before the FINAL hash
  *            (documentation/research/findings/Disk_Catalog_Hygiene_2026-12-19.md). Not in the
  *            frozen tool. `--clear-start-blocks --src A --out B` runs this step alone, for the
- *            end-user patcher and the local 7100 builder, whose libhfs writes come later.
+ *            end-user patcher, whose libhfs writes come later.
  * The tool builds golden-path images only: the stage-4b+ flags are required, and their
  * values are validated against the golden path (canonical PEF hashes, "Appalachia" title,
  * machine-default RAM ceiling, 256 MiB expansion, perm-pool off) before any work, so the
@@ -393,7 +393,7 @@ int main(int argc, char **argv)
         return 2;
     }
     if (o.clear_only) {
-        /* The standalone step (the end-user patcher and the 7100 builder call it after their own
+        /* The standalone step (the end-user patcher calls it after its own
          * libhfs writes). Rule 15: SRC is never modified; OUT must be a different file. */
         ch_buf img;
         ch_hfs v;

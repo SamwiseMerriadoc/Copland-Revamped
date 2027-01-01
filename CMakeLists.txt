@@ -1664,7 +1664,7 @@ if(COPLAND_BUILD_TESTS)
     add_executable(test_hfs_grow_fork tests/unit/test_hfs_grow_fork.c tools/host/goldenpatch/hfs_hcopy.c)
     target_link_libraries(test_hfs_grow_fork PRIVATE coplandhost)
     foreach(gf_case one_extent from_two_extents from_three_extents block_boundary boundary_plus_one
-            split_in_two split_in_three delete delete_deep)
+            split_in_two split_in_three delete delete_deep delete_join)
         add_test(NAME unit_hfs_grow_fork_${gf_case} COMMAND test_hfs_grow_fork ${gf_case})
     endforeach()
     foreach(gf_die "full:the volume has no room" "fourth_extent:needs an extents-overflow record"
@@ -1676,6 +1676,12 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_hfs_grow_fork_${gf_case} COMMAND test_hfs_grow_fork ${gf_case})
         set_tests_properties(unit_hfs_grow_fork_${gf_case} PROPERTIES PASS_REGULAR_EXPRESSION "${gf_text}")
     endforeach()
+
+    # pm7100disk (the Power Macintosh 7100 disk image): partition map, resource insertion, NVRAM block, early
+    # pool layout, boot block and extents lookup on made-up data, good and damaged. Asset-free (Rule 17).
+    add_executable(test_pm7100disk tests/unit/test_pm7100disk.c tools/host/pm7100disk/pm7100.c)
+    target_link_libraries(test_pm7100disk PRIVATE coplandhost)
+    add_test(NAME unit_pm7100disk COMMAND test_pm7100disk)
 
     # SoundFPI: the messages and kept settings of the sound family interface, against stand-ins.
     add_executable(test_sound_family_interface tests/unit/test_sound_family_interface.c

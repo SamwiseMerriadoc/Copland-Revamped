@@ -26,8 +26,9 @@ Booting the wrong image is the most common invalid run: the pm7500 image on pmg3
 If a golden is missing, it is rebuilt with `tools/image-analysis/b2s_golden_patcher.py` (see
 `tests/b2s_stress_env/README.md`, "Local Setup") — never patch an existing golden in place.
 The pm7100 image is not a patcher output: it is derived from the current pm7500 golden by
-`bash build/pm7100_tools/build_pm7100.sh <pm7500 golden> assets/disk-images/copland_b3_piedmont_256mb_pm7100.img`
-(local, Apple-derived inputs, never committed). Rebuild it whenever the pm7500 golden is promoted.
+`tools/scripts/build_pm7100.sh <pm7500 golden> <Mac OS 7.5.5 disk image> assets/disk-images/copland_b3_piedmont_256mb_pm7100.img`
+(build the program first with `make build`; the 7.5.5 disk and the images are never committed). Rebuild it
+whenever the pm7500 golden is promoted.
 
 **"All current builds" means pm7500, pmg3dt and pm7100.** When the owner asks for a run "on all
 current builds", run all three, chained one after another in one background command, and report

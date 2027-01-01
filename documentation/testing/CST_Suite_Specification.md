@@ -106,13 +106,13 @@ When a machine is added to the project, add it here; from then on it is part of 
 **pm7100 specifics.**
 
 * **Image.** The pm7100 image is not produced by the golden patcher. It is derived from the current
-  `pm7500` golden by the local 7100 image builder:
-  `bash build/pm7100_tools/build_pm7100.sh assets/disk-images/copland_b3_piedmont_256mb_pm7500.img assets/disk-images/copland_b3_piedmont_256mb_pm7100.img`.
-  The builder adds an `Apple_Driver43` SCSI driver partition, the Mac OS Loader NVRAM template
-  settings, and the F-26/F-27 fixes (see the F-26/F-27 deep dives). Its inputs are Apple-derived,
-  so it lives in the git-ignored `build/` tree and is never committed. **Rebuild the pm7100 image
-  every time the `pm7500` golden is promoted**, before the "all current builds" CST batch; otherwise
-  the 7100 runs an older Copland than the other two machines.
+  `pm7500` golden by the 7100 image builder, which needs your own Mac OS 7.5.5 disk image:
+  `tools/scripts/build_pm7100.sh assets/disk-images/copland_b3_piedmont_256mb_pm7500.img <7.5.5 disk image> assets/disk-images/copland_b3_piedmont_256mb_pm7100.img`.
+  The builder ([`tools/host/pm7100disk`](../../tools/host/pm7100disk/README.md)) adds the SCSI driver
+  partition, two `System` resources and the Mac OS Loader settings; the F-26/F-27 fixes come with the
+  `pm7500` golden. Its source is in the repository; the Apple inputs and the images are never
+  committed. **Rebuild the pm7100 image every time the `pm7500` golden is promoted**, before the "all
+  current builds" CST batch; otherwise the 7100 runs an older Copland than the other two machines.
 * **Boot.** The ROM boots the disk directly (SCSI driver → boot blocks → Mac OS Loader). The harness
   therefore does not wait for an Open Firmware prompt, sends no boot words, and goes straight to the
   desktop wait. `run_cst.py` marks CST-01/02 `N/A` in `cst_report.json` (`not_applicable`) and does

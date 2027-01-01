@@ -96,6 +96,7 @@ typedef struct {
     uint32_t root, nrecs, lnode, nnodes, free;
     uint8_t *map; /* header node map record (2048 node bits) */
     int hdr_dirty;
+    int join_left; /* a removal may merge a leaf into its left sibling (ch_hcopy_delete_file_joining) */
 } hc_tree;
 
 typedef struct {
@@ -426,6 +427,50 @@ static unsigned key_make(uint8_t *out, uint32_t parid, const char *name)
     return key_skip(out);
 }
 
+/* After a removal: if all of the leaf child's records fit into its left sibling under the same parent, move them
+ * there, free the child and drop its index record from parent. The child is not written back, so the freed node
+ * keeps its bytes from before the removal, as hfsutils leaves it. Returns 1 if it merged. */
+static int leaf_join_left(hc_tree *t, hc_node *parent, const hc_node *child)
+{
+    hc_node left;
+    uint8_t *rec;
+    unsigned used, moved, end, i;
+
+    if (parent->rnum < 1 || child->nrecs == 0)
+        return 0;
+    rec = parent->data + parent->roff[parent->rnum - 1];
+    if ((size_t)(rec - parent->data) + key_skip(rec) + 4u > NODE_SZ)
+        ch_die("catalog: index record runs past node %u", parent->nnum);
+    node_get(t, ch_rd32(rec + key_skip(rec)), &left);
+    used = left.roff[left.nrecs] + 2u * (left.nrecs + 1u);
+    moved = (unsigned)(child->roff[child->nrecs] - child->roff[0]);
+    if (left.type != ND_LEAF || left.flink != child->nnum || left.nrecs + child->nrecs > MAX_NRECS ||
+        used + moved + 2u * child->nrecs > NODE_SZ)
+        return 0;
+    end = left.roff[left.nrecs];
+    memcpy(left.data + end, child->data + child->roff[0], moved);
+    for (i = 1; i <= child->nrecs; i++)
+        left.roff[left.nrecs + i] = (uint16_t)(end + child->roff[i] - child->roff[0]);
+    left.nrecs = (uint16_t)(left.nrecs + child->nrecs);
+    left.flink = child->flink;
+    node_put(t, &left);
+    if (child->flink > 0) {
+        hc_node sib;
+        node_get(t, child->flink, &sib);
+        sib.blink = left.nnum;
+        node_put(t, &sib);
+    }
+    if (t->lnode == child->nnum)
+        t->lnode = left.nnum;
+    t->map[child->nnum >> 3] = (uint8_t)(t->map[child->nnum >> 3] & ~(0x80u >> (child->nnum & 7)));
+    t->free++;
+    t->hdr_dirty = 1;
+    parent->data[parent->roff[parent->rnum]] = 0;
+    node_compact(parent);
+    node_put(t, parent);
+    return 1;
+}
+
 /* Take the leaf record with key (a packed catalog key) out of the subtree of n. Returns 1 if n's first key is
  * now another one, so that the index record above has to follow. A node is never emptied. */
 static int tree_removex(hc_tree *t, hc_node *n, const uint8_t *key)
@@ -440,7 +485,13 @@ static int tree_removex(hc_tree *t, hc_node *n, const uint8_t *key)
         if ((size_t)(rec - n->data) + key_skip(rec) + 4u > NODE_SZ)
             ch_die("catalog: index record runs past node %u", n->nnum);
         node_get(t, ch_rd32(rec + key_skip(rec)), &child);
-        if (!tree_removex(t, &child, key))
+        found = tree_removex(t, &child, key);
+        if (t->join_left && child.type == ND_LEAF) {
+            if (leaf_join_left(t, n, &child))
+                return 0; /* not the first child, so n's first key stays */
+            node_put(t, &child);
+        }
+        if (!found)
             return 0;
         if ((unsigned)(n->roff[n->rnum + 1] - n->roff[n->rnum]) != CAT_INDEX_RECLEN)
             ch_die("catalog: unexpected index record length in node %u", n->nnum);
@@ -455,7 +506,8 @@ static int tree_removex(hc_tree *t, hc_node *n, const uint8_t *key)
     found = n->rnum;
     n->data[n->roff[found]] = 0;
     node_compact(n);
-    node_put(t, n);
+    if (!t->join_left || n->nnum == t->root)
+        node_put(t, n); /* else the index node above writes it, unless it is merged away */
     return found == 0;
 }
 
@@ -532,6 +584,7 @@ static void tree_open(hc_tree *t, ch_buf *ct)
     t->free = ch_rd32(h + 40);
     t->map = ct->p + 0xf8;
     t->hdr_dirty = 0;
+    t->join_left = 0;
     if (ch_rd16(h + 32) != NODE_SZ)
         ch_die("catalog: unsupported B*-tree node size");
     if (t->nnodes > 256u * 8u || (size_t)t->nnodes * NODE_SZ > ct->len)
@@ -1087,7 +1140,7 @@ void ch_hcopy_add_file(ch_buf *img, ch_hfs *v, const ch_hcopy_file *f)
     memcpy(v->mdb, m, sizeof(v->mdb));
 }
 
-void ch_hcopy_delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent)
+static void delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent, int join_left)
 {
     hc_vol vol;
     hc_tree cat;
@@ -1125,6 +1178,7 @@ void ch_hcopy_delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file 
     memcpy(ls_mod, m + 6, 4);
 
     vol_mount(&vol, &cat, img, v, ct, m);
+    cat.join_left = join_left;
     vol_dirty(&vol);
     for (f = 0; f < 2; f++)
         for (k = 0; k < 3; k++)
@@ -1150,6 +1204,16 @@ void ch_hcopy_delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file 
     if (alt_off + 10 <= img->len && img->p[alt_off] == 'B' && img->p[alt_off + 1] == 'D')
         memcpy(img->p + alt_off + 6, ls_mod, 4);
     memcpy(v->mdb, m, sizeof(v->mdb));
+}
+
+void ch_hcopy_delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent)
+{
+    delete_file(img, v, ct, ent, 0);
+}
+
+void ch_hcopy_delete_file_joining(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent)
+{
+    delete_file(img, v, ct, ent, 1);
 }
 
 void ch_hcopy_grow_data_fork(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent, const uint8_t *data,

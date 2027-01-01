@@ -225,5 +225,10 @@ Kinds:
 | `b2s_MacOSLoader` | only with `--perm-pool-2mb`, which the release builds do not use | `SMALL_PATCHES.md` |
 | `pdm_input_patch` | `../pdm_input_patch.c` is not called by goldenpatch, only by its unit test | `pdm_input_patch.S` |
 
-Outside goldenpatch: the tool that makes the end-user images also replaces 13 debugger trap words with `nop`.
-It is a separate program and is not listed here.
+Outside goldenpatch, and not listed here:
+
+- The Power Macintosh 7100 disk gets a disk driver partition, two `System` resources, the loader's boot
+  settings, a two-byte boot block change, a partition map value and the 1 MB + 1 MB early pool. The source is
+  [`tools/host/pm7100disk`](../../pm7100disk/README.md).
+- The tool that makes the end-user images, [`tools/host/enduserpatch`](../../enduserpatch/enduserpatch.c), also
+  replaces 13 debugger trap words with `nop`.

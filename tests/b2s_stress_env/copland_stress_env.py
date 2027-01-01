@@ -301,9 +301,9 @@ DEFAULT_G3_ROM_PATH = _first_existing([
     WORKSPACE_ROOT / "artifacts/copland_emu/roms/1997-11 - 79D68D63 - Power Mac G3 desktop.ROM",
 ])
 
-# Power Mac 7100/80 (pm7100, PDM board, added 2026-12-07). It boots a local 7100 variant of the B3
-# pm7500 golden, made by the 7100 image builder (build/pm7100_tools/build_pm7100.sh; Apple-derived
-# inputs, never committed); see documentation/testing/CST_Suite_Specification.md §3.1
+# Power Mac 7100/80 (pm7100, PDM board, added 2026-12-07). It boots a 7100 variant of the B3
+# pm7500 golden, made by the 7100 image builder (tools/scripts/build_pm7100.sh; its Apple inputs and
+# the images are never committed); see documentation/testing/CST_Suite_Specification.md §3.1
 # ("all current builds").
 DEFAULT_PM7100_GOLDEN_IMG = REPO_ROOT / "assets/disk-images/copland_b3_piedmont_256mb_pm7100.img"
 DEFAULT_PM7100_ROM_PATH = _first_existing([
