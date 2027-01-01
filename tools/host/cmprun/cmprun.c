@@ -312,6 +312,22 @@ static int open_looker(looker *l, const char *repo, const char *run_dir)
     return rc;
 }
 
+/* a stored run's extracted file, searched for a text its record does not answer */
+static int find_stored(void *user, const char *macbinary, const char *text)
+{
+    const looker *l = (const looker *)user;
+    const char *name = strrchr(macbinary, '/');
+    char path[CMP_PATH * 2];
+    ch_buf b;
+    int found = -1;
+    snprintf(path, sizeof path, "%s/extracted/%s", l->run_dir, name ? name + 1 : macbinary);
+    ch_buf_init(&b);
+    if (ch_read_file(path, &b) == 0)
+        found = cmp_mb_holds(b.p, b.len, text);
+    ch_buf_free(&b);
+    return found;
+}
+
 /* Fills every entry's verdict and r->verdict, from the record as it will be written. */
 static void run_verdict(result *r, const char *repo)
 {
@@ -332,7 +348,7 @@ static void run_verdict(result *r, const char *repo)
         snprintf(r->verdict_error, sizeof r->verdict_error, "ValueError: %s", err);
     for (i = 0; !r->verdict_error[0] && i < r->n; i++) {
         entry *e = r->prog[i];
-        if (ch_cmp_program_verdict(e->key, &progs->items[i], e->contains, r->machine, look, &l, &e->v) != 0) {
+        if (ch_cmp_program_verdict(e->key, &progs->items[i], e->contains, r->machine, look, NULL, &l, &e->v) != 0) {
             ch_cmp_verdict_free(&e->v);
             snprintf(r->verdict_error, sizeof r->verdict_error, "OSError: cannot read %.400s", l.bad);
             break;
@@ -389,7 +405,7 @@ static int verdict_only(const char *repo, const char *run_dir)
         ch_cmp_verdict pv;
         if (ch_cmp_program_verdict(progs->keys[i], &progs->items[i],
                                    recipe_text(&scen, cj_str(cj_get(v, "scenario")), progs->keys[i]), machine,
-                                   look, &l, &pv) != 0) {
+                                   look, find_stored, &l, &pv) != 0) {
             fprintf(stderr, "cmprun: cannot read %s\n", l.bad);
             return 1;
         }
@@ -906,8 +922,10 @@ static void usage(FILE *out)
 "asks for menu titles, a dialog or the Finder's icon, not for the whole window: a wrong drawing beside\n"
 "it passes, and so does a program still running behind the Finder. Not checked at all: which resource\n"
 "list A-06 opens, the reopened HyperCard field on screen (its file is searched), which menu or window\n"
-"X-MENUS, X-MN and X-MENUCMD bring up, Show Balloons, and on 7.5.5 MacDraw's rectangle beyond\n"
-"'something changed'. Look at the pictures.\n");
+"X-MENUS, X-MN and X-MENUCMD bring up, Show Balloons, that the H after Tab does anything in X-TS (the\n"
+"file is already selected), and on 7.5.5 X-TS's dialog and selection, A-03's reopened rectangle and\n"
+"MacDraw's rectangle beyond 'something changed'. A probe log is checked for its first words only, not\n"
+"for what follows. Look at the pictures.\n");
 }
 
 static void bad_usage(const char *fmt, ...)

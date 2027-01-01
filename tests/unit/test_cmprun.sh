@@ -104,6 +104,12 @@ boot lacks
 boot holds
   extract :Mac OS Folder:Startup Items:CST Results
   contains results from the disk
+boot start
+  extract :Mac OS Folder:Startup Items:CST Results
+  contains ^CST results
+boot late
+  extract :Mac OS Folder:Startup Items:CST Results
+  contains ^results from the disk
 boot part
   extract :Mac OS Folder:Startup Items:CST Results
   extract :Mac OS Folder:Startup Items:Not There
@@ -379,6 +385,8 @@ case $case in
     text)
         has "$work/out" "lacks: FAIL no extracted file holds 'Copland B3 round trip HyperCard'\$"
         has "$work/out" 'holds: PASS $'
+        has "$work/out" 'start: PASS $'
+        has "$work/out" "late: FAIL not every extracted file begins with 'results from the disk'\$"
         has "$work/out" 'part: INVALID files not read back: only 1 of 2 files are on the disk'
         has "$work/verdict" '^lacks    FAIL '
         ;;

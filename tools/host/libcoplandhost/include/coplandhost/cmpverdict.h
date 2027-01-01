@@ -26,6 +26,9 @@ extern const char *const ch_cmp_result_names[3];
 /* Looks at one screenshot: 1 the Stop alert is on it, 0 it is not, -1 no such file, -2 unreadable. */
 typedef int (*ch_cmp_shot_fn)(void *user, const char *file_name);
 
+/* Searches a stored run's extracted file (the path its record names): 1 it holds text, 0 not, -1 unreadable. */
+typedef int (*ch_cmp_find_fn)(void *user, const char *macbinary, const char *text);
+
 typedef struct {
     ch_cmp_result result;
     ch_buf reasons;       /* NUL-separated */
@@ -36,10 +39,11 @@ typedef struct {
     int crash_expected;
 } ch_cmp_verdict;
 
-/* entry is one value of result.json's "programs"; contains is its recipe's 'contains' text, or NULL. Returns
- * 0, or -1 when a screenshot cannot be read. Free v with ch_cmp_verdict_free() either way. */
+/* entry is one value of result.json's "programs"; contains is its recipe's 'contains' text ("^text": every
+ * file begins with it), or NULL; find may be NULL. Returns 0, or -1 when a screenshot cannot be read. Free v
+ * with ch_cmp_verdict_free() either way. */
 int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *contains, const char *machine,
-                           ch_cmp_shot_fn shot, void *user, ch_cmp_verdict *v);
+                           ch_cmp_shot_fn shot, ch_cmp_find_fn find, void *user, ch_cmp_verdict *v);
 void ch_cmp_verdict_free(ch_cmp_verdict *v);
 
 /* The "verdict" object of a program entry, at the writer's place. */

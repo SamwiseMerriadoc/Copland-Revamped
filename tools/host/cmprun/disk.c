@@ -266,6 +266,22 @@ static int has_bytes(const uint8_t *p, size_t n, const char *s)
 }
 
 /* The record of one file, read back as MacBinary. */
+int cmp_mb_holds(const uint8_t *mb, size_t len, const char *text)
+{
+    size_t dl, rl, rs, k, n;
+    if (len < 128)
+        return 0;
+    dl = ch_rd32(mb + 83);
+    rl = ch_rd32(mb + 87);
+    rs = 128 + (dl + 127) / 128 * 128;
+    k = dl > len - 128 ? len - 128 : dl;
+    if (text[0] == '^') { /* the data fork begins with the rest */
+        n = strlen(text + 1);
+        return k >= n && memcmp(mb + 128, text + 1, n) == 0;
+    }
+    return has_bytes(mb + 128, k, text) || (rs < len && has_bytes(mb + rs, rl > len - rs ? len - rs : rl, text));
+}
+
 static int read_one(const hfs *h, const char *mac, const char *text, const char *dest, cmp_list *files,
                     char *err, size_t errlen)
 {
@@ -276,7 +292,7 @@ static int read_one(const hfs *h, const char *mac, const char *text, const char 
     char type[64] = "?", fn[CMP_PATH], sha[65], found[200] = "";
     char *path, *flat, *s;
     const char *p, *last;
-    size_t dl, rl, rs, i, k;
+    size_t dl, rl, i, k;
     int rc = 0;
     memcpy(marks, MARKERS, sizeof MARKERS);
     for (i = 0; text && i < nmarks && strcmp(marks[i], text) != 0; i++) {
@@ -318,7 +334,6 @@ static int read_one(const hfs *h, const char *mac, const char *text, const char 
     } else {
         dl = ch_rd32(mb.p + 83);
         rl = ch_rd32(mb.p + 87);
-        rs = 128 + (dl + 127) / 128 * 128;
         k = dl > mb.len - 128 ? mb.len - 128 : dl;
         ch_sha256_hex(mb.p + 128, k, sha);
         ch_jw_init(&w, &json);
@@ -336,8 +351,7 @@ static int read_one(const hfs *h, const char *mac, const char *text, const char 
         ch_jw_key(&w, "markers");
         ch_jw_obj(&w);
         for (i = 0; i < nmarks; i++) {
-            int in = has_bytes(mb.p + 128, k, marks[i]) ||
-                     (rs < mb.len && has_bytes(mb.p + rs, rl > mb.len - rs ? mb.len - rs : rl, marks[i]));
+            int in = cmp_mb_holds(mb.p, mb.len, marks[i]);
             ch_jw_key(&w, marks[i]);
             ch_jw_bool(&w, in);
             if (in) {

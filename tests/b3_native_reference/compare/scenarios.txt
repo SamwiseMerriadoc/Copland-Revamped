@@ -14,7 +14,8 @@
 # Blocks: 'program KEY Title' (then 'path', 'first', optional 'again'); 'scenario ID' with one or more
 # 'boot NAME', each with steps and optional 'install ASSET | :Folder: [| New name]', 'extract :path'
 # (read back from the disk after shutdown; the folder may be '*'; without a '*' line every file listed must
-# be there) and 'contains TEXT' (one of the extracted files holds TEXT, or the run FAILs).
+# be there) and 'contains TEXT' (one of the extracted files holds TEXT, or the run FAILs; 'contains ^TEXT': every one of
+# them begins with TEXT, for a log, which can lose its start).
 # Lines starting with # are comments.
 #
 # Type-select names are kept short: on the slower emulators a long name times out part-way and the tail
@@ -289,6 +290,8 @@ extract :*:MDP Roundtrip
   settle 60 2
   shot mdp_reopened
   copland shows mdp_reopened mdp_title_copland.png
+  # a corner of the drawn rectangle: the title and the menu come back even when the drawing does not
+  copland shows mdp_reopened mdp_rect_copland.png
   ref shows mdp_reopened mdp_menu_ref.png
   key cmd+q
   settle 30 2
@@ -374,6 +377,7 @@ boot tt
 scenario A-05
 boot bep
 install busprobe | :BusErrProbe:
+contains ^BusErrProbe 1.
 extract :BusErrProbe:BusErrProbe Log
   open <HD> | BusErrProbe | BusErrProbe
   wait 30
@@ -488,6 +492,7 @@ install busprobe | :BusErrProbe:
 # (comparison defects D6, D3, D2); each copy quits by itself after 10 s and leaves "LaunchProbe Log".
 scenario X-LP
 boot lp
+contains ^LaunchProbe 1.
 install launchprobe | :Test Programs:Lemmings 1.5.2:
 install launchprobe | :HyperCard 2.3:
 install launchprobe | :ClarisWorks 4.0 Folder:
@@ -714,6 +719,7 @@ boot pdd
 # by itself after 10 s and leaves "GestaltProbe Log".
 scenario X-GP
 boot gp
+contains ^GestaltProbe 1.
 install gestaltprobe | :BusErrProbe:
 extract :BusErrProbe:GestaltProbe Log
   shot gp_start
@@ -893,6 +899,7 @@ boot klat
   shot klat_b13
   wait 1
   shot klat_b14
+  changed klat_a14 klat_b14 5000
   click 555 386
   wait 1
   shot klat_c01
@@ -922,6 +929,7 @@ boot klat
   shot klat_c13
   wait 1
   shot klat_c14
+  shows klat_c14 hc_stackkit.png
   key cmd+q
   settle 40 2
   shot klat_end
@@ -965,6 +973,7 @@ boot lemm
 # (_Open, _SetEOF(0), _Write from start, _Close, _FlushVol); the log read back after shutdown.
 scenario X-TP
 boot tp
+contains ^GestaltProbe 1.
 install truncprobe | :BusErrProbe:
 extract :BusErrProbe:GestaltProbe Log
   shot tp_start
@@ -1041,22 +1050,27 @@ boot ts
   use CW_FIRST
   key cmd+o
   settle 30 2
+  # the Open dialog, then after each H the preview of HTML Primer: it is drawn only for the selected file
   shot ts_dialog
+  copland shows ts_dialog ts_dialog_copland.png
   text H
   wait 3
   shot ts_h_initial
+  copland shows ts_h_initial ts_primer_copland.png
   key tab
   wait 2
   shot ts_tab
   text H
   wait 3
   shot ts_h_after_tab
+  copland shows ts_h_after_tab ts_primer_copland.png
   click 200 310
   wait 2
   shot ts_clicked
   text H
   wait 3
   shot ts_h_after_click
+  copland shows ts_h_after_click ts_primer_copland.png
   key esc
   settle 30 2
   key cmd+q
@@ -1075,6 +1089,8 @@ scenario X-MDPC
 boot mdpc
   open <HD> | MacDraw Pro F | MacDraw Pro
   shot mdpc_dialog
+  copland shows mdpc_dialog mdpc_dialog_copland.png
+  ref shows mdpc_dialog mdpc_dialog_ref.png
   click 323 334 arrow@200,334
   settle 30 2
   shot mdpc_cancelled

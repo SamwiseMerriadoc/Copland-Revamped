@@ -48,21 +48,26 @@ static long long number(const cj_value *v)
     return v && v->type == CJ_NUMBER ? (long long)v->number : 0;
 }
 
-/* 1 when a file record says its file holds text, 0 when none does, -1 when no record was searched for it */
-static int holds(const cj_value *files, const char *text_)
+/* 1 when a file record says its file holds text, 0 when none does, -1 when no record was searched for it.
+ * "^text" asks that every searched file begin with text: a log that lost its start is not that log. A record
+ * of a stored run that was not searched for the text is searched now, through find. */
+static int holds(const cj_value *files, const char *text_, ch_cmp_find_fn find, void *user)
 {
     int found = -1;
     size_t i;
     for (i = 0; files && files->type == CJ_ARRAY && i < files->count; i++) {
         const cj_value *m = cj_get(cj_get(&files->items[i], "markers"), text_);
-        if (m && found < 1)
-            found = truth(m);
+        const char *stored = cj_str(cj_get(&files->items[i], "macbinary"));
+        int has = m ? truth(m) : find && stored ? find(user, stored, text_) : -1;
+        if (has < 0)
+            continue;
+        found = found < 0 ? has : text_[0] == '^' ? found && has : found || has;
     }
     return found;
 }
 
 int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *contains, const char *machine,
-                           ch_cmp_shot_fn shot, void *user, ch_cmp_verdict *v)
+                           ch_cmp_shot_fn shot, ch_cmp_find_fn find, void *user, ch_cmp_verdict *v)
 {
     const cj_value *steps = cj_get(entry, "steps"), *error = cj_get(entry, "error"), *volume;
     ch_buf missing, invalid, file;
@@ -133,10 +138,13 @@ int ch_cmp_program_verdict(const char *key, const cj_value *entry, const char *c
     /* a document that was read back without its text: the program did not do its work */
     if (contains && truth(cj_get(entry, "completed")) && !cj_get(entry, "extract_error") &&
         truth(cj_get(entry, "files"))) {
-        int found = holds(cj_get(entry, "files"), contains);
+        int found = holds(cj_get(entry, "files"), contains, find, user), start = contains[0] == '^';
         char line[200];
         snprintf(line, sizeof line, "%s '%.120s'",
-                 found ? "the files were not searched for" : "no extracted file holds", contains);
+                 found   ? "the files were not searched for"
+                 : start ? "not every extracted file begins with"
+                         : "no extracted file holds",
+                 contains + start);
         if (found == 0) {
             reason(v, line);
         } else if (found < 0) {

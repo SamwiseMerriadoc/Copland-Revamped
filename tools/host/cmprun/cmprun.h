@@ -45,6 +45,9 @@ int cmp_install_into(const char *repo, const char *image, const cmp_install *in,
                      size_t errlen);
 /* Reads the paths back from a copy of the image into dest, appending one record per file to files and one
  * log line each; a record says whether its file holds text (may be NULL) among the markers. 0, or -1 with err. */
+/* 1 when the MacBinary file's data or resource fork holds text ("^text": the data fork begins with it) */
+int cmp_mb_holds(const uint8_t *mb, size_t len, const char *text);
+
 int cmp_extract(const char *image, const char *const *paths, size_t n, const char *text, const char *dest,
                 cmp_list *files, char *err, size_t errlen);
 

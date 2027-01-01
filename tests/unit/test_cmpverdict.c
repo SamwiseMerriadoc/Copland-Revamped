@@ -26,6 +26,14 @@ static int shot(void *user, const char *file)
                                                                               : 0;
 }
 
+/* a stored file: "has..." holds the text, "lost..." does not */
+static int find(void *user, const char *macbinary, const char *text)
+{
+    (void)user;
+    (void)text;
+    return strncmp(macbinary, "has", 3) == 0 ? 1 : strncmp(macbinary, "lost", 4) == 0 ? 0 : -1;
+}
+
 static const char *contains_text; /* the recipe's, for the entries below */
 
 static void verdict(const char *key, const char *machine, const char *entry, ch_cmp_result want,
@@ -37,7 +45,7 @@ static void verdict(const char *key, const char *machine, const char *entry, ch_
     ch_buf why;
     check(v != NULL, "the entry parses", line);
     ch_buf_init(&why);
-    check(ch_cmp_program_verdict(key, v, contains_text, machine, shot, NULL, &got) == 0, "no unreadable shot", line);
+    check(ch_cmp_program_verdict(key, v, contains_text, machine, shot, find, NULL, &got) == 0, "no unreadable shot", line);
     ch_cmp_reasons(&got, &why);
     ch_buf_u8(&why, 0);
     check(got.result == want, ch_cmp_result_names[got.result], line);
@@ -85,6 +93,16 @@ static void test_verdict(void)
     verdict("hc", "ref68k", FILES("{}"), CH_CMP_INVALID, "the files were not searched for 'round trip'", __LINE__);
     verdict("hc", "ref68k", "{\"completed\":true,\"steps\":[],\"files\":[]}", CH_CMP_INVALID,
             "none of the files asked for is on the disk", __LINE__);
+    /* "^text": every file begins with it; without "^" one file is enough */
+    contains_text = "^Log 1.";
+    verdict("gp", "ref68k", FILES("{\"markers\":{\"^Log 1.\":true}},{\"markers\":{\"^Log 1.\":false}}"), CH_CMP_FAIL,
+            "not every extracted file begins with 'Log 1.'", __LINE__);
+    /* a stored run: a record without an answer is searched now */
+    verdict("gp", "ref68k", FILES("{\"macbinary\":\"has\"},{\"macbinary\":\"has2\"}"), CH_CMP_PASS, "", __LINE__);
+    verdict("gp", "ref68k", FILES("{\"macbinary\":\"has\"},{\"macbinary\":\"lost\"}"), CH_CMP_FAIL,
+            "not every extracted file begins with 'Log 1.'", __LINE__);
+    verdict("gp", "ref68k", FILES("{\"macbinary\":\"gone\"}"), CH_CMP_INVALID,
+            "the files were not searched for 'Log 1.'", __LINE__);
     contains_text = NULL;
     /* BusErrProbe is meant to crash */
     /* a Stop alert the recipe expects: it passes with the alert and fails without it */
@@ -100,7 +118,7 @@ static void test_verdict(void)
 
     v = cj_parse(ENTRY("{\"step\":\"bad:shot:a\"}"), strlen(ENTRY("{\"step\":\"bad:shot:a\"}")), err,
                  sizeof err);
-    CHECK(ch_cmp_program_verdict("cw", v, NULL, "refppc", shot, NULL, &got) == -1);
+    CHECK(ch_cmp_program_verdict("cw", v, NULL, "refppc", shot, NULL, NULL, &got) == -1);
     ch_cmp_verdict_free(&got);
     cj_free(v);
 }
