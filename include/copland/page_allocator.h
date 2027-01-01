@@ -51,7 +51,8 @@ typedef struct PageAllocatorHeader {
     FourCharCode          magic;          /* +0x00 'pghr' */
     volatile uint32_t     nextPage;       /* +0x04 next never-used page of the current range */
     uint32_t              reserved08;     /* +0x08 never written by D11E4 */
-    uint32_t              lastPage;       /* +0x0C last page of the current range */
+    volatile uint32_t     lastPage;       /* +0x0C last page of the current range; volatile so that Grow's store
+                                           *       stays behind nextPage's, as in D11E4 */
     void *volatile        freeList;       /* +0x10 LIFO of disposed pages */
     MemAllocatorRef       parent;         /* +0x14 allocator the records came from, or 0 */
     OptionBits            attributes;     /* +0x18 */

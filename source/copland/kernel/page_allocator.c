@@ -318,6 +318,9 @@ OSStatus PageAllocator_Destroy(PageAllocatorRef *ref)
     LogicalAddress hdrPtr = ref->header;
     PageAllocatorHeader *hdr = ref->header;
     PA_ASSERT(hdr->magic == kPageAllocatorHeaderMagic, "pageAllocatorHeader->magic == 'pghr'", 0, 433);
+    /* DEVIATION: D11E4 reads hdr->parent after DeleteArea. With parent == 0 the header lies at the front of the
+     * sparse area, so that read is of memory that is gone; it is read here, before the area is deleted. */
+    MemAllocatorRef parent = hdr->parent;
     if (hdr->flags & kFlag_SparseAreaAttached) {
         err = DeleteArea(hdr->sparseArea);
         if (err != noErr) {
@@ -325,8 +328,7 @@ OSStatus PageAllocator_Destroy(PageAllocatorRef *ref)
             return err;
         }
     }
-    if (hdr->parent != 0) {
-        MemAllocatorRef parent = hdr->parent;
+    if (parent != 0) {
         err = MemDisposeFixed(parent, sizeof(PageAllocatorRef), &refPtr);
         if (err != noErr) {
             PA_ASSERT(false, "err == noErr", kExit, 443);

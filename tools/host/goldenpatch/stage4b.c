@@ -11086,7 +11086,7 @@ static const ch_own_fork sound_forks[] = {
 static const ch_own_fork page_allocator_fork[] = {
     { ":System Libraries:PageAllocator", "PageAllocator",
       "5c736f963651e3a645dd0a14cdeb36b602098a718de7c1a259390c491d1e0a87", "PageAllocator.pef",
-      "75bef00e21cf3d0c733f9a396dad743ac05d17f3114ae2f462fb2c3af43e91a2" },
+      "975938d3de1caa5f510643983a23b5d7ac654eb9897326b7eb630d58f9cbc39a" },
 };
 
 /* Read <--system-files>/name; ch_die unless it is the pinned PEF. */

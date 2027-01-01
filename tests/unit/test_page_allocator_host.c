@@ -23,6 +23,49 @@
 
 #if defined(__linux__) && defined(MAP_32BIT)
 
+/* ---- the committed fragment: Grow must publish nextPage before lastPage -------------------------
+ * In D11E4's order a second caller that runs between the two stores only loses pages; the other way round it can be
+ * given a page that the first caller then hands out again. The compiler is free to swap the stores unless both fields
+ * are volatile, and no run on the host or on the machine would show it. So the order is read from the PowerPC words:
+ * every "stw rS,12(rB)" (lastPage; r1 excepted, the stack) must follow a "stw rS,4(rB)" (nextPage) closely. */
+static uint32_t be32(const unsigned char *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static int check_store_order(const char *path)
+{
+    static unsigned char f[65536];
+    FILE *fp = fopen(path, "rb");
+    CHECK(fp != NULL);
+    size_t n = fread(f, 1, sizeof f, fp);
+    fclose(fp);
+    CHECK(n > 68 && n < sizeof f && memcmp(f, "Joy!peff", 8) == 0);
+    /* section 0 is the code: stored as it is, its length at +16 and its place at +20 of the header at 40 */
+    uint32_t len = be32(f + 40 + 16), off = be32(f + 40 + 20);
+    CHECK(f[40 + 24] == 0 && off <= n && len <= n - off);
+    int pairs = 0;
+    for (uint32_t i = 0; i + 4 <= len; i += 4) {
+        uint32_t w = be32(f + off + i);
+        uint32_t base = (w >> 16) & 31u;
+        if ((w >> 26) != 36u || (w & 0xFFFFu) != 12u || base == 1u) {
+            continue;
+        }
+        int found = 0;
+        for (uint32_t back = 4; back <= 16 && back <= i; back += 4) {
+            uint32_t v = be32(f + off + i - back);
+            found |= (v >> 26) == 36u && (v & 0xFFFFu) == 4u && ((v >> 16) & 31u) == base;
+        }
+        if (!found) {
+            fprintf(stderr, "lastPage is stored before nextPage at code +0x%x\n", (unsigned)i);
+            return 1;
+        }
+        pairs++;
+    }
+    CHECK(pairs >= 3);          /* Create's two first ranges and Grow */
+    return 0;
+}
+
 /* ---- stubs for the kernel/MemAllocators/Debugger imports ---------------------------------------- */
 CFMTransitionVector xKernelControlPagingForRange = 0;
 static int gAsserts = 0;
@@ -32,6 +75,9 @@ static int gParentLive = 0;          /* MemNewFixed minus MemDisposeFixed */
 static int gParentFailAt = 0;        /* fail the Nth MemNewFixed call (1-based); 0 = never */
 static int gParentCalls = 0;
 static OSStatus gPagingResult = noErr;
+#define kMaxAreas 64
+static void *gAreaBase[kMaxAreas];
+static size_t gAreaSize[kMaxAreas];
 
 AddressSpaceID  CurrentAddressSpaceID(void) { return 1u; }
 KernelProcessID CurrentKernelProcessID(void) { return 1u; }
@@ -52,9 +98,21 @@ OSStatus CreateArea(KernelProcessID owner, uint32_t a1, uint32_t a2, ByteCount s
     }
     *outBase = p;
     *outArea = (AreaID)(++gAreasMade);
+    if (gAreasMade < kMaxAreas) {
+        gAreaBase[gAreasMade] = p;
+        gAreaSize[gAreasMade] = size;
+    }
     return noErr;
 }
-OSStatus DeleteArea(AreaID area) { (void)area; gAreasDeleted++; return noErr; }
+/* A deleted area is closed to reads and writes, as on the machine: a later access ends the test. */
+OSStatus DeleteArea(AreaID area)
+{
+    if (area > 0 && (int)area < kMaxAreas && gAreaBase[(int)area] != NULL) {
+        (void)mprotect(gAreaBase[(int)area], gAreaSize[(int)area], PROT_NONE);
+    }
+    gAreasDeleted++;
+    return noErr;
+}
 void *PopListElementAtomic(void *volatile *list, ByteCount off)
 {
     void *node = *list;
@@ -117,8 +175,11 @@ static void *map32(size_t bytes)
     return p == MAP_FAILED ? NULL : p;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1) {
+        CHECK(check_store_order(argv[1]) == 0);
+    }
     /* ---- Finding 1: popping an empty free list must not underflow any count -------------------- */
     {
         PageAllocatorStaticStorage st;

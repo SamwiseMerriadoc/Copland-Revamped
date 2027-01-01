@@ -112,7 +112,8 @@ if(COPLAND_BUILD_TESTS)
         target_include_directories(test_page_allocator_host PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/include/copland
         )
-        add_test(NAME unit_page_allocator_host COMMAND test_page_allocator_host)
+        add_test(NAME unit_page_allocator_host
+                 COMMAND test_page_allocator_host ${CMAKE_CURRENT_SOURCE_DIR}/config/pef/canonical/PageAllocator.pef)
     endif()
 
     add_executable(test_usb_storage_os_integration
