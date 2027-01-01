@@ -80,9 +80,12 @@
  * Then control_strip_library_install and control_strip_install (B4, menu bar clock and Control Strip),
  * 2026-12-24.
  * Then system_machine_names, 2026-12-25 (B4, About This Macintosh names the machine): STR# -16395 of the System
- * file holds one name per Gestalt 'mach' value; the last op of the table, on both machines.
+ * file holds one name per Gestalt 'mach' value; on both machines.
  * Then panel_icons_install (B4 batch 21): the custom Finder icons (ID -16455) that a contributor redrew for control panels.
  * Then finder_about_layout (B4 batch 21): the new text in the top part of the About This Macintosh window.
+ * Then page_allocator_rebuild (B4 batch 22): the project's PageAllocator, on every machine.
+ * Then the network group (B4 batch 22), the last entries of the table and not on the Beige G3; see "the network
+ * group" below. (kernelcore_stack_pop_atomic, batch 22 too, stands further up in the table.)
  * system_menus_add (HyperCard System menus) is built but deferred: not in the table.
  * Every op before them keeps the reference checkpoints; the frozen Python is no longer the whole
  * golden's reference.
@@ -21014,7 +21017,7 @@ static void apply_panel_icons_install(ch_buf *work, ch_hfs *v, const ch_stage4b_
  * SHA-256 of their data. Refused (ch_die): a view that is missing, twice, not the known original or already changed;
  * an item of an unknown kind or at a row the layout does not know; a map that does not follow the data; a stage
  * name or credits entry that does not fit (never cut off, never overlapping).
- * It is the last op of the table. DEVIATION from D11E4. */
+ * No other op reads those two views, so its place in the table is free. DEVIATION from D11E4. */
 #define ABOUT_FVEW_NORMAL 4000
 #define ABOUT_FVEW_BUILTIN 4001
 #define ABOUT_FVEW_4000_SHA256 "818068fab9d68159435568e741455428cb211ebfb51c154cf98776febc59b32c"
@@ -21366,7 +21369,7 @@ static void apply_finder_about_layout(ch_buf *work, ch_hfs *v, const ch_stage4b_
  * the pointer is clear (14 words, code+0x108..0x13C: a stack frame with the link register, a bl to code+0, the
  * result is "pointer set" as before). A pointer that is set gives the same answer as before. The file is the
  * same on the 7500, Beige G3 and 7100 disks (the 7100's Ethernet is Enet PDM and does not load it). Two runs
- * leave the file as it is. Since 2026-12-26 the operation is the last member of the network group (below) and is
+ * leave the file as it is. Since 2026-12-26 the operation is a member of the network group (below) and is
  * gated CH_GATE_NOT_GOSSAMER: the owner decided that only the 7500 and the 7100 get network files, so the Beige G3
  * image no longer has this change. */
 #define ETHPCI_PATH ":Hardware Support:EthernetPCIBuiltIn"
@@ -22189,11 +22192,11 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "pc_volumes_install", 0, apply_pc_volumes_install },
     { "appearance_startup_trial", 0, apply_appearance_startup_trial },
     { "revamped_copper_install", 0, apply_revamped_copper_install },
-    /* panel_icons_install (B4 batch 21): the icons a contributor redrew for control panels. Last on purpose: the
-     * earlier ops pin or check the panel files as they are, and this one only appends resources to them. */
+    /* panel_icons_install (B4 batch 21): the icons a contributor redrew for control panels. Behind the ops that pin
+     * or check the panel files as they are, on purpose: this one only appends resources to them. */
     { "panel_icons_install", 0, apply_panel_icons_install },
-    /* finder_about_layout (B4 batch 21): the new text of the About This Macintosh window. Last: it only rewrites two
-     * views of the Finder's resource fork, and no pin of an earlier op reads them. */
+    /* finder_about_layout (B4 batch 21): the new text of the About This Macintosh window. It only rewrites two
+     * views of the Finder's resource fork, and no pin of another op reads them. */
     { "finder_about_layout", 0, apply_finder_about_layout },
     /* page_allocator_rebuild (B4 list, owner decision 2026-12-24): one data fork; no other op reads it. */
     { "page_allocator_rebuild", 0, apply_page_allocator_rebuild },

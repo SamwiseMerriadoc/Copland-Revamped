@@ -253,7 +253,7 @@ void ch_stage4b_test_hfs_exchange(ch_buf *fork);
 void ch_stage4b_test_hfs_extents(ch_buf *fork);
 /* hfsfs_paging_limit_protect (B4 L19 + X4) on a copy of HFSFileSystem's data fork. */
 void ch_stage4b_test_hfs_limits(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
-/* ethernet_pci_reopen (F-80) on a copy of EthernetPCIBuiltIn's data fork (not in the op table yet). */
+/* ethernet_pci_reopen (F-80) on a copy of EthernetPCIBuiltIn's data fork (an op of the network group since 2026-12-31). */
 void ch_stage4b_test_ethernet_pci_reopen_patch(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
 /* fscommon_failed_read_releases / hfsfs_gone_disk_close on a copy of the file's data fork. */
 void ch_stage4b_test_fs_read_release(ch_buf *fork, const char *sha_in_override, const char *sha_out_override);
