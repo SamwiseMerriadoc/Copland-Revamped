@@ -11086,7 +11086,7 @@ static const ch_own_fork sound_forks[] = {
 static const ch_own_fork page_allocator_fork[] = {
     { ":System Libraries:PageAllocator", "PageAllocator",
       "5c736f963651e3a645dd0a14cdeb36b602098a718de7c1a259390c491d1e0a87", "PageAllocator.pef",
-      "7df38200d9790610e862be12ccf978e455419d3195f117a2d0fee5ce76094b48" },
+      "75bef00e21cf3d0c733f9a396dad743ac05d17f3114ae2f462fb2c3af43e91a2" },
 };
 
 /* Read <--system-files>/name; ch_die unless it is the pinned PEF. */
@@ -16491,7 +16491,7 @@ static const ch_own_program small_panel_programs[SMALL_PANEL_COUNT] = {
     { "Control Panels", "Appearance", "APPL", "AppearancePanel.pef",
       "cb5c7bec79936905b8ca1aec5adb9971deb37364baf7d6eaf7b5e8eedf2a43bf", 384, 0x58E0u, "CpAp" },
     { "Control Panels", "Map", "APPL", "MapPanel.pef",
-      "e69b810aa209d34c46b63081e48925f82ad6e0e3bb6c9497611939ca29d3e625", 384, 0x58E0u, "CpMp" },
+      "498ccef5691942844c332b7cdb7af466bf2216e2ad93362caa9b59ececc9e7eb", 384, 0x58E0u, "CpMp" },
 };
 
 static void apply_small_panels_install(ch_buf *work, ch_hfs *v, const ch_stage4b_inputs *in,
