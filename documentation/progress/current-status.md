@@ -2,7 +2,7 @@
 
 > **One page, current truth only: rewritten when the state changes, never appended to** ([ADR-0011](../decisions/architecture-decision-records/ADR-0011-documentation-structure.md)). What happened and when is in the [CHANGELOG](../../CHANGELOG.md), the [development log](development-log.md) and the [chronological history](../history/chronology.md). The log this page used to be (2026-11-22 to 2026-12-17) is archived verbatim at [archive/progress/current-status_log_2026-11-22_to_2026-12-17.md](../archive/progress/current-status_log_2026-11-22_to_2026-12-17.md).
 
-**As of 2026-12-29.**
+**As of 2027-01-01.**
 
 ## Stage
 
@@ -16,7 +16,7 @@
 
 Promoted 2026-12-29 (B4 batch 21): lock waiter repair (F-82), Finder closed-window port repair (F-83), read-only PC disks and CDs, "Numbers" control panel with the euro glyph, "Viewer", Theming Studio TM-2 and "Revamped Copper", 13 control panel icons by a contributor (Apple's File Exchange icon remains local-only), and the updated "About This Macintosh" window. Before it: batch 20, 2026-12-25 23:14.
 
-Built, not promoted (2026-12-31): the time zone in Date & Time, and the project's PageAllocator in place of D11E4's.
+Built, not promoted, and not yet run on the machines as one build (batch 22, 2027-01-01, [development log](../history/development-log/2027-01.md)): TCP/IP and Ethernet (7500 and 7100 disks), USB printers (`USBPrinterLib`), the time zone in Date & Time, the project's PageAllocator in place of D11E4's, and the kernel stack repair (`kernelcore_stack_pop_atomic`: a stack is taken off the kernel's free lists with interrupts off, which closes a sudden fatal system error).
 
 | Machine | Image | SHA-256 |
 | --- | --- | --- |

@@ -21369,9 +21369,9 @@ static void apply_finder_about_layout(ch_buf *work, ch_hfs *v, const ch_stage4b_
  * the pointer is clear (14 words, code+0x108..0x13C: a stack frame with the link register, a bl to code+0, the
  * result is "pointer set" as before). A pointer that is set gives the same answer as before. The file is the
  * same on the 7500, Beige G3 and 7100 disks (the 7100's Ethernet is Enet PDM and does not load it). Two runs
- * leave the file as it is. Since 2026-12-26 the operation is a member of the network group (below) and is
- * gated CH_GATE_NOT_GOSSAMER: the owner decided that only the 7500 and the 7100 get network files, so the Beige G3
- * image no longer has this change. */
+ * leave the file as it is. The operation is a member of the network group (below; on the side branch since
+ * 2026-12-26, in the network group here since 2026-12-31) and is gated CH_GATE_NOT_GOSSAMER: the owner
+ * decided that only the 7500 and the 7100 get network files, so the Beige G3 image no longer has this change. */
 #define ETHPCI_PATH ":Hardware Support:EthernetPCIBuiltIn"
 #define ETHPCI_IN_SHA256 "d9a9643e1c7ba2db0fa33b32f21cebe1c99ee3f6b44309126e11aa6a67af6f50"
 #define ETHPCI_OUT_SHA256 "0a4e0ffce9e265cfcf46bbc992412cecb8d47bf11772e43bea406d54e5dcca58"
@@ -22202,7 +22202,7 @@ static const ch_stage4b_op ch_stage4b_ops[] = {
     { "page_allocator_rebuild", 0, apply_page_allocator_rebuild },
     /* The network group (see "the network group" above): the Beige G3 gets none of it (CH_GATE_NOT_GOSSAMER). Keep
      * the group together and in this order: the preflight first, then the installs, the name patch after the install
-     * of the library it names, F-80 last. */
+     * of the library it names, then F-80, and the "TCP/IP" panel last. */
     { "network_install_preflight", CH_GATE_NOT_GOSSAMER, apply_network_install_preflight },
     { "network_libraries_install", CH_GATE_NOT_GOSSAMER, apply_network_libraries_install },
     { "opentransport_configurator_name", CH_GATE_NOT_GOSSAMER, apply_opentransport_configurator_name },
