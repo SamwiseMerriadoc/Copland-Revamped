@@ -4,7 +4,7 @@
 **Date:** 2026-12-25  
 **Target Platform:** `pm7500` Power Mac 7500, `pmg3dt` Beige G3 and `pm7100` Power Mac 7100/80 (DingusPPC; nothing on real hardware)  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4; batch 20 test disks, `pm7500` image `614148d1aea2`, `pmg3dt` `fa50d26164f2`, `pm7100` `bf2f2b0ef2df`)  
-**Status:** **FAILURE F-82 DISSECTED & REPAIRED LIVE ON THREE MACHINES, BATCH 21 CANDIDATE, NOT PROMOTED (Apple's `Synchronization` library, read/write lock)** — the lock's waiter counts can be left raised for ever, and a wake-up can be lost with nobody ended; readers then sleep for ever. The link to the three observed freezes is **not shown**  
+**Status:** **FAILURE F-82 DISSECTED & REPAIRED LIVE ON THREE MACHINES; PROMOTED IN B4 BATCH 21 (2026-12-29) (Apple's `Synchronization` library, read/write lock)** — the lock's waiter counts can be left raised for ever, and a wake-up can be lost with nobody ended; readers then sleep for ever. The link to the three observed freezes is **not shown**  
 
 The number was given on 2026-12-25 under the owner's standing permission of 2026-12-24.
 

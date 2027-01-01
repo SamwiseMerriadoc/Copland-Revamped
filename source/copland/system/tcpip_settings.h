@@ -9,7 +9,7 @@
  *
  * Decisions this follows (owner, 2026-12-23/24): TCP/IP is OFF on a fresh install; the address comes by DHCP
  * unless typed; the Mac's name is NEVER sent (so the file has no host name key and the logic has no place for
- * one); at most two name servers, none built in; NO connection log is kept (owner, 2026-12-25: "Nix the log file"). The texts below are PROPOSALS: new texts are shown to the owner before they ship. They are
+ * one); at most two name servers, none built in; NO connection log is kept (owner, 2026-12-25). New texts are shown to the owner before they ship. They are
  * messages and labels, not help texts (help texts are written by a human only).
  *
  * The file "TCP/IP Preferences" is lines of  key=value  ended by CR (CR LF and LF are read too):  (written with connect= LAST, see tc_format)

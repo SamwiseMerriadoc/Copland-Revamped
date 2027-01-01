@@ -4,7 +4,7 @@
  * only when the settings say TCP/IP is on (that part waits for batch 20); it refuses to run twice (STATUS_GET says a holder is already there).
  *
  * Disk reads: 24 reads of 512 bytes, no-cache bit, 20+ ms apart, from THIS (the main) task, before the first connection; the completion times (UpTime, in nanoseconds) go to the stack in ONE private
- * call (DISK_TIMES).  No task of its own (a task started with a plain code address ended with exception 0x044d in the net28 run).  The program writes NO log and no marker file (owner decision 2026-12-25: \"Nix the log file\"); the ONE file it writes is the 32-byte seed file (holder_seedfile.h, round 35f: no address, name or time in it); it otherwise only reads its settings file and one large system file.
+ * call (DISK_TIMES).  No task of its own (a task started with a plain code address ended with exception 0x044d in the net28 run).  The program writes NO log and no marker file (owner decision 2026-12-25); the ONE file it writes is the 32-byte seed file (holder_seedfile.h, round 35f: no address, name or time in it); it otherwise only reads its settings file and one large system file.
  * Quit: the 'aevt' 'quit' handler only sets a flag (F-79) and returns; the loop does the work (lease released, streams closed).  Sleep: NOT USED (round 30, VERIFIED in power_server.c: B4's "sleep" is light sleep = displays and disks only, no processor or bus state changes, so the
  * network goes on and nothing needs to be switched off); th_sleep / th_wake stay in the logic, tested, for a real sleep later.  Shut Down / Restart: the shut down helper sends this
  * program 'quit' LAST (only if its SIZE flags say background-only: HOLDER_FLAGS 0x14C0), after every program has agreed.
