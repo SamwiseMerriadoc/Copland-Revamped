@@ -2,6 +2,10 @@
 
 One line per change, newest first; each line links where the detail is. The full entries up to 2026-12-17 are kept word for word in the [archived changelog](documentation/archive/history/CHANGELOG_to_2026-12-17.md) ([ADR-0011](documentation/decisions/architecture-decision-records/ADR-0011-documentation-structure.md), phase P4). All entries are unreleased unless marked.
 
+## January 2027
+
+- **2027-01-01** — B4 batch 22 is being put together (network, USB printers, time zone, PageAllocator with its store order put right after review, kernel stack repair); built and host-tested, not yet run on the machines, not promoted · [development log](documentation/history/development-log/2027-01.md)
+
 ## December 2026
 
 - **2026-12-31** — **USB printers, first version: a program can send bytes to a USB printer** (new library `USBPrinterLib`, installed by `usb_family_install`; emulator only: whole jobs arrive byte for byte on `pm7500` and `pmg3dt`, also after paper out; pulling the printer out at any moment ends the job). The Print command and the Chooser do not use it. The DingusPPC patch gets an OpenHCI card with a virtual printer; the USB family works with that card on the batch 21 disks; not promoted ([log](documentation/history/development-log/2026-12.md#2026-12-31--usb-printers-and-the-open-usb-faults)).

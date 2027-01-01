@@ -41,7 +41,7 @@ DRY=${DRY_RUN:-0}
 ALLOWLIST="README.md
 documentation/README.md
 documentation/progress/current-status.md
-documentation/history/development-log/2026-12.md
+documentation/history/development-log/2027-01.md
 CHANGELOG.md
 documentation/mvp/roadmap.md
 documentation/history/chronology.md

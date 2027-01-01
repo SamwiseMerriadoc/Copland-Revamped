@@ -28,7 +28,7 @@ Every document in the repository, one line each, with its status. The layout is 
 | Document | What it is | Status |
 | --- | --- | --- |
 | [CHANGELOG](../CHANGELOG.md) | One line per change, linking the detail; full entries to 2026-12-17 [archived](archive/history/CHANGELOG_to_2026-12-17.md) | Current |
-| Development Log: [December 2026](history/development-log/2026-12.md) · [November 2026](history/development-log/2026-11.md) | Detailed day-by-day log, one file per month ([month list](progress/development-log.md)) | Current |
+| Development Log: [January 2027](history/development-log/2027-01.md) · [December 2026](history/development-log/2026-12.md) · [November 2026](history/development-log/2026-11.md) | Detailed day-by-day log, one file per month ([month list](progress/development-log.md)) | Current |
 | [Nightly Technical Reports](reports/README.md) | One PDF per day of development: changes, checks, code and project state, estimates, risks | Record |
 | [Chronology](history/chronology.md) | The project stage by stage, one row each; full text to 2026-12-17 [archived](archive/history/Copland_Project_Chronological_History_to_2026-12-17.md) | Current |
 | [Completed Work (archived)](archive/progress/completed.md) | Milestones completed up to 2026-11-30; now in the roadmap | Historical |
