@@ -1736,8 +1736,9 @@ static int copy_alongside(const logger *L, const char *src, const char *out_dir,
 }
 
 /* ------------------------------------------------- NuBus Power Macintosh (6100, 7100, 8100) stage */
-/* C port of the 7100 builder (build/pm7100_tools: mk_pm7100_img.py, addres.py, nvrm_set.py and the
- * boot-block / pmBootSize edits of build_pm7100.sh; owner decisions 2026-12-06). F-26 and F-27 come
+/* C port of the 7100 builder's first scripts (mk_pm7100_img.py, addres.py, nvrm_set.py and the
+ * boot-block / pmBootSize edits; owner decisions 2026-12-06). The developer builder is now
+ * tools/scripts/build_pm7100.sh (tools/host/pm7100disk). F-26 and F-27 come
  * with the B3 patch set, and F-28 is left out by building with a 256 MB memory ceiling. */
 typedef struct {
     unsigned char type[4];

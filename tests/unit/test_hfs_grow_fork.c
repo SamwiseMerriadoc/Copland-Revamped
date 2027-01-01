@@ -7,6 +7,7 @@
  *
  * The "delete" cases remove a file with ch_hcopy_delete_file from the same volume, with the folder's thread record.
  * "delete_deep" does it in a catalog of depth 2: the first record of a leaf, of a file with its own thread.
+ * "delete_join" does the same with ch_hcopy_delete_file_joining, which merges the leaf into its left sibling.
  *
  * usage: test_hfs_grow_fork <case>    (the cases that must die are listed in CMakeLists.txt)
  */
@@ -562,6 +563,40 @@ static void removed_deep(int alone)
     ch_buf_free(&ct);
 }
 
+/* Remove "Grow" with ch_hcopy_delete_file_joining (pm7100disk): what is left of leaf 3 fits into leaf 2, so it
+ * is merged there, and leaf 3 is freed without being written. */
+static void removed_joining(void)
+{
+    static const char *const names[2] = { "Alpha", "Other" };
+    ch_buf before, ct;
+    ch_hfs_file old;
+
+    g_thread = 1;
+    build_deep(0);
+    old = find(&before, "Grow");
+    {
+        ch_buf as_built;
+
+        ch_buf_init(&as_built);
+        ch_buf_put(&as_built, before.p, before.len);
+        ch_hcopy_delete_file_joining(&g_img, &g_v, &before, &old);
+        CHECK(memcmp(g_img.p + AB + CT_AT * AL + 3 * 512, as_built.p + 3 * 512, 512) == 0); /* the freed node */
+        /* the catalog reader looks at every node that says it is a leaf, freed ones too */
+        memset(g_img.p + AB + CT_AT * AL + 3 * 512, 0, 512);
+        check_volume(names, 2);
+        ch_buf_init(&ct);
+        ch_hfs_read_fork_buf(&g_v, &g_img, g_v.ct_exts, g_v.ct_fl_sz, &ct);
+        check_index(ct.p, 1, 4);
+        ch_buf_free(&as_built);
+    }
+    CHECK(ch_rd32(ct.p + 28) == 2);                            /* last leaf */
+    CHECK(ch_rd32(ct.p + 2 * 512) == 0);                       /* no node after leaf 2 */
+    CHECK(ch_rd16(ct.p + 2 * 512 + 10) == 4);                  /* Vol, its thread, Alpha, Other */
+    CHECK(ch_rd32(ct.p + 40) == CT_LEN / 512u - 3u);           /* free nodes */
+    CHECK(ct.p[0xf8] == 0xE0);                                 /* node map: 0, 1, 2 */
+    ch_buf_free(&ct);
+}
+
 int main(int argc, char **argv)
 {
     /* everything from 11 to 59 in use but the runs named */
@@ -590,6 +625,8 @@ int main(int argc, char **argv)
         removed();
     else if (strcmp(c, "delete_deep") == 0)
         removed_deep(0);
+    else if (strcmp(c, "delete_join") == 0)
+        removed_joining();
     else if (strcmp(c, "delete_empties_leaf") == 0)
         removed_deep(1); /* dies: a node is never emptied */
     else if (strcmp(c, "full") == 0)

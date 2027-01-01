@@ -16,6 +16,8 @@ Every document in the repository, one line each, with its status. The layout is 
 | Document | What it is | Status |
 | --- | --- | --- |
 | [Project README](../README.md) | What the project is and what works today | Current |
+| [Patched code as readable source](../tools/host/goldenpatch/patch_source/README.md) | The assembly behind every code patch of `goldenpatch`, with a table of every operation and its source | Current |
+| [Power Macintosh 7100 disk image](../tools/host/pm7100disk/README.md) | What the 7100 needs beyond the `pm7500` image, and the builder | Current |
 | [Current Status](progress/current-status.md) | One page: stage, golden images, what works, open work | Current (rewritten, never appended) |
 | [MVP & Milestone Roadmap](mvp/roadmap.md) | Milestones M0 to B4 and their exit criteria | Current |
 | [Theming Studio mini-roadmap](mvp/theming-studio-roadmap.md) | From recoloring to a full theming studio, stages TM-0 to TM-5 | 2026-12-24; TM-0 and TM-1 built; on the disks from B4 batch 20 |

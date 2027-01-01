@@ -52,6 +52,11 @@ void ch_hcopy_grow_data_fork(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_fi
  * empty. */
 void ch_hcopy_delete_file(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent);
 
+/* ch_hcopy_delete_file, with the catalog left as hfsutils leaves it when `hcopy` replaces a file: a leaf node
+ * whose remaining records fit into its left sibling under the same parent is merged into it and freed (observed
+ * behaviour; pm7100disk). goldenpatch uses ch_hcopy_delete_file. */
+void ch_hcopy_delete_file_joining(ch_buf *img, ch_hfs *v, ch_buf *ct, const ch_hfs_file *ent);
+
 /* Create the empty folder name (Mac Roman bytes) in folder parent_id, as ch_hcopy_add_file does a file
  * (the parent's dirMdDat and drLsMod are kept). Returns its CNID. */
 uint32_t ch_hcopy_add_folder(ch_buf *img, ch_hfs *v, uint32_t parent_id, const char *name, uint32_t cr_dat,

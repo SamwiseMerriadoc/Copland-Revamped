@@ -43,7 +43,7 @@ flowchart TB
 
 - **`pm7500`:** the launcher starts DingusPPC with three Open Firmware settings (`auto-boot?=false`, input and output on the serial port `ttya`). At the `0 >` prompt the host types the boot words: the `/chaos/control` address property, the `ofpt_4177` token patches, `load-base` and the SCSI boot command. They are generated into `tools/host/copland_play/bootwords.c` from the harness and `tests/fixtures/ofpt/ofpt_4177.txt`. Apple's `2ldr` (4,637 bytes, loaded at `0x100000`) runs a Forth script, then hands over to Mac OS Loader.
 - **`pmg3dt`:** the same three settings. The `ofpt` patches are written for Open Firmware 1.0.5's internal tokens, so on 2.0f1 the host types a Forth shim instead. Copland's `PSMotherboard` code accepts the Gossamer board (owner decision Option B, 2026-12-08).
-- **`pm7100`:** the ROM boots the disk itself, and the host types nothing. The 7100 builder adds a SCSI driver partition and patches one boot-block check (`build/pm7100_tools/build_pm7100.sh` steps 1–4). It also gives `System` the `itlc` and `KCHR` resources the ROM needs, and Mac OS Loader its PDM settings.
+- **`pm7100`:** the ROM boots the disk itself, and the host types nothing. The 7100 builder adds a SCSI driver partition and patches one boot-block check ([`tools/host/pm7100disk`](../../tools/host/pm7100disk/README.md), run by `tools/scripts/build_pm7100.sh`). It also gives `System` the `itlc` and `KCHR` resources the ROM needs, and Mac OS Loader its PDM settings.
 - **All machines:** once NuKernel runs, the Low-Level Nub talks on the serial port, and a host answers it (the CST harness or `copland_play`).
 
 ## What works and what does not

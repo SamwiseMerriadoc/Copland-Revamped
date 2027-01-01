@@ -26,7 +26,7 @@ python3 tests/b3_stress_suite/run_cst.py --only 15 --no-firmware   # isolate one
 **"All current builds" = `pm7500`, `pmg3dt` and `pm7100`.** A batch on all current builds is one
 full run per machine, one after another; it passes only if all three end `VERDICT PASS`. The
 machine list, images, ROMs and the pm7100 specifics (image derived from the pm7500 golden by the
-local 7100 builder, rebuilt at every promotion; 64 + 64 MB SIMMs + 8 MB on the board) are in the
+7100 builder `tools/scripts/build_pm7100.sh`, rebuilt at every promotion; 64 + 64 MB SIMMs + 8 MB on the board) are in the
 specification, §3.1.
 
 Each in-guest line arrives as `[CST] …` through the Low-Level Nub; the runner also writes

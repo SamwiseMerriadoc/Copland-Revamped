@@ -4,7 +4,8 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## January 2027
 
-- **2027-01-01** — B4 batch 22 is being put together (network, USB printers, time zone, PageAllocator with its store order put right after review, kernel stack repair); built and host-tested, not yet run on the machines, not promoted · [development log](documentation/history/development-log/2027-01.md)
+- **2027-01-01** — B4 batch 22 is being put together (network, USB printers, time zone, PageAllocator with its store order put right after review, kernel stack repair); built and host-tested; a first round of emulator runs passed on all three builds; the full test before promotion has not run; not promoted · [development log](documentation/history/development-log/2027-01.md)
+- **2027-01-01** — **The Power Macintosh 7100 disk builder is in the repository**: `tools/scripts/build_pm7100.sh` with the C99 tool `pm7100disk` replaces the private Python scripts, needs no `hfsutils`, and its image is byte-identical to the promoted `pm7100` one; goldenpatch's `hfs_hcopy.c` gains a delete that merges catalog leaves, used only by this tool · [about the tool](tools/host/pm7100disk/README.md)
 
 ## December 2026
 
