@@ -21,7 +21,7 @@
  *               at 191, where it has 185 dots), the batch at row 51;
  *       then Apple's copyright line, then one line "<What> by <Name>" for each entry of the credits table (which has no
  *       entry today, so there is no such line);
- *       the batch ("Batch 21") is at 281 under the version in the one-line case at row 38.
+ *       the batch ("Batch 22") is at 281 under the version in the one-line case at row 38.
  *   Total Memory, Largest Unused Block, the list and the window's lower edge move down by delta, so that the lower of
  *   the two columns (the last credit line or, without credits, the copyright line on the right; "2026-2027" on the left,
  *   which ends at 76) ends at least 8 dots above the old row at 55 + delta. The list keeps its height.

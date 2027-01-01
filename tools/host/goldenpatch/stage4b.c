@@ -20982,7 +20982,7 @@ static void apply_panel_icons_install(ch_buf *work, ch_hfs *v, const ch_stage4b_
 /* ------------------------------------------------------------------ finder_about_layout (B4 batch 21).
  * The top part of the About This Macintosh window gets more text: three lines under the machine's name ("Reworked &
  * Restored by / Copland Revamped Project, / 2026-2027"), the line "Revamped Version:" with the build's version, stage
- * name and batch ("Beta 4 Appalachia", "Batch 21"), and one line "<What> by <Name>" for each entry of the credits table
+ * name and batch ("Beta 4 Appalachia", "Batch 22"), and one line "<What> by <Name>" for each entry of the credits table
  * (no entry today, contributor's wish); the copyright line moves down, the
  * memory row and the list with it. about_layout.h
  * holds the numbers and the reasons; stage_info.h holds the stage name, version and batch (ONE place, shared with

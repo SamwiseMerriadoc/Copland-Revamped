@@ -2,7 +2,7 @@
  *
  * Rule 23 (owner decision 2026-12-23): the Finder's milestone menu reads the codename of the current stage. This header
  * holds that codename and, beside it, the two other pieces of the build's name that the About This Macintosh window
- * shows ("Beta 4 Appalachia", "Batch 21"), so the menu and the window can never name different stages. goldenpatch
+ * shows ("Beta 4 Appalachia", "Batch 22"), so the menu and the window can never name different stages. goldenpatch
  * (its --finder-menu-title check, the About op, the log line "STAGE ...") and the Power Patcher (tools/power-patcher/
  * gp_core.c: the option it passes to goldenpatch, its log and its build report) both read these three constants.
  *
@@ -14,6 +14,6 @@
 
 #define CH_STAGE_NAME "Appalachia" /* the codename; also the only --finder-menu-title goldenpatch accepts */
 #define CH_STAGE_VERSION "Beta 4"  /* "Beta 4" in B4; the stage's own number */
-#define CH_STAGE_BATCH "Batch 21"  /* the batch of the build, as the window shows it */
+#define CH_STAGE_BATCH "Batch 22"  /* the batch of the build, as the window shows it */
 
 #endif /* COPLAND_STAGE_INFO_H */
