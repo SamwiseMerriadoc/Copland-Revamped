@@ -117,6 +117,16 @@ TC_FN int th_tick(const ThIo *io, ThHolder *h)
 /* The quit event handler: sets the flag and returns, so the event is answered at once (F-79); th_tick does the work in the next pass of the loop. */
 TC_FN void th_request_quit(ThHolder *h) { h->quit = 1; }
 
+/* The heartbeat task was told to stop; `answered` = it said so in time.  Only then may its lock be deleted (returns 1, once).  After a timeout the late task may
+ * still be inside it: the lock stays IN USE, so every later call on the stream waits for the task; the end of the program cleans up. */
+TC_FN int th_may_delete_lock(int answered, int *lock_on)
+{
+    if (!answered || !*lock_on)
+        return 0;
+    *lock_on = 0;
+    return 1;
+}
+
 /* Sleep: switch off cleanly and stay; wake: start again from the settings. */
 TC_FN void th_sleep(const ThIo *io, ThHolder *h)
 {

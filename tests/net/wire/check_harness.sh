@@ -3,7 +3,7 @@
 #   1. san_run.sh runs the sanitizer pass with a compiler that links it, and skips it loudly with one that does not;
 #   2. without cmp the notice checks say that cmp is missing, not that a file differs;
 #   3. no Makefile of tests/net empties a fixed directory in /tmp;
-#   4. the Fedora 40 job of CI installs what these tests need.
+#   4. every CI job of build-linux.yml installs the programs that the network builds and tests call.
 set -u
 root=${1:-.}
 tmp=$(mktemp -d) || exit 1
@@ -27,9 +27,23 @@ done
 
 if grep -n 'rm -rf /tmp/[A-Za-z0-9]' "$root"/tests/net/*/Makefile; then bad "a fixed /tmp directory is emptied"; fi
 
-line=$(sed -n '/^  fedora-container-build:/,/^  fedora-toolchain-eq:/p' "$root/.github/workflows/build-linux.yml" | grep 'dnf install')
-for p in diffutils libasan libubsan; do
-    case " $line " in *" $p "*) ;; *) bad "the fedora-container-build job does not install $p" ;; esac
+# The programs that the builds and tests of tests/net and source/copland/net call, beyond what every image has (sh, bash,
+# coreutils, grep, sed, awk, findutils, unshare): cmake, cc (gcc; as, ld and nm come with it), make, python3 (lint,
+# check_path_colon.sh, check_pascal_lengths.sh), cmp and diff (diffutils), patch (the patched lwIP copy: otmod.mk and
+# patches.mk), the sanitizer libraries (with gcc on Ubuntu, packages of their own on Fedora) and, where PEFs are built,
+# the PowerPC cross gcc and the m68k binutils. A new program goes in here and on the install lines of the jobs.
+wf=$root/.github/workflows/build-linux.yml
+needs() { # job, its packages
+    job=$1; shift
+    line=$(sed -n "/^  $job:/,/^  [a-z-]*:\$/p" "$wf" | grep -E '(dnf|apt-get) install -y')
+    for p; do case " $line " in *" $p "*) ;; *) bad "the $job job does not install $p" ;; esac; done
+}
+# diffutils is part of every Ubuntu system (Essential), patch is not
+needs ubuntu-build cmake gcc g++ make python3 patch gcc-powerpc-linux-gnu binutils-m68k-linux-gnu
+needs fedora-container-build cmake gcc gcc-c++ make python3 diffutils patch libasan libubsan
+needs fedora-toolchain-eq cmake gcc gcc-c++ make python3 diffutils patch gcc-powerpc64-linux-gnu binutils-m68k-linux-gnu
+for job in $(sed -n '/^jobs:/,$s/^  \([a-z0-9-]*\):$/\1/p' "$wf"); do
+    case $job in ubuntu-build|fedora-container-build|fedora-toolchain-eq) ;; *) bad "the programs of the $job job are not checked" ;; esac
 done
 
 [ $fail -eq 0 ] && echo "PASS  the network test harness" || exit 1

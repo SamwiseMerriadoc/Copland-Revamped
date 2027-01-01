@@ -1,5 +1,5 @@
 /* holder_seedfile.h -- the seed file of the TCP/IP Holder (round 35f; design: design note ENTROPY_SEED_DESIGN section 3).  Included by tcpip_holder.c AFTER its own HSpec, kOnSystemDisk,
- * H_FOUR, begin/put/emit and gDnr.  The logic (order of the steps, what is credited) is netseed.c (host-tested, tests/net/stack test 15 and 12); this file is only the File Manager and the two private
+ * H_FOUR, begin/put/emit, gDnr and dnr_lock/dnr_unlock.  The logic (order of the steps, what is credited) is netseed.c (host-tested, tests/net/stack test 15 and 12); this file is only the File Manager and the two private
  * calls.  THE ONLY FILE THIS PROGRAM EVER WRITES: "Network Seed" in the Preferences folder of the startup disk, exactly 32 bytes: 24 random bytes, one byte "credit when written" (at most 32),
  * three zero bytes and a 4-byte tag keyed with this Mac's Ethernet address.  It holds nothing about the user, no address, no name, no time (the modification date is the file system's own).
  * START: read the file (a copy of its 32 bytes in memory) -> SEED_GET (a NEW export) -> overwrite the file and FLUSH THE VOLUME -> only then SEED_PUT with the OLD bytes (rewritten = 1).  So no start can
@@ -74,14 +74,15 @@ static int hs_seed_write(void *ctx, const uint8_t *seed)
 static uint32_t hs_seed_now(void *ctx) { uint32_t s = 0; (void)ctx; GetDateTime(&s); return s; }
 static int hs_seed_get(void *ctx, uint8_t *out)
 {
-    uint32_t st = 0; (void)ctx;
-    if (CNetSeedGet(gDnr, out, &st) != 0 || st != 0u) return -1;
-    return 0;
+    uint32_t st = 0; OSStatus r; (void)ctx;
+    dnr_lock(); r = CNetSeedGet(gDnr, out, &st); dnr_unlock();
+    return r != 0 || st != 0u ? -1 : 0;
 }
 static int hs_seed_put(void *ctx, const uint8_t *in, int rewritten, int time_ok, unsigned *credited)
 {
-    uint32_t st = 0, cr = 0; (void)ctx;
-    if (CNetSeedPut(gDnr, in, rewritten ? 1u : 0u, time_ok ? 1u : 0u, &st, &cr) != 0 || st != 0u) return -1;
+    uint32_t st = 0, cr = 0; OSStatus r; (void)ctx;
+    dnr_lock(); r = CNetSeedPut(gDnr, in, rewritten ? 1u : 0u, time_ok ? 1u : 0u, &st, &cr); dnr_unlock();
+    if (r != 0 || st != 0u) return -1;
     *credited = (unsigned)cr;
     return 0;
 }

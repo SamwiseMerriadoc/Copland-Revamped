@@ -126,6 +126,7 @@ static void emit(void) { gLine[gLen] = '\0'; }                    /* shipped bui
 static void say(const char *s) { begin(s); emit(); }
 
 static void *gDnr;                      /* the private-call stream (dnr) */
+static void dnr_lock(void); static void dnr_unlock(void);      /* its lock, shared with the heartbeat task (below); holder_seedfile.h takes it too */
 static void *gCtl, *gLow1, *gLow2;      /* the control stream "rawip" (TCP/IP is on while it is open) */
 static ThHolder gH;
 static volatile int gQuitFlag;
@@ -427,8 +428,7 @@ static void hb_stop(void)
     (void)NotifyKernelQueue(gHbQueue, 0, 0, H_HB_QUIT);
     OSStatus er = WaitOnKernelQueue(gHbDone, &p1, &p2, &p3, H_HB_STOP_WAIT_MS);
     gHbOn = 0;
-    /* The lock is deleted only when the task has answered: after a timeout it may still be inside it, so the lock is only given up (the program is ending). */
-    if (gDnrLockOn) { if (er == 0) (void)DeleteLock(&gDnrLock); gDnrLockOn = 0; }
+    if (th_may_delete_lock(er == 0, &gDnrLockOn)) (void)DeleteLock(&gDnrLock);
     say("heartbeat: preemptive task stopped");
 }
 
@@ -566,7 +566,9 @@ void TcpipHolderMain(void)
     if (handler) (void)AERemoveEventHandler(H_FOUR('a', 'e', 'v', 't'), H_FOUR('q', 'u', 'i', 't'), handler, 0);
     say("QUIT: event handler removed");
     show_status("at end", gDnr);
-    CNetClose(gDnr);
+    dnr_lock();
+    CNetClose(gDnr);               /* after a late heartbeat task: wait until it has left the stream; the end of the program frees the lock */
+    dnr_unlock();
     say("QUIT: private-call stream closed");
     say("TCP/IP Holder leaves");
     if (gResult == 1) say("HOLDER RESULT: DONE");

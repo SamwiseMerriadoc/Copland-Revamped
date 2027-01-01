@@ -156,6 +156,15 @@ static void t_seed(void)
     CHECK(strchr(f.calls, 'F') == NULL, "quitting a failed holder (stream never open) does not write a seed");
 }
 
+static void t_hb_lock(void)
+{
+    int on = 1;
+    printf("== the heartbeat lock after the stop\n");
+    CHECK(th_may_delete_lock(0, &on) == 0 && on == 1, "no answer in time: the lock is neither deleted nor given up");
+    CHECK(th_may_delete_lock(1, &on) == 1 && on == 0, "answered: delete it");
+    CHECK(th_may_delete_lock(1, &on) == 0, "no lock: nothing to delete");
+}
+
 int main(void)
 {
     printf("tcpip_holder tests\n");
@@ -165,6 +174,7 @@ int main(void)
     t_helper_gone();
     t_reports();
     t_seed();
+    t_hb_lock();
     printf("%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }
