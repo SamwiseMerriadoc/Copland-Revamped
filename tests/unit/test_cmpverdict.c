@@ -99,12 +99,14 @@ static void test_scenarios(void)
         "scenario A\nboot b\n  clik 1 2\n", "scenario A\nboot b\n  click 1\n", "boot b\n",
         "scenario A\nboot b\n  use NONE\n", "program p T\nfirst\n  wait 1\n", "  wait 1\n",
         "scenario A\nboot b\n  click 640 2\n", "scenario A\nboot b\n  click 1 -1\n", "scenario A\nboot b\n  drag 1 2 3 480\n",
+        "scenario A\nboot b\n  changed a 5\n", "scenario A\nboot b\n  changed a b\n", "scenario A\nboot b\n  changed a b 0\n",
+        "scenario A\nboot b\n  changed a b 5 6\n",
     };
     ch_cmp_scen s;
     size_t i;
     CHECK(parse(&s, "# c\r\ndefine D\n  wait 3\nend\nprogram p The Program\npath <HD> | A B | p\nfirst\n"
                     "  use D\n  text \"x \"\nscenario A-05\nboot b\n  install asset | :F: | N\n"
-                    "  extract :x y\n  click 1 2 arrow@3,4\n  drag 1 2 3 4\n  settle 9 2\n") == 0);
+                    "  extract :x y\n  click 1 2 arrow@3,4\n  drag 1 2 3 4\n  settle 9 2\n  changed one two 7\n") == 0);
     CHECK(s.nprog == 1 && s.nboot == 1);
     if (s.nprog == 1 && s.nboot == 1) {
         const ch_cmp_program *p = ch_cmp_program_find(&s, "p");
@@ -114,7 +116,9 @@ static void test_scenarios(void)
         CHECK(p && p->first.n == 2 && p->again.n == 2 && p->first.s[0].n[0] == 3);
         CHECK(p && strcmp(p->first.s[1].part[0], "x ") == 0);
         CHECK(b->ninstall == 1 && strcmp(b->install[0].new_name, "N") == 0 && b->nextract == 1);
-        CHECK(b->steps.n == 3 && strcmp(b->steps.s[0].part[0], "arrow@3,4") == 0 && b->steps.s[1].n[3] == 4);
+        CHECK(b->steps.n == 4 && b->steps.s[3].op == CH_CMP_CHANGED && b->steps.s[3].n[0] == 7 &&
+              strcmp(b->steps.s[3].part[0], "one") == 0 && strcmp(b->steps.s[3].part[1], "two") == 0);
+        CHECK(b->steps.n > 2 && strcmp(b->steps.s[0].part[0], "arrow@3,4") == 0 && b->steps.s[1].n[3] == 4);
     }
     CHECK(ch_cmp_has_scenario(&s, "A-05"));
     CHECK(!ch_cmp_has_scenario(&s, "A-04"));

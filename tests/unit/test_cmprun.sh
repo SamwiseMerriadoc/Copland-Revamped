@@ -89,6 +89,7 @@ boot s
   click 465 171
   settle 20 2
   shot after
+  changed before after 100
 scenario X-ARROW
 boot s
   click 465 171 arrow@1,1
@@ -101,6 +102,12 @@ boot s
   click 220 220 double
   click 230 230 home
   shot end
+scenario X-SAME
+boot s
+  shot before
+  shot after
+  changed before after 1
+  shot never
 scenario X-HELD
 boot s
   click 100 100 down
@@ -131,6 +138,7 @@ case $case in
     signal_last) extra='--programs two' want=2 ;; # or the last one's
     baddisk) want=2 ;;
     gone) mode=gone want=2 ;; # the emulator ends while the first program runs
+    unchanged) scenario=X-SAME want=2 ;;
     screen) scenario=X-SCREEN want=1 ;;
     screen_bep) scenario=A-05 ;;
     screen_arrow) scenario=X-ARROW cursor=arrow ;;
@@ -231,6 +239,10 @@ rc2=0
 case $case in
     gone)
         has "$work/out" 'one: INVALID did not complete: RuntimeError: the emulator ended'
+        ;;
+    unchanged)
+        has "$work/out" 's: INVALID did not complete: Unchanged: before and after differ in 0 pixels, not 1'
+        lacks "$result" 's:shot:never'
         ;;
     signal_late)
         has "$result" '"interrupted": true'

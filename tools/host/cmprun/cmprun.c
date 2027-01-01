@@ -423,8 +423,40 @@ typedef struct {
     long count;
 } seen_msg;
 
+/* "changed A B N": 0 when the run's shots <prefix>_A and <prefix>_B differ in at least N pixels, else -1 with
+ * the reason in g_unchanged: a step that did nothing on the screen must not end in PASS. */
+static char g_unchanged[200];
+
+static int changed(const char *run_dir, const ch_cmp_step *st, const char *prefix)
+{
+    ch_image img[2];
+    char path[CMP_PATH + 160];
+    long diff = 0, i, n;
+    int k, ok = 0;
+    g_unchanged[0] = 0;
+    for (k = 0; k < 2; k++) {
+        snprintf(path, sizeof path, "%s/screenshots/%s_%s.png", run_dir, prefix, st->part[k]);
+        ok += load(path, &img[k]) == 0;
+    }
+    if (ok != 2 || img[0].w != img[1].w || img[0].h != img[1].h) {
+        snprintf(g_unchanged, sizeof g_unchanged, "Unchanged: cannot compare %.60s with %.60s", st->part[0],
+                 st->part[1]);
+    } else {
+        n = (long)img[0].w * img[0].h;
+        for (i = 0; i < n; i++)
+            diff += memcmp(img[0].rgb + 3 * i, img[1].rgb + 3 * i, 3) != 0;
+        if (diff < st->n[0])
+            snprintf(g_unchanged, sizeof g_unchanged, "Unchanged: %.60s and %.60s differ in %ld pixels, not %d",
+                     st->part[0], st->part[1], diff, st->n[0]);
+    }
+    ch_image_free(&img[0]);
+    ch_image_free(&img[1]);
+    return g_unchanged[0] ? -1 : 0;
+}
+
 /* Runs one step and appends its record. 0, or -1 with the reason in cmp_error(). */
-static int run_step(cmp_machine *m, const ch_cmp_step *st, const char *prefix, cmp_list *record)
+static int run_step(cmp_machine *m, const char *run_dir, const ch_cmp_step *st, const char *prefix,
+                    cmp_list *record)
 {
     struct timespec t0, t1;
     ch_buf label, out;
@@ -437,7 +469,7 @@ static int run_step(cmp_machine *m, const ch_cmp_step *st, const char *prefix, c
     char dt[40];
 
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    if (m->ops->step(m, st, prefix) != 0)
+    if (st->op == CH_CMP_CHANGED ? changed(run_dir, st, prefix) != 0 : m->ops->step(m, st, prefix) != 0)
         return -1;
     while (m->ops->event(m, &msg, &halt)) {
         messages++;
@@ -511,11 +543,12 @@ static int run_step(cmp_machine *m, const ch_cmp_step *st, const char *prefix, c
     return 0;
 }
 
-static int run_steps(cmp_machine *m, const ch_cmp_steps *s, const char *prefix, cmp_list *record)
+static int run_steps(cmp_machine *m, const char *run_dir, const ch_cmp_steps *s, const char *prefix,
+                     cmp_list *record)
 {
     size_t i;
     for (i = 0; i < s->n; i++)
-        if (run_step(m, &s->s[i], prefix, record) != 0)
+        if (run_step(m, run_dir, &s->s[i], prefix, record) != 0)
             return -1;
     return 0;
 }
@@ -554,7 +587,8 @@ static void free_entry(entry *e)
 
 static void failed(cmp_machine *m, entry *e)
 {
-    snprintf(e->error, sizeof e->error, "%s", m->ops->error(m));
+    snprintf(e->error, sizeof e->error, "%s", g_unchanged[0] ? g_unchanged : m->ops->error(m));
+    g_unchanged[0] = 0;
     cmp_say("  ERROR %s", e->error);
 }
 
@@ -605,8 +639,8 @@ static void run_a01(cmp_machine *m, const char *kind, const ch_cmp_scen *s, char
         snprintf(a02, sizeof a02, "%s_a02", p->key);
         cmp_say("%s: %s: boot", kind, p->title);
         if (m->ops->boot(m, NULL, 0, &e->steps, e->stress_run, sizeof e->stress_run) == 0 &&
-            run_steps(m, &open, a01, &e->steps) == 0 && run_steps(m, &p->first, a01, &e->steps) == 0 &&
-            run_steps(m, &open, a02, &e->steps) == 0 && run_steps(m, &p->again, a02, &e->steps) == 0)
+            run_steps(m, r->run_dir, &open, a01, &e->steps) == 0 && run_steps(m, r->run_dir, &p->first, a01, &e->steps) == 0 &&
+            run_steps(m, r->run_dir, &open, a02, &e->steps) == 0 && run_steps(m, r->run_dir, &p->again, a02, &e->steps) == 0)
             e->completed = 1;
         else
             failed(m, e); /* the next program still runs; the error is part of the result */
@@ -646,7 +680,7 @@ static void run_generic(cmp_machine *m, const char *kind, const ch_cmp_scen *s, 
         }
         cmp_say("%s: %s %s: boot", kind, sid, b->name);
         if (m->ops->boot(m, in, b->ninstall, &e->steps, e->stress_run, sizeof e->stress_run) == 0 &&
-            run_steps(m, &b->steps, b->name, &e->steps) == 0)
+            run_steps(m, r->run_dir, &b->steps, b->name, &e->steps) == 0)
             e->completed = 1;
         else
             failed(m, e);
@@ -746,7 +780,7 @@ static void dump_step(const char *ctx, const char *sub, const ch_cmp_step *st)
 {
     size_t i;
     int nn = st->op == CH_CMP_DRAG ? 4 : st->op == CH_CMP_CLICK || st->op == CH_CMP_SETTLE ? 2
-             : st->op == CH_CMP_WAIT                                                       ? 1
+             : st->op == CH_CMP_WAIT || st->op == CH_CMP_CHANGED                           ? 1
                                                                                            : 0;
     printf("%s%s%s\t%s", ctx, *sub ? "." : "", sub, ch_cmp_op_names[st->op]);
     for (i = 0; i < (size_t)nn; i++)

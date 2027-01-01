@@ -7,7 +7,7 @@
 #include <string.h>
 
 const char *const ch_cmp_op_names[CH_CMP_NOPS] = { "open", "key", "text", "click", "drag", "wiggle", "wait",
-                                                   "settle", "shot" };
+                                                   "settle", "shot", "changed" };
 
 static void push(ch_cmp_steps *l, const ch_cmp_step *st)
 {
@@ -82,6 +82,16 @@ static int step_line(ch_cmp_step *st, char *word, char *arg)
         st->part[0] = arg;
         st->nparts = 1;
         return *arg ? 0 : -1;
+    case CH_CMP_CHANGED:
+        st->nparts = 2;
+        for (got = 0; got < 2; got++) {
+            st->part[got] = arg;
+            arg += strcspn(arg, " \t");
+            if (*arg)
+                *arg++ = 0;
+            arg += strspn(arg, " \t");
+        }
+        return *st->part[1] && numbers(&arg, st->n, 1) == 1 && !*arg && st->n[0] > 0 ? 0 : -1;
     case CH_CMP_CLICK:
         if (numbers(&arg, st->n, 2) != 2 || !on_screen(st->n))
             return -1;
