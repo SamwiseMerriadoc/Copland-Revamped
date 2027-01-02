@@ -16,6 +16,16 @@ fail() {
 }
 has() { grep -q -- "$2" "$1" || fail "'$2' not in $(basename "$1")"; }
 lacks() { ! grep -q -- "$2" "$1" || fail "'$2' is in $(basename "$1")"; }
+# still running: kill -0 succeeds and it is no zombie. Where process 1 never reaps orphans (a CI container started
+# with "tail -f /dev/null"), a killed process stays in state Z, and kill -0 alone takes it for alive.
+alive() {
+    kill -0 "$1" 2>/dev/null || return 1
+    if [ -r "/proc/$1/stat" ]; then
+        state=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+        state=${state##*\) } # the command name before it may hold spaces and parentheses
+        [ "${state%% *}" != Z ]
+    fi
+}
 
 . "$src/tests/unit/fake_repo.sh"
 mkdir -p "$repo/tests/b3_native_reference/compare" "$repo/build/busprobe"
@@ -277,7 +287,7 @@ esac
 for d in "$repo"/build/b2s_stress_env/runs/*; do
     [ -f "$d/result.json" ] || fail "no session report in $d"
     has "$d/result.json" '"probe": "compare"'
-    if [ -f "$d/fake_pid.txt" ] && kill -0 "$(cat "$d/fake_pid.txt")" 2>/dev/null; then
+    if [ -f "$d/fake_pid.txt" ] && alive "$(cat "$d/fake_pid.txt")"; then
         fail "the emulator is still running"
     fi
 done

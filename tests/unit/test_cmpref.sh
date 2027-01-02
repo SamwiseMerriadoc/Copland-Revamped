@@ -18,6 +18,16 @@ fail() {
 }
 has() { grep -q -- "$2" "$1" || fail "'$2' not in $(basename "$1")"; }
 lacks() { ! grep -q -- "$2" "$1" || fail "'$2' is in $(basename "$1")"; }
+# still running: kill -0 succeeds and it is no zombie. Where process 1 never reaps orphans (a CI container started
+# with "tail -f /dev/null"), a killed process stays in state Z, and kill -0 alone takes it for alive.
+alive() {
+    kill -0 "$1" 2>/dev/null || return 1
+    if [ -r "/proc/$1/stat" ]; then
+        state=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+        state=${state##*\) } # the command name before it may hold spaces and parentheses
+        [ "${state%% *}" != Z ]
+    fi
+}
 
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/w/shots"
@@ -198,7 +208,7 @@ has "$result" '"verdict_basis": "completion, boot, screenshots present, Stop-ale
 rc2=0
 "$cmprun" --verdict-only "$run" >verdict 2>&1 || rc2=$?
 [ $rc2 = $want ] || fail "--verdict-only gave status $rc2"
-if [ -s w/fake.pid ] && kill -0 "$(cat w/fake.pid)" 2>/dev/null; then
+if [ -s w/fake.pid ] && alive "$(cat w/fake.pid)"; then
     fail "the fake monitor is still running"
 fi
 
@@ -223,7 +233,7 @@ case $case in
     bootchild*)
         has out 'one: INVALID did not complete: CalledProcessError: boot.sh returned exit status 7$'
         [ -s w/child.pid ] || fail "boot.sh never started its child"
-        ! kill -0 "$(cat w/child.pid)" 2>/dev/null || { kill "$(cat w/child.pid)"; fail "the child is still running"; }
+        ! alive "$(cat w/child.pid)" || { kill "$(cat w/child.pid)"; fail "the child is still running"; }
         if [ "$case" = bootchild68 ]; then
             has scripts.log 'stop.sh' # the container outlives its client
         else
