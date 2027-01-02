@@ -98,7 +98,7 @@ TM-3 to TM-5 are not started. Each stage is usable on its own and ends with a ru
 
 | # | Question | Answer |
 |---|---|---|
-| 1 | Where do the stages belong? | Decided 2026-12-25: TM-1 and TM-2 in B4, TM-3 to TM-5 in GD3 "Charlotte" |
+| 1 | Where do the stages belong? | Decided 2026-12-25: TM-1 and TM-2 in B4, TM-3 to TM-5 in GD3 "Pelycosauria" |
 | 2 | The program's name | Decided 2026-12-24: "Theming Studio" |
 | 3 | How are themes shared? | Decided 2026-12-25: as small files that hold only the user's choices, so that Apple's pictures are not passed on |
 | 4 | Import of Kaleidoscope schemes or Mac OS 8.5 themes | Decided 2026-12-25: no import; the work goes into Theming Studio's own features |

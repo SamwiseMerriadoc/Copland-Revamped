@@ -4,6 +4,7 @@ One line per change, newest first; each line links where the detail is. The full
 
 ## January 2027
 
+- **2027-01-01** — **New codenames for Gamma Dev** (owner decision): GD1 Dinocephalia, GD2 Gorgonopsia, GD3 Pelycosauria and GD4 Dimetrodon replace Wilmington, Durham, Charlotte and Asheville; the stages' content and order stay, and older records keep the old names · [roadmap](documentation/mvp/roadmap.md#gamma-dev-stage)
 - **2027-01-01** — **The Power Macintosh 7100 disk builder is in the repository**: `tools/scripts/build_pm7100.sh` with the C99 tool `pm7100disk` replaces the private Python scripts, needs no `hfsutils`, and its image is byte-identical to the promoted `pm7100` one; goldenpatch's `hfs_hcopy.c` gains a delete that merges catalog leaves, used only by this tool · [about the tool](tools/host/pm7100disk/README.md)
 
 ## December 2026
