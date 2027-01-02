@@ -117,12 +117,16 @@ static void put_u(uint32_t v)
     while (n && gLen < sizeof gLine - 1) gLine[gLen++] = d[--n];
     gLine[gLen] = '\0';
 }
-static void begin(const char *s) { gLen = 0; put("TCPHOLDER: "); put(s); }
 #ifdef OTMOD_DEBUG_LINES
+#define HOLDER_PREFIX "TCPHOLDER: "
 static void emit(void) { gLine[gLen] = '\0'; dprintf(0, gLine); }
 #else
+/* Shipped build: no debugger output, and not even the debug prefix in the code (a compiler that keeps the unused line buffer would keep the
+ * text).  Blanks of the same length: with another length our compiler's program changes, and the tested, stored PEF would no longer match. */
+#define HOLDER_PREFIX "           "
 static void emit(void) { gLine[gLen] = '\0'; }                    /* shipped build: no debugger output */
 #endif
+static void begin(const char *s) { gLen = 0; put(HOLDER_PREFIX); put(s); }
 static void say(const char *s) { begin(s); emit(); }
 
 static void *gDnr;                      /* the private-call stream (dnr) */
