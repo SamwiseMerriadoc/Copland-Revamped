@@ -104,6 +104,7 @@ The [Failure Ledger](failures/LEDGER.md) is the index of every numbered failure,
 | [F-80](failures/F-80_ethernet-driver-second-open.md) | `pm7500` | The Ethernet driver cannot be opened a second time; Apple's Open Transport crashes in its cleanup (a B4 failure) | In the goldenpatch network group; not in a promoted image yet |
 | [F-82](failures/F-82_sync-lock-waiter-counts.md) | all current builds | Read/write lock of the `Synchronization` library: stale waiter counts, a lost reader wake, option 2 (readers sleep for ever; the link to three observed freezes is not shown) | Repaired; live on three machines; promoted in B4 batch 21 (2026-12-29) |
 | [F-83](failures/F-83_finder-restores-closed-window-port.md) | `pm7500` | The Finder puts a closed window's port back as current: task exception in `BitsToMap` | Repaired; live on three machines; promoted in B4 batch 21 (2026-12-29) |
+| [F-85](failures/F-85_kernel-stack-list-race.md) | `pm7500` | The kernel's stack free list: a stack deleted or reused between two reads stops the whole system (a B4 failure) | Repaired on batch 22's disks; tested; not promoted |
 | [FBB-1](failures/FBB-1_pack7-selectors.md) | 68K runtime | `_Pack7` selectors (TattleTech) | Cleared, promoted 2026-12-06 |
 | [FBB-2](failures/FBB-2_maceversion.md) | 68K runtime | `MACEVersion` | Cleared, promoted 2026-12-06 |
 | [FBB-3](failures/FBB-3_fixmath-extended.md) | 68K runtime | FixMath `Extended` traps (MacDraw Pro) | Cleared, promoted 2026-12-06 |
