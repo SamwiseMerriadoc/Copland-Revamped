@@ -14,6 +14,8 @@
 
 Research, reverse engineering, C99 PowerPC 601 CFM PEF reconstruction, and reproducible DingusPPC emulation for **Apple Mac OS Copland (D11E4, June 1996)**.
 
+**[Want to contribute? Join our server! Have your own project you'd like to share? We'd love to see it!](https://discord.gg/3VWcNn7eNe)**
+
 > Apple ROMs, Copland disk images and other Apple binaries are **not** part of this repository. You need your own copies to run anything in the emulator.
 
 > **Runs on:** the [DingusPPC](https://github.com/dingusdev/dingusppc) emulator, built from [mist64's fork](https://github.com/mist64/dingusppc) with this project's patch, as a Power Mac 7500, a beige Power Mac G3 or a Power Mac 7100. **Other emulators (QEMU, PearPC, SheepShaver, MAME) cannot run it yet.** See [Emulator compatibility](#emulator-compatibility).
