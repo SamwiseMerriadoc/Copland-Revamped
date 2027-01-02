@@ -94,7 +94,7 @@ The Power Patcher can also write a disk for a BlueSCSI adapter in a real Power M
 
 ## Roadmap
 
-Beta stages are named after regions of North Carolina; the four Gamma Dev stages after its cities. The full plan, with each stage's exit criteria, is in the [roadmap](documentation/mvp/roadmap.md).
+Beta stages are named after regions of North Carolina; the four Gamma Dev stages after early synapsids, the animal line that led to the mammals. The full plan, with each stage's exit criteria, is in the [roadmap](documentation/mvp/roadmap.md).
 
 | Stage | Codename | Focus | Status |
 | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ Beta stages are named after regions of North Carolina; the four Gamma Dev stages
 | Beta B3 | Piedmont | System 7.5.5 programs run in the Blue Box as on a real Mac; the 15-stage stress suite | Done, 2026-12-08 |
 | **Beta B4** | **Appalachia** | **More Power Mac models, memory isolation, endurance, power management, sound, plug-and-play and USB, QuickDraw GX, QuickDraw 3D and OpenDoc** | **In progress since 2026-12-08** |
 | Mini-stage | The Fix-Up Edition | Fixing bugs, between Beta B4 and Gamma Dev | Planned |
-| Gamma Dev | Wilmington, Durham, Charlotte, Asheville | Networking, a universal motherboard expert, PearPC, HFS+ and modern disk formats, a System Installer, Blue Box on demand, and supplied programs; ends with debugging and a full cleanup to shrink the system | Planned |
+| Gamma Dev | Dinocephalia, Gorgonopsia, Pelycosauria, Dimetrodon | Networking, a universal motherboard expert, PearPC, HFS+ and modern disk formats, a System Installer, Blue Box on demand, and supplied programs; ends with debugging and a full cleanup to shrink the system | Planned |
 | Golden Master | — | The 1.0 release: seven closing gates | Planned |
 | Release 2.0 | Williams | Preemptive multitasking for programs, Mac OS 8.5–9.2 features, Carbon, kernel hardening, New World Macs, more than one processor | Planned, after 1.0 |
 
@@ -144,14 +144,14 @@ Beta stages are named after regions of North Carolina; the four Gamma Dev stages
 **"The Fix-Up Edition":** a mini-stage for fixing bugs, between Beta B4 and Gamma Dev.
 
 **Gamma Dev:**
-- **GD1 "Wilmington": networking.** B4 starts the project's own TCP/IP on the Power Mac 7500 and 7100. GD1 adds an Ethernet driver for the Beige G3 and modern protocols (IPv6, TLS 1.3); every supported model is to have networking in 1.0.
+- **GD1 "Dinocephalia": networking.** B4 starts the project's own TCP/IP on the Power Mac 7500 and 7100. GD1 adds an Ethernet driver for the Beige G3 and modern protocols (IPv6, TLS 1.3); every supported model is to have networking in 1.0.
 - **GD1, 68K developer tools.** A C compiler for 68K code. The assembler part was finished in B4.
-- **GD2 "Durham", the universal motherboard expert.** One editable, project-written motherboard driver for many Power Mac models, starting with the beige G3.
+- **GD2 "Gorgonopsia", the universal motherboard expert.** One editable, project-written motherboard driver for many Power Mac models, starting with the beige G3.
 - **GD2, PearPC.** Make Copland run on the PearPC emulator as well as DingusPPC.
 - **GD2, HFS+ system volume and modern disk formats.** Start and run Copland from an HFS+ disk, and read (not write) the disk formats of current Windows, Mac and Linux systems. A [study](documentation/research/findings/Modern_File_Systems_Study_2026-12-21.md) and a [plan](documentation/research/findings/HFSPlus_System_Volume_Plan_2026-12-21.md) exist; the work in Copland itself has not started. For 1.0, HFS+ is to replace HFS as the system's disk format.
 - **GD2, disk checker.** A program that checks and repairs disks.
-- **GD3 "Charlotte"** ([details](documentation/mvp/roadmap.md#gamma-dev-stage)): a Blue Box that starts only when needed (and up to two side by side), servers that restart by themselves, an audio player, a picture viewer, a voice recorder and a text editor, an optional eMail and Web program, and the full SDK.
-- **GD4 "Asheville":** a System Installer modeled on Apple's, starting without extensions, built-in updates, and on-screen help (its texts written by a person).
+- **GD3 "Pelycosauria"** ([details](documentation/mvp/roadmap.md#gamma-dev-stage)): a Blue Box that starts only when needed (and up to two side by side), servers that restart by themselves, an audio player, a picture viewer, a voice recorder and a text editor, an optional eMail and Web program, and the full SDK.
+- **GD4 "Dimetrodon":** a System Installer modeled on Apple's, starting without extensions, built-in updates, and on-screen help (its texts written by a person).
 - **Closing gate: debugging and a full cleanup of the code.** Gamma Dev ends with finding and fixing the defects that are left, and with a full cleanup of the code to make the system as small as possible. The target is a Power Mac with 16 MB of memory (32 MB, today's minimum, is acceptable if 16 MB proves unfeasible) and a hard disk of no more than 500 MB. Where a target cannot be met, the cleanup gets as close to it as it can ([details](documentation/mvp/roadmap.md#gamma-dev-closing-gate-cleanup-and-debugging)).
 
 **Golden Master: the 1.0 release.** It is finished only when all seven closing gates pass: Copland runs on a real Power Macintosh, a System Installer, the final list of supported machines, the final Power Patcher, distribution rights, user documentation, and a release candidate tried by outside testers ([details](documentation/mvp/roadmap.md#golden-master-stage-closing-gates)).
