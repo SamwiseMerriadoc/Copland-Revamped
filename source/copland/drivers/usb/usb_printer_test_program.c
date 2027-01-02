@@ -35,6 +35,7 @@ extern void ExitToShell(void);
 extern uint8_t WaitNextEvent(uint16_t mask, EventRecord *event, uint32_t sleep, void *mouse);
 
 #define JOBS       40u
+#define GONE_MAX   200u     /* opens answered GONE that do not use up a job, over the whole run */
 #define JOB_BYTES  1000003u
 #define PIECE      16384u
 #define RING       8192u
@@ -86,7 +87,7 @@ static void number(const char *before, int32_t v)
 static USBPrinter printer;
 static uint8_t piece[PIECE];
 
-static void print_job(uint32_t job, USBDeviceID id)
+static int32_t print_job(uint32_t job, USBDeviceID id)   /* what the open answered */
 {
     char name[128];
     uint32_t sent = 0u, status = 0u, last = 0xFFFFFFFFu, waits = 0u, n, i, done;
@@ -96,7 +97,7 @@ static void print_job(uint32_t job, USBDeviceID id)
     number(" open=", result);
     if (result != (int32_t)USB_OK) {
         put('\r');
-        return;
+        return result;
     }
     number(" id=", USBPrinterGetDeviceID(&printer, name, sizeof name));
     text(" \"");
@@ -132,12 +133,13 @@ static void print_job(uint32_t job, USBDeviceID id)
     number(" reset=", USBPrinterReset(&printer));
     number(" close=", USBPrinterClose(&printer));
     put('\r');
+    return (int32_t)USB_OK;
 }
 
 static void test_task(void *unused)
 {
     USBDeviceID id = 0u, now;
-    uint32_t job, count = 0u, i;
+    uint32_t job, count = 0u, i, gone = 0u;
     int32_t result = USBPrinterFind(&id, 1u, &count);
 
     (void)unused;
@@ -149,13 +151,18 @@ static void test_task(void *unused)
             (void)DelayFor(200);
             (void)USBPrinterFind(&id, 1u, &count);
         }
-        print_job(job, id);
+        if (print_job(job, id) == (int32_t)USB_ERR_GONE && gone < GONE_MAX) {
+            gone++;
+            job--;                          /* the printer left before the open: the same job again */
+        }
         for (i = 0u; i < 1200u && count != 0u; i++) {  /* until this printer has left */
             (void)DelayFor(200);
             now = 0u;
             (void)USBPrinterFind(&now, 1u, &count);
-            if (now != id)
+            if (now != id) {
+                id = now;                   /* a printer plugged in again has a new id */
                 break;
+            }
         }
     }
     text("END\r");
