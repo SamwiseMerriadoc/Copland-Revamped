@@ -229,7 +229,7 @@
  * Then finder_dead_port_restore (failure F-83; one more op, 185 OP lines): 12c26ea5..., the golden of B4 batch 21.
  * 2026-12-31: finder_about_layout without a credits line (contributor's wish; the credits table has
  * no entry, so the top part of the window grows by 29 dots, not 30; no more ops, 185 OP lines): ea4e6a11..., not promoted.
- * B4 batch 22, not promoted; the value below is the FINAL hash of a run of this test on the merged tree, 195 OP lines.
+ * B4 batch 22, promoted 2027-01-02; the value below is the FINAL hash of a run of this test on the merged tree, 195 OP lines.
  * What changed it from ea4e6a11...: the network group at the end of the table (eight ops, F-80 and the TCP/IP panel
  * among them); kernelcore_stack_pop_atomic (one op); page_allocator_rebuild (one op) with the store order of the
  * project's PageAllocator put right after review; the Date & Time panel with its time zone and the changed Map panel;

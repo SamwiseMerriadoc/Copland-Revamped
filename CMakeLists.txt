@@ -769,8 +769,8 @@ if(COPLAND_BUILD_TESTS)
     # SHA-256 (FIPS 180-4) for the goldenpatch port (ADR-0009 Phase 3, Claude ruling 14:06 (a)):
     # known-answer vectors, plus a sha256sum-match check on the tracked pm7500 golden. assets/ is
     # .gitignore'd (local-only), so the golden-match test is registered only when the asset exists
-    # at configure time; on this machine it runs against the tracked golden (12c26ea5… = sha256sum, the pm7500 image
-    # of the assembled B4 batch 21 candidate with every merged branch, not promoted); before it 25b9469e…,
+    # at configure time; on this machine it runs against the tracked golden (d8eb9c92… = sha256sum, the pm7500
+    # golden of B4 batch 22, promoted 2027-01-02); before it 12c26ea5…, kept as *.pre_b4b22.img, the golden of B4 batch 21, promoted 2026-12-29; before it 25b9469e…,
     # the pm7500 image of the assembled B4 batch 21 candidate with finder_about_layout (the About This Macintosh window; before it e9c0feb1…, without it), panel_icons_install, the placeholder program that
     # draws the custom icon and the five panel programs that do (header picture), not promoted; the check fails until that image is the golden in assets/); before it
     # de253cef…, the same with an Apple Menu Options program that did not load the icon; before it c2491913…, without the five panel programs; before that fc3cf03f…, without the icons (6a686c6d… had the
@@ -803,7 +803,7 @@ if(COPLAND_BUILD_TESTS)
         add_test(NAME unit_sha256_golden_match
                  COMMAND test_sha256
                          ${CMAKE_CURRENT_SOURCE_DIR}/assets/disk-images/copland_b3_piedmont_256mb_pm7500.img
-                         12c26ea557fb068023a9f4b851a1f843b75cd70e2ab9686f2a4e98c8cc82744f)
+                         d8eb9c92e2719bf37390c2dc6fded8d04d00dc1dca2224c879ad1e864a8bd791)
     endif()
 
     # goldenpatch acceptance gate (ADR-0009 Phase 3): NOT REGISTERED YET. Stage 4b+ is not

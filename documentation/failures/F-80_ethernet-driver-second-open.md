@@ -85,7 +85,7 @@ The patch (`tests/net/drvpatch/drvpatch.c`, descriptor `dp_ethdrv`): old words `
 - Words: 14 at code offsets `0x108`..`0x13C` (code section at container offset `0x6D0`).
 - Refuses (`ch_die`, no write): wrong input hash ("not the known input; refusing the Ethernet driver reopen patch"); any old word different ("unexpected EthernetPCIBuiltIn bytes at code+0x…"); a result whose hash is not the output pin. A fork that already is the output is accepted unchanged (second run leaves the file as it is).
 - Machines: written for every machine whose disk has the file (the file is identical on all three). Effect on `pm7500`: repairs. `pmg3dt` and `pm7100`: not loaded, or not needed, as far as the runs show (2.3); the patch does not change anything the 7100 driver does. It is in the network group (gate: not the Beige G3).
-- In the operation table (`ch_stage4b_ops`) as part of the network group, gate "not the Beige G3"; not in a promoted image yet.
+- In the operation table (`ch_stage4b_ops`) as part of the network group, gate "not the Beige G3"; promoted with B4 batch 22 on 2027-01-02.
 
 ### 3.3 Host tests (passed)
 

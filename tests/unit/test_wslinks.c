@@ -592,7 +592,8 @@ static void test_scan_assets(const char *golden, const char *corpus)
     CHECK(run(args) == 1);
     CHECK(log_has("from OTClientUtilLib:\n        STRONG OTExitPatchPriv")); /* the run's stop */
     CHECK(!log_has("NewGestaltValue")); /* resolved */
-    CHECK(log_has("result: NOT LOADED  -2804 Can't load OTInetClientLib, from RadioStream, from MacIE (Release)"));
+    /* since B4 batch 22 the golden has the project's OTInetClientLib (until batch 21: -2804 Can't load OTInetClientLib) */
+    CHECK(log_has("result: NOT LOADED  -2807 Can't resolve OTInitDNSAddress from OTInetClientLib"));
     snprintf(args, sizeof args, "scan --golden \"%s\" \"%s\" \"%s\" \":Mac OS Folder:Finder\"", golden, ie, sa);
     CHECK(run(args) == 1 && log_has("wsscorpus scan: 3 programs: 2 would load")); /* the HFS path is read from the image */
 }

@@ -4,7 +4,7 @@
 **Date:** 2027-01-01  
 **Target Platform:** seen on `pm7500` Power Mac 7500 (DingusPPC, PowerPC 601; nothing on real hardware). The code at fault is the same `KernelCore` on `pmg3dt` and `pm7100`, and the scratch reproducer crashed both  
 **Operating System:** Apple Mac OS Copland D11E4 (Beta B4, batch 22 candidate disks: `pm7500` `d8eb9c92…`, `pmg3dt` `b875aeb4…`, `pm7100` `cdf5233a…`)  
-**Status:** **FAILURE F-85 DISSECTED & REPAIRED ON THE BATCH 22 DISKS (`race`); TESTED IN THE QUICK ROUND OF 2027-01-01; NOT PROMOTED** — a rare fatal system error when two kernel paths take task stacks from the same free list; the repair has been proven only on a widened scratch reproducer, not on the rare event itself
+**Status:** **FAILURE F-85 DISSECTED & REPAIRED (`race`); TESTED IN THE QUICK ROUND OF 2027-01-01/02; PROMOTED WITH B4 BATCH 22 ON 2027-01-02** — a rare fatal system error when two kernel paths take task stacks from the same free list; the repair has been proven only on a widened scratch reproducer, not on the rare event itself
 
 ---
 
@@ -131,7 +131,7 @@ All runs are from the tree at commit `6587f5e2`, clean, 128 MB of RAM, DingusPPC
 | `20270101_184340_A-01_02_copland_pm7100_slot3`, `_184027_…_slot5`, `_185924_…_slot5` | `pm7100` | test disk `0bd28ded…` | same | same check | **PASS** ×3 |
 
 - **Nine of nine** ResEdit A-01 runs passed (18 launches), including the second-launch step on which the 2026-12-27 crash happened. In three `pm7500` runs the debugger reported one assert (`!EmptyRgn(rgnToUpdate)`, `WindowEvents.c` line 976) at the first launch; it is a notification, not a system stop, and not part of this failure (its cause is `UNKNOWN`).
-- **Round:** the quick round listed 205 jobs, all ended, 12 were repeated. Verdict of the round: **FAIL** for reasons unrelated to this failure (four jobs failed twice: `f83c` on `pm7500` and `pm7100`, `f54-restart` on `pm7100`, `usbprn` on `pmg3dt`; two known limits, `boot32` on the G3 and `d16` on the 7100). The round's own line reads "0 with a system death in the main pass, 0 system deaths in repeats". A separate search of 322 run folders of 2027-01-01 for `Unhandled non-task`, `0xC0018594` and `Reentered exception handling` found nothing.
+- **Round:** the quick round listed 205 jobs, all ended, 12 were repeated. The first verdict of the round was **FAIL** for reasons unrelated to this failure (four jobs failed twice: `f83c` on `pm7500` and `pm7100`, `f54-restart` on `pm7100`, `usbprn` on `pmg3dt`; two known limits, `boot32` on the G3 and `d16` on the 7100). The four were traced to the tests themselves, the tests were corrected, and the repeats on the same disks passed on 2027-01-02. The round's own line reads "0 with a system death in the main pass, 0 system deaths in repeats". A separate search of 322 run folders of 2027-01-01 for `Unhandled non-task`, `0xC0018594` and `Reentered exception handling` found nothing.
 - The CST logs of 2027-01-01 state the source image hash of each machine (`d8eb9c92…`, `b875aeb4…`, `cdf5233a…`); the run folders hold a copy.
 
 ### 4.3 What these runs can and cannot prove (`VERIFIED` arithmetic, `HYPOTHESIS` where marked)
@@ -143,5 +143,5 @@ All runs are from the tree at commit `6587f5e2`, clean, 128 MB of RAM, DingusPPC
 
 ## 5. Synchronized Documentation & Next Failure Isolation
 
-- Ledger row, CHANGELOG line (January 2027) and index link added with this report. The status changes at promotion: the batch 22 golden hashes (`d8eb9c92…`, `b875aeb4…`, `cdf5233a…`) become the promoted disks and the words "not promoted" here and in the ledger row are replaced then. Chronology and current-status change with the promotion, not now.
+- Ledger row, CHANGELOG line (January 2027) and index link added with this report. The disks (`d8eb9c92…`, `b875aeb4…`, `cdf5233a…`) were promoted on 2027-01-02 as B4 batch 22.
 - Next: a run of many normal-disk A-01 launches on the promoted `pm7500` (the only machine that has shown the event) to watch the rate; a trace of which form (2.3 or 2.4) each future sighting is. A multiprocessor model in a later stage would need the repair revisited (4.3).
